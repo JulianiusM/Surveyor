@@ -1,12 +1,28 @@
+
+import type {
+    EntryNoticeContract,
+    PackingListViewContract,
+    PageEntryOutcomeContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
 import {deferredResponse} from '../support/frontendAsync';
 
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
-import type {TestFrontendPageEntryDecision} from '../../src/types/TestFrontendTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+
+/**
+ * Exercises server-shaped page-entry decisions through the actual client wrapper, router and command recovery.
+ * Controlled HTTP distinguishes redirects, authoritative denial, actor/locale retirement and already-confirmed
+ * identity completion. Real mounted drafts and query observers protect current input while obsolete admissions
+ * and private cached projections retire. Receipt recovery repeats eligible reads/navigation, never the original
+ * command; these client witnesses establish no actual server permission, account or database mutation.
+ */
+
+import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestFrontendPageEntryDecision} from '../../src/types/tests/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import type {Component} from 'vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -16,15 +32,15 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {QueryObserver, VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {packingKeys} from '../../src/frontend/app/queryKeys';
+import {packingKeys} from '../../src/frontend/app/queries/queryKeys';
 import PackingEntry from '../../src/frontend/features/packing/PackingEntry.vue';
 import IdentityPage from '../../src/frontend/features/identity/IdentityPage.vue';
 import App from '../../src/frontend/app/App.vue';
-import {completePageEntry, navigatePageEntry, useConfirmedNavigation} from '../../src/frontend/composables/pageEntry';
+import {completePageEntry, navigatePageEntry, useConfirmedNavigation} from '../../src/frontend/composables/navigation/pageEntry';
 
 const firstId = '11111111-1111-4111-8111-111111111111';
 const secondId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility},
     context: 'page-entry-context-1234567890', csrfToken: 'page-entry-csrf-1234567890', locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -32,7 +48,7 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
         oidcEnabled: false, oidcName: 'Provider'},
 };
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
-const privateList: components['schemas']['PackingListView'] = {
+const privateList: PackingListViewContract = {
     entityType: 'packing', id: firstId, title: 'Confidential list', description: 'Protected description',
     headerUrl: null, headerVersion: null, orderToken: '"order"', currentEventId: null, currentEventUrl: null,
     archived: false, inheritedArchived: false,
@@ -41,6 +57,7 @@ const privateList: components['schemas']['PackingListView'] = {
     counters: {participants: 0, open: 0, empty: 0}, items: [],
 };
 
+/** Serialize a controlled value/status with the chosen actor header so the actual transport can admit or retire its reply. */
 function json(value: unknown, status = 200, responseContext = session.context): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': responseContext}});
@@ -54,8 +71,13 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
-/** The production wrapper, generated response validators, query owner and real router remain
- * intact. Only HTTP delivery is replaced; fixtures carry server-owned entry decisions. */
+/**
+ * Mount the real application shell and entry/identity wrappers for the supplied memory-router path.
+ * handler replaces only HTTP; generated response validation, query ownership and initial-document observation
+ * remain active. detailIsDestination supplies an inert admitted detail target where a case isolates entry navigation,
+ * and initial supplies optional server-shaped bootstrap evidence. Return the wrapper/context/router and request observer,
+ * registering unmount, initial-document release and query cancellation/clear before later assertions.
+ */
 async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>, detailIsDestination = false,
     initial: Omit<FrontendBootstrap, 'session'> = {}) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -79,6 +101,8 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
             plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
             provide: {[frontendContextKey as symbol]: context},
         }});
+
+    /** Release the mounted tree and initial-document observer before awaiting cancellation and clearing only this query client. */
     cleanups.push(async () => {
         wrapper.unmount();
         stopInitialDocument();
@@ -89,20 +113,29 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
     return {wrapper, context, router, request};
 }
 
-/** Keep the originating route while its small logical owner unmounts. The real
- * shell then presents the same application-owned confirmed receipt as fallback. */
+/**
+ * Establish a mounted origin with real confirmed-navigation ownership and a controlled Session read.
+ * Return its captured completion/origin and a ref that unmounts only the local owner; the actual shell must
+ * then retain that same application-owned receipt and recovery deadline without replaying its confirmed action.
+ */
 async function confirmedReadVisit(read: TestValueCallback<Request, Promise<Response>>) {
     const visit = await mounted(`/packing/${firstId}/guest`, async request =>
         new URL(request.url).pathname === '/api/v1/session' ? read(request)
             : json({entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'}}));
     let completion!: ReturnType<typeof useConfirmedNavigation>;
     const showOwner = ref(true);
-    const ConfirmedOwner = defineComponent({template: '<p>Confirmed command</p>', setup() {
+    const ConfirmedOwner = defineComponent({template: '<p>Confirmed command</p>',
+
+        /** Capture the real mounted confirmed-navigation composable; the enclosing case later retires this owner only. */
+        setup() {
             completion = useConfirmedNavigation();
             return {};
         }});
     const ConfirmedHost = defineComponent({components: {ConfirmedOwner},
-        template: '<div><ConfirmedOwner v-if="showOwner" /></div>', setup() { return {showOwner}; }});
+        template: '<div><ConfirmedOwner v-if="showOwner" /></div>',
+
+        /** Expose only the case-owned visibility ref so Vue performs the real owner's mount/unmount lifecycle. */
+        setup() { return {showOwner}; }});
     visit.router.addRoute({path: '/confirmed-read-fixture', component: ConfirmedHost});
     await visit.router.push('/confirmed-read-fixture');
     await flushPromises();
@@ -216,6 +249,8 @@ describe('server-owned page entry and canonical navigation', () => {
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
         let finishDelivery!: TestValueConsumer<Component>;
+
+        // Hold only lazy destination delivery while the source document's live receipt may expire or be dismissed.
         router.addRoute({path: '/packing/slow-destination', component: function loadDestination() {
                 return new Promise<Component>(resolve => { finishDelivery = resolve; });
             }});
@@ -438,13 +473,13 @@ describe('server-owned page entry and canonical navigation', () => {
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Public guest title'},
         }));
         await wrapper.get('#guest-name').setValue('Unsent guest name');
-        const earlierNotice: components['schemas']['EntryNotice'] = {
+        const earlierNotice: EntryNoticeContract = {
             kind: 'success', messageKey: 'auth.recoverySent',
         };
         context.pageNotice.value = earlierNotice;
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
-        const decision: components['schemas']['PageEntryOutcome'] = {
+        const decision: PageEntryOutcomeContract = {
             kind: 'redirect', url: '/users/login',
             notice: {kind: 'info', messageKey: 'auth.accountRequired'},
         };
@@ -508,6 +543,9 @@ describe('server-owned page entry and canonical navigation', () => {
             let denied = false;
             let registrations = 0;
             const {wrapper, context, router, request} = await mounted(path, async function readGuestAdmission(input) {
+
+                // Delay the advisory lookup separately from counted registration POSTs and current entry/Session reads.
+                // A controlled validation rejection observes dispatch without manufacturing an identity completion.
                 const pathname = new URL(input.url).pathname;
                 if (pathname === '/api/v1/auth/guest-email-exists') return heldLookup.response;
                 if (input.method === 'POST' && pathname.endsWith('/guest')) {

@@ -1,15 +1,26 @@
-import type {
-    ListType, ListMembershipTransport, ListMembershipSnapshot, ListMembershipReference,
-} from '../../../types/ListTypes';
+/**
+ * Owns shared Packing and Drivers self-membership decisions and loaded-page membership markers.
+ * Controllers supply admitted Profile/item identities and, for assignment, the feature's existing locked
+ * snapshot. Desired-state writes keep existing membership idempotent before checking capacity and use
+ * the feature DBAL for insertion/removal. Direct and versioned diagnostics/count needs remain distinct;
+ * this owner creates no transaction, actor admission or replacement capacity/accounting model.
+ */
+
+import type {ListType, ListMembershipTransport, ListMembershipSnapshot, ListMembershipReference} from '../../../types/server/ListTypes';
 
 import {unassignPackingItem} from '../database/services/PackingService';
 import {unassignDriversItem} from '../database/services/DriverService';
 import {insertListAssignment} from '../database/services/ListService';
-import {ApiProblem} from '../api/problem';
-import {APIError} from '../lib/apiError';
-import {sameUuid, uuidKey} from '../lib/util';
+import {ApiProblem} from '../api/errors';
+import {APIError} from '../lib/errors';
+import {sameUuid, uuidKey} from '../lib/identity/uuid';
 
-/** Mark the current actor's signups by UUID value in an already-loaded page. */
+/**
+ * Select this Profile's item identities from an already loaded list-assignment collection.
+ * Compare Profile references by UUID value and return UUID-keyed item IDs in a fresh Set, folding
+ * duplicate rows without mutating their physical keys. Callers reuse it for selfAssigned presentation;
+ * the supplied rows must already belong to the admitted list, and this projection grants no write authority.
+ */
 export function listSelfAssignedItemIds(
     assignments: readonly ListMembershipReference[], profileId: string): ReadonlySet<string> {
     return new Set(assignments.filter(assignment => sameUuid(assignment.profileId, profileId))
@@ -17,10 +28,12 @@ export function listSelfAssignedItemIds(
 }
 
 /**
- * Apply desired Packing/Drivers membership using the caller's existing lock and
- * admission. Direct unassignment retains its unlocked deletion; assignments use
- * a locked snapshot, preserve idempotency before capacity and keep nullable
- * historical capacity unrestricted. DBAL still owns every query and transaction.
+ * Apply the actor's desired assigned state to one Packing or Drivers item through its DBAL.
+ * Unassignment reuses the feature removal path and optional held item/manager; return snapshot.count
+ * minus removed rows when supplied, otherwise the direct path's zero. Assignment requires the caller's
+ * locked snapshot: an existing membership succeeds first, then numeric capacity is enforced before
+ * insertion. Return the resulting count, preserving direct 409 versus versioned feature Problem diagnostics;
+ * the caller owns authentication, item admission, locks and commit, and no missing snapshot is fabricated.
  */
 export async function applyListMembership<Type extends ListType>(type: Type,
     itemId: string, profileId: string, assigned: boolean, snapshot?: ListMembershipSnapshot<Type>,

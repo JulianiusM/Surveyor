@@ -1,7 +1,18 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise real Drivers detail/create/duplicate consumers, shared list controls and generated requests.
+ * Controlled projections and command outcomes expose revoked action context, lexical/file drafts and
+ * acknowledged versus uncertain writes; database persistence and browser drag geometry belong elsewhere. */
+
+import type {
+    DriversCreateContextContract,
+    DriversItemViewContract,
+    DriversListViewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -12,12 +23,12 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {driversKeys} from '../../src/frontend/app/queryKeys';
+import {driversKeys} from '../../src/frontend/app/queries/queryKeys';
 import DriversPage from '../../src/frontend/features/drivers/DriversPage.vue';
 import DriversCreatePage from '../../src/frontend/features/drivers/DriversCreatePage.vue';
-import EntityAssignees from '../../src/frontend/components/EntityAssignees.vue';
-import EntityAssignmentActions from '../../src/frontend/components/EntityAssignmentActions.vue';
-import EntityListCreation from '../../src/frontend/components/EntityListCreation.vue';
+import EntityAssignees from '../../src/frontend/components/entity/EntityAssignees.vue';
+import EntityAssignmentActions from '../../src/frontend/components/entity/EntityAssignmentActions.vue';
+import EntityListCreation from '../../src/frontend/components/entity/EntityListCreation.vue';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getDriversDuplicate',
@@ -28,7 +39,7 @@ beforeAll(() => prepareFrontendInputContracts([
 const listId = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
 const secondId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'drivers-ui-context-1234567890', csrfToken: 'drivers-ui-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: secondId, name: 'Offering profile'}, profiles: [{id: secondId, name: 'Offering profile'}],
@@ -36,12 +47,12 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
 const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
-const definitions: components['schemas']['DriversCreateContext'] = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
-const item: components['schemas']['DriversItemView'] = {id: itemId, driverName: 'Offering profile', description: 'Outbound',
+const definitions: DriversCreateContextContract = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
+const item: DriversItemViewContract = {id: itemId, driverName: 'Offering profile', description: 'Outbound',
     position: 1, maxAssignees: 2, assignedCount: 1, selfAssigned: false, assignees: [{name: 'Passenger', assignmentId: '7'}],
     capabilities: {showCapacityEdit: true, editTitle: true, editDescription: true, editCapacity: true, removeItem: true, removeAssignments: true},
     editToken: '"edit-item-original"'};
-const list: components['schemas']['DriversListView'] = {entityType: 'drivers', id: listId, title: 'Shared journeys',
+const list: DriversListViewContract = {entityType: 'drivers', id: listId, title: 'Shared journeys',
     description: 'Two rides', headerUrl: null, headerVersion: null, orderToken: '"order-original"', currentEventId: null,
     currentEventUrl: null, archived: false, inheritedArchived: false, counters: {participants: 1, open: 2, empty: 1},
     capabilities: {editTitle: true, editDescription: true, selfAssign: true, addItem: true, reorder: true, manageSettings: true},
@@ -55,13 +66,15 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Encode controlled same-actor JSON with the original fixture comparison token. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': session.context, ETag: '"original"'}});
 }
 
-/** Exercise real mounted feature controls, generated contracts and shared owners.
- * Only HTTP delivery is substituted; persistence is covered by Drivers integration. */
+/** Mount the selected Drivers owner with real route/query/initial-document lifetimes and controlled HTTP.
+ * Creation destinations use a small landing component; detail mounts wait for their admitted read.
+ * Registered teardown unmounts, stops document observation and cancels/clears the fixture's query cache. */
 async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     path = `/drivers/${listId}`) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -158,7 +171,7 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('renders ordinary ride content without fabricated action context or removal handles', async () => {
-        const limited: components['schemas']['DriversListView'] = structuredClone(list);
+        const limited: DriversListViewContract = structuredClone(list);
         delete limited.capabilities;
         delete limited.orderToken;
         delete limited.inheritedArchived;
@@ -199,6 +212,9 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('keeps the initiating list control busy and focused when a blocked sibling emits another assignment', async () => {
+
+        // Hold only assignment delivery; the real parent must reject a delayed
+        // sibling event while preserving the first control's operation identity.
         let complete!: TestValueConsumer<Response>;
         const {wrapper, request} = await mounted(DriversPage, async request => {
             if (request.method === 'PUT') return new Promise<Response>(resolve => {complete = resolve;});
@@ -280,7 +296,7 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('supplies the offering profile and native raw Quick Add values without Packing controls', async () => {
-        let current: components['schemas']['DriversListView'] = structuredClone(list);
+        let current: DriversListViewContract = structuredClone(list);
         const submitted: unknown[] = [];
         const {wrapper, context} = await mounted(DriversPage, async request => {
             if (request.method === 'POST') {
@@ -334,6 +350,9 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('keeps a pending or uncertain ride offer and never replays it during read recovery', async () => {
+
+        // Reject only after the generated creation request has dispatched. Later
+        // reads are successful projections, never acknowledgement of that offer.
         let reject!: TestValueConsumer<Error>;
         const {wrapper, request, context} = await mounted(DriversPage, async request => {
             if (request.method === 'POST') return new Promise<Response>((_resolve, failure) => {reject = failure;});

@@ -14,15 +14,23 @@
  * limitations under the License.
  */
 
-/** Persist a calculated registration balance with component credits, original notes and settlement state.
- * Saved signed amounts remain accounting output; loading this row neither recalculates the pool nor records a payment. */
+/**
+ * Maps saved participant balances produced by finance calculations and consumed by settlement views.
+ * Base shares, adjustments, invoice credits and carried signed payment credits remain separate
+ * components. Finance operations decide recalculation, paid-state changes and notification timing.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 import {currencyTransformer} from '../../transformers';
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 
+/**
+ * Stores a numeric calculated balance for an actual pool and registration, both with cascading relations.
+ * Signed shareAmount may represent a payment due or a payout; isPaid/paidAt record separate settlement
+ * state. Loading this row neither recalculates costs nor creates a payment event.
+ */
 @Entity("event_invoice_shares", {schema: "surveyor"})
 export class EventInvoiceShare extends NumericBase {
     @ManyToOne(() => EventInvoicePool, (pool) => pool.shares, {onDelete: "CASCADE", onUpdate: "CASCADE"})

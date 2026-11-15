@@ -14,21 +14,23 @@
  * limitations under the License.
  */
 
-// TypeORM-based implementation of the event module
-import type {
-    EventStorageAction, DIETARY, EventLinkOptionsQuery, EventSettingsPatch, EventDateReference,
-    EventRegistrationLinkPatch,
-} from '../../../../types/EventTypes';
-import type {BaseEntity} from '../entities/abstract/BaseEntity';
+/** Persist Event roots, attendance and deadline-link records, and compose their raw identity-scoped reads.
+ * Feature owners supply admission, calendar validation and disclosure decisions. Supplied managers retain
+ * their transaction; standalone entry points open only their declared boundary. Event/pool/token lock
+ * ordering and UUID-versus-opaque-text comparisons stay explicit so callers can reuse the same storage scope. */
+import type {EventStorageAction, DIETARY, EventLinkOptionsQuery, EventSettingsPatch, EventDateReference, EventRegistrationLinkPatch} from '../../../../types/server/EventTypes';
+import type {BaseEntity} from '../entities/abstract/resources';
 import {sqlUuidEqual, sqlTextEqual} from '../utils/textComparison';
 import {
     Brackets, EntityManager, Equal, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, Raw,
     type ObjectLiteral, type SelectQueryBuilder,
 } from 'typeorm';
 
-import type {EntityPermissionQueryScope} from '../../../../types/PermissionTypes';
-import {WithRequired} from '../../../../types/UtilTypes';
-import { generateUniqueId, generateUniqueToken, now, uuidKey } from '../../lib/util';
+import type {EntityPermissionQueryScope} from '../../../../types/server/PermissionTypes';
+import {WithRequired} from '../../../../types/shared/UtilityTypes';
+import {generateUniqueId, uuidKey} from '../../lib/identity/uuid';
+import {generateUniqueToken} from '../../lib/util';
+import {now} from '../../lib/calendar';
 import {AppDataSource} from '../dataSource';
 import {ActivityPlan} from '../entities/activity/ActivityPlan';
 import {DriversList} from '../entities/drivers/DriversList';
@@ -56,7 +58,9 @@ export async function getPermissionAttachmentCardRows(query: SelectQueryBuilder<
         .addOrderBy(`${alias}.id`, 'ASC').getMany() as Promise<BaseEntity[]>;
 }
 
-/** Insert a generated Event identity with its explicit owner; metadata cannot replace either identity. */
+/** Insert an Event with a generated identity and explicit owner in a fresh READ COMMITTED transaction.
+ * Return its ID after commit. Metadata cannot replace identity/ownership, and native INSERT failures
+ * reject the transaction rather than updating an existing primary-key row. */
 export async function createEventTx(
     ownerId: string,
     eventData: WithRequired<Partial<Event>, "title" | "startDate" | "endDate">,
@@ -65,7 +69,8 @@ export async function createEventTx(
         const id = uuidKey(generateUniqueId());
         const repo = manager.getRepository(Event);
 
-        // INSERT cannot turn a primary-key collision into an update.
+        // Generate the storage identity inside this creation transaction and use
+        // INSERT so a primary-key collision cannot become an update.
 
         const ev = repo.create({
             ...eventData,
@@ -83,6 +88,7 @@ export async function deleteEvent(eventId: string, manager: EntityManager = AppD
     await manager.getRepository(Event).delete({id: eventId});
 }
 
+/** Read a prepared physical Event key on the supplied manager; return null without choosing an admission error. */
 export async function getEventById(eventId: string, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(Event).findOneBy({id: preparedRootReference(eventId)});
 }
@@ -99,18 +105,22 @@ export async function withEventReadSnapshot<T>(eventId: string,
     });
 }
 
+/** Return this owner's stored Events without applying date, archival or permission-view filtering. */
 export async function getEventsByOwnerId(ownerId: string) {
     return await AppDataSource.getRepository(Event).findBy({owner: {id: ownerId}});
 }
 
+/** Store the supplied title only; field admission, validation and comparison belong to the calling feature. */
 export async function updateEventTitle(eventId: string, title: string) {
     await AppDataSource.getRepository(Event).update(eventId, {title});
 }
 
+/** Store the supplied nullable description without changing other Event metadata. */
 export async function updateEventDescription(eventId: string, description: string | null) {
     await AppDataSource.getRepository(Event).update(eventId, {description});
 }
 
+/** Map supplied legacy settings names to stored columns, preserving omitted values and skipping an empty patch. */
 export async function updateEventMeta(eventId: string, fields: EventSettingsPatch) {
     const patch: Partial<Event> = {};
     if (fields.location !== undefined) patch.location = fields.location;
@@ -126,10 +136,12 @@ export async function updateEventMeta(eventId: string, fields: EventSettingsPatc
     await AppDataSource.getRepository(Event).update(eventId, patch);
 }
 
+/** Persist both caller-validated Event dates together; this entry point performs no attendance-date rewrite. */
 export async function updateEventDates(eventId: string, startDate: string, endDate: string) {
     await AppDataSource.getRepository(Event).update(eventId, {startDate, endDate});
 }
 
+/** Read unarchived owned Events not ended before the current UTC day, ordered by start date. */
 export async function getActiveEventsByOwnerId(ownerId: string) {
     const today = new Date().toISOString().slice(0, 10); // 'YYYY-MM-DD'
     return await AppDataSource.getRepository(Event).find({
@@ -142,6 +154,7 @@ export async function getActiveEventsByOwnerId(ownerId: string) {
     });
 }
 
+/** Retain the legacy active owned/administered collection; interactive link candidates use their separate query. */
 export async function getActiveManagedEvents(profileId: string) {
 
     // Legacy active-membership query: deliberately narrower than the administration overview.
@@ -295,6 +308,7 @@ export async function register(
     return manager ? persistRegistration(manager) : withEventTransaction(persistRegistration);
 }
 
+/** Read the latest matching registration and its dietary rows using the shared Profile/Event identity predicates. */
 export async function getRegistrationFor(profileId: string, eventId: string, manager: EntityManager = AppDataSource.manager) {
 
     // Registration history legitimately contains several records. Preserve its
@@ -459,9 +473,9 @@ export function getEventParticipationQuery(profileId: string, manager: EntityMan
 export function getEventRegistrationSourceQuery(profileId: string, manager: EntityManager = AppDataSource.manager,
     inspectCollationAliases = false) {
 
-    // Normal participation requires exact UUID identity. P3 explicitly opts into
-    // the old physical candidates too, so malformed evidence becomes failure,
-    // rather than disappearing before its source validation can inspect it.
+    // Normal participation requires exact UUID identity. Prepared permission-source
+    // readers can also inspect legacy physical candidates so malformed evidence
+    // becomes failure rather than disappearing before source validation.
     const exact = inspectCollationAliases
         ? sqlUuidEqual('registration.profile_id', ':profileId')
         : registrationProfilePredicate(manager, 'registration');
@@ -530,13 +544,13 @@ export async function updateRegistrationDates(eventId: string, regId: number, ar
     });
 }
 
-/** Raw cardinality; capacity decisions belong to the event controller. */
+/** Return raw Event registration cardinality; the shared registration feature decides capacity admission. */
 export async function getEventRegistrationCount(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<number> {
     return eventRegistrationQuery(eventId, manager).getCount();
 }
 
-/** Preserve legacy registration-or-Event-owner membership through the original native queries.
- * The supplied manager owns both sequential reads; P3 Participant sources remain separate. */
+/** Preserve live legacy registration-or-Event-owner membership through the original native queries.
+ * The supplied manager owns both sequential reads; normalized permission participation sources remain separate. */
 export async function isRegisteredForEvent(profileId: string, eventId: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(EventRegistration);
 
@@ -556,16 +570,19 @@ export async function isRegisteredForEvent(profileId: string, eventId: string, m
 }
 
 // ---------------- Associated content (event-scoped) ----------------
-// Uses raw where clause on event_id (works once the column exists).
+// These collections are raw candidates; the feature separately admits each child.
 
+/** Return stored Activity children of this Event without deciding their lifecycle or information visibility. */
 export async function getActivityPlansForEvent(eventId: string) {
     return await AppDataSource.getRepository(ActivityPlan).findBy({event: {id: eventId}});
 }
 
+/** Return stored Packing children of this Event for the caller's independent child-admission projection. */
 export async function getPackingListsForEvent(eventId: string) {
     return await AppDataSource.getRepository(PackingList).findBy({event: {id: eventId}});
 }
 
+/** Return stored Drivers children of this Event without promoting association to a child permission grant. */
 export async function getDriverListsForEvent(eventId: string) {
     return await AppDataSource.getRepository(DriversList).findBy({event: {id: eventId}});
 }
@@ -594,6 +611,7 @@ export async function createDeadlineBypassLink(
     return {id: row.id, token: row.token};
 }
 
+/** Read this Event's deadline links newest first; feature owners decide management admission and safe projection. */
 export async function listDeadlineBypassLinks(eventId: string) {
     return deadlineBypassQuery(eventId, AppDataSource.manager).orderBy('link.track.createdAt', 'DESC').getMany();
 }
@@ -645,6 +663,7 @@ export async function consumeDeadlineBypassToken(
         .execute();
 }
 
+/** Store the selected header reference on the supplied manager; the image owner manages file lifetime and rollback. */
 export async function updateHeaderImage(eventId: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager) {
     await manager.getRepository(Event).update(eventId, {headerImg});
 }

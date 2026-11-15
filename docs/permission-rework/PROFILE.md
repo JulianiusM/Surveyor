@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-08
+last-verified: 2026-11-14
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current permission task rules, actual authority and dependencies; historical evidence consolidated separately
+verification-scope: explicit repair resumption and current bounded topic; no complete implementation or runtime acceptance
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
@@ -14,10 +14,16 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
+The maintainer explicitly resumed repair after the 14 November stop and handover. Resolve the prepared review
+checkpoints one at a time, then work from the recorded gaps within the existing repair authorization.
+Read the [clean-agent checkpoint](HANDOVER_AUDIT.md#current-clean-agent-checkpoint--2026-11-14) for current routing
+and the preserved stopped-work evidence. Resumption does not broaden the underlying repair authorization below.
+
 Apply both general policies and the maintainer's [repository-wide repair direction](AUTHORIZATION.md#operative-amendment-repository-wide-conformance-repair--2026-11-08).
 Correct incomplete authorized implementation, all listed pre-existing and new cohesion/DRY/readability violations,
-and missing policy requirements. Root coordinates 25 actual review-then-correct passes and at most three full
-verification runs for this repair. A pass records concrete examined responsibilities, findings, corrections and
+and missing policy requirements. Apply the explicit 9 November follow-up at that authorization owner. Root
+coordinates 25 actual review responsibilities; this follow-up permits one establishment and one final full-suite
+run, with at most three bounded local repair attempts per failing case. A pass records examined responsibilities, findings, corrections and
 limits; a label, syntax result or author review does not replace independent nonauthor review.
 
 The permission phase authority includes [P5 implementation](AUTHORIZATION.md#operative-amendment-critical-review-corrections-and-p5-implementation--2026-11-08)
@@ -106,7 +112,7 @@ Apply general test selection and database safety. Root investigates and admits e
 actual start, owns the shared run/attempt ledgers, preserves earlier outcomes and lets active declared runs finish.
 No delegate starts an independent broad suite. Ordinary investigation/typechecks and genuine one-test repair stay
 outside broad execution; actual focused invocations retain the three-attempt limit per test across continuations.
-The three current full-run opportunities are not permission to repeat passing checks or weaken budgets/assertions.
+The current establishment and final full-run opportunities are not permission to repeat passing checks or weaken budgets/assertions.
 Any new performance optimization needs its own actual decision; targets do not authorize implementation or benchmarks.
 
 Keep the caller-held context receipt with current authorization, file ownership and unresolved decisions. Refresh

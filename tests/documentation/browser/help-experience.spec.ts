@@ -1,3 +1,11 @@
+/**
+ * Checks maintained Help search results, table-of-contents anchors and the shipped Survey illustration in a real
+ * browser.
+ * Scope assertions to the actual search-result card, named article navigation and article image so repeated
+ * sidebar/task text cannot satisfy a missing feature assertion.
+ * These editorial/corpus observations remain advisory and reuse the configured disposable application environment.
+ */
+
 /*
  * Copyright 2026 Julian Malovanij
  *

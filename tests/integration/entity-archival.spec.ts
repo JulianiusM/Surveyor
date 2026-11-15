@@ -1,10 +1,18 @@
-import type {OverviewCollection} from '../../src/types/UserTypes';
-import type {EntityArchivalCountPrimaryLockWaitersInfo} from '../../src/types/TestDomainTypes';
+
+/**
+ * Exercises shared archival features, private overview placement and permanent deletion over real guarded database
+ * fixtures. Explicit clocks and observed SQL waits separate eligibility discovery from locked rechecks. Temporary
+ * file fixtures verify byte/reference retention; direct controller/feature callers do not claim HTTP/browser
+ * behavior or whole-workflow atomicity beyond their actual transactions.
+ */
+import type {OverviewVisibilityResultContract} from '../../src/types/shared/ApiSchemas';
+import type {OverviewCollection} from '../../src/types/server/UserTypes';
+import type {EntityArchivalCountPrimaryLockWaitersInfo} from '../../src/types/tests/TestDomainTypes';
 import type {Request} from 'express';
-import type {ArchiveReference, PersonalVisibility} from '../../src/types/ArchiveTypes';
-import type {EntityType} from '../../src/types/UtilTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {components} from '../../src/types/api/v1';
+import type {ArchiveReference, PersonalVisibility} from '../../src/types/server/ArchiveTypes';
+import type {EntityType} from '../../src/types/shared/UtilityTypes';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
+
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,8 +29,8 @@ import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {prepareValidatedJson} from '../../src/backend/modules/api/transport';
 
-import {projectEntityCard} from '../../src/backend/modules/lib/entityCards';
-import {isOwner} from '../../src/backend/modules/permissionEngine';
+import {projectEntityCard} from '../../src/backend/modules/lib/presentation/entityCards';
+import {isOwner} from '../../src/backend/modules/permissions/legacy/evaluation';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {
     EntityVisibilityPreference,
@@ -58,20 +66,22 @@ let temporaryDirectory: string;
 const standaloneDeletionCase = 'preserves standalone roots during archive and restore but permanently removes them through existing delete operations';
 let standaloneDeletionInput: Awaited<ReturnType<typeof prepareStandaloneDeletion>> | undefined;
 
-/** Exercise controller policy with real DBAL operations and the fixture owner's identity. */
+/** Exercise shared lifecycle feature policy with real DBAL operations and the fixture owner's identity. */
 function archiveAsOwner(reference: ArchiveReference, now?: Date) {
     return entityArchival.archiveEntity(reference, {}, {profile: owner, auth: {user: owner.user!}}, now);
 }
 
+/** Restore the actual root as its fixture owner through shared lifecycle policy and locked persistence. */
 function restoreAsOwner(reference: ArchiveReference) {
     return entityArchival.restoreEntity(reference, {}, {profile: owner, auth: {user: owner.user!}});
 }
 
+/** Set only the real independent-schedule pause through the existing lifecycle feature. */
 function pauseAsOwner(reference: ArchiveReference, paused: boolean) {
     return entityArchival.setAutomaticArchival(reference, {paused}, {profile: owner, auth: {user: owner.user!}});
 }
 
-/** Membership/deletion rejections belong to the controller, never the persistence writer. */
+/** The controller/feature checks current membership and target lifetime before the pure preference writer. */
 async function setVisibility(profileId: string, reference: ArchiveReference, visibility: PersonalVisibility) {
     const profile = (await userService.getProfileById(profileId))!;
     const auth = profile.userId ? {user: {id: profile.userId}} : {guest: {id: profile.guestId!}};
@@ -131,6 +141,10 @@ function readLifecycleSettings(reference: ArchiveReference, session: SessionLike
 
 /** Observe queued primary-row reads without advancing either competing writer. */
 async function expectPrimaryLockWaiters(id: string, expectedCount: number): Promise<void> {
+
+    /**
+     * Count matching currently executing locking reads in MariaDB’s process list without releasing either writer.
+     */
     async function countPrimaryLockWaiters(): Promise<number> {
         const processes: EntityArchivalCountPrimaryLockWaitersInfo[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
         let count = 0;
@@ -143,6 +157,7 @@ async function expectPrimaryLockWaiters(id: string, expectedCount: number): Prom
     await expect.poll(countPrimaryLockWaiters, {timeout: 5000}).toBe(expectedCount);
 }
 
+/** Read the actual lifecycle snapshot and require the requested typed resource to remain present. */
 async function state(ref: ArchiveReference) {
     const states = await entityArchival.getArchiveStates([ref]);
     expect(states.has(archiveKey(ref))).toBe(true);
@@ -179,8 +194,14 @@ async function card(profile: Profile, ref: ArchiveReference, collection: Overvie
     return undefined;
 }
 
+/** Prepare tracked schema/actors and the separate temporary file directory before lifecycle operations. */
 beforeAll(async () => {
     await drainIntegrationDatabaseFixtures();
+
+    /**
+     * Initialize guarded storage and allocate actors/file ownership; the fixture wrapper retains asynchronous setup
+     * failure/lifetime.
+     */
     await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
 
         // The shared initializer verifies the dedicated disposable schema before rebuilding it.
@@ -193,6 +214,7 @@ beforeAll(async () => {
     })();
 }, 120_000);
 
+/** Drain preceding work and prepare only the selected standalone-deletion case’s prerequisite roots. */
 beforeEach(async ({task}) => {
     await drainIntegrationDatabaseFixtures();
     standaloneDeletionInput = undefined;
@@ -205,15 +227,26 @@ beforeEach(async ({task}) => {
 });
 afterEach(drainIntegrationDatabaseFixtures);
 
+/** Drain tracked operations, remove only this file’s allocated directory and close the database owner. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
 
     // Remove only the directory allocated by this suite, then release all DB connections.
-    if (temporaryDirectory) await fs.rm(temporaryDirectory, {recursive: true, force: true});
-    await closeIntegrationDatabase();
+    try {
+        if (temporaryDirectory) await fs.rm(temporaryDirectory, {recursive: true, force: true});
+    } finally { await closeIntegrationDatabase(); }
 });
 
+/**
+ * Keep resource archival, current authority, personal placement and permanent removal distinct across real
+ * concurrent operations.
+ */
 describe('authoritative archival and personal overview visibility', () => {
+
+    /**
+     * Resolve UUID aliases for every root type and recheck owner/delegated authority across archive, restore and
+     * eligible scheduling commands.
+     */
     it.each(['event', 'activity', 'packing', 'drivers', 'survey'] as const)(
         '%s settings and lifecycle commands preserve authority across UUID spellings', withIntegrationDatabaseFixture(async type => {
             const reference = await createLifecycleRoot(type);
@@ -253,6 +286,11 @@ describe('authoritative archival and personal overview visibility', () => {
 
     let childParent: ArchiveReference;
     let foreignChildParent: ArchiveReference;
+
+    /**
+     * Use parent/child UUID aliases for Event-scoped lifecycle/deletion while refusing a foreign parent and
+     * linked-child schedule.
+     */
     it.each(['activity', 'packing', 'drivers'] as const)(
         'keeps %s Event-child lifecycle and deletion scoped across UUID spellings', withIntegrationDatabaseFixture(async function preservesChildUuidIdentity(type) {
             const parent = childParent ??= await createEvent('UUID identity parent');
@@ -282,6 +320,10 @@ describe('authoritative archival and personal overview visibility', () => {
         }),
     );
 
+    /**
+     * Compare native and generated Overview projections, disclosing independent scheduling controls only to their
+     * currently admitted managers.
+     */
     it('projects native schedule controls only for admitted personal Overview actors and independent roots', withIntegrationDatabaseFixture(async function projectsOverviewSchedules() {
         const event = await createEvent('Projected Overview Event');
         const activity: ArchiveReference = {type: 'activity', id: await activityService.createActivityPlanTx(
@@ -332,6 +374,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(admitted.items.find(item => item.id === event.id)?.automation).toEqual({paused: true, canManage: true});
     }));
 
+    /**
+     * Archive a parent without copying child timestamps, then restore inheritance while preserving a child’s
+     * separate archive choice and content.
+     */
     it('archives every event attachment immediately and restores only inherited state', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Archive inheritance');
         const activity: ArchiveReference = {type: 'activity', id: await activityService.createActivityPlanTx(
@@ -372,6 +418,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await packingService.getPackingItems(packing.id)).toHaveLength(1);
     }));
 
+    /**
+     * Sweep explicit inclusive cutoff boundaries, skip linked Activity schedules and retain manual restoration
+     * pauses until resumed.
+     */
     it('uses inclusive date deadlines, skips linked plans, and preserves manual restoration across later jobs', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Automatic boundary');
         const standalone: ArchiveReference = {type: 'activity', id: await activityService.createActivityPlanTx(owner.id, 'Independent dates', '', '2027-06-01', '2027-06-03', [])};
@@ -401,6 +451,10 @@ describe('authoritative archival and personal overview visibility', () => {
         await expect(pauseAsOwner(linked, true)).rejects.toThrow();
     }));
 
+    /**
+     * Persist independent Profile choices and apply one choice consistently across that Profile’s owner/participant
+     * collections.
+     */
     it('keeps persisted show/hide overrides independent for profiles and shared between their two collections', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Private precedence');
         await registerEventAttendance(event.id, owner, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -424,6 +478,7 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(owner, event)).toMatchObject({overviewHidden: true, visibility: 'default'});
     }));
 
+    /** Hide only the chosen Event and retain visible child/other-Profile placement. */
     it('does not propagate personal event hiding to children and isolates profiles of the same account', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Private event only');
         const child: ArchiveReference = {type: 'drivers', id: await driverService.createDriversList(owner.id, 'Visible child', '', event.id)};
@@ -435,6 +490,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(otherProfile, event)).toMatchObject({overviewHidden: false, visibility: 'default'});
     }));
 
+    /**
+     * Submit uppercase visibility references and verify canonical saved identity plus explicit default-preference
+     * removal.
+     */
     it('normalizes uppercase UUIDs at the visibility controller boundary before saving and presenting state', withIntegrationDatabaseFixture(async () => {
         const event: ArchiveReference = {type: 'event', id: 'a103fc16-052d-4269-8abc-432853059a6c'};
         await AppDataSource.getRepository(Event).save({
@@ -456,6 +515,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(owner, event)).toMatchObject({visibility: 'default', overviewHidden: true});
     }));
 
+    /**
+     * Fail actual permission projection after the tentative preference write and retain the previous committed
+     * choice.
+     */
     it('rolls back a frontend preference when the actual archival permission projection fails', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Visibility projection rollback');
         await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -474,13 +537,22 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(participant, event, 'participant')).toMatchObject({visibility: 'shown', overviewHidden: false});
     }));
 
+    /**
+     * Reject a generated completion after the tentative preference write/projection and retain the previous saved
+     * preference.
+     */
     it('rolls back a frontend preference when the generated response preparation rejects its completion', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Visibility output rollback');
         const session = {profile: owner, auth: {user: owner.user!}};
         await setVisibility(owner.id, event, 'shown');
         const req = visibilityApiRequest(session);
-        let projected: components['schemas']['OverviewVisibilityResult'] | undefined;
-        function prepareInvalidResponse(result: components['schemas']['OverviewVisibilityResult']) {
+        let projected: OverviewVisibilityResultContract | undefined;
+
+        /**
+         * Capture projected values, add an unknown output field and invoke the real closed generated validator
+         * before commit.
+         */
+        function prepareInvalidResponse(result: OverviewVisibilityResultContract) {
             projected = {...result};
 
             // Exercise the real closed output validator after the real preference
@@ -496,6 +568,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(owner, event)).toMatchObject({visibility: 'shown', overviewHidden: false});
     }));
 
+    /**
+     * Compare native versus narrowed frontend completion, then retain immutable prepared output after later
+     * archive/actor changes.
+     */
     it('preserves native visibility presentation and the exact frontend DTO while preparing immutable transport output', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Visibility completion values');
         await archiveAsOwner(event);
@@ -507,7 +583,11 @@ describe('authoritative archival and personal overview visibility', () => {
             .toEqual({visibility: 'hidden', overviewHidden: true, archived: true});
 
         const req = visibilityApiRequest(session);
-        function prepareResponse(result: components['schemas']['OverviewVisibilityResult']) {
+
+        /**
+         * Serialize the actual narrowed visibility result at the required precommit transport preparation boundary.
+         */
+        function prepareResponse(result: OverviewVisibilityResultContract) {
             return prepareValidatedJson(req, 'setOverviewVisibility', 200, result);
         }
         const prepared = await userController.setOverviewVisibility('event', event.id, {visibility: 'default'}, session, prepareResponse);
@@ -525,6 +605,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await state(event)).toMatchObject({archived: false});
     }));
 
+    /**
+     * Move the same Guest Profile to an account and detach it while retaining its Profile-owned placement
+     * preference.
+     */
     it('retains guest preferences when their profile transfers to a registered account', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest('Archive guest');
         const event = await createEvent('Guest transfer');
@@ -538,6 +622,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(transferred, event, 'participant')).toMatchObject({visibility: 'hidden'});
     }));
 
+    /**
+     * Keep historical delegated roots discoverable but require current membership despite a retained shown
+     * preference.
+     */
     it('keeps historical delegated events discoverable but never lets a preference retain revoked membership', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Historical administration', '2027-06-03');
         await eventService.updateEventDates(event.id, '2000-01-01', '2000-01-02');
@@ -554,6 +642,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect((await eventService.getActiveManagedEvents(participant.id)).some(item => item.id === event.id)).toBe(false);
     }));
 
+    /**
+     * Exercise archive/restore/sweep/private hiding and compare saved financial/registration/grant records plus
+     * allocated header/proof bytes.
+     */
     it('leaves registrations, financial records, header images and proof bytes untouched', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Retained event data');
         await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -596,28 +688,39 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await fs.readFile(headerPath, 'utf8')).toBe('archival header fixture');
     }));
 
+    /**
+     * Hold a real root lock, extend dates before releasing the sweep and require its locked eligibility recheck to
+     * skip archival.
+     */
     it('rechecks dates after an automatic candidate waits for a concurrent organizer edit', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Concurrent date extension');
         const editor = AppDataSource.createQueryRunner();
-        await editor.connect();
-        await editor.startTransaction();
-        await editor.manager.getRepository(Event).findOneOrFail({where: {id: event.id}, lock: {mode: 'pessimistic_write'}});
-        const sweep = entityArchival.archiveExpiredEntities(0, new Date('2027-07-01T00:00:00Z'));
-
-        // Observe the real MariaDB connection waiting on our row lock: the candidate
-        // has been read, but its conditional write cannot yet see the new dates.
+        let sweep: ReturnType<typeof entityArchival.archiveExpiredEntities> | undefined;
         try {
+            await editor.connect();
+            await editor.startTransaction();
+            await editor.manager.getRepository(Event).findOneOrFail({where: {id: event.id}, lock: {mode: 'pessimistic_write'}});
+            sweep = entityArchival.archiveExpiredEntities(0, new Date('2027-07-01T00:00:00Z'));
+            void sweep.catch(() => undefined);
+
+            // Observe the real MariaDB connection waiting on our row lock: the candidate
+            // has been read, but its conditional write cannot yet see the new dates.
             await expectPrimaryLockWaiters(event.id, 1);
             await editor.manager.getRepository(Event).update(event.id, {endDate: '2027-12-31'});
             await editor.commitTransaction();
         } finally {
-            if (editor.isTransactionActive) await editor.rollbackTransaction();
-            await editor.release();
-            await sweep;
+            try {
+                try { if (editor.isTransactionActive) await editor.rollbackTransaction(); }
+                finally { await editor.release(); }
+            } finally { await sweep; }
         }
         expect(await state(event)).toMatchObject({archived: false, autoArchivePaused: false});
     }));
 
+    /**
+     * Queue restore before sweeps on each dated-root table, retain the committed pause and count only one later
+     * concurrent archive.
+     */
     it.each(['event', 'activity'] as const)('serializes %s restoration with concurrent automatic jobs and keeps repeated sweeps harmless', withIntegrationDatabaseFixture(async (type) => {
 
         // Events and standalone plans have separate eligibility indexes and write
@@ -628,24 +731,31 @@ describe('authoritative archival and personal overview visibility', () => {
                     owner.id, 'Concurrent standalone restore', '', '2027-06-01', '2027-06-03', [createActivitySlotEntity()],
                 )};
         const blocker = AppDataSource.createQueryRunner();
-        await blocker.connect();
-        await blocker.startTransaction();
-        await getRootRepository(blocker.manager, type).findOneOrFail({where: {id: reference.id}, lock: {mode: 'pessimistic_write'}});
-        const restore = restoreAsOwner(reference);
+        let restore: ReturnType<typeof restoreAsOwner> | undefined;
         let sweep: Promise<number> | undefined;
         try {
+            await blocker.connect();
+            await blocker.startTransaction();
+            await getRootRepository(blocker.manager, type).findOneOrFail({where: {id: reference.id}, lock: {mode: 'pessimistic_write'}});
+            restore = restoreAsOwner(reference);
+            void restore.catch(() => undefined);
 
             // Queue restoration first, then observe both writers waiting for the
             // same primary row. Releasing it tests the real database ordering: the sweep
             // must recheck the newly committed pause instead of using stale eligibility.
             await expectPrimaryLockWaiters(reference.id, 1);
             sweep = entityArchival.archiveExpiredEntities(0, new Date('2027-07-01T00:00:00Z'));
+            void sweep.catch(() => undefined);
             await expectPrimaryLockWaiters(reference.id, 2);
             await blocker.commitTransaction();
         } finally {
-            if (blocker.isTransactionActive) await blocker.rollbackTransaction();
-            await blocker.release();
-            await Promise.all([restore, sweep]);
+            try {
+                try { if (blocker.isTransactionActive) await blocker.rollbackTransaction(); }
+                finally { await blocker.release(); }
+            } finally {
+                try { await Promise.all([restore, sweep]); }
+                finally { await Promise.allSettled([restore, sweep]); }
+            }
         }
         expect(await state(reference)).toMatchObject({archived: false, autoArchivePaused: true});
         await pauseAsOwner(reference, false);
@@ -657,6 +767,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect((await state(reference)).archived).toBe(true);
     }));
 
+    /**
+     * Permanently delete an archived parent/child and verify preferences grant no inventory, then exercise
+     * independent Profile-FK cascade cleanup.
+     */
     it('deletes archived events with their children and keeps profile preference cleanup independent', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Actual deletion');
         const child: ArchiveReference = {type: 'packing', id: await packingService.createPackingListTx(owner.id, 'Deleted child', '', [], event.id)};
@@ -698,6 +812,10 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(transient, newChild)).toMatchObject({visibility: 'default'});
     }));
 
+    /**
+     * Use prepared standalone roots to compare non-destructive archive/restore with permanent removal and retained
+     * missing-row semantics.
+     */
     it(standaloneDeletionCase, withIntegrationDatabaseFixture(async () => {
         if (!standaloneDeletionInput) throw new Error('Standalone deletion preparation did not complete.');
         const cases = standaloneDeletionInput;
@@ -721,6 +839,10 @@ describe('authoritative archival and personal overview visibility', () => {
         }
     }));
 
+    /**
+     * Execute real parent deletion/cascade under a held transaction, queue visibility behind it and refuse the
+     * now-missing target.
+     */
     it('rejects a visibility write queued behind direct event deletion', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Concurrent deletion');
         const child: ArchiveReference = {type: 'drivers', id: await driverService.createDriversList(owner.id, 'Concurrent preference', '', event.id)};
@@ -744,10 +866,13 @@ describe('authoritative archival and personal overview visibility', () => {
 
             // Unblock and drain the real writer even if scheduling or an oracle
             // fails, before the next case or shared schema teardown proceeds.
-            if (deletion.isTransactionActive) await deletion.rollbackTransaction();
-            await deletion.release();
-            await Promise.allSettled(preference ? [preference] : []);
-            waiting.stop();
+            try {
+                try { if (deletion.isTransactionActive) await deletion.rollbackTransaction(); }
+                finally { await deletion.release(); }
+            } finally {
+                try { await Promise.allSettled(preference ? [preference] : []); }
+                finally { waiting.stop(); }
+            }
         }
         expect(await userService.getVisibilityPreferences(owner.id, [event, child])).toEqual(new Map());
         expect(await driverService.getDriversListById(child.id)).toBeNull();

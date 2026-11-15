@@ -14,16 +14,24 @@
  * limitations under the License.
  */
 
-/** Persist a named Activity-plan role, including the reserved-default marker.
- * Names are unique within their actual plan; the mapping supplies no authority to create or assign a role. */
+/**
+ * Maps the named roles configured for an Activity plan and used by offers, assignments and requirements.
+ * A role's title/description and reserved-default marker are configuration, distinct from slot quotas
+ * or a participant holding that role. Activity operations own creation, naming and assignment rules.
+ */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
+import type {ParentEntityRelation} from '../../../../../types/server/EntityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId, Unique,} from 'typeorm';
 
-import {NumericDescriptionEntityItem} from '../abstract/NumericDescriptionEntityItem';
+import {NumericDescriptionEntityItem} from '../abstract/tracking';
 import {ActivityPlan} from './ActivityPlan';
 
+/**
+ * Stores a numeric described role unique by title within its actual plan.
+ * The plan relation cascades deletion and updates; dependent offered/assigned-role mappings define
+ * their own role-deletion cascades. isDefault marks the existing reserved role rather than authority.
+ */
 @Unique("act_roles_name_plan", ["title", "entity"])
 @Entity("activity_roles", {schema: "surveyor"})
 export class ActivityRole extends NumericDescriptionEntityItem implements ParentEntityRelation {

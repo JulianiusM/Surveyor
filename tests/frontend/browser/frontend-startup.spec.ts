@@ -1,13 +1,29 @@
-import type {OverviewCollection, OverviewRegion} from '../../../src/types/UserTypes';
+/** Exercise built SSR, fingerprinted assets and actual browser startup/navigation with intercepted delivery.
+ * Geometry, native focus, unavailable JavaScript and guarded recovery stay browser-owned; synthetic public
+ * projections and selected HTTP handlers establish no controller admission, persistence or full-server timing. */
+
 import type {
-    FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer,
-    TestFrontendElementHandle,
-} from '../../../src/types/TestFrontendTypes';
-import type {TestSessionView as Session} from '../../../src/types/TestIdentityTypes';
+    EntityCreationContextContract,
+    EventPickerOptionContract,
+    EventResourceEntryContract,
+    FinanceBreakdownContract,
+    FinanceCalculationContract,
+    FinancePoolContract,
+    FinancePreviewContract,
+    FinanceShareContract,
+    FinanceViewContract,
+    HelpPageDataContract,
+    OverviewRegionContract,
+    PackingListViewContract,
+    ProfileManagementContract,
+} from '../../../src/types/shared/ApiSchemas';
+import type {OverviewCollection, OverviewRegion} from '../../../src/types/server/UserTypes';
+import type {FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer, TestFrontendElementHandle} from '../../../src/types/tests/TestFrontendTypes';
+import type {TestSessionView as Session} from '../../../src/types/tests/TestIdentityTypes';
 import type {Response} from 'express';
-import type {components} from '../../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../../src/types/FrontendTypes';
-import type {Locale} from '../../../src/types/LocalizationTypes';
+
+import type {FrontendBootstrap} from '../../../src/types/shared/FrontendTypes';
+import type {Locale} from '../../../src/types/shared/LocalizationTypes';
 import {apiCompatibility} from '../../../.generated/api/v1/policy.mjs';
 import {validatePackingListView} from '../../../.generated/api/v1/browser/validatePackingListView.mjs';
 import {expect, test, type Dialog, type Locator, type Page, type Route} from '@playwright/test';
@@ -114,6 +130,7 @@ async function prepareStartupHtml(path: string, bootstrap: FrontendBootstrap): P
     response.set = setFixtureHeader;
     return (await renderer.prepareFrontend(response, path, bootstrap)).html;
 
+    /** Preserve the renderer's chainable response interface while discarding headers outside this HTML fixture. */
     function setFixtureHeader(_field: unknown, _value?: string | string[]): Response { return response; }
 }
 
@@ -251,7 +268,7 @@ async function expectLocalIconReady(page: Page, icon = page.locator('header .bi-
 }
 
 test('local styles and icon fonts render before entry execution and survive hydration with external assets blocked', async ({page}) => {
-    const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Local asset fixture',
+    const help: HelpPageDataContract = {locale: 'en', title: 'Local asset fixture',
         content: '<h2>Styled before entry execution</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
     const delivery = await startupDocument(page, '/help', {session: startupSession(), help});
     const entry = await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u);
@@ -283,10 +300,11 @@ async function startupEventDocument(page: Page, locale: Session['locale'], admin
     const baseline = createFrontendEventView();
     const event = createFrontendEventView({id, title,
         capabilities: {...baseline.capabilities, admin, settings, register: !admin}});
-    const eventEntry: components['schemas']['EventResourceEntry'] = {entry: {kind: 'render'}, guest: null};
+    const eventEntry: EventResourceEntryContract = {entry: {kind: 'render'}, guest: null};
     const delivery = await startupDocument(page, `/event/${id}${admin ? '/admin' : ''}?locale=${locale}`,
         {session, pageEntry: {kind: 'render'}, eventEntry});
     await page.route(`**/api/v1/events/${id}**`, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
         const pathname = new URL(route.request().url()).pathname;
         if (pathname !== `/api/v1/events/${id}` && pathname !== `/api/v1/events/${id}/entry`
             && !(admin && pathname === `/api/v1/events/${id}/things-to-do`)) {
@@ -310,6 +328,8 @@ async function failStartupModule(page: Page, pattern: RegExp) {
     await page.route(pattern, deliverModule);
     return {started: started.promise, fail: delivery.release, restore};
 
+    /** Hold the first matched asset until the test releases it; failed attempts remain blocked until
+     * explicit restoration delegates to the earlier real build-asset delivery handler. */
     async function deliverModule(route: Route): Promise<void> {
         attempts++;
         if (attempts === 1) {
@@ -320,6 +340,7 @@ async function failStartupModule(page: Page, pattern: RegExp) {
         else await route.abort('failed');
     }
 
+    /** Release a pending first attempt and permit later matched requests to reach the actual built asset. */
     function restore(): void {
         restored = true;
         delivery.release();
@@ -427,11 +448,12 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         const released = readGate();
         let holdOwner = false;
         await page.route('**/api/v1/overview?**', async function deliverOverviewRead(route) {
+            if (route.request().method() !== 'GET') return route.fallback();
             const query = new URL(route.request().url()).searchParams;
             const collection = query.get('collection') === 'owner' ? 'owner' : 'participant';
             counts[collection]++;
             if (holdOwner && collection === 'owner') {started.release(); await released.promise;}
-            const projection: components['schemas']['OverviewRegion'] = {collection, region: 'main', q: '', type: 'all',
+            const projection: OverviewRegionContract = {collection, region: 'main', q: '', type: 'all',
                 availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 24, totalEntities: 0, hiddenEntities: 0,
                 regionEntities: 0, matchingEntities: 0, totalCards: 0, totalChildren: 0,
                 hasPrevious: false, hasNext: false, parent: null, items: []};
@@ -552,7 +574,7 @@ for (const width of [1024, 320] as const) {
 for (const width of [1280, 390]) {
     test(`long read diagnostics retain a separate responsive retry action at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
-        const help: components['schemas']['HelpPageData'] = {locale: 'de', title: 'Lange Rückmeldung',
+        const help: HelpPageDataContract = {locale: 'de', title: 'Lange Rückmeldung',
             content: '<h2>Weiterhin lesbarer Inhalt</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
         const delivery = await startupDocument(page, '/help', {session: startupSession('de'), help});
         const diagnostic = 'Die angeforderten Informationen konnten wegen einer vorübergehenden Unterbrechung nicht geladen werden. '.repeat(6);
@@ -673,9 +695,10 @@ for (const {kind, width} of [{kind: 'anonymous', width: 390}, {kind: 'account', 
         /** Empty public-shaped projections let the real region owners settle.
          * They are never requested by the initial public Landing component. */
         async function deliverOverview(route: Route): Promise<void> {
+            if (route.request().method() !== 'GET') return route.fallback();
             overviewReads.push(route.request().url());
             const query = new URL(route.request().url()).searchParams;
-            const data: components['schemas']['OverviewRegion'] = {
+            const data: OverviewRegionContract = {
                 collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegion,
                 q: '', type: 'all', availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 12,
                 totalEntities: 0, hiddenEntities: 0, regionEntities: 0, matchingEntities: 0, totalCards: 0,
@@ -815,7 +838,7 @@ for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linke
         const session: Session = {...startupSession(), kind: 'account', activeProfile: profile, profiles: [profile],
             context: 'heading-browser-context-1234567890', csrfToken: 'heading-browser-csrf-1234567890'};
         const delivery = await startupDocument(page, '/packing/' + id, {session, pageEntry: {kind: 'render'}});
-        const list: components['schemas']['PackingListView'] = {
+        const list: PackingListViewContract = {
             entityType: 'packing', id, title: 'E2E Core Packing List', description: null,
             headerUrl: null, headerVersion: null, orderToken: '"fixture-order"',
             currentEventId: linked ? profile.id : null, currentEventUrl: linked ? '/event/' + profile.id : null,
@@ -1068,7 +1091,7 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
             context: 'profile-heading-context-1234567890', csrfToken: 'profile-heading-csrf-1234567890'};
         const delivery = await startupDocument(page, '/users/profile/manage', {session, pageEntry: {kind: 'render'}});
-        const profiles: components['schemas']['ProfileManagement'] = {profiles: [profile], activeProfileId: profile.id};
+        const profiles: ProfileManagementContract = {profiles: [profile], activeProfileId: profile.id};
         await page.route('**/api/v1/profiles', async route => {
             await route.fulfill({status: 200, contentType: 'application/json', headers: {
                     'X-Surveyor-Context': session.context!}, body: JSON.stringify(profiles)});
@@ -1178,7 +1201,7 @@ test('reduced motion suppresses the actual pending picker spinner inside its por
     const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Motion fixture'};
     const session: Session = {...startupSession(), kind: 'account', activeProfile: profile, profiles: [profile],
         context: 'motion-browser-context-1234567890', csrfToken: 'motion-browser-csrf-1234567890'};
-    const option: components['schemas']['EventPickerOption'] = {
+    const option: EventPickerOptionContract = {
         id: '22222222-2222-4222-8222-222222222222', title: 'Selectable fixture event', description: null,
         startDate: '2026-10-23', endDate: '2026-10-24', archived: false, deadlinePassed: false,
     };
@@ -1231,7 +1254,7 @@ test('reduced motion suppresses the actual pending picker spinner inside its por
 });
 
 test('initial startup retains editable static Help search and recovers only after one accepted discard confirmation', async ({page}) => {
-    const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic Help',
+    const help: HelpPageDataContract = {locale: 'en', title: 'Synthetic Help',
         content: '<h2 id="task">Synthetic task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
     const delivery = await startupDocument(page, '/help', {session: startupSession(), help});
     const module = await failStartupModule(page, /\/app\/assets\/HelpPage-[^/]+\.js(?:\?|$)/u);
@@ -1410,7 +1433,7 @@ test('initial startup offers deliberate recovery without looping when attempt st
 
 test('initial startup exposes localized recovery before context creation when the Help validator fails', async ({page}) => {
     const session = startupSession('de');
-    const help: components['schemas']['HelpPageData'] = {locale: 'de', title: 'Synthetische Hilfe',
+    const help: HelpPageDataContract = {locale: 'de', title: 'Synthetische Hilfe',
         content: '<h2 id="task">Synthetische Aufgabe</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
     const delivery = await startupDocument(page, '/help', {session, help});
     const module = await failStartupModule(page, /\/app\/assets\/validateHelpPageData-[^/]+\.js(?:\?|$)/u);
@@ -1445,7 +1468,7 @@ test('initial startup exposes localized recovery before context creation when th
 });
 
 test('initial startup never exposes inactive creation controls when its bootstrap validator fails', async ({page}) => {
-    const packingCreateContext: components['schemas']['EntityCreationContext'] = {
+    const packingCreateContext: EntityCreationContextContract = {
         defaults: {participant: 0, guest: 0, authenticated: 0, public: 0}, permissions: [], presets: []};
     const delivery = await startupDocument(page, '/packing/create', {
         session: startupSession(), pageEntry: {kind: 'render'}, packingCreateContext});
@@ -1518,7 +1541,7 @@ test('initial startup ends loading with a notice when entry initialization never
 });
 
 test('a blocked inline monitor keeps safe fallback below navigation until the real entry hydrates', async ({page}) => {
-    const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic Help',
+    const help: HelpPageDataContract = {locale: 'en', title: 'Synthetic Help',
         content: '<h2>Readable task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
 
     // Only the response's script policy blocks the inline monitor. The actual
@@ -1558,7 +1581,7 @@ test('initial startup preserves real Help navigation and guarded GET search afte
         Object.defineProperty(window, 'BroadcastChannel', {configurable: true,
             value: function unavailableIdentityChannel(): never { throw new Error('Controlled channel initialization failure'); }});
     });
-    const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic Help',
+    const help: HelpPageDataContract = {locale: 'en', title: 'Synthetic Help',
         content: '<h2 id="task">Readable task</h2><a href="/help?doc=second&amp;locale=en">Next Help topic</a>',
         currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
     const delivery = await startupDocument(page, '/help', {session: startupSession(), help});
@@ -1598,7 +1621,7 @@ for (const width of [390] as const) {
         const delivery = await startupDocument(page, '/packing/' + id, {session, pageEntry: {kind: 'render'}});
         const firstId = '33333333-3333-4333-8333-333333333333';
         const lastId = '44444444-4444-4444-8444-444444444444';
-        const list: components['schemas']['PackingListView'] = {
+        const list: PackingListViewContract = {
             entityType: 'packing', id, title: 'Equipment order', description: null,
             headerUrl: null, headerVersion: null, orderToken: '"fixture-order"', currentEventId: null, currentEventUrl: null,
             archived: false, inheritedArchived: false, counters: {participants: 0, open: 2, empty: 2},
@@ -1713,7 +1736,7 @@ test.describe('JavaScript unavailable', () => {
 
     for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}] as const) {
         test(`localized fallback follows navigation without dead Refresh controls at ${width}px in ${locale}`, async ({page}) => {
-            const help: components['schemas']['HelpPageData'] = {locale, title: 'Synthetic Help',
+            const help: HelpPageDataContract = {locale, title: 'Synthetic Help',
                 content: '<h2>Readable task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
             const delivery = await startupDocument(page, '/help', {session: startupSession(locale), help});
             await page.setViewportSize({width, height: 900});
@@ -1732,7 +1755,7 @@ test.describe('JavaScript unavailable', () => {
 
     for (const width of [390] as const) {
         test(`built application styles are delivered before JavaScript at ${width}px`, async ({page}, testInfo) => {
-            const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Stylesheet comparison',
+            const help: HelpPageDataContract = {locale: 'en', title: 'Stylesheet comparison',
                 content: '<h2 id="task">Styled before initialization</h2><p>A readable article with ordinary links and a table.</p>'
                     + '<table><thead><tr><th>Setting</th><th>Description</th></tr></thead><tbody><tr>'
                     + '<td><code>AN_EXTENDED_CONFIGURATION_VALUE</code></td><td>Preserved dark-theme article geometry.</td>'
@@ -1758,7 +1781,7 @@ test.describe('JavaScript unavailable', () => {
     }
 
     test('initial startup keeps static Help search/navigation and disabled client controls without any executed script', async ({page}) => {
-        const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic Help',
+        const help: HelpPageDataContract = {locale: 'en', title: 'Synthetic Help',
             content: '<h2 id="task">Readable without JavaScript</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
         const delivery = await startupDocument(page, '/help', {session: startupSession(), help});
         await page.setViewportSize({width: 390, height: 844});
@@ -1812,25 +1835,25 @@ async function startupFinanceDocument(page: Page, admin: boolean, threePayers = 
     const payer = 'LongPayerName'.repeat(15);
     const note = 'A saved calculation note with unbroken content: ' + 'LongReceiptNote'.repeat(20);
     const amount = '-99999999.99';
-    const pool: components['schemas']['FinancePool'] = {
+    const pool: FinancePoolContract = {
         id: '33333333-3333-4333-8333-333333333333', name: 'Shared travel', description: null,
         status: 'CLOSED', isDefault: false, needsRecalculation: false, hasPendingTakeovers: false,
         coverageKnown: true, coverageGroups: [], pendingCoverageGroups: [], assignedCount: 1, assignAll: true,
         revision: 1, canSubmit: false, summary: null, calculation: null, exampleCalculation: null,
     };
-    const share: components['schemas']['FinanceShare'] = {id: '1', poolId: pool.id, poolName: pool.name,
+    const share: FinanceShareContract = {id: '1', poolId: pool.id, poolName: pool.name,
         payerName: payer, notes: [note], needsRecalculation: false, amount, status: 'settled', statusLabel: 'Refunded',
         isPaid: true, caption: 'Refunded', settledShareNotice: null, coveredNames: [], coverageKnown: true};
-    const calculation: components['schemas']['FinanceCalculation'] = {title: 'Calculation explanation', sections: [{
+    const calculation: FinanceCalculationContract = {title: 'Calculation explanation', sections: [{
             key: 'balance', title: `Calculated balance for ${payer}`,
             formula: {terms: [{label: 'Base share', value: '10.00'}, {operator: '−', label: 'Previous payments', value: '100000009.99'}],
                 result: {label: 'Calculated balance', value: amount}},
         }]};
-    const breakdown: components['schemas']['FinanceBreakdown'] = {
+    const breakdown: FinanceBreakdownContract = {
         components: [{key: 'shareAmount', label: 'Calculated balance', amount}], calculation, notes: [note],
         statusLabel: 'Refunded', needsRecalculation: false, settledShareNotice: null,
     };
-    const preview: components['schemas']['FinancePreview'] = {revision: 1, roundUpShares: false,
+    const preview: FinancePreviewContract = {revision: 1, roundUpShares: false,
         calculation: {title: 'Saved calculation basis', sections: []}, exampleCalculation: calculation,
         columns: [{key: 'baseShareAmount', label: 'Base'}, {key: 'extraAmount', label: 'Adjustments'},
         {key: 'invoiceCreditAmount', label: 'Invoice credit'}, {key: 'paymentCreditAmount', label: 'Previous'},
@@ -1843,7 +1866,7 @@ async function startupFinanceDocument(page: Page, admin: boolean, threePayers = 
             invoiceCreditAmount: '100.00', expectedNetAmount: '-110.00', calculatedAmount: '-110.00',
             paymentCreditAmount: '99999889.99', outstandingAmount: '0.00', creditAmount: '99999999.99'},
     };
-    const finance: components['schemas']['FinanceView'] = {audience: admin ? 'organizer' : 'participant',
+    const finance: FinanceViewContract = {audience: admin ? 'organizer' : 'participant',
         registrationId: admin ? null : '1', pools: [pool], shares: [share], invoices: []};
     if (threePayers) {
         preview.shares = ['2.00', '3.00', '5.00'].map((value, index) => ({...preview.shares[0]!,
@@ -1859,8 +1882,8 @@ async function startupFinanceDocument(page: Page, admin: boolean, threePayers = 
     const reads: string[] = [];
     await page.route(`**/api/v1/events/${event.id}/finance**`, async function deliverFinanceLayout(route) {
 
-        // Every attempted command still reaches the shared fixture's refusal
-        // and counter. This fixture supplies only the three selected GETs.
+        // Delegate commands to earlier delivery handlers. This Finance handler
+        // supplies only the three selected GETs, without counting delegated work.
         if (route.request().method() !== 'GET') return route.fallback();
         const pathname = new URL(route.request().url()).pathname;
         let data: unknown;
@@ -1961,7 +1984,9 @@ async function startupReadingDocument(page: Page) {
     const localeWrites: string[] = [];
     const helpReads: string[] = [];
     const topics = ['fixture-reading', 'fixture-other'];
-    function article(doc: string, locale: string): components['schemas']['HelpPageData'] {
+
+    /** Build stable tall content and native topic/fragment destinations for the selected presentation locale. */
+    function article(doc: string, locale: string): HelpPageDataContract {
         const docsList = topics.map(name => ({name, path: name + '.md', title: name, url: '/help/' + name}));
         const toc = Array.from({length: 6}, (_, index) => ({id: `fixture-section-${index}`, title: `Section ${index + 1}`, level: 2}));
         const content = toc.map(section => `<h2 id="${section.id}">${section.title}</h2>`
@@ -2005,6 +2030,9 @@ async function expectStartupLocaleFocus(page: Page, locale: Locale, deliberateFo
     const delivered = readGate();
     const pattern = '**/api/v1/locale';
     let intercepted = false;
+
+    /** Observe only the selected preference PUT, hold its response before delegating to the configured
+     * HTTP fixture, and signal completion even when delivery fails so teardown can drain this handler. */
     async function holdLocaleDelivery(route: Route): Promise<void> {
         if (route.request().method() !== 'PUT') return route.fallback();
         expect(route.request().postDataJSON()).toEqual({locale});
@@ -2058,6 +2086,8 @@ async function expectStartupLocaleFocus(page: Page, locale: Locale, deliberateFo
         await original?.dispose();
     }
 }
+
+/** Wait for the real fragment scroll to reach its CSS-margin/document-end destination, including animation. */
 async function expectHelpAnchorSettled(page: Page, fragment: string | null): Promise<void> {
     expect(fragment).toBeTruthy();
     await expect.poll(() => page.evaluate(hash => {

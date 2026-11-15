@@ -1,10 +1,17 @@
-import type {EntityManager} from 'typeorm';
-import type {PermissionResourceReference, PermissionCompiledSourceStorage} from '../../../../types/PermissionTypes';
+/**
+ * Assembles compiled permission source rows from one caller-owned committed snapshot.
+ * DBAL readers supply raw policies, actual Event links and registration facts; this owner validates
+ * selected-set identity attribution and preserves missing-root placeholders. It performs no effective
+ * grant evaluation, public projection or independent transaction/admission lifecycle.
+ */
 
-import {uuidKey} from '../../lib/util';
+import type {EntityManager} from 'typeorm';
+import type {PermissionResourceReference, PermissionCompiledSourceStorage} from '../../../../types/server/PermissionTypes';
+
+import {uuidKey} from '../../lib/identity/uuid';
 import {assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager} from './EntityAdminService';
 import {normalizePermissionResource} from './PermissionStorageService';
-import {PermissionStorageScopeError} from './PermissionStorageScopeError';
+import {PermissionStorageScopeError} from '../errors';
 
 /** One exact root identity is shared by the requested resources and their real Event inputs. */
 function sourceKey(reference: PermissionResourceReference): string {

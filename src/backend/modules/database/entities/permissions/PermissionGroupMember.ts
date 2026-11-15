@@ -1,9 +1,19 @@
+/**
+ * Maps direct Profile membership in normalized local permission Groups.
+ * Membership contributes live source evidence; it is distinct from a personal policy, nested Group
+ * or enrollment in a business activity. Guarded permission operations decide membership changes.
+ */
+
 import {Entity, Index, JoinColumn, ManyToOne, PrimaryColumn} from 'typeorm';
 import {Profile} from '../user/Profile';
-import {TrackedBase} from '../abstract/TrackedBase';
+import {TrackedBase} from '../abstract/tracking';
 import {PermissionGroup} from './PermissionGroup';
 
-/** Direct membership only: neither nested groups nor copied personal grants are stored. */
+/**
+ * Stores a tracked composite Group/Profile key with real foreign keys and cascading lifetimes.
+ * The Profile index supports direct-subject lookup. Neither membership creation nor row loading
+ * grants business participation or reconstructs an effective permission mask.
+ */
 @Entity('permission_group_members')
 @Index('idx_permission_group_member_profile', ['profileId'])
 export class PermissionGroupMember extends TrackedBase {

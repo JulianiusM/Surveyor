@@ -3,20 +3,25 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import type {
-    EntityHeaderCommitCallback, EntityHeaderCommand, EntityHeaderCommandInput, EntityHeaderDeleteOperation,
-    EntityHeaderMutationResult, EntityHeaderUpdateConfig, EntityHeaderUploadOperation,
-} from '../../types/EntityTypes';
+import type {EntityHeaderCommitCallback, EntityHeaderCommand, EntityHeaderCommandInput, EntityHeaderDeleteOperation, EntityHeaderMutationResult, EntityHeaderUpdateConfig, EntityHeaderUploadOperation} from '../../types/server/EntityTypes';
 import type {Request, Response, Router} from 'express';
 
-import {ApiProblem} from '../modules/api/problem';
+/**
+ * Composes the existing feature header-image routes and request-owned upload lifetime.
+ * Configured feature callbacks own authorization, replacement and response timing; this middleware
+ * admits transport before disk allocation and tracks acknowledged controller completion for cleanup.
+ * A successful controller return retains the upload through later HTTP delivery failure; rejection
+ * does not itself prove that persistence rolled back.
+ */
+
+import {ApiProblem} from '../modules/api/errors';
 import {requireApiContext} from '../modules/api/session';
 import {
     decodeApiMultipartImage, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
     sendValidatedJson, validateOperationRequest,
 } from '../modules/api/transport';
-import {asyncHandler} from '../modules/lib/asyncHandler';
-import {prepareFileUploader, removeImage} from '../modules/lib/fileCommons';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
+import {prepareFileUploader, removeImage} from '../modules/lib/files/fileCommons';
 import settings from '../modules/settings';
 
 /** Execute an existing feature image operation with its original receipt timing.
@@ -59,13 +64,14 @@ async function executeHeaderCommand(req: Request, res: Response,
 
 /** Register the common PUT/DELETE header routes for a feature's existing router.
  * Context and upload preflight precede disk writes; generated decoding/validation
- * precedes the feature controller. Only an uncommitted request upload is removed
- * here; the established image-swap owner retains old-file cleanup and persistence. */
+ * precedes the feature controller. On exit without controller acknowledgement,
+ * this adapter removes the request upload; the image-swap owner retains persistence
+ * and old-file cleanup. The local flag is not proof of rollback after rejection. */
 export function createEntityHeaderUpdateRouter(router: Router, config: EntityHeaderUpdateConfig): void {
     const route = `/:${config.parameter}/header`;
     const upload = prepareFileUploader(settings.value.headerImgDir).single('image');
 
-    /** Receive one admitted image and release request-owned bytes on rejection. */
+    /** Receive one admitted image and apply request-upload cleanup on exit without acknowledged controller completion. */
     async function uploadEntityHeader(req: Request, res: Response): Promise<void> {
         const actor = await requireApiContext(req, res, config.requireProfile);
         const id = String(req.params[config.parameter]);
@@ -84,9 +90,9 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
                 function retainCommittedUpload() { committed = true; });
         } finally {
 
-            // A confirmed write retains its image even when delivery later fails.
-            // Rejected parsing, validation or business operations release only
-            // this request's upload, never the previously stored image reference.
+            // Successful controller return preserves this upload through delivery.
+            // Until that acknowledgement, cleanup selects this request's path;
+            // a rejected/uncertain operation is not evidence of database rollback.
             if (!committed && req.file) removeImage(req.file.path);
         }
     }

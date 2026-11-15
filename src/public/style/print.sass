@@ -1,3 +1,9 @@
+// Supplies shared styles for backend print documents: the Activity weekly
+// schedule and the retained Event participant table template both link print.css.
+// The full build compiles this source and copies it with the views. Screen-only
+// controls frame a preview; paper uses A4 landscape, compact rows and week breaks.
+// Each document's caller retains data selection and protected-field projection.
+
 :root
   --ink: #111
   --muted: #666
@@ -6,6 +12,7 @@
   --chipText: #222
 
 
+// Paper sizing and visibility are independent of the screen preview frame.
 @page
   size: A4 landscape
   margin: 12mm
@@ -34,6 +41,7 @@
     box-shadow: 0 8px 30px rgba(0, 0, 0, .35)
 
 
+// Shared document typography and sheet spacing serve both screen and paper.
 body, table
   font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif
   color: var(--ink)
@@ -73,6 +81,7 @@ h1, h2, h3
     white-space: nowrap
 
 
+// Preview actions disappear through the template's no-print class on paper.
 .toolbar
   display: flex
   justify-content: space-between
@@ -107,6 +116,7 @@ h1, h2, h3
   font-size: 12px
 
 
+// Keep each weekly seven-day grid together and begin the next week on a new page.
 .week-block
   margin-bottom: 2px
   page-break-inside: avoid
@@ -156,6 +166,7 @@ h1, h2, h3
   color: var(--muted)
 
 
+// Compact slot and assignee typography preserves room within each day column.
 .slot-card
   border: 1.25px solid #5b5b5b
   border-radius: 6px
@@ -196,6 +207,7 @@ h1, h2, h3
   font-size: 8px
 
 
+// Summary tables and utility classes also support the print template's totals.
 table
   width: 100%
   border-collapse: collapse
@@ -235,6 +247,7 @@ tbody tr:nth-child(odd) td
   font-size: 12px
 
 
+// Footer metadata follows the document; explicit page breaks remain available.
 .footer
   display: flex
   justify-content: space-between

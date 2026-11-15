@@ -1,13 +1,29 @@
-import type {TestValueFactory} from '../../src/types/TestTypes';
+/**
+ * Protects actionable Activity input and archive diagnostics at the original feature/controller rejection boundaries.
+ * Real slot/role admission rejects invalid calendar/time/name inputs before persistence, and the actual API projection
+ * retains native exceptions while translating safe finite public reasons.
+ * Archive cases independently distinguish a declared problem, unavailable schedule, changed parent and inherited
+ * archive context.
+ * Minimal scalar plans and direct calls establish early guards, not successful writes, locking, saved assignments or
+ * live normalized permission activation.
+ */
+
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
-import {quickAddSlot, addActivityRole} from '../../src/backend/modules/activity/slots';
+import {quickAddSlot, addActivityRole} from '../../src/backend/modules/activity/participation/slots';
 import {describe, expect, it} from 'vitest';
 import {classifyArchiveCommandError} from '../../src/backend/modules/entityArchival';
-import {APIError} from '../../src/backend/modules/lib/apiError';
-import {ApiProblem, classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
+import {APIError} from '../../src/backend/modules/lib/errors';
+import {ApiProblem} from '../../src/backend/modules/api/errors';
+import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 
-/** These actual feature/controller checks reject before persistence. No datasource,
- * repository, transaction or business operation is replaced for these cases. */
+/**
+ * Await the supplied actual feature operation and retain only an APIError rejection for subsequent native/public
+ * assertions.
+ * An unexpected error fails the class expectation; a fulfilled operation throws a fixture failure rather than
+ * inventing rejection evidence.
+ * The caller selects an early-input guard, so no repository or transaction is replaced by this helper.
+ */
 async function rejection(operation: TestValueFactory<Promise<unknown>>): Promise<APIError> {
     try { await operation(); } catch (error) {
         expect(error).toBeInstanceOf(APIError);
@@ -16,9 +32,14 @@ async function rejection(operation: TestValueFactory<Promise<unknown>>): Promise
     throw new Error('Expected the Activity operation to reject');
 }
 
+/** Trace early Activity/archive feature failures through actual finite public diagnostic projection. */
 describe('Actionable controller rejection diagnostics', () => {
     const plan = {id: '11111111-1111-4111-8111-111111111111', startDate: '2030-06-01', endDate: '2030-06-03'} as ActivityPlan;
 
+    /**
+     * Trigger date/time guards before persistence and compare native errors with private-data-free localized
+     * replies.
+     */
     it.each([
         {body: {date: '2030-06-04', title: 'Group talk'}, code: 'ACTIVITY_DATE_OUTSIDE_PLAN', message: 'Date outside range'},
         {body: {date: '2030-06-02', title: 'Group talk', startTime: '15:00', endTime: '14:00'},
@@ -36,6 +57,10 @@ describe('Actionable controller rejection diagnostics', () => {
         }
     });
 
+    /**
+     * Reject the reserved role name through the actual feature and retain its safe reason without submitted
+     * prose.
+     */
     it('explains a reserved role name without changing the existing native rejection', async () => {
         const body = {name: 'default', description: 'Private entered description'};
         const error = await rejection(() => addActivityRole(plan, body));
@@ -46,7 +71,11 @@ describe('Actionable controller rejection diagnostics', () => {
         expect(response.detail).not.toContain(body.description);
     });
 
-it('retains a schedule-specific archive diagnostic before the existing parent-change fallback', () => {
+    /**
+     * Classify declared, unavailable-schedule, changed-parent and inherited-archive errors as distinct finite
+     * outcomes.
+     */
+    it('retains a schedule-specific archive diagnostic before the existing parent-change fallback', () => {
         const declared = new ApiProblem('RESOURCE_CONFLICT');
         expect(classifyArchiveCommandError(declared, true)).toBe(declared);
         const unavailable = new APIError('Private native schedule details', {}, 409, {cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});

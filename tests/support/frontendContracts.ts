@@ -1,8 +1,22 @@
-import type {ApiOperationId} from '../../src/types/ApiTypes';
+/**
+ * Prepares the real generated input-validator modules needed by selected browser behavior fixtures.
+ * The operation manifest supplies parameter, header and body validator identities; setup loads a deduplicated complete
+ * selection before cases run.
+ * This helper owns module availability only: tests still use the production transport loader and validators rather
+ * than a synthetic validation result.
+ * It performs no network request, actor admission or application mutation.
+ */
+
+import type {ApiOperationId} from '../../src/types/shared/ApiTypes';
 import {loadInputValidator, operationInputs} from '../../.generated/api/v1/policy.mjs';
 
-/** Prepare only selected operations' real input modules before behavior cases begin.
- * This owns module availability, never validation, requests or application state. */
+/**
+ * Load the real generated parameter, header and body validators for the supplied operation IDs before behavior cases
+ * start.
+ * The generated manifest supplies validator names, and a set deduplicates modules shared by selected operations.
+ * An unknown operation or failed lazy import rejects setup; the helper performs no validation, request dispatch or
+ * application mutation.
+ */
 export async function prepareFrontendInputContracts(operationIds: readonly ApiOperationId[]): Promise<void> {
     const validators = new Set<string>();
 

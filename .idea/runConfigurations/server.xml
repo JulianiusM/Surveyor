@@ -1,3 +1,10 @@
+<!--
+  Exposes package.json's server development script as a WebStorm npm run configuration.
+  The package owner prepares generated inputs and runs the backend/frontend development
+  processes; this entry only selects that script and the project Node interpreter.
+  Its empty environment list adds no alternate development settings or listener address.
+-->
+
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="server" type="js.build_tools.npm" nameIsGenerated="true">
     <package-json value="$PROJECT_DIR$/package.json" />

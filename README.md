@@ -4,17 +4,17 @@ documentation-metadata
 audience: users; developers; operators
 owner: project maintainers
 status: current
-last-verified: 2026-10-25
+last-verified: 2026-11-09
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: P11 cutover guidance reconciled with canonical routing, Vue rendering and native browser retirement; inherited domain and database safety retained; no deployment or exhaustive verification claim
+verification-scope: feature business ownership and current declaration/subdomain map reconciled for 9 November correction; no deployment or exhaustive guide verification claim
 source-anchors: package.json; package-lock.json; src/backend/server.ts; src/backend/app.ts; src/backend/modules/settings.ts; src/backend/modules/oidc.ts; migrationDataSource.ts; scripts/runMigration.ts; vitest.config.mts; playwright.config.ts; tests/; .github/workflows/ci.yml; .github/workflows/release.yml; docs/CONFIGURATION.md; docs/DATABASE.md; docs/OPERATIONS.md; docs/UPGRADING.md; scripts/check-help-documentation.mjs; tests/unit/help-documentation.spec.ts; src/frontend/; contracts/api/v1/; src/common/locales/; src/backend/modules/frontendRenderer.ts; src/backend/modules/frontendDevelopment.ts; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; tsconfig.frontend.json; tsconfig.frontend-ssr.json; tsconfig.test.json; playwright.frontend.config.ts; playwright.integration.config.ts
 next-review: repository-command-or-help-tooling-change
 -->
 
 Surveyor is a collaboration application for recurring-date surveys, events, activity schedules, packing lists, rides,
 and event cost sharing. TypeScript, Vue and Express provide request-local server rendering and browser interaction;
-MariaDB stores application records and sessions. Existing controllers own shared business behavior and database
-services own persistence.
+MariaDB stores application records and sessions. Feature modules own shared business behavior; controllers
+coordinate requests and responses, and database services own persistence.
 
 ## Features
 
@@ -124,8 +124,8 @@ Do not run schema synchronization or destructive TypeORM commands against a prod
 npm run server
 ```
 
-This performs a full build, starts the TypeScript server under Nodemon with Express-hosted Vite middleware/HMR,
-and starts serialized API/catalog generation. Confirm startup with:
+This prepares generated inputs and print styles, starts the TypeScript server under Nodemon with Express-hosted
+Vite middleware/HMR, and starts serialized API/catalog generation. Confirm startup with:
 
 
 ```bash
@@ -174,7 +174,11 @@ src/backend/migrations/                       TypeORM migrations
 src/frontend/                         Vue app, components, composables and feature views
 contracts/api/v1/                     authored wire schemas
 src/common/locales/                          shared browser/server catalogs
-src/types/                            shared declaration contracts (.d.ts)
+src/types/shared/                     browser/server wire and pure declaration contracts
+src/types/server/                     private server/ORM declaration contracts
+src/types/browser/                    private Vue/DOM/draft declaration contracts
+src/types/tests/                      test fixture and workflow declaration contracts
+src/types/tooling/                    generator and tooling declaration contracts
 src/public/style/                     standalone print stylesheet
 src/backend/views/                             standalone Activity/Event print templates
 tests/unit/                            isolated production logic

@@ -1,6 +1,17 @@
-import type {TestVoidCallback} from '../../src/types/TestTypes';
+/**
+ * Exercises ordinary generated UUID graphs through real List, Event, Activity and Survey persistence and native feature owners.
+ * Cases distinguish uppercase request spelling from stored root/FK identity, detached calculation memory from warning sources,
+ * and valid independent FKs from the stricter shared-parent containment required by assignments, recommendations and requirements.
+ * Five creator probes retain actual native primary-key rejection without replacing existing metadata or writing children/defaults.
+ * The two single-value uppercase matrices run only their declared true variant; other cases exercise their explicit ordinary inputs.
+ * Guarded schema setup retains one snapshot runner, Activity fixtures cache their two actor Profiles and collision cases cache one owner,
+ * while cases create their actual related roots. Tracked work drains before runner/datasource teardown; no historical encoding,
+ * HTTP Session middleware, browser workflow or normalized permission cutover is installed by this file.
+ */
+
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {QueryRunner} from 'typeorm';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {randomUUID} from 'node:crypto';
 import {In} from 'typeorm';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -39,15 +50,17 @@ import * as driversController from '../../src/backend/controller/driversControll
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import {
-    buildLinkedPlanContext, buildPlanRecommendationContext, calculateBaselineRequirement,
-    getActivityRequirementAnalysis, saveGeneratedRecommendations,
-} from '../../src/backend/modules/activity/autoAssignment';
-import {collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/availability';
-import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
+    buildLinkedPlanContext, buildPlanRecommendationContext, saveGeneratedRecommendations,
+} from '../../src/backend/modules/activity/allocation/autoAssignment';
+import {
+    calculateBaselineRequirement, getActivityRequirementAnalysis,
+} from '../../src/backend/modules/activity/participation/requirements';
+import {collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/participation/availability';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendations/recommendationFingerprint';
 import {
     addActivityRole, assignActivityAssignmentRole, unassignActivityAssignmentRole,
-} from '../../src/backend/modules/activity/slots';
-import {getRecommendations, updateRecommendations} from '../../src/backend/modules/activity/recommendations';
+} from '../../src/backend/modules/activity/participation/slots';
+import {getRecommendations, updateRecommendations} from '../../src/backend/modules/activity/recommendations/recommendations';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
@@ -63,14 +76,28 @@ const listIdentityCases = [
     {type: 'drivers', table: 'drivers_lists', item: DriversItem, assignment: DriversAssignment},
 ] as const;
 
+/**
+ * Persist separate owner and participant accounts for the compatible ordinary Activity fixture cohort.
+ * Return their actual saved Profiles without creating Event attendance, a plan or a request Session.
+ * createActivityFixture caches this returned pair, so these actors are deliberately shared even though each use creates fresh related roots.
+ */
 async function createActivityActors() {
+
+    // Persist two distinct real identities before the compatible Activity fixture caches their returned pair.
     return {owner: await persistIntegrationProfile(), participant: await persistIntegrationProfile()};
 }
 let sharedActivityActors: Awaited<ReturnType<typeof createActivityActors>> | undefined;
 let collisionOwner: Awaited<ReturnType<typeof persistIntegrationProfile>> | undefined;
 
-/** Build an ordinary generated-UUID Activity graph through the real creation and assignment owners. */
+/**
+ * Create a fresh generated-UUID Event and two-slot Activity graph under the cached owner/participant pair.
+ * Register the actual participant for the Event, save their first slot assignment and add one genuine named Setup lead role.
+ * Return loaded slots, saved role/root identities and a plain native controller actor input; the owner receives no manufactured attendance.
+ * The initialized schema and retained snapshot runner belong to the suite, while each invocation owns these new Event/plan rows.
+ */
 async function createActivityFixture() {
+
+    // Reuse only the explicitly cached actors; this invocation still creates a new Event, attendance and Activity root graph.
     const {owner, participant} = sharedActivityActors ??= await createActivityActors();
     const eventId = await eventService.createEventTx(owner.id, {title: 'Activity source Event', startDate: '2027-06-01', endDate: '2027-06-03'});
     await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -78,6 +105,8 @@ async function createActivityFixture() {
         {title: 'Saved commitment', day: '2027-06-01', pos: 0, startTime: '09:00', endTime: '10:00', maxAssignees: 1},
         {title: 'Proposed commitment', day: '2027-06-02', pos: 1, startTime: '09:00', endTime: '10:00', maxAssignees: 1},
     ], eventId);
+
+    // Load actual generated slots and persist the participant's first whole-slot membership before adding a named role.
     const slots = await activityService.getActivitySlotsFlat(planId);
     await assignActivityAssignmentRole(slots[0].id, participant.id);
 
@@ -88,585 +117,830 @@ async function createActivityFixture() {
     return {owner, participant, planId, slots, role, eventId, session: {profile: owner, auth: {user: owner.user!}} satisfies SessionLike};
 }
 
-describe('canonical UUID permission and domain workflows', () => {
-    beforeAll(async () => {
-        await drainIntegrationDatabaseFixtures();
-        await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+describe('canonical UUID permission and domain workflows',
 
-            // Canonical workflows share schema preparation; every scenario owns its
-            // roots and actors, with no historical column or FK rewrite.
-            await initializeIntegrationDatabase();
-            runner = AppDataSource.createQueryRunner();
-            await runner.connect();
+    /**
+     * Register ordinary UUID spelling, shared-parent containment and creator-collision scenarios over actual persistence.
+     * Native controller reads/writes and Activity calculation/requirement owners retain their real admission and storage behavior.
+     * The suite shares schema/snapshot lifetime plus explicit compatible actor caches, while each scenario prepares its actual roots and saved evidence.
+     * The definition neither installs historical text encoding nor provides an alternate identity resolver, permission evaluator or HTTP transport.
+     */
+    () => {
+        beforeAll(
 
-        })();
-    }, 300_000);
+            /**
+             * Drain earlier registered work before invoking the named schema/runner preparation through the shared fixture tracker.
+             * Await its actual completion under the original 300 second hook budget before any UUID graph is created.
+             * This hook creates no case actor and does not substitute database queries or initialize a historical migration predecessor.
+             */
+            async () => {
+                await drainIntegrationDatabaseFixtures();
+                await withIntegrationDatabaseFixture(
 
-    // Every root/actor is case-owned; no historical encoding is installed here.
-    // Keep prior rows as isolation sentinels rather than clearing the whole schema.
-    beforeEach(drainIntegrationDatabaseFixtures);
-    afterEach(drainIntegrationDatabaseFixtures);
-    afterAll(async () => {
-        await drainIntegrationDatabaseFixtures();
-        if (runner && !runner.isReleased) await runner.release();
-        await closeIntegrationDatabase();
-    });
+                    /**
+                     * Initialize the guarded disposable schema and connect the suite-owned QueryRunner used by exact migration snapshots.
+                     * The outer hook registers this full asynchronous preparation under its unchanged 300 second budget.
+                     * Create no actor or root here: later ordinary cases persist them, with only the explicit Activity/collision actor caches shared.
+                     * No historical column/FK rewrite or migration is applied by this preparation callback.
+                     */
+                    async function prepareOwnedFixture() {
 
-    it.each([true])(
-        'uses ordinary UUID List keys through detail, order, duplicate and creation with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
-            const owner = await persistIntegrationProfile();
-            const participant = await persistIntegrationProfile();
-            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
-            for (const model of listIdentityCases) {
-                const physicalId = randomUUID();
-                const logicalId = uppercase ? physicalId.toUpperCase() : physicalId;
-                const rootValues = {id: physicalId, title: 'Ordinary List source', owner: {id: owner.id}};
-                await getRootRepository(AppDataSource.manager, model.type).save(rootValues);
-                const items = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).save([
-                    {id: randomUUID(), entity: {id: physicalId}, profile: {id: owner.id}, title: 'First stored item', pos: 2, maxAssignees: 3},
-                    {id: randomUUID(), entity: {id: physicalId}, profile: {id: owner.id}, title: 'Last stored item', pos: 9, maxAssignees: 3},
-                ]);
-                await AppDataSource.getRepository<PackingAssignment | DriversAssignment>(model.assignment).save({
-                    entity: {id: physicalId}, item: {id: items[0].id}, profile: {id: participant.id},
+                        // Share the ordinary schema; cases create their roots while the
+                        // compatible Activity/collision cohorts explicitly cache their actors.
+                        await initializeIntegrationDatabase();
+
+                        // Retain one connected QueryRunner for complete real database snapshots across ordinary-schema scenarios.
+                        runner = AppDataSource.createQueryRunner();
+                        await runner.connect();
+
+                    })();
+            }, 300_000);
+
+        // Cases create their roots; compatible Activity/collision actors are cached.
+        // Keep prior rows as isolation sentinels rather than clearing the whole schema.
+        beforeEach(drainIntegrationDatabaseFixtures);
+        afterEach(drainIntegrationDatabaseFixtures);
+        afterAll(
+
+            /**
+             * Drain all registered UUID scenarios before attempting release of the suite's retained snapshot QueryRunner and closing the datasource.
+             * The existing calls remain sequential: a release rejection can skip datasource closure and is not converted into success.
+             * Cases retain their own temporary spy restoration; no schema truncation, historical encoding restoration or new cancellation is introduced here.
+             */
+            async () => {
+                await drainIntegrationDatabaseFixtures();
+
+                // Attempt release of the retained snapshot runner after registered cases settle; datasource closure remains the next existing sequential step.
+                if (runner && !runner.isReleased) await runner.release();
+                await closeIntegrationDatabase();
+            });
+
+        /**
+         * Run the single declared uppercase=true variant for both real Packing and Drivers roots on the ordinary schema.
+         * Persist two positioned items plus a membership, then require actual detail/order baselines and the Packing duplicate projection.
+         * Create a third item through the native feature owner and require its physical parent and next position 10.
+         * Use the current reviewed order token for a real reorder and compare every returned ID/position with the explicit submitted sequence.
+         */
+        it.each([true])(
+            'uses ordinary UUID List keys through detail, order, duplicate and creation with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
+                const owner = await persistIntegrationProfile();
+                const participant = await persistIntegrationProfile();
+                const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+                for (const model of listIdentityCases) {
+
+                    // Keep the actual persisted root key separate from this declared uppercase request spelling for both List families.
+                    const physicalId = randomUUID();
+                    const logicalId = uppercase ? physicalId.toUpperCase() : physicalId;
+                    const rootValues = {id: physicalId, title: 'Ordinary List source', owner: {id: owner.id}};
+                    await getRootRepository(AppDataSource.manager, model.type).save(rootValues);
+                    const items = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).save([
+                        {id: randomUUID(), entity: {id: physicalId}, profile: {id: owner.id}, title: 'First stored item', pos: 2, maxAssignees: 3},
+                        {id: randomUUID(), entity: {id: physicalId}, profile: {id: owner.id}, title: 'Last stored item', pos: 9, maxAssignees: 3},
+                    ]);
+                    await AppDataSource.getRepository<PackingAssignment | DriversAssignment>(model.assignment).save({
+                        entity: {id: physicalId}, item: {id: items[0].id}, profile: {id: participant.id},
+                    });
+
+                    // Exercise the actual public callers on the declared schema;
+                    // case-equivalent input needs no physical namespace preparation.
+                    const read = model.type === 'packing' ? packingController.readPackingList : driversController.readDriversList;
+                    const view = await read(logicalId, session);
+                    expect(view.data.id).toBe(physicalId);
+                    expect(view.data.items.map(item => ({id: item.id, position: item.position, assignedCount: item.assignedCount})))
+                        .toEqual([{id: items[0].id, position: 2, assignedCount: 1}, {id: items[1].id, position: 9, assignedCount: 0}]);
+
+                    // Inspect the native reviewed order baseline before any mutation; Packing alone also exposes its real duplicate projection.
+                    const baseline = model.type === 'packing'
+                        ? await packingController.readPackingItemOrderBaseline(logicalId, session)
+                        : await driversController.readDriversItemOrderBaseline(logicalId, session);
+                    expect(baseline.items).toEqual(items.map(item => ({id: item.id, position: item.pos})));
+                    if (model.type === 'packing') {
+                        const duplicate = await packingController.readPackingDuplicate(logicalId, session);
+                        expect(duplicate.items.map(item => item.title)).toEqual(['First stored item', 'Last stored item']);
+                    }
+
+                    // Native creation must use both the physical parent FK and its
+                    // current maximum before an actual reviewed reorder can follow.
+                    const body = {title: 'Added through canonical URL', description: null, maxAssignees: 3, requiredByAll: false};
+                    const added = model.type === 'packing'
+                        ? await packingController.createPackingItem(logicalId, body, session)
+                        : await driversController.createDriversItem(logicalId, body, session);
+                    const addedRow = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).findOneByOrFail({id: added.id});
+                    expect(addedRow).toMatchObject({entityId: physicalId, pos: 10});
+                    const current = model.type === 'packing'
+                        ? await packingController.readPackingItemOrderBaseline(logicalId, session)
+                        : await driversController.readDriversItemOrderBaseline(logicalId, session);
+
+                    // Submit one complete explicit identity sequence under the current order token and compare all saved positions afterward.
+                    const order = {itemIds: [added.id, items[1].id, items[0].id]};
+                    const result = model.type === 'packing'
+                        ? await packingController.reorderPackingItems(logicalId, order, current.orderToken, session)
+                        : await driversController.reorderDriversItems(logicalId, order, current.orderToken, session);
+                    expect(result).toEqual({changed: true});
+                    expect((await read(logicalId, session)).data.items.map(item => ({id: item.id, position: item.position})))
+                        .toEqual(order.itemIds.map((id, position) => ({id, position})));
+                }
+            }), 60_000);
+
+        /**
+         * Run the declared uppercase=true variant with actual same-Event local/sibling plans, committed and proposed overlapping work and a genuine named role.
+         * Compare warning provenance with detached worker input, requiring normalized Profile/plan keys without mutating loaded slots, plan or recommendation rows.
+         * Require unchanged database snapshots, a stable fingerprint when repeating that same uppercase request and preserved foreign source FKs.
+         * Finally add an out-of-date-window sibling's real participants/proposals and require both actual context assemblers to retain only the original two local commitments.
+         */
+        it.each([true])(
+            'assembles ordinary UUID recommendation contexts without mutating warnings with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
+                const owner = await persistIntegrationProfile();
+                const participant = await persistIntegrationProfile();
+                const profileId = participant.id;
+                const eventId = await eventService.createEventTx(owner.id, {title: 'Actual assembly Event', startDate: '2027-06-01', endDate: '2027-06-03'});
+                const eventPhysical = eventId;
+                await registerEventAttendance(eventPhysical, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+
+                // Create genuine same-Event local and overlapping sibling schedules before seeding committed/proposed source provenance.
+                const localId = await activityService.createActivityPlanTx(owner.id, 'Local assembly source', '', '2027-06-01', '2027-06-03', [
+                    {title: 'Local commitment', day: '2027-06-01', pos: 0, startTime: '09:00', endTime: '10:00', maxAssignees: 2},
+                ], eventPhysical);
+                const siblingId = await activityService.createActivityPlanTx(owner.id, 'Foreign assembly source', '', '2027-06-01', '2027-06-03', [
+                    {title: 'Foreign commitment', day: '2027-06-01', pos: 0, startTime: '09:30', endTime: '10:30', maxAssignees: 2},
+                    {title: 'Foreign source', day: '2027-06-02', pos: 0, startTime: '12:00', endTime: '13:00', maxAssignees: 2},
+                ], eventPhysical);
+                const localPhysical = localId;
+                const siblingPhysical = siblingId;
+                const requestedLocalId = uppercase ? localId.toUpperCase() : localId;
+                const [slot] = await activityService.getActivitySlotsFlat(localPhysical);
+                const foreignSlots = await activityService.getActivitySlotsFlat(siblingPhysical);
+                await assignActivityAssignmentRole(slot.id, profileId);
+                const plan = (await activityService.getActivityPlanById(localPhysical))!;
+                const [role] = await addActivityRole(plan, {name: 'Actual named assembly role'});
+                await activityService.addActivitySlotRoles(slot.id, [role.id]);
+                await assignActivityAssignmentRole(slot.id, profileId, role.title);
+                const foreign = await AppDataSource.getRepository(ActivityAssignment).save({
+                    entity: {id: siblingPhysical}, item: {id: foreignSlots[0].id}, profile: {id: profileId},
+                });
+                const proposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({
+                    entity: {id: siblingPhysical}, item: {id: foreignSlots[0].id}, sourceItem: {id: foreignSlots[1].id},
+                    profile: {id: profileId}, status: 'PENDING', operation: 'REASSIGN', manual: true,
+                });
+                const localProposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({
+                    entity: {id: localPhysical}, item: {id: slot.id}, profile: {id: profileId}, status: 'REJECTED', operation: 'ASSIGN',
                 });
 
-                // Exercise the actual public callers on the declared schema;
-                // case-equivalent input needs no physical namespace preparation.
-                const read = model.type === 'packing' ? packingController.readPackingList : driversController.readDriversList;
-                const view = await read(logicalId, session);
-                expect(view.data.id).toBe(physicalId);
-                expect(view.data.items.map(item => ({id: item.id, position: item.position, assignedCount: item.assignedCount})))
-                    .toEqual([{id: items[0].id, position: 2, assignedCount: 1}, {id: items[1].id, position: 9, assignedCount: 0}]);
-                const baseline = model.type === 'packing'
-                    ? await packingController.readPackingItemOrderBaseline(logicalId, session)
-                    : await driversController.readDriversItemOrderBaseline(logicalId, session);
-                expect(baseline.items).toEqual(items.map(item => ({id: item.id, position: item.pos})));
-                if (model.type === 'packing') {
-                    const duplicate = await packingController.readPackingDuplicate(logicalId, session);
-                    expect(duplicate.items.map(item => item.title)).toEqual(['First stored item', 'Last stored item']);
-                }
+                // Retain actual loaded recommendation objects and a complete database snapshot before building warning and detached calculation views.
+                const loadedRecommendations = await recommendationService.getRecommendations(localPhysical);
+                const before = await snapshotMigrationDatabase(runner);
+                const participantKey = `profile:${profileId.toLowerCase()}`;
 
-                // Native creation must use both the physical parent FK and its
-                // current maximum before an actual reviewed reorder can follow.
-                const body = {title: 'Added through canonical URL', description: null, maxAssignees: 3, requiredByAll: false};
-                const added = model.type === 'packing'
-                    ? await packingController.createPackingItem(logicalId, body, session)
-                    : await driversController.createDriversItem(logicalId, body, session);
-                const addedRow = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).findOneByOrFail({id: added.id});
-                expect(addedRow).toMatchObject({entityId: physicalId, pos: 10});
-                const current = model.type === 'packing'
-                    ? await packingController.readPackingItemOrderBaseline(logicalId, session)
-                    : await driversController.readDriversItemOrderBaseline(logicalId, session);
-                const order = {itemIds: [added.id, items[1].id, items[0].id]};
-                const result = model.type === 'packing'
-                    ? await packingController.reorderPackingItems(logicalId, order, current.orderToken, session)
-                    : await driversController.reorderDriversItems(logicalId, order, current.orderToken, session);
-                expect(result).toEqual({changed: true});
-                expect((await read(logicalId, session)).data.items.map(item => ({id: item.id, position: item.position})))
-                    .toEqual(order.itemIds.map((id, position) => ({id, position})));
-            }
-        }), 60_000);
+                // Actual DBAL/feature assemblers retain the loaded source values;
+                // calculation normalization must not mutate their warning references.
+                const linked = await buildLinkedPlanContext(plan, runner.manager);
+                expect(linked.plans.map(row => row.id)).toEqual([siblingPhysical]);
+                const warning = collectAssignmentWarnings(toAssignmentCandidate(slot), {profileId: profileId.toLowerCase()},
+                    linked.commitments[participantKey]).find(row => row.type === 'overlap')!;
+                expect(warning.conflicts).toEqual([foreignSlots[0].id, foreignSlots[0].id]);
+                expect(warning.overlapDetails![1]).toMatchObject({id: foreignSlots[0].id, planId: siblingPhysical,
+                    recommendationId: proposal.id, sourceItemId: foreignSlots[1].id});
 
-    it.each([true])(
-        'assembles ordinary UUID recommendation contexts without mutating warnings with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
+                // Assemble the actual uppercase-input worker context and compare normalized values, source object separation and unchanged physical rows.
+                const context = await buildPlanRecommendationContext(requestedLocalId, loadedRecommendations);
+                expect(context.existingAssignments[participantKey][0].id).toBe(slot.id);
+                expect(context.slots[0].id).toBe(slot.id);
+                expect(context.participants[0]).toMatchObject({profileId: profileId.toLowerCase(), roleIds: [role.id]});
+                expect(context.linkedPlans!.plans[0].id).toBe(siblingPhysical.toLowerCase());
+                expect(context.linkedPlans!.commitments[participantKey][1]).toMatchObject({id: foreignSlots[0].id,
+                    planId: siblingPhysical.toLowerCase(), recommendationId: proposal.id, sourceItemId: foreignSlots[1].id});
+                expect(linked.commitments[participantKey][1].planId).toBe(siblingPhysical);
+                expect(plan.id).toBe(localPhysical);
+                expect(slot.entityId).toBe(localPhysical);
+                expect(context.existingAssignments[participantKey][0]).not.toBe(slot);
+                expect(context.existingRecommendations![0]).not.toBe(loadedRecommendations[0]);
+                expect(context.existingRecommendations![0]).toMatchObject({profileId: profileId.toLowerCase(), itemId: slot.id});
+                expect(context.existingRecommendations![0]).not.toHaveProperty('id');
+                expect(loadedRecommendations[0]).toMatchObject({id: localProposal.id, profile: {id: profileId}, item: {id: slot.id}});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+
+                // Repeat the same declared uppercase request and require the same
+                // fingerprint without mutating captured warning or source rows.
+                const fingerprint = fingerprintRecommendationContext(context);
+                expect(fingerprintRecommendationContext(await buildPlanRecommendationContext(localId.toUpperCase()))).toBe(fingerprint);
+                expect(context.linkedPlans!.commitments[participantKey][1].planId).toBe(siblingPhysical.toLowerCase());
+                expect((await AppDataSource.getRepository(ActivityAssignment).findOneByOrFail({id: foreign.id})).entityId)
+                    .toBe(siblingPhysical.toLowerCase());
+
+                // Another sibling's genuine participants outside the local civil-day
+                // window never enter local commitments.
+                const unusedFirst = await persistIntegrationProfile();
+                const unused = unusedFirst.id;
+                const outsideId = await activityService.createActivityPlanTx(owner.id, 'Out-of-range sibling source', '', '2027-06-10', '2027-06-11', [
+                    {title: 'Unused foreign commitment', day: '2027-06-10', pos: 0, maxAssignees: 2},
+                ], eventPhysical.toLowerCase());
+                const [outside] = await activityService.getActivitySlotsFlat(outsideId);
+                await AppDataSource.getRepository(ActivityAssignment).save({entity: {id: outsideId}, item: {id: outside.id}, profile: {id: unused.toUpperCase()}});
+                await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({entity: {id: outsideId}, item: {id: outside.id},
+                    profile: {id: unused.toUpperCase()}, status: 'PENDING', operation: 'ASSIGN'});
+                const guarded = await snapshotMigrationDatabase(runner);
+                const currentPlan = (await activityService.getActivityPlanById(localId))!;
+                expect((await buildLinkedPlanContext(currentPlan)).commitments[participantKey]).toHaveLength(2);
+                expect((await buildPlanRecommendationContext(localId)).linkedPlans!.commitments[participantKey]).toHaveLength(2);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(guarded);
+            }), 120_000);
+
+        /**
+         * For the selected List family, persist two actual roots/items plus one valid and one wrong-parent assignment whose independent FKs all exist.
+         * Require snapshot/detail/count/membership/assignee/next-position reads to retain only the selected root's valid graph.
+         * Scoped reorder must preserve the other List item; foreign item/assignment deletions must reject without changing the complete snapshot.
+         * Move the valid membership to another Profile, inspect locked capacity versus this actor's absence, then remove only the actor's later restored valid row while retaining the wrong-parent assignment.
+         */
+        it.each(listIdentityCases)('keeps actual $type List rows, counts and mutations within shared-parent scope', withIntegrationDatabaseFixture(async model => {
             const owner = await persistIntegrationProfile();
             const participant = await persistIntegrationProfile();
+            const otherParticipant = await persistIntegrationProfile();
             const profileId = participant.id;
-            const eventId = await eventService.createEventTx(owner.id, {title: 'Actual assembly Event', startDate: '2027-06-01', endDate: '2027-06-03'});
-            const eventPhysical = eventId;
-            await registerEventAttendance(eventPhysical, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            const localId = await activityService.createActivityPlanTx(owner.id, 'Local assembly source', '', '2027-06-01', '2027-06-03', [
-                {title: 'Local commitment', day: '2027-06-01', pos: 0, startTime: '09:00', endTime: '10:00', maxAssignees: 2},
-            ], eventPhysical);
-            const siblingId = await activityService.createActivityPlanTx(owner.id, 'Foreign assembly source', '', '2027-06-01', '2027-06-03', [
-                {title: 'Foreign commitment', day: '2027-06-01', pos: 0, startTime: '09:30', endTime: '10:30', maxAssignees: 2},
-                {title: 'Foreign source', day: '2027-06-02', pos: 0, startTime: '12:00', endTime: '13:00', maxAssignees: 2},
-            ], eventPhysical);
-            const localPhysical = localId;
-            const siblingPhysical = siblingId;
-            const requestedLocalId = uppercase ? localId.toUpperCase() : localId;
-            const [slot] = await activityService.getActivitySlotsFlat(localPhysical);
-            const foreignSlots = await activityService.getActivitySlotsFlat(siblingPhysical);
-            await assignActivityAssignmentRole(slot.id, profileId);
-            const plan = (await activityService.getActivityPlanById(localPhysical))!;
-            const [role] = await addActivityRole(plan, {name: 'Actual named assembly role'});
-            await activityService.addActivitySlotRoles(slot.id, [role.id]);
-            await assignActivityAssignmentRole(slot.id, profileId, role.title);
-            const foreign = await AppDataSource.getRepository(ActivityAssignment).save({
-                entity: {id: siblingPhysical}, item: {id: foreignSlots[0].id}, profile: {id: profileId},
-            });
-            const proposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({
-                entity: {id: siblingPhysical}, item: {id: foreignSlots[0].id}, sourceItem: {id: foreignSlots[1].id},
-                profile: {id: profileId}, status: 'PENDING', operation: 'REASSIGN', manual: true,
-            });
-            const localProposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({
-                entity: {id: localPhysical}, item: {id: slot.id}, profile: {id: profileId}, status: 'REJECTED', operation: 'ASSIGN',
-            });
-            const loadedRecommendations = await recommendationService.getRecommendations(localPhysical);
-            const before = await snapshotMigrationDatabase(runner);
-            const participantKey = `profile:${profileId.toLowerCase()}`;
+            {
 
-            // Actual DBAL/feature assemblers retain the loaded source values;
-            // calculation normalization must not mutate their warning references.
-            const linked = await buildLinkedPlanContext(plan, runner.manager);
-            expect(linked.plans.map(row => row.id)).toEqual([siblingPhysical]);
-            const warning = collectAssignmentWarnings(toAssignmentCandidate(slot), {profileId: profileId.toLowerCase()},
-                linked.commitments[participantKey]).find(row => row.type === 'overlap')!;
-            expect(warning.conflicts).toEqual([foreignSlots[0].id, foreignSlots[0].id]);
-            expect(warning.overlapDetails![1]).toMatchObject({id: foreignSlots[0].id, planId: siblingPhysical,
-                recommendationId: proposal.id, sourceItemId: foreignSlots[1].id});
-            const context = await buildPlanRecommendationContext(requestedLocalId, loadedRecommendations);
-            expect(context.existingAssignments[participantKey][0].id).toBe(slot.id);
-            expect(context.slots[0].id).toBe(slot.id);
-            expect(context.participants[0]).toMatchObject({profileId: profileId.toLowerCase(), roleIds: [role.id]});
-            expect(context.linkedPlans!.plans[0].id).toBe(siblingPhysical.toLowerCase());
-            expect(context.linkedPlans!.commitments[participantKey][1]).toMatchObject({id: foreignSlots[0].id,
-                planId: siblingPhysical.toLowerCase(), recommendationId: proposal.id, sourceItemId: foreignSlots[1].id});
-            expect(linked.commitments[participantKey][1].planId).toBe(siblingPhysical);
-            expect(plan.id).toBe(localPhysical);
-            expect(slot.entityId).toBe(localPhysical);
-            expect(context.existingAssignments[participantKey][0]).not.toBe(slot);
-            expect(context.existingRecommendations![0]).not.toBe(loadedRecommendations[0]);
-            expect(context.existingRecommendations![0]).toMatchObject({profileId: profileId.toLowerCase(), itemId: slot.id});
-            expect(context.existingRecommendations![0]).not.toHaveProperty('id');
-            expect(loadedRecommendations[0]).toMatchObject({id: localProposal.id, profile: {id: profileId}, item: {id: slot.id}});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                // Create independent valid roots/items and both valid and wrong-parent memberships; SQL FK success alone does not establish graph containment.
+                const rootId = randomUUID();
+                const wrongRoot = randomUUID();
+                const rootValues = {id: rootId, title: 'Exact List FK scope', owner: {id: owner.id}};
+                await getRootRepository(AppDataSource.manager, model.type).save(rootValues);
+                await getRootRepository(AppDataSource.manager, model.type).save({...rootValues, id: wrongRoot, title: 'Other actual List'});
+                const itemRepo = AppDataSource.getRepository<PackingItem | DriversItem>(model.item);
+                const assignmentRepo = AppDataSource.getRepository<PackingAssignment | DriversAssignment>(model.assignment);
+                const good = await itemRepo.save({id: randomUUID(), entity: {id: rootId.toUpperCase()}, profile: {id: owner.id},
+                    title: 'Actual item', pos: 7, maxAssignees: 4});
+                const bad = await itemRepo.save({id: randomUUID(), entity: {id: wrongRoot}, profile: {id: owner.id},
+                    title: 'Other List item', pos: 99, maxAssignees: 4});
+                const own = await assignmentRepo.save({entity: {id: rootId.toUpperCase()}, item: {id: good.id}, profile: {id: profileId.toUpperCase()}});
+                const foreign = await assignmentRepo.save({entity: {id: wrongRoot}, item: {id: good.id}, profile: {id: profileId}});
 
-            // Repeating through the other ordinary UUID input spelling has the
-            // same logical fingerprint and does not mutate captured source rows.
-            const fingerprint = fingerprintRecommendationContext(context);
-            expect(fingerprintRecommendationContext(await buildPlanRecommendationContext(localId.toUpperCase()))).toBe(fingerprint);
-            expect(context.linkedPlans!.commitments[participantKey][1].planId).toBe(siblingPhysical.toLowerCase());
-            expect((await AppDataSource.getRepository(ActivityAssignment).findOneByOrFail({id: foreign.id})).entityId)
-                .toBe(siblingPhysical.toLowerCase());
+                // Every independent FK is valid, but the assignment's selected List
+                // still has to agree with its item's actual parent.
+                const rows = model.type === 'packing' ? await packingService.getPackingSnapshotRows(runner.manager, rootId)
+                    : await driverService.getDriversSnapshotRows(runner.manager, rootId);
+                expect(rows.items.map(item => item.id)).toEqual([good.id]);
+                expect(rows.assignments.map(assignment => assignment.id)).toEqual([own.id]);
+                const items = model.type === 'packing' ? await packingService.getPackingItems(rootId) : await driverService.getDriversItems(rootId);
+                expect(items.map(item => ({id: item.id, assignedCount: item.assignedCount}))).toEqual([{id: good.id, assignedCount: 1}]);
+                if (model.type === 'drivers') expect(await driverService.getDriversItemById(good.id)).toMatchObject({id: good.id, assignedCount: 1});
+                const counts = model.type === 'packing' ? await packingService.getPackingAssignmentCounts(rootId)
+                    : await driverService.getDriversAssignmentCounts(rootId);
+                expect(counts).toEqual({[good.id]: 1});
+                const assignments = model.type === 'packing' ? await packingService.getPackingAssignments(rootId, profileId)
+                    : await driverService.getDriversAssignments(rootId, profileId);
+                expect(assignments).toEqual([good.id]);
+                const assignees = model.type === 'packing' ? await packingService.getPackingItemAssignees(rootId)
+                    : await driverService.getDriversItemAssignees(rootId);
+                expect(assignees[good.id].map(assignment => assignment.id)).toEqual([own.id]);
+                expect(model.type === 'packing' ? await packingService.getLastPackingItemNumber(rootId, runner.manager)
+                    : await driverService.getLastDriversItemNumber(rootId, runner.manager)).toBe(7);
+                const order = [{itemId: good.id, position: 3}, {itemId: bad.id, position: 4}];
+                if (model.type === 'packing') await packingService.reorderPackingItems(rootId, order, runner.manager);
+                else await driverService.reorderDriversItems(rootId, order, runner.manager);
+                expect(await itemRepo.findOneByOrFail({id: good.id})).toMatchObject({pos: 3});
+                expect(await itemRepo.findOneByOrFail({id: bad.id})).toMatchObject({entityId: wrongRoot, pos: 99});
+                const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
 
-            // Another sibling's genuine participants outside the local civil-day
-            // window never enter local commitments.
-            const unusedFirst = await persistIntegrationProfile();
-            const unused = unusedFirst.id;
-            const outsideId = await activityService.createActivityPlanTx(owner.id, 'Out-of-range sibling source', '', '2027-06-10', '2027-06-11', [
-                {title: 'Unused foreign commitment', day: '2027-06-10', pos: 0, maxAssignees: 2},
-            ], eventPhysical.toLowerCase());
-            const [outside] = await activityService.getActivitySlotsFlat(outsideId);
-            await AppDataSource.getRepository(ActivityAssignment).save({entity: {id: outsideId}, item: {id: outside.id}, profile: {id: unused.toUpperCase()}});
-            await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({entity: {id: outsideId}, item: {id: outside.id},
-                profile: {id: unused.toUpperCase()}, status: 'PENDING', operation: 'ASSIGN'});
-            const guarded = await snapshotMigrationDatabase(runner);
-            const currentPlan = (await activityService.getActivityPlanById(localId))!;
-            expect((await buildLinkedPlanContext(currentPlan)).commitments[participantKey]).toHaveLength(2);
-            expect((await buildPlanRecommendationContext(localId)).linkedPlans!.commitments[participantKey]).toHaveLength(2);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(guarded);
-        }), 120_000);
+                // Capture the complete real predecessor before foreign item/assignment deletion refusal, then require all rows unchanged.
+                const scopedBefore = await snapshotMigrationDatabase(runner);
+                const deleteForeignItem = model.type === 'packing' ? packingController.deletePackingItem(rootId, bad.id, session)
+                    : driversController.deleteDriversItem(rootId, bad.id, session);
+                await expect(deleteForeignItem).rejects.toMatchObject({code: 'NOT_FOUND'});
+                const deleteForeignAssignment = model.type === 'packing' ? packingController.deletePackingAssignment(rootId, String(foreign.id), session)
+                    : driversController.deleteDriversAssignment(rootId, String(foreign.id), session);
+                await expect(deleteForeignAssignment).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(scopedBefore);
 
-    it.each(listIdentityCases)('keeps actual $type List rows, counts and mutations within shared-parent scope', withIntegrationDatabaseFixture(async model => {
-        const owner = await persistIntegrationProfile();
-        const participant = await persistIntegrationProfile();
-        const otherParticipant = await persistIntegrationProfile();
-        const profileId = participant.id;
-        {
-            const rootId = randomUUID();
-            const wrongRoot = randomUUID();
-            const rootValues = {id: rootId, title: 'Exact List FK scope', owner: {id: owner.id}};
-            await getRootRepository(AppDataSource.manager, model.type).save(rootValues);
-            await getRootRepository(AppDataSource.manager, model.type).save({...rootValues, id: wrongRoot, title: 'Other actual List'});
-            const itemRepo = AppDataSource.getRepository<PackingItem | DriversItem>(model.item);
-            const assignmentRepo = AppDataSource.getRepository<PackingAssignment | DriversAssignment>(model.assignment);
-            const good = await itemRepo.save({id: randomUUID(), entity: {id: rootId.toUpperCase()}, profile: {id: owner.id},
-                title: 'Actual item', pos: 7, maxAssignees: 4});
-            const bad = await itemRepo.save({id: randomUUID(), entity: {id: wrongRoot}, profile: {id: owner.id},
-                title: 'Other List item', pos: 99, maxAssignees: 4});
-            const own = await assignmentRepo.save({entity: {id: rootId.toUpperCase()}, item: {id: good.id}, profile: {id: profileId.toUpperCase()}});
-            const foreign = await assignmentRepo.save({entity: {id: wrongRoot}, item: {id: good.id}, profile: {id: profileId}});
+                // Move only the valid row to another actual participant so capacity and current-actor membership/removal can be checked independently.
+                await assignmentRepo.update(own.id, {profile: {id: otherParticipant.id}});
+                const before = await snapshotMigrationDatabase(runner);
+                const lock = model.type === 'packing' ? packingService.withPackingAssignmentLock : driverService.withDriversAssignmentLock;
+                await lock(good.id, profileId,
 
-            // Every independent FK is valid, but the assignment's selected List
-            // still has to agree with its item's actual parent.
-            const rows = model.type === 'packing' ? await packingService.getPackingSnapshotRows(runner.manager, rootId)
-                : await driverService.getDriversSnapshotRows(runner.manager, rootId);
-            expect(rows.items.map(item => item.id)).toEqual([good.id]);
-            expect(rows.assignments.map(assignment => assignment.id)).toEqual([own.id]);
-            const items = model.type === 'packing' ? await packingService.getPackingItems(rootId) : await driverService.getDriversItems(rootId);
-            expect(items.map(item => ({id: item.id, assignedCount: item.assignedCount}))).toEqual([{id: good.id, assignedCount: 1}]);
-            if (model.type === 'drivers') expect(await driverService.getDriversItemById(good.id)).toMatchObject({id: good.id, assignedCount: 1});
-            const counts = model.type === 'packing' ? await packingService.getPackingAssignmentCounts(rootId)
-                : await driverService.getDriversAssignmentCounts(rootId);
-            expect(counts).toEqual({[good.id]: 1});
-            const assignments = model.type === 'packing' ? await packingService.getPackingAssignments(rootId, profileId)
-                : await driverService.getDriversAssignments(rootId, profileId);
-            expect(assignments).toEqual([good.id]);
-            const assignees = model.type === 'packing' ? await packingService.getPackingItemAssignees(rootId)
-                : await driverService.getDriversItemAssignees(rootId);
-            expect(assignees[good.id].map(assignment => assignment.id)).toEqual([own.id]);
-            expect(model.type === 'packing' ? await packingService.getLastPackingItemNumber(rootId, runner.manager)
-                : await driverService.getLastDriversItemNumber(rootId, runner.manager)).toBe(7);
-            const order = [{itemId: good.id, position: 3}, {itemId: bad.id, position: 4}];
-            if (model.type === 'packing') await packingService.reorderPackingItems(rootId, order, runner.manager);
-            else await driverService.reorderDriversItems(rootId, order, runner.manager);
-            expect(await itemRepo.findOneByOrFail({id: good.id})).toMatchObject({pos: 3});
-            expect(await itemRepo.findOneByOrFail({id: bad.id})).toMatchObject({entityId: wrongRoot, pos: 99});
-            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
-            const scopedBefore = await snapshotMigrationDatabase(runner);
-            const deleteForeignItem = model.type === 'packing' ? packingController.deletePackingItem(rootId, bad.id, session)
-                : driversController.deleteDriversItem(rootId, bad.id, session);
-            await expect(deleteForeignItem).rejects.toMatchObject({code: 'NOT_FOUND'});
-            const deleteForeignAssignment = model.type === 'packing' ? packingController.deletePackingAssignment(rootId, String(foreign.id), session)
-                : driversController.deleteDriversAssignment(rootId, String(foreign.id), session);
-            await expect(deleteForeignAssignment).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(scopedBefore);
+                    /**
+                     * Inspect the actual item, actor-specific existing membership and complete capacity count on the supplied locked assignment callback.
+                     * After moving the valid row to another Profile, require this actor's existing membership to be null while the other real participant still counts once.
+                     * This callback performs no write or permission calculation; the surrounding family wrapper retains its real root/item lock ordering.
+                     */
+                    async (_manager, item, existing, count) => {
+                        expect(item?.id).toBe(good.id);
+                        expect(existing).toBeNull();
+                        expect(count).toBe(1);
+                    });
+                const removed = model.type === 'packing' ? await packingService.unassignPackingItem(good.id, profileId)
+                    : await driverService.unassignDriversItem(good.id, profileId);
+                expect(removed).toBe(0);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
 
-            // Another actual Profile's assignment counts toward capacity without
-            // becoming the current actor's selected membership/removal target.
-            await assignmentRepo.update(own.id, {profile: {id: otherParticipant.id}});
-            const before = await snapshotMigrationDatabase(runner);
-            const lock = model.type === 'packing' ? packingService.withPackingAssignmentLock : driverService.withDriversAssignmentLock;
-            await lock(good.id, profileId, async (_manager, item, existing, count) => {
-                expect(item?.id).toBe(good.id);
-                expect(existing).toBeNull();
-                expect(count).toBe(1);
-            });
-            const removed = model.type === 'packing' ? await packingService.unassignPackingItem(good.id, profileId)
-                : await driverService.unassignDriversItem(good.id, profileId);
-            expect(removed).toBe(0);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            await assignmentRepo.update(own.id, {profile: {id: profileId.toUpperCase()}});
-            expect(model.type === 'packing' ? await packingService.unassignPackingItem(good.id, profileId)
-                : await driverService.unassignDriversItem(good.id, profileId)).toBe(1);
-            expect(await assignmentRepo.findOneByOrFail({id: foreign.id})).toMatchObject({entityId: wrongRoot, profileId});
+                // Restore this actor's valid row through an explicit UUID alias, then remove exactly that row while the wrong-parent row survives.
+                await assignmentRepo.update(own.id, {profile: {id: profileId.toUpperCase()}});
+                expect(model.type === 'packing' ? await packingService.unassignPackingItem(good.id, profileId)
+                    : await driverService.unassignDriversItem(good.id, profileId)).toBe(1);
+                expect(await assignmentRepo.findOneByOrFail({id: foreign.id})).toMatchObject({entityId: wrongRoot, profileId});
 
-        }
-    }), 90_000);
-
-    it.each([
-        {type: 'event', table: 'events', create: (ownerId: string, _complete: TestVoidCallback) => eventService.createEventTx(ownerId,
-                {title: 'New Event candidate', startDate: '2027-06-01', endDate: '2027-06-03'})},
-        {type: 'activity', table: 'activity_plans', create: (ownerId: string, complete: TestVoidCallback) => activityService.createActivityPlanTx(
-                ownerId, 'New Activity candidate', '', '2027-06-01', '2027-06-03', [{title: 'Uncommitted child', day: '2027-06-01', pos: 0}], undefined, undefined, complete)},
-        {type: 'packing', table: 'packing_lists', create: (ownerId: string, _complete: TestVoidCallback) => packingService.createPackingListTx(
-                ownerId, 'New Packing candidate', '', [{id: randomUUID(), title: 'Uncommitted child'}])},
-        {type: 'drivers', table: 'drivers_lists', create: (ownerId: string, _complete: TestVoidCallback) => driverService.createDriversList(ownerId, 'New Drivers candidate', '')},
-        {type: 'survey', table: 'surveys', create: (ownerId: string, _complete: TestVoidCallback) => surveyService.createSurveyTx(
-                ownerId, 'New Survey candidate', '', [{weekday: 'MON', week: '1'}])},
-    ] as const)('uses native primary-key rejection for generated $type collisions without changing stored evidence', withIntegrationDatabaseFixture(async ({type, table, create}) => {
-        const owner = collisionOwner ??= await persistIntegrationProfile();
-        const canonicalId = 'abcdef00-0000-4000-8000-000000000051';
-        const retainedId = canonicalId;
-        const repository = getRootRepository(AppDataSource.manager, type);
-        const retained = {id: retainedId, title: 'Retained original Root', description: 'Preserved metadata', owner: {id: owner.id},
-            startDate: '2027-06-01', endDate: '2027-06-03'};
-        await repository.insert(retained);
-        if (type === 'event' || type === 'packing') {
-
-            // Preserve the actual existing default row when ordinary PK
-            // enforcement rejects a second creation of that same generated ID.
-            await admin.updatePerms(type, canonicalId, {public: 0});
-            expect(await admin.getDefaultPerms(type, canonicalId)).toEqual({public: 0});
-        }
-        const evidenceTables = new Set([table, 'packing_items', 'drivers_items', 'activity_slots', 'survey_combinations',
-            'entity_permissions', 'entity_admin_assignments']);
-        const relevantTable = (name: string) => evidenceTables.has(name) || name.startsWith('permission_');
-        const before = await snapshotMigrationDatabase(runner, relevantTable);
-        let completed = false;
-
-        // Control only external randomness. The real app generator, creator,
-        // TypeORM queries, transaction, constraints and completion path remain intact.
-        const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(canonicalId);
-        const unexpectedWrites: string[] = [];
-        const logger = AppDataSource.logger;
-        const logQuery = logger.logQuery;
-        const observed = vi.spyOn(logger, 'logQuery').mockImplementation((query, parameters, queryRunner) => {
-            if (/^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE)\b/i.test(query)) {
-                const insert = /^\s*INSERT\s+INTO\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(query);
-
-                // Only the real rejected root INSERT is expected. Catch any
-                // update, child/default write or unrelated DDL outside that guard.
-                if (insert?.[1] !== table) unexpectedWrites.push(query);
             }
-            logQuery.call(logger, query, parameters, queryRunner);
-        });
-        try {
+        }), 90_000);
+
+        /**
+         * For the selected one of five real creators, cache a genuine owner and insert a retained root with the fixed colliding UUID.
+         * Keep actual Event/Packing default evidence, control only the external random UUID result and observe real modifying SQL.
+         * Require the native ER_DUP_ENTRY QueryFailedError, exactly one controlled random call, no Activity completion and no child/default/unrelated writes.
+         * Packing/Activity additionally exercise explicit-ID collisions; exact scoped snapshots and the original retained root must survive, with both spies restored in finally.
+         */
+        it.each([
+            {type: 'event', table: 'events',
+
+                /**
+                 * Attempt Event creation with the supplied existing owner through the actual generated-ID transaction.
+                 * Pass genuine title/date input and deliberately ignore the uniform completion argument, since this creator accepts none.
+                 * Return the real promise so the matrix observes native duplicate primary-key rejection rather than a mocked creator outcome.
+                 */
+                create: (ownerId: string, _complete: TestVoidCallback) => eventService.createEventTx(ownerId,
+                    {title: 'New Event candidate', startDate: '2027-06-01', endDate: '2027-06-03'})},
+            {type: 'activity', table: 'activity_plans',
+
+                /**
+                 * Attempt Activity creation with the supplied existing owner, one uncommitted child and the matrix's completion callback.
+                 * Forward that callback to the real transactional creator; the colliding root INSERT must reject before child generation or completion.
+                 * Return its actual promise unchanged, retaining the existing FK/transaction and native error behavior.
+                 */
+                create: (ownerId: string, complete: TestVoidCallback) => activityService.createActivityPlanTx(
+                    ownerId, 'New Activity candidate', '', '2027-06-01', '2027-06-03', [{title: 'Uncommitted child', day: '2027-06-01', pos: 0}], undefined, undefined, complete)},
+            {type: 'packing', table: 'packing_lists',
+
+                /**
+                 * Attempt transactional Packing creation for the supplied owner with one actual requested child.
+                 * The uniform completion argument is deliberately unused because this DBAL creator has no completion parameter.
+                 * Return the real generated-ID transaction so the case can detect any child/default write after the colliding root attempt.
+                 */
+                create: (ownerId: string, _complete: TestVoidCallback) => packingService.createPackingListTx(
+                    ownerId, 'New Packing candidate', '', [{id: randomUUID(), title: 'Uncommitted child'}])},
+            {type: 'drivers', table: 'drivers_lists',
+
+                /**
+                 * Attempt ordinary Drivers creation for the supplied owner using its actual default generated identity.
+                 * Ignore the uniform completion argument, since this creator takes none, and return its real INSERT promise.
+                 * The case retains native duplicate-key enforcement rather than implying a new transaction or completion hook for Drivers.
+                 */
+                create: (ownerId: string, _complete: TestVoidCallback) => driverService.createDriversList(ownerId, 'New Drivers candidate', '')},
+            {type: 'survey', table: 'surveys',
+
+                /**
+                 * Attempt transactional Survey creation for the supplied owner with one genuine combination input.
+                 * Ignore the uniform completion argument because this creator has no completion hook and return its real transaction promise.
+                 * The colliding root INSERT must reject before combination persistence, preserving the existing native error and original evidence.
+                 */
+                create: (ownerId: string, _complete: TestVoidCallback) => surveyService.createSurveyTx(
+                    ownerId, 'New Survey candidate', '', [{weekday: 'MON', week: '1'}])},
+        ] as const)('uses native primary-key rejection for generated $type collisions without changing stored evidence', withIntegrationDatabaseFixture(async ({type, table, create}) => {
+
+            // Reuse the collision cohort's one real owner while every creator variant owns a separate root table with its retained fixed-ID evidence.
+            const owner = collisionOwner ??= await persistIntegrationProfile();
+            const canonicalId = 'abcdef00-0000-4000-8000-000000000051';
+            const retainedId = canonicalId;
+            const repository = getRootRepository(AppDataSource.manager, type);
+            const retained = {id: retainedId, title: 'Retained original Root', description: 'Preserved metadata', owner: {id: owner.id},
+                startDate: '2027-06-01', endDate: '2027-06-03'};
+            await repository.insert(retained);
+            if (type === 'event' || type === 'packing') {
+
+                // Preserve the actual existing default row when ordinary PK
+                // enforcement rejects a second creation of that same generated ID.
+                await admin.updatePerms(type, canonicalId, {public: 0});
+                expect(await admin.getDefaultPerms(type, canonicalId)).toEqual({public: 0});
+            }
+
+            // Bound the complete collision snapshot to actual root/child/default owners plus every permission-prefixed table.
+            const evidenceTables = new Set([table, 'packing_items', 'drivers_items', 'activity_slots', 'survey_combinations',
+                'entity_permissions', 'entity_admin_assignments']);
+
+            /**
+             * Select this collision case's actual root table, shared item/slot/combination/default tables and every permission-prefixed owner.
+             * The supplied physical table name is tested against the fixed evidence set or prefix without reading or changing storage.
+             * snapshotMigrationDatabase uses this predicate to retain real scoped definitions/rows; the case's expected duplicate-key failure remains independent.
+             */
+            const relevantTable = (name: string) => evidenceTables.has(name) || name.startsWith('permission_');
+            const before = await snapshotMigrationDatabase(runner, relevantTable);
+            let completed = false;
+
+            // Control the production UUID library's external randomUUID call only; real generator, creator, ORM and native PK enforcement still execute.
+            const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(canonicalId);
+            const unexpectedWrites: string[] = [];
+            const logger = AppDataSource.logger;
+            const logQuery = logger.logQuery;
+            const observed = vi.spyOn(logger, 'logQuery').mockImplementation(
+
+                /**
+                 * Observe this creator's actual SQL dispatch while forwarding every query, parameter array and QueryRunner to the original logger.
+                 * Record modifying statements except INSERT into the exact expected colliding root table, allowing the case to detect child/default or unrelated writes.
+                 * The observer returns no SQL result and fabricates no database rejection; its outer finally restores the original method.
+                 */
+                (query, parameters, queryRunner) => {
+                    if (/^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE)\b/i.test(query)) {
+                        const insert = /^\s*INSERT\s+INTO\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(query);
+
+                        // Only the real rejected root INSERT is expected. Catch any
+                        // update, child/default write or unrelated DDL outside that guard.
+                        if (insert?.[1] !== table) unexpectedWrites.push(query);
+                    }
+                    logQuery.call(logger, query, parameters, queryRunner);
+                });
             try {
-                await expect(create(owner.id, () => { completed = true; })).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
-                expect(random).toHaveBeenCalledTimes(1);
-                expect(completed).toBe(false);
+                try {
+                    await expect(create(owner.id,
+
+                        /**
+                         * Record invocation of the uniform creator completion argument by setting the existing completed witness.
+                         * Only the Activity matrix adapter forwards this callback into an actual production creator; the other four adapters deliberately ignore it.
+                         * The case requires false after native root collision, without claiming every creator exposes a completion path.
+                         */
+                        () => { completed = true; })).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+                    expect(random).toHaveBeenCalledTimes(1);
+                    expect(completed).toBe(false);
+                } finally {
+                    random.mockRestore();
+                }
+
+                // After the generated collision, Packing and Activity also challenge their explicit-ID insertion owners against the same unchanged predecessor.
+                if (type === 'packing') await expect(packingService.createPackingList(canonicalId, owner.id, 'Explicit collision', ''))
+                    .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+                if (type === 'activity') await expect(activityService.createActivityPlan(canonicalId, owner.id, 'Explicit collision', '', '2027-06-01', '2027-06-03'))
+                    .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+                expect(unexpectedWrites).toEqual([]);
+                expect(await snapshotMigrationDatabase(runner, relevantTable)).toEqual(before);
             } finally {
                 random.mockRestore();
+                observed.mockRestore();
             }
-            if (type === 'packing') await expect(packingService.createPackingList(canonicalId, owner.id, 'Explicit collision', ''))
-                .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
-            if (type === 'activity') await expect(activityService.createActivityPlan(canonicalId, owner.id, 'Explicit collision', '', '2027-06-01', '2027-06-03'))
-                .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
-            expect(unexpectedWrites).toEqual([]);
-            expect(await snapshotMigrationDatabase(runner, relevantTable)).toEqual(before);
-        } finally {
-            random.mockRestore();
-            observed.mockRestore();
-        }
-        expect(await repository.findOneBy({id: canonicalId})).toMatchObject({id: retainedId, title: retained.title});
-    }), 30_000);
+            expect(await repository.findOneBy({id: canonicalId})).toMatchObject({id: retainedId, title: retained.title});
+        }), 30_000);
 
-    it('keeps generated Event identity and explicit owner authoritative over metadata fields', withIntegrationDatabaseFixture(async () => {
-        const owner = await persistIntegrationProfile();
-        const other = await persistIntegrationProfile();
-        const existingId = await eventService.createEventTx(other.id, {title: 'Original Event', startDate: '2027-06-01', endDate: '2027-06-03'});
-        const repository = AppDataSource.getRepository(Event);
-        const before = await repository.findOneByOrFail({id: existingId});
-        const id = await eventService.createEventTx(owner.id, {id: existingId, owner: other, title: 'Separate new Event',
-            startDate: '2027-07-01', endDate: '2027-07-03'});
-        expect(id).not.toBe(existingId);
-        expect(await repository.findOneByOrFail({id})).toMatchObject({id, ownerId: owner.id, title: 'Separate new Event'});
-        expect(await repository.findOneByOrFail({id: existingId})).toEqual(before);
-    }), 30_000);
+        /**
+         * Create an actual Event for another owner and capture its complete saved row.
+         * Supply that existing ID and other owner inside metadata to a second real creation whose explicit owner argument differs.
+         * Require a fresh generated key under the explicit owner and the original Event unchanged, proving metadata spread cannot overwrite creation identity.
+         */
+        it('keeps generated Event identity and explicit owner authoritative over metadata fields', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const other = await persistIntegrationProfile();
 
-    it.each(['packing', 'drivers', 'activity'] as const)('persists the ordinary generated Event key through real $type creation', withIntegrationDatabaseFixture(async type => {
-        const owner = await persistIntegrationProfile();
-        const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
-        const event = await AppDataSource.getRepository(Event).save({owner: {id: owner.id}, title: 'Ordinary creation parent',
-            startDate: '2027-06-01', endDate: '2027-06-03'});
-        const input = {title: 'Created with actual parent', description: '', eventId: event.id,
-            defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
+            // Retain a genuine other-owner Event before trying to smuggle its ID/owner through a new creation's metadata object.
+            const existingId = await eventService.createEventTx(other.id, {title: 'Original Event', startDate: '2027-06-01', endDate: '2027-06-03'});
+            const repository = AppDataSource.getRepository(Event);
+            const before = await repository.findOneByOrFail({id: existingId});
+            const id = await eventService.createEventTx(owner.id, {id: existingId, owner: other, title: 'Separate new Event',
+                startDate: '2027-07-01', endDate: '2027-07-03'});
+            expect(id).not.toBe(existingId);
+            expect(await repository.findOneByOrFail({id})).toMatchObject({id, ownerId: owner.id, title: 'Separate new Event'});
+            expect(await repository.findOneByOrFail({id: existingId})).toEqual(before);
+        }), 30_000);
 
-        // Exercise actual admission/controllers, creation, parent FK and defaults
-        // on the declared schema without a wider physical-Root discovery promise.
-        const created = type === 'packing' ? await packingController.createPackingList({...input, items: []}, undefined, session)
-            : type === 'drivers' ? await driversController.createDriversList(input, undefined, session)
-                : await activityController.createActivityPlan({...input, slots: [{id: randomUUID(), day: '2027-06-01', position: 0,
-                        title: 'Initial activity', description: '', startTime: '09:00', endTime: '10:00', maxAssignees: 1}],
-                    startDate: '2027-06-01', endDate: '2027-06-03'}, undefined, session);
-        expect(await getRootRepository(AppDataSource.manager, type).createQueryBuilder('created')
-            .select('created.event_id', 'eventId').where('created.id = :id', {id: created.id}).getRawOne()).toEqual({eventId: event.id});
-        expect(await admin.getDefaultPerms(type, created.id)).toEqual(input.defaultPermissions);
-    }), 30_000);
+        /**
+         * For the selected Packing, Drivers or Activity creator, persist a real Event under the supplied native owner actor.
+         * Create the child through its actual controller and directly inspect its saved event_id plus exact explicit default masks.
+         * This witnesses ordinary parent/default persistence and admission on the declared schema, without a historical physical-root discovery or HTTP middleware claim.
+         */
+        it.each(['packing', 'drivers', 'activity'] as const)('persists the ordinary generated Event key through real $type creation', withIntegrationDatabaseFixture(async type => {
+            const owner = await persistIntegrationProfile();
+            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+            const event = await AppDataSource.getRepository(Event).save({owner: {id: owner.id}, title: 'Ordinary creation parent',
+                startDate: '2027-06-01', endDate: '2027-06-03'});
 
-    it('reads nonempty Activity contexts, baselines and requirement pages on ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
-        const {participant, planId, slots, role, session} = await createActivityFixture();
-        const physical = await buildPlanRecommendationContext(planId);
-        expect(physical.slots.map(slot => slot.id)).toEqual(slots.map(slot => slot.id));
-        expect(physical.participants).toEqual([expect.objectContaining({profileId: participant.id})]);
-        expect(physical.existingAssignments[`profile:${participant.id}`]).toHaveLength(1);
-        const baseline = await calculateBaselineRequirement(planId);
-        expect(baseline).toMatchObject({feasible: true, totalRequiredShifts: 2});
-        const analysis = await getActivityRequirementAnalysis(planId);
-        expect(analysis.allRoles).toEqual([expect.objectContaining({id: role.id, title: 'Setup lead'})]);
-        expect(analysis.calculation.assignedShiftCounts[`profile:${participant.id}`]).toBe(1);
+            // Supply explicit zero default masks and the real Event FK to each selected native child-creation owner.
+            const input = {title: 'Created with actual parent', description: '', eventId: event.id,
+                defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
 
-        // The actual controller retains populated requirement sources when the
-        // long plan's bounded page becomes read-only.
-        await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: role.id}, requiredShifts: 1});
-        await AppDataSource.getRepository(ActivityPlan).update(planId, {endDate: '2037-06-03'});
-        expect(await activityController.readActivityRequirements(planId, session, 1, 'roles'))
-            .toMatchObject({paging: {readOnly: true, total: 1}, roleRequirements: [{roleId: String(role.id), requiredShifts: 1}]});
-    }), 30_000);
+            // Exercise actual admission/controllers, creation, parent FK and defaults
+            // on the declared schema without a wider physical-Root discovery promise.
+            const created = type === 'packing' ? await packingController.createPackingList({...input, items: []}, undefined, session)
+                : type === 'drivers' ? await driversController.createDriversList(input, undefined, session)
+                    : await activityController.createActivityPlan({...input, slots: [{id: randomUUID(), day: '2027-06-01', position: 0,
+                            title: 'Initial activity', description: '', startTime: '09:00', endTime: '10:00', maxAssignees: 1}],
+                        startDate: '2027-06-01', endDate: '2027-06-03'}, undefined, session);
+            expect(await getRootRepository(AppDataSource.manager, type).createQueryBuilder('created')
+                .select('created.event_id', 'eventId').where('created.id = :id', {id: created.id}).getRawOne()).toEqual({eventId: event.id});
+            expect(await admin.getDefaultPerms(type, created.id)).toEqual(input.defaultPermissions);
+        }), 30_000);
 
-    it('persists and reviews Activity recommendations on an ordinary generated UUID graph', withIntegrationDatabaseFixture(async () => {
-        const {participant, planId, slots, session} = await createActivityFixture();
-        await saveGeneratedRecommendations(planId, [{itemId: slots[1].id, profileId: participant.id, operation: 'ASSIGN', status: 'PENDING'}]);
-        const [saved] = await recommendationService.getRecommendations(planId);
-        expect(saved).toMatchObject({entityId: planId, status: 'PENDING', manual: false});
-        expect((await getRecommendations(planId, session, false)).recommendations).toEqual([expect.objectContaining({id: saved.id})]);
-        await updateRecommendations(planId, {recommendations: [{id: saved.id, itemId: slots[1].id, profileId: participant.id,
-                operation: 'ASSIGN', status: 'APPROVED', manual: false}]}, session);
-        expect(await recommendationService.getRecommendations(planId)).toEqual([expect.objectContaining({id: saved.id,
-            entityId: planId, status: 'APPROVED'})]);
-        await unassignActivityAssignmentRole(slots[0].id, participant.id);
-        const context = await buildPlanRecommendationContext(planId);
-        expect(context.existingAssignments[`profile:${participant.id}`] ?? []).toEqual([]);
-        expect(context.existingRecommendations).toHaveLength(1);
-    }), 30_000);
+        /**
+         * Create a real Activity fixture with one attending participant, saved assignment and named role.
+         * Require populated worker slots/participants/assignments, a feasible baseline of two required shifts and the actual named role/assigned-shift count.
+         * Save one genuine role requirement and extend the stored plan beyond normal work bounds, then require its native roles page to remain populated and read-only.
+         */
+        it('reads nonempty Activity contexts, baselines and requirement pages on ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
+            const {participant, planId, slots, role, session} = await createActivityFixture();
 
-    it('keeps recommendation lifetime and both foreign endpoint refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
-        const {owner, participant, planId, slots, session} = await createActivityFixture();
-        const repository = AppDataSource.getRepository(ActivityAssignmentRecommendation);
-        const foreignPlanId = await activityService.createActivityPlanTx(owner.id, 'Foreign recommendation endpoint', '',
-            '2027-06-01', '2027-06-03', [{title: 'Foreign plan slot', day: '2027-06-02', pos: 0,
-                startTime: '11:00', endTime: '12:00', maxAssignees: 1}]);
-        const [foreignSlot] = await activityService.getActivitySlotsFlat(foreignPlanId);
-        const base = {item: {id: slots[1].id}, profile: {id: participant.id}, operation: 'ASSIGN' as const};
-        const generated = await repository.save({...base, entity: {id: planId}, status: 'PENDING', manual: false});
-        const manual = await repository.save({...base, entity: {id: planId}, status: 'PENDING', manual: true});
-        const reviewed = await repository.save({...base, entity: {id: planId}, status: 'APPROVED', manual: false});
-        const foreignPending = await repository.save({...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'PENDING', manual: false});
-        const foreignReviewed = await repository.save({...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'APPROVED', manual: false});
-        const retained = await repository.find({where: {id: In([foreignPending.id, foreignReviewed.id])}, order: {id: 'ASC'}});
-        expect(retained.map(row => row.entityId)).toEqual([foreignPlanId, foreignPlanId]);
-        const selected = [generated.id, manual.id, reviewed.id].sort();
-        expect((await recommendationService.getRecommendations(planId)).map(row => row.id).sort()).toEqual(selected);
-        expect((await recommendationService.getRecommendationsForPlans([planId])).map(row => row.id).sort()).toEqual(selected);
-        expect(await recommendationService.getRecommendationsForPlans([])).toEqual([]);
-        const context = await buildPlanRecommendationContext(planId);
+            // Inspect populated actual assignment/participant/role sources before baseline calculation or the later oversized-plan paging branch.
+            const physical = await buildPlanRecommendationContext(planId);
+            expect(physical.slots.map(slot => slot.id)).toEqual(slots.map(slot => slot.id));
+            expect(physical.participants).toEqual([expect.objectContaining({profileId: participant.id})]);
+            expect(physical.existingAssignments[`profile:${participant.id}`]).toHaveLength(1);
+            const baseline = await calculateBaselineRequirement(planId);
+            expect(baseline).toMatchObject({feasible: true, totalRequiredShifts: 2});
+            const analysis = await getActivityRequirementAnalysis(planId);
+            expect(analysis.allRoles).toEqual([expect.objectContaining({id: role.id, title: 'Setup lead'})]);
+            expect(analysis.calculation.assignedShiftCounts[`profile:${participant.id}`]).toBe(1);
 
-        // Worker memory exposes the operation facts used by calculation.
-        expect(context.existingRecommendations).toHaveLength(3);
-        for (const [status, manual] of [['PENDING', false], ['PENDING', true], ['APPROVED', false]] as const) {
-            expect(context.existingRecommendations).toContainEqual(expect.objectContaining({itemId: slots[1].id,
-                profileId: participant.id, operation: 'ASSIGN', status, manual}));
-        }
+            // Persist a real role requirement before extending the stored date range; bounded settings pages must retain that row.
+            await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: role.id}, requiredShifts: 1});
+            await AppDataSource.getRepository(ActivityPlan).update(planId, {endDate: '2037-06-03'});
+            expect(await activityController.readActivityRequirements(planId, session, 1, 'roles'))
+                .toMatchObject({paging: {readOnly: true, total: 1}, roleRequirements: [{roleId: String(role.id), requiredShifts: 1}]});
+        }), 30_000);
 
-        for (const endpoint of ['item', 'sourceItem'] as const) {
-            const crossPlan = await repository.save({...base, entity: {id: planId},
-                item: {id: endpoint === 'item' ? foreignSlot.id : slots[1].id},
-                sourceItem: endpoint === 'sourceItem' ? {id: foreignSlot.id} : null,
-                status: 'PENDING', operation: endpoint === 'sourceItem' ? 'REASSIGN' : 'ASSIGN'});
-            try {
-                const before = await snapshotMigrationDatabase(runner);
-                for (const read of [() => recommendationService.getRecommendations(planId),
-                () => recommendationService.getRecommendationsForPlans([planId, foreignPlanId]),
-                () => getRecommendations(planId, session, false)]) {
-                    await expect(read()).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
+        /**
+         * Save one generated pending recommendation through the actual writer and inspect its stored nonmanual provenance.
+         * Read and approve that same row through native feature owners, requiring its genuine ID/parent and approved status retained.
+         * Remove the existing first-slot assignment and rebuild worker context: no committed assignment remains, while the saved recommendation memory still contains one entry.
+         */
+        it('persists and reviews Activity recommendations on an ordinary generated UUID graph', withIntegrationDatabaseFixture(async () => {
+            const {participant, planId, slots, session} = await createActivityFixture();
+
+            // Persist one actual generated pending recommendation before native read/review and later detached memory inspection.
+            await saveGeneratedRecommendations(planId, [{itemId: slots[1].id, profileId: participant.id, operation: 'ASSIGN', status: 'PENDING'}]);
+            const [saved] = await recommendationService.getRecommendations(planId);
+            expect(saved).toMatchObject({entityId: planId, status: 'PENDING', manual: false});
+            expect((await getRecommendations(planId, session, false)).recommendations).toEqual([expect.objectContaining({id: saved.id})]);
+            await updateRecommendations(planId, {recommendations: [{id: saved.id, itemId: slots[1].id, profileId: participant.id,
+                    operation: 'ASSIGN', status: 'APPROVED', manual: false}]}, session);
+            expect(await recommendationService.getRecommendations(planId)).toEqual([expect.objectContaining({id: saved.id,
+                entityId: planId, status: 'APPROVED'})]);
+
+            // Remove only the saved committed first-slot membership and rebuild context while retaining the reviewed recommendation memory.
+            await unassignActivityAssignmentRole(slots[0].id, participant.id);
+            const context = await buildPlanRecommendationContext(planId);
+            expect(context.existingAssignments[`profile:${participant.id}`] ?? []).toEqual([]);
+            expect(context.existingRecommendations).toHaveLength(1);
+        }), 30_000);
+
+        /**
+         * Persist generated, manual and reviewed local recommendations plus independent foreign pending/reviewed rows.
+         * Compare single/plural/empty DBAL reads and detached worker memory before challenging cross-plan target and sourceItem endpoints.
+         * Each malformed row must reject real single/plural/native reads without changing its snapshot and is removed in its own finally.
+         * Then exercise generated-pending replacement, scoped apply/reject/delete and full local replacement, requiring exact foreign rows retained throughout.
+         */
+        it('keeps recommendation lifetime and both foreign endpoint refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
+            const {owner, participant, planId, slots, session} = await createActivityFixture();
+            const repository = AppDataSource.getRepository(ActivityAssignmentRecommendation);
+
+            // Create a genuine independent plan/slot before seeding local and foreign recommendation lifetimes.
+            const foreignPlanId = await activityService.createActivityPlanTx(owner.id, 'Foreign recommendation endpoint', '',
+                '2027-06-01', '2027-06-03', [{title: 'Foreign plan slot', day: '2027-06-02', pos: 0,
+                    startTime: '11:00', endTime: '12:00', maxAssignees: 1}]);
+            const [foreignSlot] = await activityService.getActivitySlotsFlat(foreignPlanId);
+            const base = {item: {id: slots[1].id}, profile: {id: participant.id}, operation: 'ASSIGN' as const};
+            const generated = await repository.save({...base, entity: {id: planId}, status: 'PENDING', manual: false});
+            const manual = await repository.save({...base, entity: {id: planId}, status: 'PENDING', manual: true});
+            const reviewed = await repository.save({...base, entity: {id: planId}, status: 'APPROVED', manual: false});
+            const foreignPending = await repository.save({...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'PENDING', manual: false});
+            const foreignReviewed = await repository.save({...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'APPROVED', manual: false});
+            const retained = await repository.find({where: {id: In([foreignPending.id, foreignReviewed.id])}, order: {id: 'ASC'}});
+            expect(retained.map(row => row.entityId)).toEqual([foreignPlanId, foreignPlanId]);
+            const selected = [generated.id, manual.id, reviewed.id].sort();
+            expect((await recommendationService.getRecommendations(planId)).map(row => row.id).sort()).toEqual(selected);
+            expect((await recommendationService.getRecommendationsForPlans([planId])).map(row => row.id).sort()).toEqual(selected);
+            expect(await recommendationService.getRecommendationsForPlans([])).toEqual([]);
+            const context = await buildPlanRecommendationContext(planId);
+
+            // Worker memory exposes the operation facts used by calculation.
+            expect(context.existingRecommendations).toHaveLength(3);
+            for (const [status, manual] of [['PENDING', false], ['PENDING', true], ['APPROVED', false]] as const) {
+                expect(context.existingRecommendations).toContainEqual(expect.objectContaining({itemId: slots[1].id,
+                    profileId: participant.id, operation: 'ASSIGN', status, manual}));
+            }
+
+            // Challenge actual cross-plan target and source endpoints separately, keeping every other FK valid and removing each malformed row in finally.
+            for (const endpoint of ['item', 'sourceItem'] as const) {
+                const crossPlan = await repository.save({...base, entity: {id: planId},
+                    item: {id: endpoint === 'item' ? foreignSlot.id : slots[1].id},
+                    sourceItem: endpoint === 'sourceItem' ? {id: foreignSlot.id} : null,
+                    status: 'PENDING', operation: endpoint === 'sourceItem' ? 'REASSIGN' : 'ASSIGN'});
+                try {
+                    const before = await snapshotMigrationDatabase(runner);
+                    for (const read of [
+
+                        /**
+                         * Read this plan's actual recommendation rows through the single-plan DBAL owner.
+                         * Return its real promise so the shared loop observes endpoint scope rejection before accepting a partial collection.
+                         * The callback neither edits the malformed row nor supplies an expected recommendation result.
+                         */
+                        () => recommendationService.getRecommendations(planId),
+
+                        /**
+                         * Read both actual local and foreign plans through the plural recommendation DBAL owner.
+                         * Including both roots must still reject an endpoint belonging to the wrong parent of its individual recommendation.
+                         * Return the actual failure unchanged rather than treating membership in the selected batch as containment.
+                         */
+                        () => recommendationService.getRecommendationsForPlans([planId, foreignPlanId]),
+
+                        /**
+                         * Read the same plan through its real native recommendation feature owner with the explicit supplied actor.
+                         * Disable read-entry maintenance as before and return the actual endpoint refusal to the shared assertion loop.
+                         * This callback creates no HTTP Session and does not repair the malformed persistence fixture.
+                         */
+                        () => getRecommendations(planId, session, false)]) {
+                        await expect(read()).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
+                    }
+                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                } finally {
+
+                    // Remove only the intentionally malformed endpoint row after success or failure so the next endpoint and lifecycle operations see their original graph.
+                    await repository.delete(crossPlan.id);
                 }
+            }
+
+            // Real generation owns only this Plan's generated pending rows. Manual/reviewed
+            // history and actual foreign-Plan rows retain their independent lifetime.
+            await saveGeneratedRecommendations(planId, []);
+            expect(await repository.findOneBy({id: generated.id})).toBeNull();
+            expect((await recommendationService.getRecommendations(planId)).map(row => row.id).sort())
+                .toEqual([manual.id, reviewed.id].sort());
+
+            // Apply/reject/delete requested IDs only within this plan, including foreign IDs as explicit refusal-to-broaden witnesses.
+            await recommendationService.markRecommendationsApplied(planId, [manual.id, foreignPending.id]);
+            expect(await repository.findOneByOrFail({id: manual.id})).toMatchObject({status: 'APPLIED', hidden: true});
+            await recommendationService.markRecommendationsRejected(planId, [reviewed.id, foreignReviewed.id]);
+            expect(await repository.findOneByOrFail({id: reviewed.id})).toMatchObject({status: 'REJECTED'});
+            await recommendationService.deleteRecommendations(planId, [manual.id, foreignPending.id]);
+            expect(await repository.findOneBy({id: manual.id})).toBeNull();
+            await recommendationService.replaceRecommendations(planId, []);
+            expect(await recommendationService.getRecommendations(planId)).toEqual([]);
+            expect(await repository.find({where: {id: In([foreignPending.id, foreignReviewed.id])}, order: {id: 'ASC'}})).toEqual(retained);
+        }), 30_000);
+
+        /**
+         * Persist genuine local role/override/stay settings plus separate foreign-plan equivalents and inspect every bounded page/configuration/analysis projection.
+         * Challenge a local role requirement and override pointing to the foreign role; actual readers must reject without mutating snapshots before each malformed row is removed.
+         * Replace local active requirements/settings, then clear role/override sets and require the real settings row to survive with empty optional joins.
+         * A general nullable-role override must remain valid, and every independent foreign requirement/override/stay row must retain its saved identity/value.
+         */
+        it('keeps requirement configuration and both foreign reference refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
+            const {owner, participant, planId, role} = await createActivityFixture();
+
+            // Persist a real foreign role/settings graph so requirement containment checks are stronger than missing-FK rejection.
+            const foreignPlanId = await activityService.createActivityPlanTx(owner.id, 'Foreign requirement role', '',
+                '2027-06-01', '2027-06-03', [{title: 'Foreign role slot', day: '2027-06-02', pos: 0,
+                    startTime: '11:00', endTime: '12:00', maxAssignees: 1}]);
+            const foreignPlan = await activityService.getActivityPlanById(foreignPlanId);
+            const [foreignRole] = await addActivityRole(foreignPlan!, {name: 'Other plan role'});
+            const roles = AppDataSource.getRepository(ActivityPlanRequirement);
+            const overrides = AppDataSource.getRepository(ActivityPlanRequirementOverride);
+            const stays = AppDataSource.getRepository(ActivityPlanStayRequirement);
+            const requirement = await roles.save({entity: {id: planId}, role: {id: role.id}, requiredShifts: 1});
+            const override = await overrides.save({entity: {id: planId}, profile: {id: participant.id}, role: {id: role.id}, requiredShifts: 2});
+            const stay = await stays.save({entity: {id: planId}, stayDays: 1, requiredShifts: 1});
+            const foreignRequirement = await roles.save({entity: {id: foreignPlanId}, role: {id: foreignRole.id}, requiredShifts: 99});
+            const foreignOverride = await overrides.save({entity: {id: foreignPlanId}, profile: {id: owner.id}, role: {id: foreignRole.id}, requiredShifts: 99});
+            const foreignStay = await stays.save({entity: {id: foreignPlanId}, stayDays: 2, requiredShifts: 99});
+            const retained = {
+                role: await roles.findOneByOrFail({id: foreignRequirement.id}), override: await overrides.findOneByOrFail({id: foreignOverride.id}),
+                stay: await stays.findOneByOrFail({id: foreignStay.id}),
+            };
+            expect([retained.role.entityId, retained.override.entityId, retained.stay.entityId]).toEqual([foreignPlanId, foreignPlanId, foreignPlanId]);
+            expect(await requirementService.getRequirementPage(planId, 'roles', 1))
+                .toMatchObject({total: 1, roleRequirements: [{id: requirement.id}]});
+            expect(await requirementService.getRequirementPage(planId, 'overrides', 1))
+                .toMatchObject({total: 1, overrides: [{id: override.id}]});
+            expect(await requirementService.getRequirementPage(planId, 'stays', 1))
+                .toMatchObject({total: 1, stayRequirements: [{id: stay.id}]});
+            expect(await requirementService.getRequirementConfiguration(planId))
+                .toMatchObject({plan: {id: planId}, roleRequirements: [{id: requirement.id}], overrides: [{id: override.id}],
+                    stayRequirements: [{id: stay.id}]});
+            expect(await requirementService.getRequirementConfiguration(planId, AppDataSource.manager, false))
+                .toMatchObject({stayRequirements: []});
+            expect((await getActivityRequirementAnalysis(planId)).requirementConfig)
+                .toMatchObject({roleRequirements: [{id: requirement.id}], overrides: [{id: override.id}], stayRequirements: [{id: stay.id}]});
+
+            {
+
+                // Insert one real local requirement pointing to the foreign role, then compare all actual reader failures and complete storage preservation.
+                const crossRole = await roles.save({entity: {id: planId}, role: {id: foreignRole.id}, requiredShifts: 1});
+                try {
+                    const crossRoleBefore = await snapshotMigrationDatabase(runner);
+                    await expect(requirementService.getRequirementPage(planId, 'roles', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                    await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                    await expect(getActivityRequirementAnalysis(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                    expect(await snapshotMigrationDatabase(runner)).toEqual(crossRoleBefore);
+                } finally {
+
+                    // Remove the exact malformed role requirement in finally before inspecting a separate malformed override.
+                    await roles.delete(crossRole.id);
+                }
+            }
+            {
+
+                // Keep a separate valid Profile and foreign role on the local override to challenge the same loaded-role scope independently.
+                const crossOverride = await overrides.save({entity: {id: planId}, profile: {id: owner.id},
+                    role: {id: foreignRole.id}, requiredShifts: 1});
+                try {
+                    const crossOverrideBefore = await snapshotMigrationDatabase(runner);
+                    await expect(requirementService.getRequirementPage(planId, 'overrides', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                    await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                    expect(await snapshotMigrationDatabase(runner)).toEqual(crossOverrideBefore);
+                } finally {
+
+                    // Remove only the malformed override after its actual page/configuration refusal checks.
+                    await overrides.delete(crossOverride.id);
+                }
+            }
+
+            // Replace local active collections/settings through the real transaction, retaining explicit saved override identity and independent foreign rows.
+            await requirementService.replaceRequirements(planId, [{roleId: role.id, requiredShifts: 2}],
+                [{id: override.id, profileId: participant.id, roleId: role.id, requiredShifts: 3}], {generalRequiredShifts: 2},
+                [{stayDays: 1, requiredShifts: 2}], undefined, 1);
+            expect(await requirementService.getRequirementConfiguration(planId))
+                .toMatchObject({plan: {generalRequiredShifts: 2}, roleRequirements: [{requiredShifts: 2}],
+                    overrides: [{id: override.id, requiredShifts: 3}], stayRequirements: [{stayDays: 1, requiredShifts: 2}]});
+            await requirementService.replaceRoleRequirements(planId, []);
+            await requirementService.replaceRequirementOverrides(planId, []);
+
+            // A plan with no optional child rows remains a real settings row;
+            // another Plan's rows cannot make either LEFT JOIN mandatory.
+            expect(await requirementService.getRequirementConfiguration(planId))
+                .toMatchObject({plan: {id: planId}, roleRequirements: [], overrides: []});
+            expect(await requirementService.getRequirementPage(planId, 'roles', 1)).toMatchObject({total: 0, roleRequirements: []});
+
+            // Persist the legitimate general override with no role after clearing optional role/override rows; a real nullable relation remains valid.
+            const generalOverride = await overrides.save({entity: {id: planId}, profile: {id: participant.id}, role: null, requiredShifts: 1});
+            expect(await requirementService.getRequirementConfiguration(planId))
+                .toMatchObject({overrides: [{id: generalOverride.id, role: null, requiredShifts: 1}]});
+            expect(await roles.findOneByOrFail({id: foreignRequirement.id})).toEqual(retained.role);
+            expect(await overrides.findOneByOrFail({id: foreignOverride.id})).toEqual(retained.override);
+            expect(await stays.findOneByOrFail({id: foreignStay.id})).toEqual(retained.stay);
+        }), 30_000);
+
+        /**
+         * For both List families, persist an assignment whose real root differs from its item's actual parent.
+         * Require locked membership/count absence, scoped assignment-read refusal and zero unassignment while preserving the complete snapshot.
+         * Then persist Activity assignment, named-role, requirement and recommendation cross-plan references whose independent parents exist.
+         * Actual assignment/locked-baseline/requirement/recommendation readers must reject their dedicated scope errors before any row changes.
+         */
+        it('enforces shared-parent containment with ordinary UUID rows and valid foreign keys', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            for (const model of listIdentityCases) {
+
+                // Create two existing List roots and one item/assignment with mismatched raw parents so containment cannot be mistaken for FK existence.
+                const roots = getRootRepository(AppDataSource.manager, model.type);
+                const left = await roots.save({id: randomUUID(), title: 'Assignment parent', owner: {id: owner.id}});
+                const right = await roots.save({id: randomUUID(), title: 'Item parent', owner: {id: owner.id}});
+                const item = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).save({id: randomUUID(),
+                    entity: {id: right.id}, profile: {id: owner.id}, title: 'Other parent item', pos: 0, maxAssignees: 1});
+                const assignment = await AppDataSource.getRepository<PackingAssignment | DriversAssignment>(model.assignment)
+                    .save({entity: {id: left.id}, item: {id: item.id}, profile: {id: owner.id}});
+                const before = await snapshotMigrationDatabase(runner);
+                await AppDataSource.transaction(
+
+                    /**
+                     * Read the actual List item and its parent-qualified membership/count on this transaction manager.
+                     * The independently valid assignment FK points at another List, so require null existing membership and zero scoped count despite a real item.
+                     * Return after those assertions without mutating storage; the surrounding case compares its complete real snapshot separately.
+                     */
+                    async manager => {
+                        const locked = await getLockedListAssignment(model.type, manager, item.id, owner.id);
+                        expect(locked.item?.id).toBe(item.id);
+                        expect(locked.existing).toBeNull();
+                        expect(locked.count).toBe(0);
+                    });
+                const readAssignment = model.type === 'packing' ? packingService.getPackingAssignmentById : driverService.getDriversAssignmentById;
+                await expect(readAssignment(assignment.id)).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                const counts = model.type === 'packing' ? await packingService.getPackingAssignmentCounts(right.id)
+                    : await driverService.getDriversAssignmentCounts(right.id);
+                expect(counts).toEqual({});
+                const remove = model.type === 'packing' ? packingService.unassignPackingItem : driverService.unassignDriversItem;
+                expect(await remove(item.id, owner.id)).toBe(0);
                 expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            } finally {
-                await repository.delete(crossPlan.id);
             }
-        }
 
-        // Real generation owns only this Plan's generated pending rows. Manual/reviewed
-        // history and actual foreign-Plan rows retain their independent lifetime.
-        await saveGeneratedRecommendations(planId, []);
-        expect(await repository.findOneBy({id: generated.id})).toBeNull();
-        expect((await recommendationService.getRecommendations(planId)).map(row => row.id).sort())
-            .toEqual([manual.id, reviewed.id].sort());
-        await recommendationService.markRecommendationsApplied(planId, [manual.id, foreignPending.id]);
-        expect(await repository.findOneByOrFail({id: manual.id})).toMatchObject({status: 'APPLIED', hidden: true});
-        await recommendationService.markRecommendationsRejected(planId, [reviewed.id, foreignReviewed.id]);
-        expect(await repository.findOneByOrFail({id: reviewed.id})).toMatchObject({status: 'REJECTED'});
-        await recommendationService.deleteRecommendations(planId, [manual.id, foreignPending.id]);
-        expect(await repository.findOneBy({id: manual.id})).toBeNull();
-        await recommendationService.replaceRecommendations(planId, []);
-        expect(await recommendationService.getRecommendations(planId)).toEqual([]);
-        expect(await repository.find({where: {id: In([foreignPending.id, foreignReviewed.id])}, order: {id: 'ASC'}})).toEqual(retained);
-    }), 30_000);
-
-    it('keeps requirement configuration and both foreign reference refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
-        const {owner, participant, planId, role} = await createActivityFixture();
-        const foreignPlanId = await activityService.createActivityPlanTx(owner.id, 'Foreign requirement role', '',
-            '2027-06-01', '2027-06-03', [{title: 'Foreign role slot', day: '2027-06-02', pos: 0,
-                startTime: '11:00', endTime: '12:00', maxAssignees: 1}]);
-        const foreignPlan = await activityService.getActivityPlanById(foreignPlanId);
-        const [foreignRole] = await addActivityRole(foreignPlan!, {name: 'Other plan role'});
-        const roles = AppDataSource.getRepository(ActivityPlanRequirement);
-        const overrides = AppDataSource.getRepository(ActivityPlanRequirementOverride);
-        const stays = AppDataSource.getRepository(ActivityPlanStayRequirement);
-        const requirement = await roles.save({entity: {id: planId}, role: {id: role.id}, requiredShifts: 1});
-        const override = await overrides.save({entity: {id: planId}, profile: {id: participant.id}, role: {id: role.id}, requiredShifts: 2});
-        const stay = await stays.save({entity: {id: planId}, stayDays: 1, requiredShifts: 1});
-        const foreignRequirement = await roles.save({entity: {id: foreignPlanId}, role: {id: foreignRole.id}, requiredShifts: 99});
-        const foreignOverride = await overrides.save({entity: {id: foreignPlanId}, profile: {id: owner.id}, role: {id: foreignRole.id}, requiredShifts: 99});
-        const foreignStay = await stays.save({entity: {id: foreignPlanId}, stayDays: 2, requiredShifts: 99});
-        const retained = {
-            role: await roles.findOneByOrFail({id: foreignRequirement.id}), override: await overrides.findOneByOrFail({id: foreignOverride.id}),
-            stay: await stays.findOneByOrFail({id: foreignStay.id}),
-        };
-        expect([retained.role.entityId, retained.override.entityId, retained.stay.entityId]).toEqual([foreignPlanId, foreignPlanId, foreignPlanId]);
-        expect(await requirementService.getRequirementPage(planId, 'roles', 1))
-            .toMatchObject({total: 1, roleRequirements: [{id: requirement.id}]});
-        expect(await requirementService.getRequirementPage(planId, 'overrides', 1))
-            .toMatchObject({total: 1, overrides: [{id: override.id}]});
-        expect(await requirementService.getRequirementPage(planId, 'stays', 1))
-            .toMatchObject({total: 1, stayRequirements: [{id: stay.id}]});
-        expect(await requirementService.getRequirementConfiguration(planId))
-            .toMatchObject({plan: {id: planId}, roleRequirements: [{id: requirement.id}], overrides: [{id: override.id}],
-                stayRequirements: [{id: stay.id}]});
-        expect(await requirementService.getRequirementConfiguration(planId, AppDataSource.manager, false))
-            .toMatchObject({stayRequirements: []});
-        expect((await getActivityRequirementAnalysis(planId)).requirementConfig)
-            .toMatchObject({roleRequirements: [{id: requirement.id}], overrides: [{id: override.id}], stayRequirements: [{id: stay.id}]});
-
-        {
-            const crossRole = await roles.save({entity: {id: planId}, role: {id: foreignRole.id}, requiredShifts: 1});
-            try {
-                const crossRoleBefore = await snapshotMigrationDatabase(runner);
-                await expect(requirementService.getRequirementPage(planId, 'roles', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-                await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-                await expect(getActivityRequirementAnalysis(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-                expect(await snapshotMigrationDatabase(runner)).toEqual(crossRoleBefore);
-            } finally {
-                await roles.delete(crossRole.id);
-            }
-        }
-        {
-            const crossOverride = await overrides.save({entity: {id: planId}, profile: {id: owner.id},
-                role: {id: foreignRole.id}, requiredShifts: 1});
-            try {
-                const crossOverrideBefore = await snapshotMigrationDatabase(runner);
-                await expect(requirementService.getRequirementPage(planId, 'overrides', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-                await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-                expect(await snapshotMigrationDatabase(runner)).toEqual(crossOverrideBefore);
-            } finally {
-                await overrides.delete(crossOverride.id);
-            }
-        }
-
-        await requirementService.replaceRequirements(planId, [{roleId: role.id, requiredShifts: 2}],
-            [{id: override.id, profileId: participant.id, roleId: role.id, requiredShifts: 3}], {generalRequiredShifts: 2},
-            [{stayDays: 1, requiredShifts: 2}], undefined, 1);
-        expect(await requirementService.getRequirementConfiguration(planId))
-            .toMatchObject({plan: {generalRequiredShifts: 2}, roleRequirements: [{requiredShifts: 2}],
-                overrides: [{id: override.id, requiredShifts: 3}], stayRequirements: [{stayDays: 1, requiredShifts: 2}]});
-        await requirementService.replaceRoleRequirements(planId, []);
-        await requirementService.replaceRequirementOverrides(planId, []);
-
-        // A plan with no optional child rows remains a real settings row;
-        // another Plan's rows cannot make either LEFT JOIN mandatory.
-        expect(await requirementService.getRequirementConfiguration(planId))
-            .toMatchObject({plan: {id: planId}, roleRequirements: [], overrides: []});
-        expect(await requirementService.getRequirementPage(planId, 'roles', 1)).toMatchObject({total: 0, roleRequirements: []});
-        const generalOverride = await overrides.save({entity: {id: planId}, profile: {id: participant.id}, role: null, requiredShifts: 1});
-        expect(await requirementService.getRequirementConfiguration(planId))
-            .toMatchObject({overrides: [{id: generalOverride.id, role: null, requiredShifts: 1}]});
-        expect(await roles.findOneByOrFail({id: foreignRequirement.id})).toEqual(retained.role);
-        expect(await overrides.findOneByOrFail({id: foreignOverride.id})).toEqual(retained.override);
-        expect(await stays.findOneByOrFail({id: foreignStay.id})).toEqual(retained.stay);
-    }), 30_000);
-
-    it('enforces shared-parent containment with ordinary UUID rows and valid foreign keys', withIntegrationDatabaseFixture(async () => {
-        const owner = await persistIntegrationProfile();
-        for (const model of listIdentityCases) {
-            const roots = getRootRepository(AppDataSource.manager, model.type);
-            const left = await roots.save({id: randomUUID(), title: 'Assignment parent', owner: {id: owner.id}});
-            const right = await roots.save({id: randomUUID(), title: 'Item parent', owner: {id: owner.id}});
-            const item = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).save({id: randomUUID(),
-                entity: {id: right.id}, profile: {id: owner.id}, title: 'Other parent item', pos: 0, maxAssignees: 1});
-            const assignment = await AppDataSource.getRepository<PackingAssignment | DriversAssignment>(model.assignment)
-                .save({entity: {id: left.id}, item: {id: item.id}, profile: {id: owner.id}});
+            // Build separate actual Activity plan and role/slot parents before seeding each independently valid but cross-plan relationship.
+            const planId = await activityService.createActivityPlanTx(owner.id, 'Assignment plan', '', '2027-06-01', '2027-06-03', []);
+            const otherPlanId = await activityService.createActivityPlanTx(owner.id, 'Slot and role plan', '', '2027-06-01', '2027-06-03', []);
+            const slots = AppDataSource.getRepository(ActivitySlot);
+            const ownSlot = await slots.save({id: randomUUID(), entity: {id: planId}, profile: {id: owner.id},
+                title: 'Own-plan slot', day: '2027-06-01', pos: 0});
+            const otherSlot = await slots.save({id: randomUUID(), entity: {id: otherPlanId}, profile: {id: owner.id},
+                title: 'Other-plan slot', day: '2027-06-01', pos: 0});
+            const assignments = AppDataSource.getRepository(ActivityAssignment);
+            const crossSlot = await assignments.save({entity: {id: planId}, item: {id: otherSlot.id}, profile: {id: owner.id}});
+            const ownAssignment = await assignments.save({entity: {id: planId}, item: {id: ownSlot.id}, profile: {id: owner.id}});
+            const otherRole = await AppDataSource.getRepository(ActivityRole).save({entity: {id: otherPlanId}, title: 'Other-plan role', isDefault: false});
+            await AppDataSource.getRepository(ActivityAssignmentRole).save({assignment: {id: ownAssignment.id}, role: {id: otherRole.id}});
+            await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: otherRole.id}, requiredShifts: 1});
+            await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({entity: {id: planId}, item: {id: otherSlot.id},
+                profile: {id: owner.id}, status: 'PENDING', operation: 'ASSIGN'});
             const before = await snapshotMigrationDatabase(runner);
-            await AppDataSource.transaction(async manager => {
-                const locked = await getLockedListAssignment(model.type, manager, item.id, owner.id);
-                expect(locked.item?.id).toBe(item.id);
-                expect(locked.existing).toBeNull();
-                expect(locked.count).toBe(0);
-            });
-            const readAssignment = model.type === 'packing' ? packingService.getPackingAssignmentById : driverService.getDriversAssignmentById;
-            await expect(readAssignment(assignment.id)).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            const counts = model.type === 'packing' ? await packingService.getPackingAssignmentCounts(right.id)
-                : await driverService.getDriversAssignmentCounts(right.id);
-            expect(counts).toEqual({});
-            const remove = model.type === 'packing' ? packingService.unassignPackingItem : driverService.unassignDriversItem;
-            expect(await remove(item.id, owner.id)).toBe(0);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-        }
+            await expect(activityService.getActivitySlotAssignmentById(crossSlot.id)).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+            await expect(AppDataSource.transaction(
 
-        const planId = await activityService.createActivityPlanTx(owner.id, 'Assignment plan', '', '2027-06-01', '2027-06-03', []);
-        const otherPlanId = await activityService.createActivityPlanTx(owner.id, 'Slot and role plan', '', '2027-06-01', '2027-06-03', []);
-        const slots = AppDataSource.getRepository(ActivitySlot);
-        const ownSlot = await slots.save({id: randomUUID(), entity: {id: planId}, profile: {id: owner.id},
-            title: 'Own-plan slot', day: '2027-06-01', pos: 0});
-        const otherSlot = await slots.save({id: randomUUID(), entity: {id: otherPlanId}, profile: {id: owner.id},
-            title: 'Other-plan slot', day: '2027-06-01', pos: 0});
-        const assignments = AppDataSource.getRepository(ActivityAssignment);
-        const crossSlot = await assignments.save({entity: {id: planId}, item: {id: otherSlot.id}, profile: {id: owner.id}});
-        const ownAssignment = await assignments.save({entity: {id: planId}, item: {id: ownSlot.id}, profile: {id: owner.id}});
-        const otherRole = await AppDataSource.getRepository(ActivityRole).save({entity: {id: otherPlanId}, title: 'Other-plan role', isDefault: false});
-        await AppDataSource.getRepository(ActivityAssignmentRole).save({assignment: {id: ownAssignment.id}, role: {id: otherRole.id}});
-        await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: otherRole.id}, requiredShifts: 1});
-        await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({entity: {id: planId}, item: {id: otherSlot.id},
-            profile: {id: owner.id}, status: 'PENDING', operation: 'ASSIGN'});
-        const before = await snapshotMigrationDatabase(runner);
-        await expect(activityService.getActivitySlotAssignmentById(crossSlot.id)).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-        await expect(AppDataSource.transaction(async manager => {
-            await activityService.lockActivityPlan(manager, planId);
-            return activityService.getLockedPlanAssignments(manager, planId);
-        })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-        await expect(requirementService.getRequirementPage(planId, 'roles', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-        await expect(recommendationService.getRecommendations(planId)).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    }), 30_000);
-});
+                /**
+                 * Lock this actual Activity plan and read its complete locked assignment baseline on the supplied transaction manager.
+                 * Return the real baseline promise unchanged so malformed assignment/role parent evidence reaches the outer RootIdentityScopeError assertion.
+                 * No alternate plan, repaired relationship or test-generated assignment set is supplied inside this transaction.
+                 */
+                async manager => {
+                    await activityService.lockActivityPlan(manager, planId);
+                    return activityService.getLockedPlanAssignments(manager, planId);
+                })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+            await expect(requirementService.getRequirementPage(planId, 'roles', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+            await expect(recommendationService.getRecommendations(planId)).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
+            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        }), 30_000);
+    });

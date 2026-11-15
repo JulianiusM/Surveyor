@@ -1,10 +1,25 @@
 // @vitest-environment happy-dom
-import type {TestFrontendEditorRepresentation} from '../../src/types/TestFrontendTypes';
-import type {ListViewWithActions} from '../../src/types/ListTypes';
-import type {TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendAuthorizedImage} from '../../src/types/FrontendUiTypes';
+
+/** Exercise retained inline/dialog editors, Packing file/checklist drafts and authorized-image lifetimes.
+ * Actual components, queries and command owners consume controlled transport/storage failures; held
+ * deliveries expose confirmation versus read recovery without claiming database or native-browser proof. */
+
+import type {
+    ListSettingsContract,
+    OverviewCardContract,
+    OverviewRegionContract,
+    PackingDuplicateContract,
+    PackingItemViewContract,
+    PackingListViewContract,
+    PackingMetadataContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestFrontendEditorRepresentation} from '../../src/types/tests/TestFrontendTypes';
+import type {ListViewWithActions} from '../../src/types/server/ListTypes';
+import type {TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendAuthorizedImage} from '../../src/types/browser/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -16,19 +31,19 @@ import I18NextVue from 'i18next-vue';
 import PackingPage from '../../src/frontend/features/packing/PackingPage.vue';
 import PackingCreatePage from '../../src/frontend/features/packing/PackingCreatePage.vue';
 import PackingSettings from '../../src/frontend/features/packing/PackingSettings.vue';
-import MetadataFields from '../../src/frontend/components/BasicEntityMetadataFields.vue';
+import MetadataFields from '../../src/frontend/components/entity/BasicEntityMetadataFields.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
-import AppDialog from '../../src/frontend/components/AppDialog.vue';
-import InlineCell from '../../src/frontend/components/InlineCell.vue';
-import EntityHeaderEditor from '../../src/frontend/components/EntityHeaderEditor.vue';
+import AppDialog from '../../src/frontend/components/navigation/AppDialog.vue';
+import InlineCell from '../../src/frontend/components/forms/InlineCell.vue';
+import EntityHeaderEditor from '../../src/frontend/components/entity/EntityHeaderEditor.vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {packingKeys} from '../../src/frontend/app/queryKeys';
-import {useAuthorizedImage} from '../../src/frontend/composables/authorizedImage';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import {packingKeys} from '../../src/frontend/app/queries/queryKeys';
+import {useAuthorizedImage} from '../../src/frontend/composables/entity/authorizedImage';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'component-context-1234567890',
+const session: SessionViewContract & TestSessionProof = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'component-context-1234567890',
     csrfToken: 'component-csrf-1234567890', locale: 'en', activeProfile: {id: profileId, name: 'Owner'},
     profiles: [{id: profileId, name: 'Owner'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true,
@@ -38,16 +53,17 @@ const list: ListViewWithActions<'packing'> = {entityType: 'packing', id: listId,
     archived: false, inheritedArchived: false,
     capabilities: {editTitle: true, editDescription: true, selfAssign: true, addItem: false, reorder: false, manageSettings: true},
     counters: {participants: 0, open: 0, empty: 0}, items: []};
-const metadata: components['schemas']['PackingMetadata'] = {entityType: 'packing', id: listId,
+const metadata: PackingMetadataContract = {entityType: 'packing', id: listId,
     values: {title: list.title, description: list.description}, editableFields: ['title', 'description'],
     currentEventId: null, archived: false, inheritedArchived: false};
-const settings: components['schemas']['ListSettings'] = {id: listId, title: list.title,
+const settings: ListSettingsContract = {id: listId, title: list.title,
     headerUrl: null, headerVersion: null, settingsToken: '"edit-settings"', editableFields: ['title', 'description'],
     currentEvent: null, access: null,
     archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null},
     capabilities: {editHeader: false, linkEvent: false, managePermissions: false, duplicate: false,
         remove: false, archive: false, restore: false, manageArchive: false}};
 
+/** Encode a controlled same-actor JSON result with the fixture's original comparison token. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': session.context, ETag: '"original"'}});
@@ -183,11 +199,15 @@ describe('shared dialog focus', () => {
     });
 });
 
-/** Mount the real packing view with an HTTP-boundary fixture; state and rendering stay production code. */
-async function mountPackingView(view: components['schemas']['PackingListView'],
+/** Mount the real Packing detail/duplicate routes in a fresh actor/locale context.
+ * A supplied handler owns every HTTP result; otherwise the fixture serves the given view or image bytes.
+ * Return the mounted state plus teardown so held reads and component-owned drafts can be retired explicitly. */
+async function mountPackingView(view: PackingListViewContract,
     handler?: TestValueCallback<Request, Promise<Response>>,
     path = `/packing/${listId}`,
-    locale: components['schemas']['SessionView']['locale'] = 'en') {
+    locale: SessionViewContract['locale'] = 'en') {
+
+    /** Delegate real generated requests to the case, or supply only the default view/header representation. */
     const request = vi.fn(async function readPackingFixture(input: RequestInfo | URL) {
         if (handler) return handler(input as Request);
         if (new URL((input as Request).url).pathname.endsWith('/header')) return new Response(new Blob(['image']), {
@@ -207,6 +227,8 @@ async function mountPackingView(view: components['schemas']['PackingListView'],
             provide: {[frontendContextKey as symbol]: context},
         }});
     await flushPromises();
+
+    /** Unmount draft/image owners before canceling remaining query reads and discarding their local cache. */
     async function dispose() {
         wrapper.unmount();
         await context.queryClient.cancelQueries();
@@ -268,6 +290,9 @@ describe('mounted Packing Quick Add confirmation', () => {
             let bootstrapReads = 0;
             let writes = 0;
             const editableList = {...list, capabilities: {...list.capabilities, addItem: true}};
+
+            /** Hold only the first session check, acknowledge each creation once, and let ordinary detail
+             * reads complete independently; component logic decides when confirmed inputs may be released. */
             const mounted = await mountPackingView(editableList, async function quickAddResponse(request): Promise<Response> {
                 const path = new URL(request.url).pathname;
                 if (path === '/api/v1/session') return ++bootstrapReads === 1 ? bootstrap : json(session);
@@ -453,6 +478,9 @@ describe('mounted Packing lifecycle actions', () => {
         let writes = 0;
         const lifecycleSettings = {...settings, archive: {...settings.archive, inherited: action.inherited},
             capabilities: {...settings.capabilities, manageArchive: true, archive: !action.restore, restore: action.restore}};
+
+        /** Count only the selected archive/restore command; separate settings reads supply its admitted
+         * presentation and the real modal owns confirmation, pending state and completion feedback. */
         const mounted = await mountPackingView(list, async function readLifecycle(request): Promise<Response> {
             const path = new URL(request.url).pathname;
             if (request.method === 'POST') {
@@ -503,6 +531,9 @@ describe('mounted Packing header upload selection', () => {
             const uploadResponse = new Promise<void>(function holdUploadResponse(resolve) { releaseUpload = resolve; });
             const headerSettings = {...settings, editableFields: [],
                 capabilities: {...settings.capabilities, editHeader: true}};
+
+            /** Hold the first upload acknowledgement, then independently succeed or fail its settings
+             * reread; write count controls the returned header version without proving stored image bytes. */
             const mounted = await mountPackingView(list, async function headerUploadResponse(request): Promise<Response> {
                 const path = new URL(request.url).pathname;
                 if (request.method === 'PUT' && path.endsWith('/header')) {
@@ -580,6 +611,9 @@ describe('mounted Packing header upload selection', () => {
         async function retainedHeaderSelection() {
             let writes = 0;
             let settingsToken = '"edit-original-header"';
+
+            /** Return a controlled rejection then lose the next upload response while background settings
+             * reads can advance their token; neither response supplies confirmation for the retained file. */
             const mounted = await mountPackingView(list, async function retainedHeaderResponse(request): Promise<Response> {
                 const path = new URL(request.url).pathname;
                 if (request.method === 'PUT' && path.endsWith('/header')) {
@@ -636,7 +670,7 @@ describe('mounted Packing header upload selection', () => {
 
 /** Build an ordinary production row for browser-local checklist tests. The
  * Everyone color makes loss of a checked value visible independently of input state. */
-function checklistItem(id = '33333333-3333-4333-8333-333333333333', position = 0): components['schemas']['PackingItemView'] {
+function checklistItem(id = '33333333-3333-4333-8333-333333333333', position = 0): PackingItemViewContract {
     return {id, title: 'Everyone checklist item', description: null, position, requiredByAll: true,
         maxAssignees: 1, assignedCount: 0, selfAssigned: false, assignees: [], editToken: '"edit-checklist"',
         capabilities: {editTitle: false, editDescription: false, editCapacity: false, showTitleEdit: false,
@@ -1161,7 +1195,7 @@ describe('packing presentation compatibility', () => {
         'recovers cold duplicate admission after unusable %s %s without a denial card or POST', async (status, representation) => {
             let unavailable = true;
             const defaults = {participant: 0, guest: 0, authenticated: 0, public: 0};
-            const duplicate: components['schemas']['PackingDuplicate'] = {title: 'Admitted copy', description: null,
+            const duplicate: PackingDuplicateContract = {title: 'Admitted copy', description: null,
                 eventId: null, items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
                 defaultPermissions: defaults, formContext: {defaults, permissions: [], presets: []}};
             const mounted = await mountPackingView(list, async function readDuplicate(request): Promise<Response> {
@@ -1199,6 +1233,9 @@ describe('packing presentation compatibility', () => {
         const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         let releaseHeld!: TestValueConsumer<Blob>;
         let reads = 0;
+
+        /** Hold the second version's external bytes despite cancellation; the real image owner must abort
+         * its captured signal and ignore late delivery before allocating another object URL. */
         const read = vi.fn(function readImage(_id: string, _scope: unknown, _signal: AbortSignal): Promise<Blob> {
             reads++;
             if (reads === 2) return new Promise(function holdImage(resolve) { releaseHeld = resolve; });
@@ -1254,6 +1291,9 @@ describe('packing presentation compatibility', () => {
             let resolveImage!: TestValueConsumer<Blob>;
             let imageSignal: AbortSignal | undefined;
             const image = new Promise<Blob>(resolve => { resolveImage = resolve; });
+
+            /** Capture the admitted binary read's real signal and hold its bytes across a later session
+             * check; the context barrier controls new dispatch rather than canceling this existing read. */
             const read = vi.fn(function readAdmittedImage(_id: string, _scope: unknown, signal: AbortSignal): Promise<Blob> {
                 imageSignal = signal;
                 return image;
@@ -1453,6 +1493,9 @@ describe('packing presentation compatibility', () => {
         let resolveHidden!: TestValueConsumer<Blob>;
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current-version');
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+        /** Hold the first failure and third byte delivery independently, intentionally ignoring abort
+         * in this external fixture so retired versions/disclosures cannot publish either late outcome. */
         const read = vi.fn(function readHeldImage(_id: string, _scope: unknown, _signal: AbortSignal): Promise<Blob> {
             if (read.mock.calls.length === 1) return new Promise(function holdRetiredImage(_resolve, reject) { rejectHeld = reject; });
             if (read.mock.calls.length === 3) return new Promise(function holdHiddenImage(resolve) { resolveHidden = resolve; });
@@ -1492,12 +1535,12 @@ describe('packing presentation compatibility', () => {
     it('recovers a missing Overview packing image after equal region reads and retains its healthy URL', async () => {
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:overview-recovered');
         const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-        const card: components['schemas']['OverviewCard'] = {id: listId, type: 'packing', title: list.title,
+        const card: OverviewCardContract = {id: listId, type: 'packing', title: list.title,
             description: null, url: `/packing/${listId}`, headerUrl: `/packing/${listId}/header`,
             headerVersion: 'same-overview-image-version', eventContext: null, children: null,
             archived: false, inheritedArchived: false, visibility: 'default', overviewHidden: false,
             capabilities: {archive: false, restore: false, duplicate: false, remove: false}};
-        const region: components['schemas']['OverviewRegion'] = {collection: 'owner', region: 'main', q: '',
+        const region: OverviewRegionContract = {collection: 'owner', region: 'main', q: '',
             type: 'all', availableTypes: ['packing'], page: 1, childPage: 1, eventId: null, pageSize: 24,
             totalEntities: 1, hiddenEntities: 0, regionEntities: 1, matchingEntities: 1,
             totalCards: 1, totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: [card]};
@@ -1584,7 +1627,7 @@ describe('packing presentation compatibility', () => {
     });
 
     it('preserves historical blank capacities, existing Everyone removals and packed color restoration', async () => {
-        const base: components['schemas']['PackingItemView'] = {id: '33333333-3333-4333-8333-333333333333',
+        const base: PackingItemViewContract = {id: '33333333-3333-4333-8333-333333333333',
             title: 'Historical capacity', description: null, position: 0, requiredByAll: false,
             maxAssignees: null, assignedCount: 0, selfAssigned: false, assignees: [], editToken: '"edit-item"',
             capabilities: {editTitle: false, editDescription: false, editCapacity: false, showTitleEdit: false,

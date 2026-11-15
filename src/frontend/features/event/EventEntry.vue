@@ -1,18 +1,31 @@
 <script setup lang="ts">
-import type {FrontendResponseStatus} from '../../../types/FrontendTypes';
 
-import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityEntryRetirement} from '../../../types/FrontendEntityTypes';
+/**
+ * Binds Event guest, ordinary detail and organizer routes to the shared admitted page-entry boundary.
+ * The matched route retains its explicit intent and normalized Event identity; changing regToken advances
+ * an ordinal visit key while the shared entry owner binds the exact document URL, avoiding raw secrets
+ * in query-key tuples. Only a matching initial Event envelope seeds presentation. Guest registration
+ * and its encoded destination preserve token context without a read spending a registration bypass,
+ * and Event-specific denial retirement keeps sibling section/intents and live copied drafts independent.
+ */
+
+
+
+import type {EventResourceEntryContract, GuestRegistrationInputContract} from '../../../types/shared/ApiSchemas';
+import type {FrontendResponseStatus} from '../../../types/shared/FrontendTypes';
+
+
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
+import type {EntityEntryRetirement} from '../../../types/browser/FrontendEntityTypes';
 import {computed, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
-import {resourceRouteIntent} from '../../composables/pageEntry';
-import {eventKeys} from '../../app/queryKeys';
+import {resourceRouteIntent} from '../../composables/navigation/pageEntry';
+import {eventKeys} from '../../app/queries/queryKeys';
 import {useEventApi} from './api';
-import {eventDeniedQueries} from './useEventSection';
+import {eventDeniedQueries} from './reading/useEventSection';
 import EventPage from './EventPage.vue';
-import EntityEntryPage from '../../components/EntityEntryPage.vue';
+import EntityEntryPage from '../../components/entity/EntityEntryPage.vue';
 import GuestEntryPage from '../identity/GuestEntryPage.vue';
 
 const context = useFrontend();
@@ -35,26 +48,45 @@ const destination = computed(() => '/event/' + eventId.value
 const initialDocument = context.initialDocumentFor(route.fullPath);
 const initialEntry = initialDocument?.eventEntry;
 
-/** Admission and detail reads are independent. A typed entry denial must retire private
- * projections even when it unmounts the detail before that read can report its own failure.
- * Public guest admission has its own policy; a participant denial does not revoke it.
- * Copied duplicate drafts also remain independent of their source Event's read authority. */
+/**
+ * Select Event-specific cache retirements for the supplied validated status, captured actor and current route intent.
+ * Delegate to eventDeniedQueries so ordinary denial affects that intent and independently admitted
+ * roster/settings/other views retain their scopes; a missing root broadens retirement appropriately.
+ * Return the selection for the shared entry cache owner, preserving live copied creation drafts
+ * rather than clearing their values merely because source admission changed.
+ */
 function deniedQueries(entry: FrontendResponseStatus, scope: FrontendRequestScope): EntityEntryRetirement {
     return eventDeniedQueries(scope.context, eventId.value, intent.value, entry.status);
 }
 
-/** The server owns the distinction between detail admission and the explicit public guest
- * entry exception. The feature supplies only its route intent and resource identifier. */
-function readEntry(scope: FrontendRequestScope, signal: AbortSignal): Promise<components['schemas']['EventResourceEntry']> {
+/**
+ * Read the current Event identity/intent entry with captured scope, AbortSignal and optional regToken query.
+ * The feature API/server own canonical route and token-context admission, while the shared page-entry
+ * owner fences publication to the current document/visit. This callback neither registers an actor
+ * nor spends a bypass use, and a readable entry does not establish sibling roster/finance grants.
+ */
+function readEntry(scope: FrontendRequestScope, signal: AbortSignal): Promise<EventResourceEntryContract> {
     return api.resourceEntry(eventId.value, intent.value, scope, signal, regToken.value);
 }
 
-/** Inject Event's generated operations into the shared guest presentation. */
+/**
+ * Delegate the current Event guest-presentation read with captured scope, optional signal and retained token argument.
+ * The Event API intentionally sends no regToken on its guest GET; route/identity destination context
+ * remains separate and this read consumes no registration bypass. Return public guest presentation
+ * without fetching private Event sections or creating an identity.
+ */
 function readGuestEntry(scope: FrontendRequestScope, signal?: AbortSignal) {
     return api.guestEntry(eventId.value, scope, signal, regToken.value);
 }
 
-function registerGuest(input: components['schemas']['GuestRegistrationInput'], scope: FrontendRequestScope) {
+/**
+ * Submit explicit guest-registration input for the current Event with captured source scope and optional regToken query.
+ * Return the shared identity-transition result rather than navigating or publishing private state
+ * here; the guest workflow retains the encoded destination and authoritative Session completion.
+ * Identity creation leaves the bypass as later registration context and uncertain delivery cannot
+ * authorize automatic replay of this non-idempotent command.
+ */
+function registerGuest(input: GuestRegistrationInputContract, scope: FrontendRequestScope) {
     return api.registerGuest(eventId.value, input, scope, regToken.value);
 }
 

@@ -3,19 +3,36 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+/**
+ * Recovers an implicit safe application return for existing identity-entry document routes.
+ * The router supplies its local entry path and optional excluded identity-family prefix. Only an absent or literal-empty
+ * next may be filled from a Referer matching configured origin and application path boundary; the canonical safe-return
+ * owner must accept the exact candidate. Redirect to that same entry with its other query choices preserved before any
+ * identity work runs on the subsequent request. Explicit choices, provider state, Session mutation and actual login/logout
+ * remain with their existing route/controller owners rather than this navigation-only middleware.
+ */
+
 import type {RequestHandler} from 'express';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import settings from '../modules/settings';
 
 /**
- * Recover the original identity-entry return from a legitimate internal Referer
- * only when no explicit next was supplied. The shared safe-return owner remains
- * authoritative; this middleware never changes identity or provider state.
+ * Create return-choice middleware for localPart and the optional additional excluded pathname prefix.
+ * The caller supplies its identity-entry redirect path; the middleware considers a Referer only when next is missing or
+ * the literal empty string. Require the configured application origin/path boundary and exact shared safe-return result,
+ * excluding root and either supplied entry-family prefix. Return a handler that redirects with other query choices intact
+ * or calls next unchanged; constructing it authenticates nobody and performs no provider, Session or identity operation.
  */
 export function addNextQuery(localPart: string, notStartsWith?: string): RequestHandler {
 
-    /** Redirect to the same entry with bounded navigation before its existing work. */
-    return /** Fill only an absent, safe same-application return choice. */ function preserveInternalReferrer(req, res, next): void {
+    /**
+     * Retain explicit return input, otherwise recover one eligible same-application Referer destination.
+     * Fall through for absent/malformed URLs, another origin/application, root or excluded entry-family prefixes, or a candidate
+     * the canonical sanitizer would alter. Preserve accepted path/query/fragment and other current query choices while adding
+     * next, then redirect to localPart. That redirect defers the existing identity route work to its following request; invalid
+     * evidence does not manufacture a fallback return or replace even a malformed explicit caller choice.
+     */
+    return function preserveInternalReferrer(req, res, next): void {
 
         // Explicit values, including malformed values, belong to the existing
         // entry sanitizer. A referrer must never replace that caller's choice.
@@ -23,6 +40,7 @@ export function addNextQuery(localPart: string, notStartsWith?: string): Request
         const source = req.get('referer');
         if (!source) return next();
 
+        // Parse both complete URLs before comparing origin and the configured application path boundary.
         let configuredRoot: URL;
         let referrer: URL;
         try {

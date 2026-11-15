@@ -1,5 +1,12 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
+/**
+ * Exercises the actual release-publication CLI against invocation-owned local Git repositories and tar archives.
+ * Cases distinguish verified source, version-only preparation, archived receipts and atomic branch/tag publication,
+ * including branch races, conflicting tags and credential-safe failure evidence. Local fixture copies isolate refs;
+ * no maintained branch, remote service, production release or application database participates in these tests.
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,13 +20,21 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 const command = path.join(project, 'scripts/release-publication.mjs');
 const temporaryRoot = fs.realpathSync(os.tmpdir());
 
+/**
+ * Execute the selected fixture Git argv in cwd and return trimmed stdout, propagating unexpected native failures.
+ * All repository paths are invocation-owned local fixture trees; direct execution avoids shell interpolation.
+ */
 function git(cwd, ...args) {
     return execFileSync('git', args, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 }
 
 let baseline;
 
-/** Build immutable actual Git input once; cases copy it into independent trees. */
+/**
+ * Create/cache the committed local working/bare-origin baseline used by publication cases.
+ * Seed only package metadata and a tested revision, then let each case copy both repositories before mutation.
+ * Return the same baseline identity without sharing writable case refs; the file-level after hook owns its cleanup.
+ */
 function publicationBaseline() {
     if (baseline) return baseline;
     const directory = fs.mkdtempSync(path.join(temporaryRoot, 'surveyor-release-publication-'));
@@ -44,6 +59,10 @@ function publicationBaseline() {
     return baseline;
 }
 
+/**
+ * Remove the cached baseline after all cases, only after its resolved path remains one named temporary-root child.
+ * An uncreated baseline needs no cleanup; unexpected ownership fails before recursive removal.
+ */
 after(() => {
     if (!baseline) return;
     const relative = path.relative(temporaryRoot, fs.realpathSync(baseline.directory));
@@ -51,7 +70,11 @@ after(() => {
     fs.rmSync(baseline.directory, {recursive: true, force: true});
 });
 
-/** Every publication owns a writable copy of both repositories, never shared refs. */
+/**
+ * Run the supplied assertion callback with independent working/origin copies and source-bound CLI helpers.
+ * Repoint the copied remote locally, provide only synthetic CI/version identities and retain cleanup in finally.
+ * Verify the resolved fixture remains a single named temporary-root child before removing its tree on every exit.
+ */
 function fixture(run) {
     const prepared = publicationBaseline();
     const directory = fs.mkdtempSync(path.join(temporaryRoot, 'surveyor-release-publication-'));
@@ -63,7 +86,17 @@ function fixture(run) {
         const revision = prepared.revision;
 
         const environment = {...process.env, GITHUB_SHA: revision, GITHUB_REF: 'refs/heads/main', RELEASE_VERSION: '1.0.1'};
+
+        /**
+         * Run the real publisher's selected operation against this case's local checkout and synthetic CI environment.
+         * Return native stdout/stderr/status for assertions rather than interpreting or rewriting a failed command.
+         */
         const invoke = operation => spawnSync(process.execPath, [command, operation], {cwd: working, env: environment, encoding: 'utf8'});
+
+        /**
+         * Prepare the expected version commit/tag, optionally letting a case mutate parsed package values first.
+         * Keep both refs local so publication assertions can distinguish preparation from actual remote visibility.
+         */
         function bump(extra) {
             for (const file of ['package.json', 'package-lock.json']) {
                 const filename = path.join(working, file);
@@ -77,6 +110,11 @@ function fixture(run) {
             git(working, 'commit', '-m', 'Version bump');
             git(working, 'tag', '-a', 'v1.0.1', '-m', 'Release fixture');
         }
+
+        /**
+         * Build this case's real tar archive with an explicit receipt or the actual record-build CLI output.
+         * Stale/custom receipt input supports rejection witnesses; no simulated archive reader replaces tar.
+         */
         function archive(receipt) {
             fs.mkdirSync(path.join(working, 'release'), {recursive: true});
             fs.mkdirSync(path.join(working, 'artifacts'), {recursive: true});
@@ -84,6 +122,11 @@ function fixture(run) {
             else assert.equal(invoke('record-build').status, 0);
             execFileSync('tar', ['-czf', path.join(working, 'artifacts/surveyor-v1.0.1.tar.gz'), '-C', path.join(working, 'release'), '.']);
         }
+
+        /**
+         * Assert both protected publication invariants on the actual bare-origin refs after a rejected operation.
+         * The branch must still equal the tested revision and the release tag must remain absent.
+         */
         function remoteUnchanged() {
             assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), revision);
             assert.equal(git(origin, 'tag', '--list', 'v1.0.1'), '');
@@ -99,6 +142,10 @@ function fixture(run) {
     }
 }
 
+/**
+ * Verify a detached tested checkout, then advance the actual fixture origin with application changes.
+ * The next source check must reject the advanced branch and publish no release tag.
+ */
 test('pins detached checkout to tested input and rejects branch advancement', () => fixture(({working, origin, revision, invoke, remoteUnchanged}) => {
     git(working, 'checkout', '--detach', revision);
     assert.equal(invoke('verify-source').status, 0);
@@ -113,6 +160,10 @@ test('pins detached checkout to tested input and rejects branch advancement', ()
     assert.equal(git(origin, 'tag', '--list'), '');
 }));
 
+/**
+ * Prepare a valid local version bump without a release archive and attempt publication.
+ * Assert the explicit archive failure and both unchanged remote refs, matching a build that never produced its output.
+ */
 test('build failure or missing archive leaves both remote references unpublished', () => fixture(({invoke, bump, remoteUnchanged}) => {
     bump();
     const result = invoke('publish');
@@ -121,6 +172,10 @@ test('build failure or missing archive leaves both remote references unpublished
     remoteUnchanged();
 }));
 
+/**
+ * Publish a valid version-only commit with the real CLI's receipt inside an actual archive.
+ * Require successful native output/hash evidence and exact branch/tag resolution to that built commit.
+ */
 test('publishes only a version-only commit with its exact archived source receipt', () => fixture(({working, origin, invoke, bump, archive}) => {
     bump();
     archive();
@@ -131,6 +186,10 @@ test('publishes only a version-only commit with its exact archived source receip
     assert.equal(git(origin, 'rev-parse', 'refs/tags/v1.0.1^{commit}'), git(working, 'rev-parse', 'HEAD'));
 }));
 
+/**
+ * Supply an archive whose receipt names the wrong tested/build revisions after valid local preparation.
+ * Publication must fail while leaving the actual remote branch and tag untouched.
+ */
 test('rejects stale archives without publishing branch or tag', () => fixture(({invoke, bump, archive, remoteUnchanged}) => {
     bump();
     archive({version: '1.0.1', testedRevision: 'wrong', buildRevision: 'wrong'});
@@ -138,6 +197,10 @@ test('rejects stale archives without publishing branch or tag', () => fixture(({
     remoteUnchanged();
 }));
 
+/**
+ * Add a dependency mutation to an otherwise plausible version bump before recording the build.
+ * The publisher must identify excess package changes and expose neither the local commit nor its tag remotely.
+ */
 test('rejects dependency mutations hidden inside a version bump', () => fixture(({invoke, bump, remoteUnchanged}) => {
     bump((file, value) => {if (file === 'package.json') value.dependencies.example = '2.0.0';});
     const result = invoke('record-build');
@@ -146,6 +209,10 @@ test('rejects dependency mutations hidden inside a version bump', () => fixture(
     remoteUnchanged();
 }));
 
+/**
+ * Create a conflicting tag directly in the local fixture origin before a valid archive publication attempt.
+ * Assert Git's actual atomic rejection preserves both the tested branch and that preexisting tag identity.
+ */
 test('a conflicting remote tag rejects the entire atomic branch/tag publication', () => fixture(({origin, revision, invoke, bump, archive}) => {
     bump();
     archive();
@@ -158,6 +225,10 @@ test('a conflicting remote tag rejects the entire atomic branch/tag publication'
     assert.equal(git(origin, 'rev-parse', 'refs/tags/v1.0.1'), revision);
 }));
 
+/**
+ * Target an intentionally unavailable loopback Git URL containing a synthetic password.
+ * Require useful host/path/native failure details without that secret; tolerate Git versions that already omit userinfo.
+ */
 test('retains remote failure details and redacts only URL credentials', () => fixture(({working, invoke}) => {
     git(working, 'remote', 'set-url', 'origin', 'http://release-user:synthetic-secret@127.0.0.1:1/repository.git');
     const result = invoke('verify-source');
@@ -171,6 +242,10 @@ test('retains remote failure details and redacts only URL credentials', () => fi
     if (result.stderr.includes('release-user')) assert.match(result.stderr, /release-user:\[REDACTED\]@/u);
 }));
 
+/**
+ * Inspect the maintained release workflow's actual source binding and ordered verification/build/archive/publish steps.
+ * Require receipt recording and advisory documentation while rejecting another direct push path; no workflow executes here.
+ */
 test('the real workflow builds the archive before invoking its shared publisher', () => {
     const workflow = YAML.parse(fs.readFileSync(path.join(project, '.github/workflows/release.yml'), 'utf8'));
     const steps = workflow.jobs.release.steps;

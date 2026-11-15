@@ -1,3 +1,11 @@
+/**
+ * Exercises direct and warm frontend route admission through the real disposable application.
+ * Independent HTTP and browser actors distinguish public Home from authenticated Dashboard, preserve a one-visit login
+ * notice/language and complete the actual account command without a document replacement.
+ * A registered Event fixture checks mixed-case trailing-slash admin entry and its real admin read/controls. Request
+ * observations inspect delivery without substituting server admission or page data.
+ */
+
 import {expect, test} from '@playwright/test';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {createFrontendEventFixture} from '../keywords/frontendEventE2EKeywords';

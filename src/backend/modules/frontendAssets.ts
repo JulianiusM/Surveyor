@@ -1,11 +1,23 @@
+/**
+ * Serves installed public frontend assets using the build's manifest and prepared compressed representations.
+ * Application /app requests reuse the public containment owner and Express static semantics. Manifest
+ * paths identify only eligible JS/CSS/SVG text assets; accepted available Brotli/gzip sidecars may be
+ * streamed without rewriting request URLs. Identity/range fallthrough and failed-stream handling remain
+ * explicit, while private documents/API responses and source-development transformation stay elsewhere.
+ */
+
 import type {RequestHandler} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createPublicAssets, isPublicFile} from './publicAssets';
-import type {FrontendManifestEntry} from '../../types/FrontendServerTypes';
+import type {FrontendManifestEntry} from '../../types/server/FrontendServerTypes';
 
-/** Recognize the browser's ordinary equal-quality choice without interpreting
- * weighted parameters. Express remains the owner of all weighted negotiation. */
+/**
+ * Recognize exactly one bare br and gzip token each in the supplied Accept-Encoding text.
+ * Trim/lowercase comma declarations and reject duplicate or weighted declarations for either token.
+ * Return a tie-preference hint only; Express still negotiates accepted encodings, exclusions and wildcard
+ * quality, and this predicate neither selects a file nor interprets other header parameters.
+ */
 function hasUnweightedBrotliAndGzip(header: string | undefined): boolean {
     const declarations = (header ?? '').split(',').map(value => value.trim().toLowerCase());
 
@@ -18,9 +30,13 @@ function hasUnweightedBrotliAndGzip(header: string | undefined): boolean {
     return true;
 }
 
-/** Serve the existing public frontend directory, selecting build-prepared gzip or
- * Brotli only for manifest-authored text assets. Private responses never enter this
- * owner; ordinary static delivery retains conditional, HEAD and Range behavior. */
+/**
+ * Build public frontend delivery for directory using its optional installed Vite manifest.
+ * Resolve the root, retain ordinary confined static delivery and collect eligible manifest JS/CSS/SVG
+ * paths after rejecting normalized-path escapes or ambiguous separators. Missing manifest is allowed
+ * for source development. Return the captured negotiation handler without loading private responses,
+ * opening a Session or dynamically searching another installed asset release.
+ */
 export function createFrontendAssets(directory: string): RequestHandler {
     const root = path.resolve(directory);
     const original = createPublicAssets(root);
@@ -45,9 +61,14 @@ export function createFrontendAssets(directory: string): RequestHandler {
         }
     }
 
-    /** Select an available accepted representation without changing request URLs,
-     * or delegate to the original static owner with its existing range semantics. */
-    return /** Deliver contained negotiated assets; preserve ordinary static fallthrough. */ function serveFrontendAsset(req, res, next): void {
+    /**
+     * Deliver one manifest-owned GET/HEAD asset using the current accepted contained representation.
+     * Other paths retain ordinary static behavior; Range with accepted identity also delegates unchanged.
+     * Check original/sidecar containment, negotiate available encodings and preserve the explicit bare
+     * br/gzip preference. Unsupported acceptance returns 406. Compressed sendFile disables encoded-byte
+     * ranges and leaves req.url unchanged; the completion callback owns unstarted fallback/error handling.
+     */
+    return function serveFrontendAsset(req, res, next): void {
         const pathname = req.url.split('?', 1)[0]!;
 
         // Encoded spellings and Range requests keep Express's original parser and
@@ -71,8 +92,8 @@ export function createFrontendAssets(directory: string): RequestHandler {
         let accepted = req.acceptsEncodings(...available);
         if (!accepted) { res.status(406).end(); return; }
 
-        // Chromium lists gzip before br without weighting either. Prefer the
-        // smaller build-prepared Brotli representation for that explicit tie;
+        // Both bare br/gzip declarations have equal preference. Prefer the
+        // build-prepared Brotli representation for that explicit tie;
         // higher client weights, exclusions and wildcard negotiation stay intact.
         if (accepted === 'gzip' && available.includes('br')
             && hasUnweightedBrotliAndGzip(req.headers['accept-encoding'])) accepted = 'br';
@@ -90,9 +111,14 @@ export function createFrontendAssets(directory: string): RequestHandler {
         // sendFile preserves HEAD/conditional delivery without rewriting req.url.
         // A client forbidding identity receives the full negotiated encoding;
         // its Range is ignored rather than applied to a different byte sequence.
-        res.sendFile(filename + extension, {acceptRanges: false}, /** Recover an
-         * unstarted stream through ordinary static delivery after clearing its
-         * headers; already-started failures propagate and forbidden identity stays 406. */
+        res.sendFile(filename + extension, {acceptRanges: false},
+
+            /**
+             * Handle completion of this negotiated compressed asset stream using its original static fallback.
+             * Success needs no further action. Before headers start, clear selected representation headers and
+             * delegate only when identity is accepted, otherwise respond 406. After headers start, pass the error
+             * to Express without attempting a second response. This callback neither retries a command nor changes source ownership.
+             */
             function sentFrontendAsset(error) {
                 if (!error) return;
 

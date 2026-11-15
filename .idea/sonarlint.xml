@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains WebStorm SonarLint's connected-project binding for Surveyor.
+  The existing project key and server identifier select that plugin's remote analysis context.
+  This IDE binding is distinct from sonar-project.properties scanner inputs and does not
+  establish credentials, invoke analysis or define application delivery acceptance.
+-->
+
 <project version="4">
   <component name="SonarLintProjectSettings">
     <option name="bindingEnabled" value="true" />

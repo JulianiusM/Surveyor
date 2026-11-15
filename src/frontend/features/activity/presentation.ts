@@ -1,20 +1,37 @@
-import type {components} from '../../../types/api/v1';
-import type {Translator} from '../../../types/LocalizationTypes';
+/**
+ * Owns display-only Activity names, civil-calendar labels, slot descriptions and assignment-warning text.
+ * Schedule, participant, creation and review components use these same labels from already admitted wire data.
+ * The module formats existing facts and explicit generated-name markers; it performs no profile lookup, sibling
+ * plan discovery, requirement calculation write or permission decision.
+ */
+
+
+
+import type {ActivitySlotViewContract, ActivityWarningContract} from '../../../types/shared/ApiSchemas';
+import type {Translator} from '../../../types/shared/LocalizationTypes';
 import {civilDateWeeks, formatCivilDate} from '../../../common/lib/civilDate';
 import {countInclusiveDays} from '../../../common/activity/requirements';
 
-/** Localize only an explicitly generated label. Literal
- * user names remain data even when they equal the old English fallback wording.
- * Raw absent-name consumers derive that flag before calling; false/undefined
- * preserves even an empty name. Only an existing profile fallback supplies an ID. */
+/**
+ * Choose a participant label from the supplied raw name and explicit fallback marker.
+ * When nameIsFallback is false, preserve user text, including an empty name. When it is true, translate the
+ * profile-specific fallback only if profileId was supplied, otherwise the generic participant label. The caller
+ * owns the marker; this display helper never discovers a Profile or interprets a literal name as a catalog key.
+ */
 export function activityParticipantName(name: string | null | undefined, t: Translator, nameIsFallback = false,
     profileId?: string | null): string {
+
+    // The explicit origin marker separates generated display names from literal user-owned text.
     if (!nameIsFallback) return name ?? '';
     return profileId ? t('activity.profileFallback', {id: profileId}) : t('activity.participant');
 }
 
-/** Creation uses the same civil-week owner as the versioned saved schedule;
- * retain the creation table's existing array shape and lexical date drafts. */
+/**
+ * Group the start/end civil-day draft into the same Monday-based weeks used by saved schedules.
+ * Return the creation form's array-of-day-arrays projection, rejecting a complete draft whose inclusive duration
+ * exceeds maxDurationDays before allocating its calendar. The effective limit comes from the caller; this preview
+ * guard does not validate or authorize persistence, and malformed endpoints retain the shared calendar fallback.
+ */
 export function activityCreationWeeks(start: string, end: string, maxDurationDays = 366): string[][] {
 
     // Reject oversized drafts before week/day allocation. The server supplies
@@ -23,25 +40,45 @@ export function activityCreationWeeks(start: string, end: string, maxDurationDay
     return civilDateWeeks(start, end).map(week => week.days);
 }
 
+/**
+ * Format the supplied ISO civil day as a short weekday in the selected locale.
+ * Prefer the shared civil-date formatter; retain the existing UTC-midnight native Date fallback when that helper
+ * cannot format the value. The returned label changes no stored date, and native locale errors remain visible
+ * to the caller rather than selecting another locale silently.
+ */
 export function activityDayLabel(day: string, locale: string): string {
     return formatCivilDate(day, locale, {weekday: 'short'})
         ?? new Date(day + 'T00:00:00Z').toLocaleDateString(locale, {weekday: 'short'});
 }
 
+/**
+ * Format the supplied civil day for participant attendance display in the selected locale.
+ * Use the shared calendar formatter first and retain the existing UTC-midnight Date fallback for other values.
+ * This returns presentation text only; it does not reinterpret attendance boundaries or update a draft.
+ */
 export function activityDateLabel(day: string, locale: string): string {
     return formatCivilDate(day, locale) ?? new Date(day + 'T00:00:00Z').toLocaleDateString(locale);
 }
 
-/** Review labels describe only an admitted slot and its civil timebox. */
-export function activitySlotLabel(slot: Pick<components['schemas']['ActivitySlotView'], 'title' | 'day' | 'startTime' | 'endTime'>, t: Translator): string {
+/**
+ * Describe one already visible slot using its title, civil day and optional start/end time.
+ * The translator supplies the surrounding wording; times are displayed at minute precision and a missing side
+ * uses the existing dash marker. No slot lookup, time-zone conversion or authorization is performed.
+ */
+export function activitySlotLabel(slot: Pick<ActivitySlotViewContract, 'title' | 'day' | 'startTime' | 'endTime'>, t: Translator): string {
     const time = slot.startTime || slot.endTime ? ` (${slot.startTime?.slice(0, 5) || '–'}-${slot.endTime?.slice(0, 5) || '–'})` : '';
     return t('activity.describeSlot', {title: slot.title, date: slot.day, time});
 }
 
-/** Present complete localized warning messages from their admitted facts.
- * Foreign details come only from the redacted server receipt; local lookup never
- * performs discovery or reconstructs a hidden sibling plan from its identifier. */
-export function activityWarningLabel(warning: components['schemas']['ActivityWarning'], slots: components['schemas']['ActivitySlotView'][], t: Translator): string {
+/**
+ * Translate one admitted assignment warning using the supplied visible schedule for local labels.
+ * Ordinary warning kinds use their catalog message. Overlap warnings combine only server-supplied redacted
+ * details or visible local slots, preserving unknown foreign IDs as opaque labels. Required-priority and
+ * confirmable flags select existing wording; this helper neither grants an overlap exception nor reads another plan.
+ */
+export function activityWarningLabel(warning: ActivityWarningContract, slots: ActivitySlotViewContract[], t: Translator): string {
+
+    // Simple warning kinds have no foreign details to assemble; overlaps follow the redacted-detail path below.
     const keys = {ineligible_participant: 'activity.warningIneligible', outside_attendance: 'activity.warningAttendance',
         arrival_day: 'activity.warningArrival', arrival_time_restricted: 'activity.warningArrivalTime',
         departure_day: 'activity.warningDeparture', departure_time_restricted: 'activity.warningDepartureTime',
@@ -62,7 +99,11 @@ export function activityWarningLabel(warning: components['schemas']['ActivityWar
     const details = conflicts.length ? ': ' + conflicts.join(', ') : '';
     return t(warning.requiredPriority ? 'activity.warningOverlapPriority' : warning.confirmable ? 'activity.warningOverlapConfirm' : 'activity.warningOverlapDetail', {details});
 
-    /** Known local slots may use their visible labels; foreign IDs stay opaque. */
+    /**
+     * Resolve one warning slot ID only against the visible slots captured by activityWarningLabel.
+     * A local match uses the same title/date/time description as other Activity controls; an unmatched ID receives
+     * the opaque slot-ID message. This fallback performs no discovery and cannot reveal a hidden sibling slot.
+     */
     function localSlotLabel(id: string): string {
         const slot = slots.find(candidate => candidate.id === id);
         return slot ? activitySlotLabel(slot, t) : t('activity.slotIdLabel', {id});

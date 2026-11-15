@@ -1,5 +1,9 @@
-/** Watch authored inputs, never generated artifacts, and serialize their dependent generators.
- * The completion marker restarts Express only after contracts, catalogs and permission keys agree. */
+/**
+ * Owns development observation of authored API contracts, language catalogs and permission identities.
+ * Changes trigger serialized API-then-locale generation; a readiness marker allows the Express watcher to
+ * restart after a complete current batch. Generated outputs are deliberately unwatched, and newer saves
+ * supersede publication without racing generators or advertising partial contract/catalog state.
+ */
 import {renameSync, watch} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,8 +20,17 @@ let queued = false;
 let stopping = false;
 let child;
 
-/** Run one existing generator to completion before its dependent generator can start. */
+/**
+ * Run the named repository generator through the installed Node process and await its exit.
+ * Output remains attached to the development terminal; launch errors or nonzero exits reject this batch.
+ * Retain the current child so shutdown can stop it without copying generator logic into the watcher.
+ */
 function generate(script) {
+
+    /**
+     * Start this generator and bridge its native lifecycle into the caller's completion promise.
+     * resolve/reject belong to this invocation only, so another save cannot complete the wrong batch.
+     */
     return new Promise(function startGenerator(resolve, reject) {
 
         // Use the installed Node and existing script owner; the watcher does not copy
@@ -25,6 +38,10 @@ function generate(script) {
         const generation = spawn(process.execPath, [path.join(root, 'scripts', script)], {cwd: root, stdio: 'inherit'});
         child = generation;
 
+        /**
+         * Retire this exact child after exit and resolve only a successful generator status.
+         * A later child, if present, retains its handle; failure identifies the selected script and code.
+         */
         function completeGenerator(code) {
             if (child === generation) child = undefined;
             if (code === 0) resolve();
@@ -35,9 +52,12 @@ function generate(script) {
     });
 }
 
-/** Publish readiness only after an uninterrupted successful dependency batch.
- * Saves during a batch retain another pass; invalid intermediate edits keep watching
- * without advertising partially regenerated input to the Express restart owner. */
+/**
+ * Run one serialized dependency batch and publish readiness only if no newer save or shutdown owns it.
+ * Concurrent requests queue another pass rather than starting competing children. Invalid intermediate edits
+ * report their generator failure while observation remains alive; finally releases the running state and
+ * schedules any queued work without pretending the failed/currently superseded batch is ready.
+ */
 async function regenerate() {
     if (running) { queued = true; return; }
     running = true;
@@ -66,9 +86,12 @@ async function regenerate() {
     }
 }
 
-/** Stage the marker before deciding whether this batch is still current. Every
- * final known-save check and atomic publication share one event-loop step; brief
- * filesystem sharing failures retry publication without replaying generators. */
+/**
+ * Stage this process's readiness receipt and atomically replace the shared marker for a still-current batch.
+ * Check newer-save/shutdown state immediately before each synchronous rename, so that check cannot yield to
+ * another input event. Retry only brief declared sharing failures within the fixed publication allowance;
+ * all other failures propagate, and finally removes this process's unused staging file.
+ */
 async function publishReadiness() {
     const directory = path.join(root, '.generated');
     const marker = path.join(directory, 'frontend-ready.json');
@@ -104,12 +127,19 @@ async function publishReadiness() {
     }
 }
 
-/** Absence follows successful publication; other cleanup errors remain visible. */
+/**
+ * Admit ENOENT when removing the marker staging file because a successful rename already consumed it.
+ * Other unlink errors propagate through publication cleanup instead of hiding an unretired staging file.
+ */
 function ignoreConsumedMarker(error) {
     if (error.code !== 'ENOENT') throw error;
 }
 
-/** Coalesce idle saves and immediately remember saves that arrive during generation. */
+/**
+ * Coalesce idle input events behind the existing debounce timer or mark a running batch as superseded.
+ * The queued flag changes immediately, before any timer delay, so late input prevents obsolete readiness.
+ * This function starts no concurrent generator and retains at most one pending timer.
+ */
 function schedule() {
 
     // Mark a running batch before the debounce delay: otherwise a late save could
@@ -119,29 +149,47 @@ function schedule() {
     timer = setTimeout(regenerateScheduledInputs, 200);
 }
 
-/** Start the asynchronous batch without leaving a rejected timer callback. */
+/**
+ * Consume the pending debounce timer and hand work to regenerate's own asynchronous error owner.
+ * The timer handle is cleared before starting, allowing subsequent idle saves to own a new delay.
+ */
 function regenerateScheduledInputs() {
     timer = undefined;
     void regenerate();
 }
 
-/** Contract/catalog filenames are authored inputs; generated outputs live elsewhere. */
+/**
+ * React to a contract/catalog directory event only when its supplied filename has an authored YAML/JSON suffix.
+ * The event kind is immaterial, including rename-based editor saves; missing filenames do not trigger a batch.
+ * The watched directories exclude generated output, preventing self-triggered generation loops.
+ */
 function observeContractOrCatalog(_event, filename) {
     if (filename && /\.(?:ya?ml|json)$/.test(filename.toString())) schedule();
 }
 
-/** Watch the registry's parent so atomic editor replacement retains observation.
- * Other native library saves keep their ordinary server restart behavior. */
+/**
+ * React only to permissions.ts changes within the watched native-library parent directory.
+ * Watching the parent survives atomic editor replacement; other library events remain outside generated-input
+ * ownership and keep the development server's ordinary source-restart behavior.
+ */
 function observePermissionRegistry(_event, filename) {
     if (filename && filename.toString() === 'permissions.ts') schedule();
 }
 
-/** Observe the shared invoice catalog's parent so atomic saves regenerate its selected interface messages too. */
+/**
+ * Schedule locale regeneration when the invoice catalog parent's en.ts entry changes.
+ * The parent watch survives atomic saves and ignores unrelated filenames; selected invoice messages then flow
+ * through the same serialized API/catalog batch as common locale changes.
+ */
 function observeInvoiceCatalog(_event, filename) {
     if (filename && filename.toString() === 'en.ts') schedule();
 }
 
-/** The standalone API compiler embeds this exact common measurement helper. */
+/**
+ * Schedule regeneration when the watched common-library entry is exactly utf8.ts.
+ * The API compiler embeds this runtime-neutral password measurement in standalone validators, so its source
+ * change must rebuild generated input contracts before Express receives the readiness marker.
+ */
 function observeUtf8Measurement(_event, filename) {
     if (filename && filename.toString() === 'utf8.ts') schedule();
 }
@@ -154,7 +202,11 @@ watchers.push(watch(path.join(root, 'src/backend/modules/lib'), observePermissio
 watchers.push(watch(path.join(root, 'src/backend/modules/invoice/locales'), observeInvoiceCatalog));
 watchers.push(watch(path.join(root, 'src/common/lib'), observeUtf8Measurement));
 
-/** Release timers, directory handles and the active child when the development group stops. */
+/**
+ * Retire observation after SIGINT/SIGTERM by marking shutdown, clearing the timer and closing every watch.
+ * Signal the retained generator child when one is active; running asynchronous cleanup sees stopping and
+ * cannot publish readiness or enqueue another batch after the development group has begun shutdown.
+ */
 function stop() {
     stopping = true;
     clearTimeout(timer);

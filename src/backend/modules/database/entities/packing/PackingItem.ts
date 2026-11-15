@@ -14,14 +14,23 @@
  * limitations under the License.
  */
 
-/** Persist a packing item's saved ownership, position, capacity and Everyone requirement flag.
- * Shared assignment rows remain separate; Everyone presentation and browser-local Packed state are interpreted by their actual owners. */
+/**
+ * Maps Packing items used by list presentation, contribution counters and item administration.
+ * Saved title/description and Profile ownership come from the common item family; capacity, order
+ * and the Everyone requirement flag are stored here. Feature owners interpret Everyone behavior
+ * and authorize edits independently of personal browser checklist state.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {UuidDefaultEntityItem} from '../abstract/UuidDefaultEntityItem';
+import {UuidDefaultEntityItem} from '../abstract/resources';
 import {PackingAssignment} from './PackingAssignment';
 import {PackingList} from './PackingList';
 
+/**
+ * Stores a Profile-owned UUID item linked to its actual Packing list.
+ * Capacity may be absent; requiredByAll remains an independent saved flag rather than a fabricated
+ * assignment for every Profile. The list relation cascades deletion and updates.
+ */
 @Entity("packing_items", {schema: "surveyor"})
 export class PackingItem extends UuidDefaultEntityItem {
     @Column("int", {

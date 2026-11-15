@@ -1,14 +1,26 @@
+/**
+ * Exercises mounted Profile transfer, token issuance, deactivation and account/guest deletion with guarded real fixtures.
+ * Private preview/history state remains distinct from explicit destructive JSON commands; saved row observations
+ * and Session projections verify ownership/selection while document identity detects full-page departures.
+ * Locale changes reuse confirmed completion notices without replaying commands, and Refresh remains a workflow-entry read.
+ * Presentation cases inspect actual fields, warnings, paint and geometry at two widths; optional pictures supplement
+ * the raw JSON observations retained for each admitted workflow.
+ */
+
 import {test, expect, type Browser, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
-import {
-    expectEmbeddedFrontendRefresh, expectUsableFrontendLayout, loginForE2E, readProfileWorkflowFixtureForE2E,
-    readVisiblePresentation, withProfileWorkflowFixtureForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {expectEmbeddedFrontendRefresh, expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {loginForE2E} from '../keywords/identity/commands';
+import {readProfileWorkflowFixtureForE2E} from '../keywords/identity/observations';
+import {readVisiblePresentation} from '../keywords/presentation/inspection';
+import {withProfileWorkflowFixtureForE2E} from '../keywords/identity/fixtures';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
 /** Snapshot the real built workflow geometry for recorded visual review. */
 function workflowPresentation() {
+
+    /** Read one actually laid-out workflow element's geometry, leaving absent/hidden controls distinguishable. */
     function bounds(selector: string) {
         const element = document.querySelector(selector);
         if (!element || !element.getClientRects().length) return null;
@@ -16,6 +28,7 @@ function workflowPresentation() {
         return {x: rectangle.x, y: rectangle.y, width: rectangle.width, height: rectangle.height};
     }
 
+    /** Read the actual submit control's computed colors when present without substituting theme expectations. */
     function submitColors() {
         const button = document.querySelector('main button[type="submit"]');
         if (!button) return null;
@@ -29,6 +42,7 @@ function workflowPresentation() {
         scrollWidth: document.documentElement.scrollWidth, scrollY: window.scrollY};
 }
 
+/** Await the browser document's real font readiness before a presentation capture. */
 async function waitForWorkflowFonts(): Promise<void> { await document.fonts.ready; }
 
 /** The shared heading paints its card-header wrapper; native paints h1 itself.
@@ -65,6 +79,7 @@ async function expectWorkflowCompletion(page: Page, english: string, german: str
         expect(repeatedCommands).toEqual([]);
     } finally { page.off('request', recordRepeatedCommand); }
 
+    /** Record non-GET attempts at the completed operation while locale changes translate its retained notice. */
     function recordRepeatedCommand(request: import('@playwright/test').Request): void {
         if (request.method() !== 'GET' && new URL(request.url()).pathname === commandPath) repeatedCommands.push(request.url());
     }
@@ -106,6 +121,10 @@ async function previewOnPage(page: Page, token: string): Promise<void> {
     await expect(page).toHaveURL(/#migration-preview$/u);
 }
 
+/**
+ * Preview without moving ownership, explicitly transfer, then compare rejected/accepted deactivation and saved
+ * selection.
+ */
 test('transfers only after preview, then deactivates through JSON while retaining the same document', async function transferThroughBuiltPage({page, browser, baseURL}) {
     await withProfileWorkflowFixtureForE2E(async function exerciseTransfer(fixture) {
         const token = await migrationTokenForWorkflow(browser, baseURL, fixture.guest.loginPath);
@@ -174,6 +193,10 @@ test('transfers only after preview, then deactivates through JSON while retainin
     });
 });
 
+/**
+ * Retain private preview/token state across mounted Back/Forward while reload clears it and no history step
+ * replays POST.
+ */
 test('returns from preview with retained entry state without automatically repeating its POST', async function restoresEntryOnBack({page, browser, baseURL}) {
     await withProfileWorkflowFixtureForE2E(async function exerciseBack(fixture) {
         const token = await migrationTokenForWorkflow(browser, baseURL, fixture.guest.loginPath);
@@ -214,6 +237,11 @@ test('returns from preview with retained entry state without automatically repea
 });
 
 for (const kind of ['account', 'guest'] as const) {
+
+    /**
+     * Keep a wrong confirmation unchanged before the explicit account/guest deletion and resulting anonymous
+     * Session.
+     */
     test(`retains wrong ${kind} deletion input and completes its same-document JSON confirmation`, async function deleteThroughBuiltPage({page}) {
         await withProfileWorkflowFixtureForE2E(async function exerciseDeletion(fixture) {
             if (kind === 'account') await loginForE2E(page.request, fixture.account);
@@ -254,6 +282,7 @@ for (const kind of ['account', 'guest'] as const) {
     });
 }
 
+/** Enter from the live router, issue one token and keep destructive entry/history distinct from another command. */
 test('enters profile workflows through Router and issues a token once without history replay', async function usesWarmWorkflowCommands({page}) {
     await withProfileWorkflowFixtureForE2E(async function exerciseWarmToken(fixture) {
         await loginForE2E(page.request, fixture.account);
@@ -300,6 +329,11 @@ const presentations = [
 ] as const;
 
 for (const presentation of presentations) {
+
+    /**
+     * Inspect the selected admitted workflow's actual controls/paint at two widths and verify Refresh performs
+     * reads only.
+     */
     test(`${presentation.name} document retains fields, warnings and controls across widths`, async function inspectPresentation({page, browser, baseURL}, testInfo) {
         await withProfileWorkflowFixtureForE2E(async function inspectWorkflow(fixture) {
             await page.setViewportSize({width: 390, height: 844});

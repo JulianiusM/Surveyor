@@ -1,21 +1,47 @@
+/**
+ * Protects shared finance browser contracts through actual generated validators, API adapters and reactive pagination
+ * helpers.
+ * Independent saved sign/paid states select settlement wording, decimal cases preserve authored precision, and
+ * malformed internal drafts must fail before HTTP dispatch.
+ * Controlled preview responses distinguish admitted saved monetary evidence from unconfirmed malformed output without
+ * delivering a calculation command.
+ * The suite owns/stops its Vue effect scope and replaces only HTTP delivery where needed; server financial validation,
+ * persistence and payment recording remain separate tests.
+ */
+
+
+import type {FinancePreviewContract, FinanceShareContract} from '../../src/types/shared/ApiSchemas';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
 import {FinanceApi} from '../../src/frontend/features/finance/api';
-import {FrontendApi} from '../../src/frontend/app/api';
-import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
-import {UnconfirmedResponseError} from '../../src/frontend/app/unconfirmedResponseError';
-import {financeDecimal} from '../../src/frontend/features/finance/numbers';
+import {FrontendApi} from '../../src/frontend/app/transport/api';
+import {InvalidInputError} from '../../src/frontend/app/transport/errors';
+import {UnconfirmedResponseError} from '../../src/frontend/app/transport/errors';
+import {financeDecimal} from '../../src/frontend/features/finance/pools/numbers';
 import {contractValidator, operationContract} from '../../src/backend/modules/api/contracts';
 import {formatInputDiagnostic} from '../../src/common/localization/inputValidation';
 import {createTranslator} from '../../src/common/localization/translator';
 import {effectScope, nextTick, ref} from 'vue';
-import {useFinancePagination} from '../../src/frontend/features/finance/pagination';
-import {financeSettlementMessages} from '../../src/frontend/features/finance/presentation';
-import type {components} from '../../src/types/api/v1';
+import {useFinancePagination} from '../../src/frontend/features/finance/presentation/pagination';
+import {financeSettlementMessages} from '../../src/frontend/features/finance/presentation/presentation';
+
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 
+/**
+ * Load the real generated preview-input modules before exercising the shared browser adapter; setup sends no
+ * request.
+ */
 beforeAll(() => prepareFrontendInputContracts(['previewEventFinancePool']));
 
+/**
+ * Select browser settlement wording from saved sign/payment facts without recording a transfer or deriving new
+ * financial state.
+ */
 describe('shared signed Finance settlement journeys', () => {
+
+    /**
+     * Compare all four explicit sign/paid combinations with independently stated action, confirmation and
+     * receipt keys.
+     */
     it('selects the exact action, confirmation and receipt for all four saved sign/paid states', () => {
         for (const [amount, isPaid, action, confirmation, notice] of [
             ['10.00', false, 'finance.recordPayment', 'finance.confirmRecordPayment', 'finance.paymentRecorded'],
@@ -23,13 +49,22 @@ describe('shared signed Finance settlement journeys', () => {
             ['10.00', true, 'finance.reversePayment', 'finance.confirmReversePayment', 'finance.paymentRecordRemoved'],
             ['-10.00', true, 'finance.reverseRefund', 'finance.confirmReverseRefund', 'finance.refundRecordRemoved'],
         ] as const) {
-            expect(financeSettlementMessages({amount, isPaid} as components['schemas']['FinanceShare']), `${amount}/${isPaid}`)
+            expect(financeSettlementMessages({amount, isPaid} as FinanceShareContract), `${amount}/${isPaid}`)
                 .toEqual({action, confirmation, notice});
         }
     });
 });
 
+/**
+ * Exercise the shared reactive slice/page owner inside an explicitly stopped effect scope rather than a mounted
+ * component.
+ */
 describe('shared Finance pagination', () => {
+
+    /**
+     * Check the two initial slices, then shrink and empty the source to require page clamping and one retained
+     * empty page.
+     */
     it('slices large projections and clamps refreshes without a component or network lifetime', async () => {
         const scope = effectScope();
         try {
@@ -42,6 +77,7 @@ describe('shared Finance pagination', () => {
             expect(pagination.visible.value.map(row => row.id)).toEqual(rows.value.slice(100).map(row => row.id));
             expect(pagination.visible.value).toHaveLength(80);
 
+            // Source refreshes must clamp the prior second page before exposing the smaller confirmed projection.
             rows.value = rows.value.slice(0, 25);
             await nextTick();
             expect(pagination.page.value).toBe(0);
@@ -58,14 +94,24 @@ describe('shared Finance pagination', () => {
     });
 });
 
+/**
+ * Check exact decimal transport and generated command admission while retaining server-owned money validation
+ * and reconciliation-only policy.
+ */
 describe('finance decimal transport preserves existing business inputs', () => {
+
+    /**
+     * Reject each malformed internal command draft before controlled fetch delivery and retain localized
+     * field/rule diagnostics without private API field names.
+     */
     it.each(['calculation', 'settlement', 'retraction'] as const)('explains an invalid generated %s field before any request', async kind => {
         const request = vi.fn(async () => new Response('{}'));
         const api = new FinanceApi(new FrontendApi(() => true, vi.fn(), request));
         const scope = {context: null, csrfToken: null, epoch: 0, locale: 'en'};
 
         // These malformed internal drafts exercise the actual generated gates;
-        // no request, validator or feature transport is replaced by the test.
+        // validators and feature adapters remain real. Only fetch delivery is
+        // controlled, and these invalid drafts must reject before invoking it.
         const result = kind === 'calculation'
             ? api.calculate('event', 'pool', {expectedRevision: -1, sendEmails: false}, false, scope)
             : kind === 'settlement'
@@ -86,6 +132,10 @@ describe('finance decimal transport preserves existing business inputs', () => {
         }
     });
 
+    /**
+     * Compare explicit decimal/exponent spellings with exact strings, then reject numeric wire amounts without
+     * introducing currency rounding.
+     */
     it('retains amount precision while normalizing only transport spelling', () => {
         const validate = contractValidator('FinanceInvoiceInput');
         for (const [draft, expected] of [
@@ -105,6 +155,10 @@ describe('finance decimal transport preserves existing business inputs', () => {
         expect(financeDecimal('1e-999', 4)).toBe('0.0000');
     });
 
+    /**
+     * Admit exact four-place factor strings including zero, while rejecting excess precision, numeric factors
+     * and numeric registration handles.
+     */
     it('uses four-place factor strings without rounding an invalid factor into acceptance', () => {
         const validate = contractValidator('FinanceAssignmentsInput');
         const input = {isDefault: false, assignAll: false, subtractPersonalInvoices: true,
@@ -118,6 +172,10 @@ describe('finance decimal transport preserves existing business inputs', () => {
         expect(validate({...input, participantFactors: {'7': 2.5}})).toBe(false);
     });
 
+    /**
+     * Retain the final significant digit beyond a long zero run and require the actual factor validator to
+     * reject that excessive precision.
+     */
     it('preserves significant digits after long interior zero runs without rounding factors', () => {
 
         // A finite amount may have far more precision than JavaScript numbers.
@@ -132,6 +190,10 @@ describe('finance decimal transport preserves existing business inputs', () => {
             registrations: ['7'], exemptions: [], participantFactors: {'7': financeDecimal(draft, 4)}})).toBe(false);
     });
 
+    /**
+     * Require calculation revision/email fields, keep settlement's separate boolean body and absent
+     * output-command bodies, and inspect the listed retry policies.
+     */
     it('requires reviewed calculation evidence while retaining the existing settlement and optional-output contracts', () => {
         const calculation = contractValidator('FinanceCalculationInput');
         expect(calculation({expectedRevision: 7, sendEmails: false})).toBe(true);
@@ -154,7 +216,7 @@ describe('finance decimal transport preserves existing business inputs', () => {
     });
 });
 
-const preview: components['schemas']['FinancePreview'] = {revision: 7, roundUpShares: true,
+const preview: FinancePreviewContract = {revision: 7, roundUpShares: true,
     calculation: {title: 'Factual saved basis', sections: [{key: 'basis', title: 'Saved cost', metrics: [{label: 'Invoice total', value: '10.00'}]}]},
     exampleCalculation: {title: 'Anonymous example', sections: []},
     columns: [{key: 'baseShareAmount', label: 'Base'}, {key: 'shareAmount', label: 'Balance'}],
@@ -165,15 +227,31 @@ const preview: components['schemas']['FinancePreview'] = {revision: 7, roundUpSh
         roundingDifference: '0.00', adjustmentAmount: '0.00', grossAmount: '10.00', invoiceCreditAmount: '0.00',
         expectedNetAmount: '10.00', calculatedAmount: '10.00', paymentCreditAmount: '0.00', outstandingAmount: '10.00', creditAmount: '0.00'}};
 
+/**
+ * Validate controlled preview responses through the real adapter without invoking a calculation command or
+ * trusting malformed money evidence.
+ */
 describe('Finance preview response admission', () => {
+
+    /**
+     * Admit the literal saved preview, then reject an otherwise identical malformed share decimal while
+     * observing only non-POST requests.
+     */
     it('rejects malformed decimal evidence through the actual adapter without delivering a calculation', async () => {
         let response = preview;
+
+        /**
+         * Return the currently selected preview body from the controlled delivery boundary; real
+         * request/response validation remains in the adapter.
+         */
         const request = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify(response),
             {status: 200, headers: {'Content-Type': 'application/json'}}));
         const api = new FinanceApi(new FrontendApi(() => true, () => {}, request));
         const scope = {context: null, csrfToken: null, epoch: 0, locale: 'en'};
         await expect(api.preview('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', scope))
             .resolves.toMatchObject({shares: [{shareAmount: '10.00'}]});
+
+        // Change one monetary field while preserving the saved fixture so rejection belongs to response admission.
         response = {...preview, shares: [{...preview.shares[0], shareAmount: 'not-money'}]};
         await expect(api.preview('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', scope))
             .rejects.toBeInstanceOf(UnconfirmedResponseError);

@@ -1,7 +1,40 @@
-import type {PermissionListItemContent} from '../../types/PermissionTypes';
-import type {ListItemViewActions} from '../../types/ListTypes';
+/**
+ * Coordinates Packing transport adapters with shared list read, metadata, membership and command owners.
+ * Packing-specific hooks retain initial-item creation, Everyone flags and their counter semantics.
+ * Page snapshots and locked commands evaluate current authority independently, including method-only
+ * editor baselines. Shared Event/lifecycle/image owners retain relinking, permission cleanup and file
+ * effects; DBAL receives admitted fields and the existing operation's manager.
+ */
+
+import type {
+    BasicEntityMetadataPatchContract,
+    EntityAdministratorBaselineContract,
+    EntityAdministratorProfileOptionsContract,
+    EntityCreationContextContract,
+    EntityCreationResultContract,
+    EntityDescriptionBaselineContract,
+    EntityDescriptionPatchContract,
+    EntityEventChangeInputContract,
+    EntityEventChangeResultContract,
+    EntityHeaderBaselineContract,
+    EntityPermissionDefaultsBaselineContract,
+    ListAssignmentResultContract,
+    ListItemOrderInputContract,
+    ListOrderBaselineContract,
+    ListSettingsContract,
+    MutationResultContract,
+    PackingCreateInputContract,
+    PackingDuplicateContract,
+    PackingItemEditBaselineContract,
+    PackingItemPatchContract,
+    PackingItemViewContract,
+    PackingNewItemContract,
+    PermissionDefaultsPatchContract,
+} from '../../types/shared/ApiSchemas';
+import type {PermissionListItemContent} from '../../types/server/PermissionTypes';
+import type {ListItemViewActions, ListItemCommandOperations, ListReadOperations} from '../../types/server/ListTypes';
 import {presentListView} from '../modules/lists/presentation';
-import {projectEntityHeader} from '../modules/lib/util';
+import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -19,14 +52,9 @@ import {projectEntityHeader} from '../modules/lib/util';
  * limitations under the License.
  */
 
-import type {ListMembershipTransport} from '../../types/ListTypes';
-import type {
-    SaveOpts, PermissionFieldRule, PermEngineCaches, PermView, SessionLike, PermissionCleanupAdmission,
-} from '../../types/PermissionTypes';
-import type {
-    PackingManagementAction, PackingMethod, PackingInitialItems, PackingCopyItems, DirectPackingAssignment,
-    VersionedPackingAssignment,
-} from '../../types/PackingTypes';
+import type {ListMembershipTransport} from '../../types/server/ListTypes';
+import type {SaveOpts, PermissionFieldRule, PermEngineCaches, PermView, SessionLike, PermissionCleanupAdmission} from '../../types/server/PermissionTypes';
+import type {PackingManagementAction, PackingMethod, PackingInitialItems, PackingCopyItems, DirectPackingAssignment, VersionedPackingAssignment} from '../../types/server/PackingTypes';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
     changeEntityEvent, getEntityViewAdmission,
@@ -38,30 +66,26 @@ import {applyListMembership, listSelfAssignedItemIds} from '../modules/lists/mem
 import {
     saveListMetadata, listPermissions, assertListContext, listDescriptionBaseline, mayEditListMetadataField,
 } from '../modules/lists/metadata';
-import {
-    readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, listHeaderToken, readListMetadata,
-    readListDescription, readListOrderBaseline, readListSettings, authorizeListRead, listItemPermissions,
-    projectListItemEditValues, mayOpenListSettings, listSettingsToken,
-    readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator,
-    updateListItem, deleteListItem, reorderListItems, requireListAssignmentHandle, deleteListAssignment,
-    searchEntityProfiles, completeDefaults, normalizeBasicProperties, entityCreationPermissionContext,
-} from './entityAdminController';
-import type {
-    ListItemCommandOperations, EntityMutationOutcome, ListReadOperations,
-} from '../../types/EntityTypes';
+import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, listHeaderToken, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
+import { authorizeListRead, listItemPermissions, mayOpenListSettings } from './lists/authority';
+import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, entityCreationPermissionContext } from './entity/access';
+import { updateListItem, deleteListItem, reorderListItems, requireListAssignmentHandle, deleteListAssignment } from './lists/commands';
+import { normalizeBasicProperties } from './entity/properties';
+import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
+
 
 import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
 import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
-import {
-    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner,
-} from '../modules/permissionEngine';
+import {entityMethodPermission} from '../modules/permissions/legacy/declarations';
+import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
+import {evaluateSubject, isOwner} from '../modules/permissions/legacy/evaluation';
 
-import type {components} from '../../types/api/v1';
 
-import type {LockedArchiveContext} from '../../types/ArchiveTypes';
+
+import type {LockedArchiveContext} from '../../types/server/ArchiveTypes';
 
 import type {Event} from '../modules/database/entities/event/Event';
 import Joi from 'joi';
@@ -69,18 +93,20 @@ import {PackingItem} from '../modules/database/entities/packing/PackingItem';
 import {PackingList} from '../modules/database/entities/packing/PackingList';
 
 import * as packingService from '../modules/database/services/PackingService';
-import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
+import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
 
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
 import * as adminService from '../modules/database/services/EntityAdminService';
 
-import {ApiProblem} from '../modules/api/problem';
+import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
-import {APIError} from '../modules/lib/apiError';
-import {ValidationError} from '../modules/lib/validationError';
-import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/fileCommons';
-import {ENTITIES, generateUniqueId, sameUuid, uuidKey, groupByUuid, countListItems} from '../modules/lib/util';
-import type {EntityBase} from '../../types/UserTypes';
+import {APIError} from '../modules/lib/errors';
+import {ValidationError} from '../modules/lib/errors';
+import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/files/fileCommons';
+import {ENTITIES} from '../../common/lib/entityIdentity';
+import {generateUniqueId, sameUuid, uuidKey, groupByUuid} from '../modules/lib/identity/uuid';
+import {countListItems} from '../modules/lib/util';
+import type {EntityBase} from '../../types/server/UserTypes';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'packing/packing-create';
@@ -388,14 +414,14 @@ function mayPerformPackingMethod(permissions: PermView, method: PackingMethod): 
     return permissions.allow(rule.permission, rule.parent);
 }
 
-const itemFieldMethods: Record<keyof components['schemas']['PackingItemPatch'], PackingMethod> = {
+const itemFieldMethods: Record<keyof PackingItemPatchContract, PackingMethod> = {
     title: 'editItemTitle', description: 'editItemDescription',
     maxAssignees: 'editItemCapacity', requiredByAll: 'editItemRequired',
 };
 
 /** Resolve each submitted item field through the central shared method rule,
  * including the distinct description action and its allowed parent fallbacks. */
-function mayEditItemField(permissions: PermView, field: keyof components['schemas']['PackingItemPatch']): boolean {
+function mayEditItemField(permissions: PermView, field: keyof PackingItemPatchContract): boolean {
     return mayPerformPackingMethod(permissions, itemFieldMethods[field]);
 }
 
@@ -468,7 +494,7 @@ export async function readPackingList(id: string, session: SessionLike) {
 }
 
 /** Supply only the feature's existing snapshot, method and comparison owners. */
-const packingListReadOperations: ListReadOperations<PackingList, PackingItem, components['schemas']['EntityDescriptionBaseline']> = {
+const packingListReadOperations: ListReadOperations<PackingList, PackingItem, EntityDescriptionBaselineContract> = {
     withSnapshot: packingService.withPackingReadSnapshot,
     requireRoot: requireList,
     requireProfile: requireApiProfileId,
@@ -490,14 +516,14 @@ export async function readPackingMetadata(id: string, session: SessionLike) {
  * this snapshot. Existing invalid/missing root scope is checked before item authority.
  */
 export async function readPackingItemEditBaseline(id: string, itemId: string, session: SessionLike):
-    Promise<components['schemas']['PackingItemEditBaseline']> {
+    Promise<PackingItemEditBaselineContract> {
     return readListItemEditBaseline(id, itemId, session, packingListReadOperations, listItemCommandOperations);
 }
 
 /** A reorder grant discloses only the compared order. Use the existing method
  * policy and read snapshot; item titles, assignments and parent details remain private. */
 export async function readPackingItemOrderBaseline(id: string, session: SessionLike):
-    Promise<components['schemas']['ListOrderBaseline']> {
+    Promise<ListOrderBaselineContract> {
     return readListOrderBaseline('packing', id, session, packingListReadOperations);
 }
 
@@ -506,21 +532,21 @@ export async function readPackingItemOrderBaseline(id: string, session: SessionL
  * adapter owns structural diagnostics; no second validator runs inside the operation.
  * Form Joi diagnostics remain in their compatibility decoder.
  */
-export async function patchPackingMetadata(id: string, patch: components['schemas']['BasicEntityMetadataPatch'], ifMatch: string | undefined, session: SessionLike) {
+export async function patchPackingMetadata(id: string, patch: BasicEntityMetadataPatchContract, ifMatch: string | undefined, session: SessionLike) {
     requireApiProfileId(session);
     return saveListMetadata('packing', id, patch, {kind: 'versioned', ifMatch, session});
 }
 
 /** Read only the independently granted description in a coherent snapshot.
  * The returned field token also serves conditional reads after fresh authority. */
-export async function readPackingDescription(id: string, session: SessionLike): Promise<components['schemas']['EntityDescriptionBaseline']> {
+export async function readPackingDescription(id: string, session: SessionLike): Promise<EntityDescriptionBaselineContract> {
     return readListDescription('packing', id, session, packingListReadOperations);
 }
 
 /** Validated description-only JSON reaches the same metadata persistence owner.
  * Construct the bounded command explicitly so this adapter cannot accidentally
  * forward another root property when a future caller supplies a wider object. */
-export async function patchPackingDescription(id: string, patch: components['schemas']['EntityDescriptionPatch'], ifMatch: string | undefined, session: SessionLike) {
+export async function patchPackingDescription(id: string, patch: EntityDescriptionPatchContract, ifMatch: string | undefined, session: SessionLike) {
     return saveListMetadata('packing', id, {description: patch.description}, {kind: 'description', ifMatch, session, mayPerform: mayPerformPackingMethod});
 }
 
@@ -528,7 +554,7 @@ export async function patchPackingDescription(id: string, patch: components['sch
  * Apply desired self-membership for the captured actor. Parent/root/item lock ordering protects
  * relinking and capacity, while a repeated successful assignment remains valid even when now full.
  */
-export async function setPackingSelfAssignment(listId: string, itemId: string, assigned: boolean, session: SessionLike): Promise<components['schemas']['ListAssignmentResult']> {
+export async function setPackingSelfAssignment(listId: string, itemId: string, assigned: boolean, session: SessionLike): Promise<ListAssignmentResultContract> {
     const profileId = requireApiProfileId(session);
 
     /** Recheck the captured actor against the locked relationship before reading
@@ -554,7 +580,7 @@ export async function setPackingSelfAssignment(listId: string, itemId: string, a
  * reducing capacity. V1 compares its locked baseline; the direct operation sends the raw scalar and
  * preserves its original vanished-row diagnostic (Everyone acknowledges that case).
  */
-async function applyPackingItemPatch(itemId: string, fields: components['schemas']['PackingItemPatch'],
+async function applyPackingItemPatch(itemId: string, fields: PackingItemPatchContract,
     context: DirectPackingAssignment | VersionedPackingAssignment): Promise<boolean> {
     const changed = context.kind === 'direct'
         || Object.entries(fields).some(([key, value]) => (context.item[key as keyof PackingItem] ?? null) !== value);
@@ -585,13 +611,13 @@ async function applyPackingItemPatch(itemId: string, fields: components['schemas
  * shape and locked field authorization have already constrained the supplied fields.
  * Keep this one transport-to-persistence assertion private to the operation owner.
  */
-function packingItemPersistenceFields(body: components['schemas']['PackingItemPatch']): Partial<PackingItem> {
+function packingItemPersistenceFields(body: PackingItemPatchContract): Partial<PackingItem> {
     return {...body} as Partial<PackingItem>;
 }
 
 /** Keep visible rendered controls separate from actual method authority. These
  * flags describe presentation; every command still evaluates current grants. */
-function itemCapabilities(permissions: PermView): NonNullable<components['schemas']['PackingItemView']['capabilities']> {
+function itemCapabilities(permissions: PermView): NonNullable<PackingItemViewContract['capabilities']> {
 
     // The shared editor is offered only when the existing attribute method can
     // accept that field. Display-only grants never imply mutation authority.
@@ -611,7 +637,7 @@ function itemCapabilities(permissions: PermView): NonNullable<components['schema
 
 /** Keep canonical persisted edit values in one owner for full-detail and minimal
  * baselines. Numeric drafts remain confined to mutation input/persistence. */
-function itemEditValues(item: PackingItem): Required<components['schemas']['PackingItemEditBaseline']['values']> {
+function itemEditValues(item: PackingItem): Required<PackingItemEditBaselineContract['values']> {
     return {
         title: item.title,
         description: item.description ?? null,
@@ -623,14 +649,14 @@ function itemEditValues(item: PackingItem): Required<components['schemas']['Pack
 /** Filtering follows actual command grants, including the shared EDIT_META/EDIT_DESC
  * asymmetry. Display-only title/capacity grants must not reveal an edit baseline. */
 function itemEditProjection(item: PackingItem, permissions: PermView):
-    Pick<components['schemas']['PackingItemEditBaseline'], 'values' | 'editableFields'> {
+    Pick<PackingItemEditBaselineContract, 'values' | 'editableFields'> {
     return projectListItemEditValues(itemEditValues(item), permissions, mayEditItemField);
 }
 
 /** Scope and actor stay identical across baseline adapters. A minimal baseline
  * hashes only its permitted projection; writes compare only submitted fields. */
 function itemEditToken(list: PackingList, item: PackingItem, session: SessionLike,
-    values: components['schemas']['PackingItemEditBaseline']['values'] = itemEditValues(item)): string {
+    values: PackingItemEditBaselineContract['values'] = itemEditValues(item)): string {
     return comparisonToken('packing-item', `${list.id}:${item.id}`, session, values);
 }
 
@@ -640,7 +666,7 @@ function orderEditToken(list: PackingList, items: PackingItem[], session: Sessio
     return entityTag('packing-order', {id: list.id, items: items.map(item => [item.id, item.pos]), actor: comparisonActor(session)});
 }
 
-/** Parent/root locks serialize management with relinking. DBAL owns locks; this controller owns every decision. */
+/** Coordinate current management admission under DBAL's parent/root locks; shared feature owners retain their business rules. */
 async function withPackingManagement<T>(id: string, session: SessionLike,
     operation: PackingManagementAction<T>): Promise<T> {
 
@@ -656,8 +682,8 @@ async function withPackingManagement<T>(id: string, session: SessionLike,
 }
 
 // Only existing Packing policy/projection/persistence choices vary inside the shared item workflows.
-const listItemCommandOperations: ListItemCommandOperations<'packing', components['schemas']['PackingItemPatch'],
-    components['schemas']['PackingItemEditBaseline']['values']> = {
+const listItemCommandOperations: ListItemCommandOperations<'packing', PackingItemPatchContract,
+    PackingItemEditBaselineContract['values']> = {
     type: 'packing', item: (manager, id) => packingService.getPackingItemById(id, manager), mayEditField: mayEditItemField, projectItem: itemEditProjection, itemToken: itemEditToken,
     applyPatch: applyPackingItemPatch, capabilities: itemCapabilities, deleteItem,
     mayPerform: mayPerformPackingMethod, items: packingService.getPackingSnapshotItems, orderToken: orderEditToken,
@@ -671,23 +697,23 @@ export function requirePackingCreation(session: SessionLike): void {
 }
 
 /** Public form definitions contain no resource data; duplicate GET can use them without an account. */
-export function packingFormContext(): components['schemas']['EntityCreationContext'] {
+export function packingFormContext(): EntityCreationContextContract {
     return entityCreationPermissionContext('packing');
 }
 
 /** An initial creation form still requires the admitted account profile;
  * public duplication has its separate access to the same static definitions. */
-export function readPackingCreateContext(session: SessionLike): components['schemas']['EntityCreationContext'] {
+export function readPackingCreateContext(session: SessionLike): EntityCreationContextContract {
     requirePackingCreation(session);
     return packingFormContext();
 }
 
 /** Commit the initial database rows/defaults together; request-image cleanup remains with the HTTP owner. */
 export async function createPackingList(
-    body: components['schemas']['PackingCreateInput'],
+    body: PackingCreateInputContract,
     file: Express.Multer.File | undefined,
     session: SessionLike
-): Promise<components['schemas']['EntityCreationResult']> {
+): Promise<EntityCreationResultContract> {
     requirePackingCreation(session);
     checkNewImage(file);
 
@@ -695,7 +721,7 @@ export async function createPackingList(
      * before committing the root, initial rows and authored defaults together. */
     async function createLocked(manager: EntityManager, event: Event | null) {
 
-        // Direct submission and versioned commands use the event controller's same attachment
+        // Direct submission and versioned commands use the Event linkage feature's same attachment
         // policy. The v1 adapter supplies its already locked parent and manager.
         await authorizeEventLink(body.eventId, session, manager, event);
 
@@ -708,7 +734,7 @@ export async function createPackingList(
 }
 
 /** Duplicate GET depends only on DATA_DUPLICATE, independently of detail admission and creation POST. */
-export async function readPackingDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<components['schemas']['PackingDuplicate']> {
+export async function readPackingDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<PackingDuplicateContract> {
     return packingService.withPackingReadSnapshot(id,
 
         /** Read the granted duplication form/defaults in this source snapshot;
@@ -736,7 +762,7 @@ export async function readPackingDuplicate(id: string, session: SessionLike, eve
 }
 
 /** Project settings separately, omitting the administrator matrix entirely without MANAGE_PERMISSIONS. */
-export async function readPackingSettings(id: string, session: SessionLike): Promise<components['schemas']['ListSettings']> {
+export async function readPackingSettings(id: string, session: SessionLike): Promise<ListSettingsContract> {
     return readListSettings('packing', id, session, packingListReadOperations);
 }
 
@@ -754,7 +780,7 @@ async function addPackingItem(id: string, fields: Partial<PackingItem>, profileI
 }
 
 /** A versioned add has method authority independently of linked detail-page admission. */
-export async function createPackingItem(id: string, body: components['schemas']['PackingNewItem'], session: SessionLike): Promise<components['schemas']['EntityCreationResult']> {
+export async function createPackingItem(id: string, body: PackingNewItemContract, session: SessionLike): Promise<EntityCreationResultContract> {
     requireApiProfileId(session);
     return withPackingManagement(id, session, async function addItem(manager, list, permissions) {
         if (!mayPerformPackingMethod(permissions, 'addItem')) throw new ApiProblem('FORBIDDEN');
@@ -769,10 +795,10 @@ export async function createPackingItem(id: string, body: components['schemas'][
 export async function updatePackingItem(
     id: string,
     itemId: string,
-    body: components['schemas']['PackingItemPatch'],
+    body: PackingItemPatchContract,
     token: string | undefined,
     session: SessionLike
-): Promise<components['schemas']['MutationResult']> {
+): Promise<MutationResultContract> {
     return withPackingManagement(id, session, function patchItem(manager, list) {
         return updateListItem(itemId, body, token, session, manager, list, listItemCommandOperations);
     });
@@ -780,7 +806,7 @@ export async function updatePackingItem(
 
 /** Scope the locked item to the requested root, then require its actual delete
  * method grant. The shared hard-delete operation retains its existing cascades. */
-export async function deletePackingItem(id: string, itemId: string, session: SessionLike): Promise<components['schemas']['MutationResult']> {
+export async function deletePackingItem(id: string, itemId: string, session: SessionLike): Promise<MutationResultContract> {
     return withPackingManagement(id, session, function removeItem(manager, list) {
         return deleteListItem(itemId, session, manager, list, listItemCommandOperations);
     });
@@ -791,10 +817,10 @@ export async function deletePackingItem(id: string, itemId: string, session: Ses
  * the direct reorder adapter retains its independent partial-order contract. */
 export async function reorderPackingItems(
     id: string,
-    body: components['schemas']['ListItemOrderInput'],
+    body: ListItemOrderInputContract,
     token: string | undefined,
     session: SessionLike
-): Promise<components['schemas']['MutationResult']> {
+): Promise<MutationResultContract> {
     return withPackingManagement(id, session, function reorder(manager, list, permissions) {
         return reorderListItems(body, token, session, manager, list, permissions, listItemCommandOperations);
     });
@@ -803,7 +829,7 @@ export async function reorderPackingItems(
 /** Resolve an opaque assignment handle within this root before checking its
  * item's removal grant. Public method authority does not expose an assignment
  * roster or create personal membership; deletion uses the existing operation. */
-export async function deletePackingAssignment(id: string, assignmentId: string, session: SessionLike): Promise<components['schemas']['MutationResult']> {
+export async function deletePackingAssignment(id: string, assignmentId: string, session: SessionLike): Promise<MutationResultContract> {
     requireListAssignmentHandle(assignmentId);
     return withPackingManagement(id, session, function removeAssignment(manager, list) {
         return deleteListAssignment(assignmentId, session, manager, list, listItemCommandOperations);
@@ -815,10 +841,10 @@ export async function deletePackingAssignment(id: string, assignmentId: string, 
  * matrix owner with its explicitly validated numeric-mask collector. */
 export async function updatePackingDefaults(
     id: string,
-    body: components['schemas']['PermissionDefaultsPatch'],
+    body: PermissionDefaultsPatchContract,
     session: SessionLike,
     token?: string
-): Promise<components['schemas']['MutationResult']> {
+): Promise<MutationResultContract> {
     return withPackingManagement(id, session, async function saveDefaults(manager, list, permissions) {
         if (!mayPerformPackingMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
         return updateEntityDefaults('packing', list.id, body, session, token, manager, {comparisonId: list.id});
@@ -826,7 +852,9 @@ export async function updatePackingDefaults(
 }
 
 /** Independently granted permission management discloses its audience masks alone. */
-export async function readPackingDefaultsBaseline(id: string, session: SessionLike): Promise<components['schemas']['EntityPermissionDefaultsBaseline']> {
+export async function readPackingDefaultsBaseline(id: string, session: SessionLike): Promise<EntityPermissionDefaultsBaselineContract> {
+
+    /** Check current management authority before reading only this root's audience defaults on the same snapshot. */
     async function readDefaults(manager: EntityManager, row: PackingList | null) {
         const list = requireList(row);
         if (!mayPerformPackingMethod(await listPermissions('packing', manager, list, session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
@@ -837,7 +865,9 @@ export async function readPackingDefaultsBaseline(id: string, session: SessionLi
 
 /** Check method authority before target existence, then disclose only that target's
  * mask/new-grant marker. The same single-target DBAL read serves locked writes. */
-export async function readPackingAdminBaseline(id: string, profileId: string, session: SessionLike): Promise<components['schemas']['EntityAdministratorBaseline']> {
+export async function readPackingAdminBaseline(id: string, profileId: string, session: SessionLike): Promise<EntityAdministratorBaselineContract> {
+
+    /** Qualify management before target lookup, keeping the single-administrator baseline on the same root snapshot. */
     async function readAdministrator(manager: EntityManager, row: PackingList | null) {
         const list = requireList(row);
         if (!mayPerformPackingMethod(await listPermissions('packing', manager, list, session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
@@ -858,7 +888,7 @@ export async function setPackingAdmin(
     mask: number | null,
     session: SessionLike,
     token?: string
-): Promise<components['schemas']['MutationResult']> {
+): Promise<MutationResultContract> {
     return withPackingManagement(id, session, async function saveAdmin(manager, list, permissions) {
         if (!mayPerformPackingMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
         return updateEntityAdministrator('packing', list.id, profileId, mask, session, token, manager, {comparisonId: list.id});
@@ -868,7 +898,7 @@ export async function setPackingAdmin(
 /** Authorize scoped administrator discovery before using the secure
  * account search. Its projected options exclude guest credentials and raw emails;
  * the route uses the shared per-IP limiter and admitted API context. */
-export async function searchPackingProfiles(id: string, query: string, session: SessionLike): Promise<components['schemas']['EntityAdministratorProfileOptions']> {
+export async function searchPackingProfiles(id: string, query: string, session: SessionLike): Promise<EntityAdministratorProfileOptionsContract> {
     await packingService.withPackingReadSnapshot(id, async function requireManagement(manager, row) {
         if (!mayPerformPackingMethod(await listPermissions('packing', manager, requireList(row), session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
     });
@@ -877,13 +907,13 @@ export async function searchPackingProfiles(id: string, query: string, session: 
     return searchEntityProfiles(query);
 }
 
-/** Shared lifecycle/controller owners remain authoritative; adapt only their conflict into the stable contract. */
+/** The shared Event linkage feature remains authoritative; adapt only its conflict into the stable contract. */
 export async function changePackingEvent(
     id: string,
-    body: components['schemas']['EntityEventChangeInput'],
+    body: EntityEventChangeInputContract,
     session: SessionLike,
     token?: string
-): Promise<components['schemas']['EntityEventChangeResult']> {
+): Promise<EntityEventChangeResultContract> {
     requireApiProfileId(session);
     const list = requireList(await packingService.getPackingListById(id));
     try {
@@ -897,7 +927,7 @@ export async function changePackingEvent(
         }
 
         /** Use the shared admission owner and this transaction's resulting association for the exact v1 receipt. */
-        async function prepareEventCompletion(manager: EntityManager, outcome: EntityMutationOutcome): Promise<components['schemas']['EntityEventChangeResult']> {
+        async function prepareEventCompletion(manager: EntityManager, outcome: EntityMutationOutcome): Promise<EntityEventChangeResultContract> {
 
             // Membership and grants must be read on the mutation's connection, so a failed
             // projection still rolls back the relink rather than rejecting a committed write.
@@ -912,16 +942,16 @@ export async function changePackingEvent(
 }
 
 /**
- * Adapt Packing's archive/restore command to the existing lifecycle controller, keeping
+ * Adapt Packing's archive/restore command to the existing lifecycle feature, keeping
  * its locked authorization and persistence authoritative. The response acknowledges the
  * completed command as the shared workflow does; parent changes and inherited archival
  * retain their separate recovery codes. This operation never performs hard deletion.
  */
-export async function setPackingArchived(id: string, archived: boolean, session: SessionLike): Promise<components['schemas']['MutationResult']> {
+export async function setPackingArchived(id: string, archived: boolean, session: SessionLike): Promise<MutationResultContract> {
     requireApiProfileId(session);
 
     /** Preserve the existing command acknowledgement, including harmless repeated archive requests. */
-    function prepareArchiveCompletion(): components['schemas']['MutationResult'] {
+    function prepareArchiveCompletion(): MutationResultContract {
         return {changed: true};
     }
     try {
@@ -942,7 +972,7 @@ export async function setPackingHeader(
     file: Express.Multer.File | undefined,
     session: SessionLike,
     token?: string
-): Promise<components['schemas']['MutationResult']> {
+): Promise<MutationResultContract> {
 
     /** Save the reviewed header through root management and return its prior
      * path after commit; the shared swap owner retains upload-failure cleanup. */
@@ -972,7 +1002,7 @@ export async function setPackingHeader(
 
 /** A header writer receives only its reviewed field token after a current
  * method check. Upload preflight uses this operation without protected byte reads. */
-export async function readPackingHeaderBaseline(id: string, session: SessionLike): Promise<components['schemas']['EntityHeaderBaseline']> {
+export async function readPackingHeaderBaseline(id: string, session: SessionLike): Promise<EntityHeaderBaselineContract> {
     return readListHeaderBaseline('packing', id, session, packingListReadOperations);
 }
 
@@ -982,9 +1012,10 @@ export async function readPackingHeaderPath(id: string, session: SessionLike): P
     return readListHeaderPath('packing', id, session, packingListReadOperations);
 }
 
-/** Hard deletion stays the simple feature repository operation, separate from archival coordination. */
+/** Hard-delete the current owned list through root locking and shared permission cleanup, then retire its stored image.
+ * Optional Event scope and cleanup admission are checked under the existing boundary; archival remains separate. */
 export async function deletePackingList(id: string, session: SessionLike, expectedEventId?: string,
-    admitted?: PermissionCleanupAdmission): Promise<components['schemas']['MutationResult']> {
+    admitted?: PermissionCleanupAdmission): Promise<MutationResultContract> {
     requireApiProfileId(session);
     const oldPath = await withListRootLock('packing', id, async function removeList(manager, row) {
         const list = requireList(row);

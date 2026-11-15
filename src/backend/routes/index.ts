@@ -1,9 +1,14 @@
+/**
+ * Renders the public landing and admitted message documents through the shared frontend shell.
+ * Landing chooses its random quick-create target once for SSR/hydration; message content is selected
+ * only from bounded feedback and the catalog, never request-supplied prose or private Session fields.
+ */
+
 import {Router} from 'express';
-import {asyncHandler} from '../modules/lib/asyncHandler';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {renderFrontend} from '../modules/frontendRenderer';
 import {createTranslator, isPlainMessageKey} from '../../common/localization/translator';
-import {ENTITIES} from '../modules/lib/util';
-import type {FrontendLandingQuickCreate} from '../../types/FrontendTypes';
+import {ENTITIES} from '../../common/lib/entityIdentity';
 import {bootstrap} from '../middleware/frontendDocuments';
 
 const router = Router();
@@ -14,7 +19,7 @@ router.get('/', asyncHandler(async function renderLandingFrontend(req, res) {
 
     // Existing landing selects one uniform quick-create shortcut per document.
     // Send that choice with SSR so hydration cannot choose a different href.
-    const choices = Object.values(ENTITIES) as FrontendLandingQuickCreate[];
+    const choices = Object.values(ENTITIES);
     state.landing = {quickCreate: choices[Math.floor(Math.random() * choices.length)]};
     await renderFrontend(res, req.originalUrl, state);
 }));

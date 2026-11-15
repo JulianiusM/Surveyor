@@ -32,7 +32,18 @@ const labels = JSON.parse(await fs.readFile(path.join(root, labelsPath), 'utf8')
 const output = path.join(root, outputRoot, catalog.help.directory, 'assets');
 const evidence = path.join(root, `.temp/help-visuals-${locale}`);
 const ui = catalog.resources.ui;
+
+/**
+ * Hash the supplied source/export bytes for the capture's provenance receipt.
+ * The digest identifies exact inputs/output rather than certifying visual correctness or replacing PNG inspection.
+ */
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * Escape one visible figure value before embedding it in controlled HTML text/attribute markup.
+ * Convert to text and replace the supported HTML delimiters; authored diagram layout remains fixed by this script,
+ * and UI/catalog labels never enter the generated figure as raw HTML.
+ */
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 // The diagram demonstrates the existing add-combination form. Its sample choice
@@ -49,8 +60,11 @@ const surveyFigureLabels = {
     surveyno: ui.survey.no,
 };
 
-/** Resolve bounded figure aliases to the same UI catalog as their real controls.
- * Explanatory prose remains language-owned; neither source can supply raw HTML. */
+/**
+ * Resolve one matched figure alias through the actual Packing/App UI catalog or explicit Survey sample aliases.
+ * Unknown/nontext aliases throw instead of displaying a marker or traversing arbitrary catalog paths. The regex
+ * match itself is unused; returned text is escaped with the surrounding language-owned sentence by text.
+ */
 function replaceFigureLabel(_match, key) {
 
     // Existing app/packing bindings retain precedence; Survey admits only the
@@ -60,12 +74,21 @@ function replaceFigureLabel(_match, key) {
     return translation;
 }
 
-/** Bind authored aliases before escaping the complete visible figure text. */
+/**
+ * Replace the supported authored aliases inside one localized figure sentence, then escape the complete result.
+ * Missing aliases propagate their source error; successful output contains visible text rather than executable markup.
+ * UI controls and explanatory prose therefore retain their separate maintained wording owners in the same figure.
+ */
 function text(value) {
 
     // Catalog labels are text, just like the surrounding explanatory sentences.
     return escape(value.replace(/\{\{([a-z]+)\}\}/gu, replaceFigureLabel));
 }
+
+/**
+ * Render the supplied localized text lines as separately escaped sentences joined by fixed line-break markup.
+ * Each line follows the same alias validation as other figure text; no caller-supplied HTML separator is admitted.
+ */
 const lines = values => values.map(text).join('<br>');
 await fs.mkdir(output, {recursive: true});
 await fs.mkdir(evidence, {recursive: true});
@@ -87,6 +110,12 @@ for (const name of entry.assets ?? []) {
     assetHashes[name] = hash(bytes);
 }
 const applicationCss = builtCss.replace(/url\((["']?)(\/app\/assets\/[^"'()\s]+)\1\)/gu,
+
+    /**
+     * Replace one built stylesheet font URL with the exact asset bytes selected from this Vite manifest.
+     * Strip a cache suffix for lookup and reject unselected assets rather than fetching another font/network source.
+     * The matched quote spelling does not affect the normalized generated data-URL declaration.
+     */
     function embedBuiltFont(_match, _quote, url) {
 
         // Upstream cache suffixes do not belong on a data URL. Only fonts
@@ -210,7 +239,7 @@ try {
         }
     }
     const sources = {};
-    for (const name of ['scripts/generate-help-visuals.mjs', labelsPath, 'src/frontend/components/AppHeader.vue', 'src/frontend/components/AppNavigationDropdown.vue', catalogPath, 'src/public/img/logo.png', 'dist/frontend-server/entry-server.mjs', 'dist/public/app/.vite/manifest.json']) {
+    for (const name of ['scripts/generate-help-visuals.mjs', labelsPath, 'src/frontend/components/shell/AppHeader.vue', 'src/frontend/components/shell/AppNavigationDropdown.vue', catalogPath, 'src/public/img/logo.png', 'dist/frontend-server/entry-server.mjs', 'dist/public/app/.vite/manifest.json']) {
         sources[name] = hash(await fs.readFile(path.join(root, name)));
     }
     await fs.writeFile(path.join(evidence, 'evidence.json'), JSON.stringify({generatedAt: new Date().toISOString(), locale, selectedFigure, header: {width: 1344, sha256: hash(headerBytes), provenance: 'Built Vue SSR AppHeader; fictional account; no relabelling'}, sources, builtAssets: {styles: hash(Buffer.from(builtCss)), fonts: assetHashes}, exports, inspectionWidths: [1440, 768, 298]}, null, 2));

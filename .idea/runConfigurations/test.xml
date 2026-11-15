@@ -1,3 +1,10 @@
+<!--
+  Exposes package.json's test script as a WebStorm npm run configuration.
+  The package script delegates to the repository runner's CI-tier Vitest plan, rather than
+  a second IDE-defined test catalogue. This entry contributes no environment overrides;
+  the actual runner owns selection, prerequisites, reports and test resource lifetimes.
+-->
+
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="test" type="js.build_tools.npm" nameIsGenerated="true">
     <package-json value="$PROJECT_DIR$/package.json" />

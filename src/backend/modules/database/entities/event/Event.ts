@@ -14,14 +14,28 @@
  * limitations under the License.
  */
 
+/**
+ * Maps Event roots used by registration, participant information, linked resources and finance workflows.
+ * The row stores dates, location, deadline/timezone, participant capacity and independent registration
+ * policy switches. Event feature operations own admission, capacity, deadline and relinking decisions;
+ * DBAL services supply their locked reads, transactions and persistence. Linked resources and
+ * registration collections remain relationships rather than authority decisions.
+ */
+
 import {Column, Entity, Index, OneToMany} from 'typeorm';
-import {BaseEntity} from '../abstract/BaseEntity';
+import {BaseEntity} from '../abstract/resources';
 import {ActivityPlan} from '../activity/ActivityPlan';
 import {DriversList} from '../drivers/DriversList';
 import {PackingList} from '../packing/PackingList';
 import {EventRegBypassLink} from './EventRegBypassLink';
 import {EventRegistration} from './EventRegistration';
 
+/**
+ * Stores a UUID resource root with its own date window and automatic-archive pause.
+ * Manual restoration may pause an expired Event; linked roots derive Event archival without a
+ * copied flag. Date-only fields are civil strings, while policy/deadline values retain their
+ * existing physical types and optionality.
+ */
 @Entity("events", {schema: "surveyor"})
 
 // The sweep filters archive/pause state and advances through (endDate, id) batches.

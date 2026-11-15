@@ -14,15 +14,23 @@
  * limitations under the License.
  */
 
-/** Persist a Profile's committed assignment to an Activity slot and its assigned role links.
- * Actual slot and plan relations support containment and lifecycle cleanup; allocation rules remain feature owned. */
+/**
+ * Maps committed Activity participation used by the schedule, workload analysis and assignment management.
+ * Each row connects a Profile to a real slot and containing plan; assigned role links are separate children.
+ * Activity operations decide eligibility, capacity and permissions before DBAL writes these relations.
+ */
 
 import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/resources';
 import {ActivityAssignmentRole} from './ActivityAssignmentRole';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivitySlot} from './ActivitySlot';
 
+/**
+ * Stores one numeric Profile assignment with the actual plan and UUID slot foreign keys.
+ * Deleting the Profile, plan or slot cascades its assignment; deleting this assignment also releases
+ * its role links through their own mapping. Loading the row does not enroll another participant.
+ */
 @Entity("activity_assignments", {schema: "surveyor"})
 export class ActivityAssignment extends DefaultNumericEntityItemAssignment {
     @OneToMany(

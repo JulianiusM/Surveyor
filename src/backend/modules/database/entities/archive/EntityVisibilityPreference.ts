@@ -5,10 +5,17 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {StoredPersonalVisibility} from '../../../../../types/UserTypes';
+/**
+ * Maps the private Overview placement choices used when assembling one Profile's dashboard.
+ * Stored overrides can hide an active resource or keep an archived one visible without changing
+ * shared archival, access or another person's view. Overview queries discover real roots first;
+ * the feature owner chooses when to create, replace or remove an override.
+ */
+
+import type {StoredPersonalVisibility} from '../../../../../types/server/UserTypes';
 import {Column, Entity, Index, Unique} from 'typeorm';
-import type {EntityType} from '../../../../../types/UtilTypes';
-import {NumericProfileBase} from '../abstract/NumericProfileBase';
+import type {EntityType} from '../../../../../types/shared/UtilityTypes';
+import {NumericProfileBase} from '../abstract/profiles';
 
 /**
  * One private overview override per profile and root. Absence means follow the

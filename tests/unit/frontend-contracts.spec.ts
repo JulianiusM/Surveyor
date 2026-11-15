@@ -1,12 +1,25 @@
+/**
+ * Exercises the generated v1 contract at actual browser transport, server decoding and bootstrap admission boundaries.
+ * Real validators and feature adapters distinguish strict mutation/server-output schemas from additive browser read
+ * projections, preserving authored field bounds, identities and known Problem correlations.
+ * Controlled fetch/XHR delivery stops commands at external I/O while real serialization, lazy admission, cancellation,
+ * middleware fencing and multipart file identity remain observable.
+ * Small Express callback/response facades expose decoder/upload/private-binary behavior, and a private temporary file
+ * supplies real bytes without starting an HTTP server or database. These fixtures grant no domain authority and
+ * replace no business validator.
+ */
+
+
 import type {
-    TestUncheckedApiDispatch, FrontendContractsOnRequestRequest, FrontendContractsSchemaRequired,
-} from '../../src/types/TestFrontendTypes';
-import type {TestValueConsumer} from '../../src/types/TestTypes';
-import type {components} from '../../src/types/api/v1';
+    PackingListViewContract,
+    ProfileMigrationPreviewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestUncheckedApiDispatch, FrontendContractsOnRequestRequest, FrontendContractsSchemaRequired} from '../../src/types/tests/TestFrontendTypes';
+import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
+
 import type {Request, RequestHandler, Response} from 'express';
-import {
-    normalizeListMetadataPatch as normalizePackingMetadataPatch,
-} from '../../src/backend/controller/entityAdminController';
+import { normalizeListMetadataPatch as normalizePackingMetadataPatch } from '../../src/backend/controller/entity/properties';
 import {apiCompatibility, operationInputs} from '../../.generated/api/v1/policy.mjs';
 import * as inputPolicy from '../../.generated/api/v1/policy.mjs';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
@@ -18,11 +31,11 @@ import * as server from '../../.generated/api/v1/server.cjs';
 import * as browser from '../../.generated/api/v1/browser.mjs';
 import {fieldDiagnostic} from '../../src/common/localization/inputValidation';
 import {MulterError} from 'multer';
-import {FrontendApi} from '../../src/frontend/app/api';
-import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {createMultipartForm} from '../../src/frontend/app/transport';
-import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
-import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
+import {FrontendApi} from '../../src/frontend/app/transport/api';
+import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
+import {createMultipartForm} from '../../src/frontend/app/transport/transport';
+import {InvalidInputError} from '../../src/frontend/app/transport/errors';
+import {ObsoleteRequestError} from '../../src/frontend/app/transport/errors';
 import {DriversApi} from '../../src/frontend/features/drivers/api';
 import {PackingApi} from '../../src/frontend/features/packing/api';
 import {SurveysApi} from '../../src/frontend/features/surveys/api';
@@ -33,6 +46,10 @@ import {
 } from '../../src/backend/modules/api/transport';
 import {apiContract, contractValidator, operationContract} from '../../src/backend/modules/api/contracts';
 
+/**
+ * Preload only the listed real input validators so cases can observe admission/delivery ordering
+ * deterministically.
+ */
 beforeAll(() => prepareFrontendInputContracts([
     'loginIdentity',
     'setLocale',
@@ -54,8 +71,12 @@ beforeAll(() => prepareFrontendInputContracts([
 const listId = 'd506d78a-e2d7-4be9-bc95-04d83bbd22ec';
 const itemId = 'f092070d-07e3-461e-94bb-84b1d828dc38';
 
-/** An ordinary authorized read includes names, not persistence or account objects. */
-function packingView(): components['schemas']['PackingListView'] {
+/**
+ * Construct a complete controlled Packing read projection with one assigned item and explicit capability fields.
+ * Use named public values and finite saved tokens without embedding persistence entities or account credentials.
+ * Each call returns fresh input for real server/browser validators and compatible-response mutation cases.
+ */
+function packingView(): PackingListViewContract {
     return {entityType: 'packing', id: listId, title: 'Camp', description: null, headerUrl: null, headerVersion: null, orderToken: '"order"',
         currentEventId: null, currentEventUrl: null, archived: false, inheritedArchived: false,
         capabilities: {editTitle: true, editDescription: false, selfAssign: true, addItem: false, reorder: false, manageSettings: true},
@@ -66,18 +87,39 @@ function packingView(): components['schemas']['PackingListView'] {
                 showCapacityEdit: false, editRequired: false, removeItem: false, removeAssignments: false}}]};
 }
 
-/** Supply only the real transport boundary's request data; no HTTP application or database is needed. */
+/**
+ * Build the minimal controlled Express request for the actual Packing metadata decoder/schema boundary.
+ * Supply the selected resource ID, caller-owned body, empty query/header evidence and JSON media-type recognition.
+ * Return a request facade without HTTP routing, Session admission or persistence; production transport performs
+ * normalization and validation.
+ */
 function packingMetadataRequest(body: unknown): Request {
     return {
         params: {listId}, query: {}, body,
+
+        /**
+         * Report absence for every requested header on this metadata-boundary fixture.
+         * The case supplies business body/path input while leaving independent precondition and Session policy outside
+         * this controlled request.
+         * No browser header claim or real Express lookup is fabricated.
+         */
         get() { return undefined; },
+
+        /**
+         * Recognize only application/json for this controlled metadata request.
+         * Return the Express-style matching media type or false for other candidates.
+         * The real operation decoder still owns body normalization and generated schema admission.
+         */
         is(mediaType: string) { return mediaType === 'application/json' ? 'application/json' : false; },
     } as unknown as Request;
 }
 
+/** Exercise generated admission and compatibility through real browser/server adapters with controlled delivery. */
 describe('generated v1 contract boundaries', () => {
+
+    /** Compare valid workflow entry bootstrap with private, wrong-variant and foreign-message runtime payloads. */
     it('rejects extra private fields, wrong variants and foreign error keys at bootstrap admission', async () => {
-        const session: components['schemas']['SessionView'] = {
+        const session: SessionViewContract = {
             kind: 'account', context: 'workflow-context-12345678901234567890', csrfToken: 'workflow-csrf-12345678901234567890',
             deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
             activeProfile: {id: listId, name: 'Fixture profile'}, profiles: [{id: listId, name: 'Fixture profile'}],
@@ -85,7 +127,7 @@ describe('generated v1 contract boundaries', () => {
                 privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
         };
         const token = 'private-migration-token-1234567890';
-        const preview: components['schemas']['ProfileMigrationPreview'] = {kind: 'preview', token,
+        const preview: ProfileMigrationPreviewContract = {kind: 'preview', token,
             profile: {id: listId, name: 'Transferred <profile>', owner: {kind: 'account', name: 'Original owner',
                 username: 'original-owner', email: 'owner@example.test'}}};
         await expect(decodeBootstrap({session, profileWorkflow: {kind: 'entry'}})).resolves.toMatchObject({profileWorkflow: {kind: 'entry'}});
@@ -98,11 +140,13 @@ describe('generated v1 contract boundaries', () => {
         ]) await expect(decodeBootstrap({session, profileWorkflow})).rejects.toThrow('Invalid frontend bootstrap field: profileWorkflow');
     });
 
+    /** Compare generated method/path/operation inventory with the authored API manifest. */
     it('publishes the input contract of every authored operation', () => {
         expect(operationInputs.map(input => [input.method, input.path, input.operationId])).toEqual(
             apiContract.operations.map(operation => [operation.method, operation.path, operation.operationId]));
     });
 
+    /** Bypass static dispatch typing for each declared HTTP method and require local refusal before fetch. */
     it('guards every declared generic method dispatch before external I/O', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
@@ -118,6 +162,7 @@ describe('generated v1 contract boundaries', () => {
         expect(requests).toBe(0);
     });
 
+    /** Contrast invalid logical/wire inputs with admitted case-insensitive headers and valid shell delivery. */
     it('validates shell input and actual serialized query/header values without changing valid dispatch', async () => {
         const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
         let requests = 0;
@@ -126,7 +171,16 @@ describe('generated v1 contract boundaries', () => {
         await expect(transport.setLocale('', scope)).rejects.toBeInstanceOf(InvalidInputError);
         await expect(transport.client.GET('/help', {params: {query: {q: 'x'.repeat(501)}}})).rejects.toBeInstanceOf(InvalidInputError);
         await expect(transport.client.GET('/help', {params: {header: {'X-Surveyor-Locale': ''}}})).rejects.toBeInstanceOf(InvalidInputError);
-        await expect(transport.client.GET('/help', {querySerializer: () => '__proto__=unrequested'})).rejects.toBeInstanceOf(InvalidInputError);
+        await expect(transport.client.GET('/help', {
+
+            /**
+             * Return a serialized query containing an unrequested prototype-like key despite an otherwise admitted
+             * request.
+             * This deliberate wire-level mutation exercises the actual transport's validation after its serializer has
+             * run.
+             * No request should reach the delivery sentinel, and this serializer performs no dispatch itself.
+             */
+            querySerializer: () => '__proto__=unrequested'})).rejects.toBeInstanceOf(InvalidInputError);
         expect(requests).toBe(0);
 
         // Header spelling is case-insensitive on the actual HTTP request.
@@ -136,20 +190,38 @@ describe('generated v1 contract boundaries', () => {
         expect(requests).toBe(2);
     });
 
+    /** Serialize a different valid locale once and inspect those exact request bytes at the delivery boundary. */
     it('invokes the existing serializer once and validates its actual wire projection', async () => {
         let serialized = 0;
+
+        /**
+         * Read the actual serialized locale body at the fetch boundary, then stop without returning a server
+         * response.
+         */
         const transport = new FrontendApi(() => true, () => {}, async input => {
             const request = input as globalThis.Request;
             expect(await (request as globalThis.Request).text()).toBe('{"locale":"de"}');
             throw new Error('Dispatched');
         });
-        await expect(transport.client.PUT('/locale', {body: {locale: 'en'}, bodySerializer: () => {
+        await expect(transport.client.PUT('/locale', {body: {locale: 'en'},
+
+            /**
+             * Count this serialization and replace the admitted English locale input with valid German wire JSON.
+             * Return the exact serialized body for the real client to validate and deliver once.
+             * The external delivery sentinel independently reads those bytes and stops dispatch without contacting a
+             * server.
+             */
+            bodySerializer: () => {
                 serialized++;
                 return JSON.stringify({locale: 'de'});
             }})).rejects.toThrow('Dispatched');
         expect(serialized).toBe(1);
     });
 
+    /**
+     * Supersede one actor and abort one request before lazy admission finishes, requiring zero delivery
+     * attempts.
+     */
     it('retires canceled or superseded actors while lazy input admission is outstanding', async () => {
         const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
         let current = true;
@@ -166,6 +238,10 @@ describe('generated v1 contract boundaries', () => {
         expect(requests).toBe(0);
     });
 
+    /**
+     * Fail validator loading directly and after actor retirement to distinguish local loading failure from
+     * obsolescence.
+     */
     it('classifies failed validator loading as local nondelivery and preserves retirement priority', async () => {
         const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
         let current = true;
@@ -176,6 +252,8 @@ describe('generated v1 contract boundaries', () => {
             loader.mockRejectedValueOnce(new TypeError('Retired validator chunk'));
             await expect(transport.client.GET('/help')).rejects.toMatchObject({messageKey: 'state.loadFailed'});
             let reject!: TestValueConsumer<Error>;
+
+            // Hold the next validator load so actor retirement precedes its eventual chunk failure.
             loader.mockImplementationOnce(() => new Promise((_resolve, failed) => { reject = failed; }));
             const read = transport.client.GET('/help', {params: {header: transport.headers(scope)}});
             current = false;
@@ -185,6 +263,10 @@ describe('generated v1 contract boundaries', () => {
         } finally { loader.mockRestore(); }
     });
 
+    /**
+     * Change destination, request identity or final headers through middleware and require refusal before
+     * delivery.
+     */
     it('binds final middleware to the declared API destination and original serialized Request', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
@@ -193,18 +275,36 @@ describe('generated v1 contract boundaries', () => {
 
         // A later middleware cannot replace a validated JSON body, or force the
         // guard to clone/read multipart proof streams to inspect a replacement.
-        const replacement = {onRequest({request}: FrontendContractsOnRequestRequest) {
+        const replacement = {
+
+            /**
+             * Replace the serialized locale Request with a new body carrying an undeclared field.
+             * Preserve the supplied request's other construction settings so the real final middleware fence observes
+             * the replacement.
+             * The case expects local invalid-input rejection before external delivery; this fixture deliberately
+             * supplies no valid command.
+             */
+            onRequest({request}: FrontendContractsOnRequestRequest) {
                 return new globalThis.Request(request, {body: JSON.stringify({locale: 'de', unexpected: true})});
             }};
         transport.client.use(replacement);
         await expect(transport.client.PUT('/locale', {body: {locale: 'de'}})).rejects.toBeInstanceOf(InvalidInputError);
         transport.client.eject(replacement);
-        await expect(transport.client.GET('/help', {middleware: [{onRequest({request}) {
-                    request.headers.set('X-Surveyor-Locale', '');
-                }}]})).rejects.toBeInstanceOf(InvalidInputError);
+        await expect(transport.client.GET('/help', {middleware: [{
+
+            /**
+             * Set an explicitly invalid empty locale header on the actual serialized Request in this per-call
+             * middleware fixture.
+             * Return no replacement object and let the real final admission guard inspect the mutated wire request.
+             * The expected outcome is local refusal before the controlled fetch boundary.
+             */
+            onRequest({request}) {
+                request.headers.set('X-Surveyor-Locale', '');
+            }}]})).rejects.toBeInstanceOf(InvalidInputError);
         expect(requests).toBe(0);
     });
 
+    /** Compare required edit/context header bounds with the distinct optional relationship-command wire policy. */
     it('validates authored policy-header bounds while preserving optional relationship-change headers', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
@@ -228,6 +328,10 @@ describe('generated v1 contract boundaries', () => {
         expect(requests).toBe(3);
     });
 
+    /**
+     * Preserve original File identity and one serialization while rejecting forged/duplicate/missing multipart
+     * input.
+     */
     it('admits original multipart files once and rejects missing, forged and repeated parts before fetch or XHR', async () => {
         const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
         let requests = 0;
@@ -235,6 +339,13 @@ describe('generated v1 contract boundaries', () => {
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
         const image = new File(['original bytes'], 'header.png', {type: 'image/png'});
         const form = createMultipartForm(null, image);
+
+        /**
+         * Count invocation of the supplied multipart serializer and return the original controlled FormData object.
+         * The actual client must admit its original File identity without reconstructing or consuming a replacement
+         * upload.
+         * No fetch/XHR dispatch occurs in this helper; the separate delivery sentinel records that boundary.
+         */
         const serialize = () => { serialized++; return form; };
         await expect(transport.client.PUT('/packing-lists/{listId}/header', {params: {path: {listId}, header: {...transport.headers(scope), 'If-Match': '"edit-YQ"'}},
             body: {image: image.name}, bodySerializer: serialize})).rejects.toThrow('Dispatched');
@@ -243,16 +354,54 @@ describe('generated v1 contract boundaries', () => {
         const unknown = createMultipartForm(null, image);
         unknown.append('__proto__', 'unrequested');
         await expect(transport.client.PUT('/packing-lists/{listId}/header', {params: {path: {listId}, header: {...transport.headers(scope), 'If-Match': '"edit-YQ"'}},
-            body: {image: image.name}, bodySerializer: () => unknown})).rejects.toBeInstanceOf(InvalidInputError);
+            body: {image: image.name},
+
+            /**
+             * Return multipart data containing the original File plus an unrequested prototype-like field.
+             * This invalid serialized projection must be refused locally by the actual transport despite its valid
+             * logical body.
+             * The callback neither removes the extra field nor fabricates a file-validation result.
+             */
+            bodySerializer: () => unknown})).rejects.toBeInstanceOf(InvalidInputError);
         const forged = new FormData(); forged.append('image', 'claimed.png');
         await expect(transport.client.PUT('/packing-lists/{listId}/header', {params: {path: {listId}, header: {...transport.headers(scope), 'If-Match': '"edit-YQ"'}},
-            body: {image: 'claimed.png'}, bodySerializer: () => forged})).rejects.toBeInstanceOf(InvalidInputError);
+            body: {image: 'claimed.png'},
+
+            /**
+             * Return multipart data whose image entry is text rather than an actual File.
+             * The claimed filename intentionally resembles the logical body while lacking original upload evidence.
+             * The real transport must reject this forged serializer result before external I/O.
+             */
+            bodySerializer: () => forged})).rejects.toBeInstanceOf(InvalidInputError);
         form.append('image', image);
         await expect(transport.client.PUT('/packing-lists/{listId}/header', {params: {path: {listId}, header: {...transport.headers(scope), 'If-Match': '"edit-YQ"'}},
-            body: {image: image.name}, bodySerializer: () => form})).rejects.toBeInstanceOf(InvalidInputError);
+            body: {image: image.name},
+
+            /**
+             * Return the original multipart form after the case has appended a duplicate image entry.
+             * Keep both File values intact so the real serialized-body admission must reject the duplicate field.
+             * The callback performs no normalization, upload or replacement of the independent invalid-input
+             * expectation.
+             */
+            bodySerializer: () => form})).rejects.toBeInstanceOf(InvalidInputError);
 
         let xhr = 0;
-        vi.stubGlobal('XMLHttpRequest', class { constructor() { xhr++; throw new Error('XHR constructed'); } });
+        vi.stubGlobal('XMLHttpRequest',
+
+            /**
+             * Observe the real upload adapter reaching browser XHR construction after generated admission.
+             * This controlled class exposes no network methods: construction counts delivery intent and rejects.
+             * Invalid multipart input must fail before this sentinel is constructed at all.
+             */
+            class {
+
+                /**
+                 * Count the attempted upload delivery and stop at its first external browser-I/O boundary.
+                 * Throw the same sentinel error without creating a connection, response or progress event.
+                 * The enclosing assertions distinguish local invalid-input refusal from this admitted handoff.
+                 */
+                constructor() { xhr++; throw new Error('XHR constructed'); }
+            });
         try {
             const path = `/events/${listId}/finance/pools/${itemId}/invoices`;
             const metadata = {amount: '1.00', description: 'Retain the original proof'};
@@ -269,6 +418,7 @@ describe('generated v1 contract boundaries', () => {
         expect(requests).toBe(1);
     });
 
+    /** Send malformed and valid metadata through each actual feature adapter and count only admitted handoffs. */
     it('rejects extra Drivers and Survey metadata fields before dispatch while retaining valid dispatch', async () => {
         const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
         for (const Adapter of [DriversApi, SurveysApi]) {
@@ -286,6 +436,14 @@ describe('generated v1 contract boundaries', () => {
             // stops at that external I/O boundary instead of replacing its validator.
             await expect(api.saveMetadata(listId, {title: 'Valid title'}, '"edit-YQ"', scope)).rejects.toThrow('Request dispatched');
             expect(requests).toBe(1);
+
+            /**
+             * Count one actual adapter handoff to the controlled external-delivery boundary and reject with the
+             * sentinel error.
+             * The enclosing case requires malformed inputs never to reach this callback while a valid command reaches
+             * it once.
+             * No network response, validator result or server mutation is simulated.
+             */
             async function dispatched(): Promise<never> {
                 requests++;
                 throw new Error('Request dispatched');
@@ -293,6 +451,10 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
+    /**
+     * Compare actionable scalar/row diagnostics for list drafts, then admit valid commands to the fetch
+     * sentinel.
+     */
     it('rejects quick-add and creation field bounds through the actual list adapters before delivery', async () => {
         const request = vi.fn(async () => { throw new Error('Request dispatched'); });
         const transport = new FrontendApi(() => true, () => {}, request);
@@ -313,6 +475,8 @@ describe('generated v1 contract boundaries', () => {
                 expect(request).not.toHaveBeenCalled();
             }
         }
+
+        // Creation inputs share the scalar limits but retain row-aware diagnostics and their own valid handoffs.
         const defaults = {public: 0, guest: 0, authenticated: 0, participant: 0};
         const creation = {title: 'Weekend equipment', description: '', eventId: null, defaultPermissions: defaults};
         const driversFailure = await drivers.createDrivers({...creation, description: 'x'.repeat(65536)}, null, scope).catch(error => error);
@@ -335,8 +499,17 @@ describe('generated v1 contract boundaries', () => {
         expect(request).toHaveBeenCalledTimes(2);
     });
 
+    /**
+     * Capture serialized native number-control strings and their original comparison token at the real adapter
+     * handoff.
+     */
     it('preserves raw inline Packing capacity strings at the actual generated command boundary', async () => {
         const sent: unknown[] = [];
+
+        /**
+         * Capture the actual serialized body and comparison header, then reject at the controlled delivery
+         * boundary.
+         */
         const transport = new FrontendApi(() => true, () => {}, async input => {
             if (!(input instanceof globalThis.Request)) throw new Error('Expected a serialized Request');
             const request = input;
@@ -353,6 +526,10 @@ describe('generated v1 contract boundaries', () => {
         expect(sent).toEqual(['0', '-1', '', '1.5'].map(maxAssignees => ({maxAssignees})));
     });
 
+    /**
+     * Require the Survey adapter's actionable empty-combination rejection without invoking the delivery
+     * callback.
+     */
     it('rejects empty Survey combinations with the typed actionable error before delivery', async () => {
         const request = vi.fn(async () => new Response('{}'));
         const surveys = new SurveysApi(new FrontendApi(() => true, () => {}, request));
@@ -363,12 +540,31 @@ describe('generated v1 contract boundaries', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
+    /**
+     * Decode controlled multipart metadata/file descriptors before applying each operation's generated strict
+     * form.
+     */
     it('retains generated multipart validation after decoding actual upload metadata', () => {
         const data = {title: 'Camp', startDate: '2027-06-01', endDate: '2027-06-03',
             defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
         const file = {originalname: 'camp.png'} as Express.Multer.File;
         const req = {params: {}, query: {}, body: {data: JSON.stringify(data)},
-            get() { return undefined; }, is() { return 'multipart/form-data'; }} as unknown as Request;
+
+            /**
+             * Report no explicit request header for this controlled Express transport fixture.
+             * The surrounding case supplies its actual media type or negotiated language through separate fixture
+             * methods.
+             * This callback performs no request mutation, authentication or header normalization.
+             */
+            get() { return undefined; },
+
+            /**
+             * Report multipart/form-data for this controlled decoded-upload request.
+             * The real metadata/image decoder and operation schema still validate supplied fields and actual file
+             * evidence.
+             * This method supplies only Express media-type observation and never certifies an upload.
+             */
+            is() { return 'multipart/form-data'; }} as unknown as Request;
         validateOperationRequest(req, 'createEvent', body => decodeApiMultipartData(body, file));
         expect(req.body).toEqual({data, image: 'camp.png'});
 
@@ -391,9 +587,21 @@ describe('generated v1 contract boundaries', () => {
         expect(() => decodeApiMultipartData({data: '{}', proof: 'not uploaded'}, undefined, 'proof')).toThrow();
     });
 
+    /**
+     * Observe asynchronous uploader completion and distinguish safe size versus unexpected parser/filesystem
+     * errors.
+     */
     it('waits for the selected uploader and bounds parser diagnostics', async () => {
         const req = {} as Request;
         const res = {} as Response;
+
+        /**
+         * Receive the exact controlled request/response from the actual upload adapter and assert their identity.
+         * Complete the existing middleware callback asynchronously after attaching one controlled uploaded-file
+         * descriptor.
+         * This tests callback ordering without opening multipart streams, substituting generated admission or writing
+         * uploaded data.
+         */
         const upload: RequestHandler = (request, response, next) => {
             expect(request).toBe(req);
             expect(response).toBe(res);
@@ -405,6 +613,12 @@ describe('generated v1 contract boundaries', () => {
         expect(req.file?.originalname).toBe('camp.png');
         for (const [error, expected] of [[new MulterError('LIMIT_FILE_SIZE'), 'PAYLOAD_TOO_LARGE'],
         [Object.assign(new Error('Private upload path'), {code: 'EACCES'}), 'INTERNAL_ERROR']] as const) {
+
+            /**
+             * Deliver the enclosing controlled parser/filesystem error through the upload middleware's next callback.
+             * The actual adapter must classify and bound that failure without exposing private details.
+             * No file, success result or HTTP response is supplied by this sentinel.
+             */
             const rejected: RequestHandler = (_request, _response, next) => next(error);
             const failure = await receiveApiUpload(req, res, rejected).catch(error => error);
             expect(failure).toMatchObject({code: expected});
@@ -412,18 +626,66 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
+    /**
+     * Check five declared media types and one actual Event-header byte delivery, including missing/escaping
+     * references.
+     */
     it('delivers each admitted header through the same private binary boundary and confines stored references', async () => {
         const directory = await mkdtemp(path.join(tmpdir(), 'surveyor-api-transport-'));
         const file = path.join(directory, 'header.png');
         const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]);
-        const req = {get() { return undefined; }, acceptsLanguages() { return ['de']; },
+        const req = {
+
+            /**
+             * Report no explicit request header for this controlled Express transport fixture.
+             * The surrounding case supplies its actual media type or negotiated language through separate fixture methods.
+             * This callback performs no request mutation, authentication or header normalization.
+             */
+            get() { return undefined; },
+
+            /**
+             * Return the controlled German accepted-language list to the actual private-binary response adapter.
+             * Explicit locale headers are absent through this request's separate get callback.
+             * Shared production locale negotiation chooses the response language; this fixture opens no HTTP connection.
+             */
+            acceptsLanguages() { return ['de']; },
             apiActor: {context: 'captured-context'}} as unknown as Request;
         const result = {headers: {} as Record<string, string>, vary: [] as string[], status: 0, type: '', body: null as Buffer | null};
         const res = {
+
+            /**
+             * Record the exact response header name/value selected by production binary delivery.
+             * Return this same controlled response facade to retain Express chaining.
+             * The method sends no bytes and invents no cache, locale or actor-context policy.
+             */
             set(name: string, value: string) { result.headers[name] = value; return this; },
+
+            /**
+             * Record one Vary field selected by production binary delivery in call order.
+             * Return this response facade so the actual adapter can continue its ordinary chain.
+             * Assertions inspect the recorded fields rather than a second implementation of header merging.
+             */
             vary(name: string) { result.vary.push(name); return this; },
+
+            /**
+             * Record the status selected by the actual binary response adapter.
+             * Return this controlled response object for Express chaining without ending a network response.
+             * The method supplies no independent admission or missing-file classification.
+             */
             status(value: number) { result.status = value; return this; },
+
+            /**
+             * Record the media type selected by production binary delivery.
+             * Return this controlled response facade without transforming the supplied value or file bytes.
+             * The operation contract and real adapter remain responsible for binary response selection.
+             */
             type(value: string) { result.type = value; return this; },
+
+            /**
+             * Capture the actual Buffer handed to this controlled response by production binary delivery.
+             * Return the same response facade and leave the Buffer unchanged for exact-byte assertions.
+             * No network transmission or replacement file read is performed by this observer.
+             */
             send(value: Buffer) { result.body = value; return this; },
         } as unknown as Response;
         try {
@@ -446,6 +708,7 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
+    /** Normalize a copied HTTP metadata body and reject malformed shapes without running a persistence command. */
     it('normalizes metadata at its HTTP boundary and rejects malformed patches before a typed command can run', () => {
         const submitted = {title: '  Trimmed title  ', description: ''};
         const req = packingMetadataRequest(submitted);
@@ -453,8 +716,8 @@ describe('generated v1 contract boundaries', () => {
         expect(req.body).toEqual({title: 'Trimmed title', description: null});
         expect(submitted).toEqual({title: '  Trimmed title  ', description: ''});
 
-        // This structural matrix previously occupied a database suite even though
-        // its actual owner is the HTTP decoder plus generated request schema.
+        // Exercise malformed HTTP body shapes against the actual decoder and
+        // generated request schema before any typed command can reach persistence.
         const invalidBodies = [{}, {description: undefined}, {title: null}, {title: false}, {title: '   '},
         {description: false}, {ownerId: itemId}, {title: 'Must not save', description: 'x'.repeat(16001)}];
         for (const body of invalidBodies) {
@@ -463,7 +726,11 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
-it('shares the exact local registration name bound across server and browser contracts', () => {
+    /**
+     * Compare complete registration/name boundaries by Unicode code points in both generated standalone
+     * runtimes.
+     */
+    it('shares the exact local registration name bound across server and browser contracts', () => {
         const input = {username: 'Account', displayname: 'Account name', email: 'account@example.invalid',
             password: 'a'.repeat(15), password_repeat: 'a'.repeat(15)};
 
@@ -484,6 +751,10 @@ it('shares the exact local registration name bound across server and browser con
         }
     });
 
+    /**
+     * Contrast standalone recovery schema admission with separately bounded registration and guest lookup
+     * fields.
+     */
     it('keeps standalone recovery unbounded while retaining native account and guest form field bounds', () => {
         const username = `no-existing-account-${'x'.repeat(100)}`;
         const email = `no-existing-guest@${'subdomain.'.repeat(9)}example.invalid`;
@@ -504,6 +775,10 @@ it('shares the exact local registration name bound across server and browser con
         }
     });
 
+    /**
+     * Exercise primary/confirmation Unicode and byte limits separately while retaining login compatibility and
+     * type closure.
+     */
     it('shares Unicode code-point and UTF-8-byte password limits in both standalone runtimes', () => {
         const valid = ['😀'.repeat(15), '😀'.repeat(18)];
         const invalid = ['😀'.repeat(14), '😀'.repeat(19)];
@@ -551,6 +826,7 @@ it('shares the exact local registration name bound across server and browser con
         }
     });
 
+    /** Admit the nullable item field and declared entry variants while rejecting an extra field on render. */
     it('validates nullable new-item descriptions and closed page-entry outcomes', () => {
         const item = {title: 'Tent', maxAssignees: 1, requiredByAll: false, description: null};
         expect(server.validatePackingNewItem(item)).toBe(true);
@@ -559,6 +835,10 @@ it('shares the exact local registration name bound across server and browser con
         expect(server.validatePageEntryOutcome({kind: 'render', url: '/unrequested'})).toBe(false);
     });
 
+    /**
+     * Add top-level and nested read fields to one valid projection to compare strict server and additive
+     * browser policy.
+     */
     it('rejects unknown server output while accepting additive response fields in the browser', () => {
         const view = packingView();
         expect(server.validatePackingListView(view)).toBe(true);
@@ -570,6 +850,10 @@ it('shares the exact local registration name bound across server and browser con
         expect(laterVersion.items[0]).toHaveProperty('futureItemField', 'new');
     });
 
+    /**
+     * Compare valid sparse edits with malformed/extra fields and require validators to leave rejected input
+     * intact.
+     */
     it('does not coerce values, insert defaults, or remove malformed mutation fields', () => {
         for (const validate of [server.validateBasicEntityMetadataPatch, browser.validateBasicEntityMetadataPatch]) {
             expect(validate({title: 'A new title'})).toBe(true);
@@ -585,6 +869,10 @@ it('shares the exact local registration name bound across server and browser con
         }
     });
 
+    /**
+     * Compare nested input/read uses of shared definitions and their distinct extra-field and description
+     * bounds.
+     */
     it('keeps reused nested multipart inputs strict while accepting nested additive response fields', () => {
         const defaults = {public: 0, guest: 0, authenticated: 0, participant: 0};
         const data = {title: 'Packing', description: null, eventId: null, defaultPermissions: defaults,
@@ -603,6 +891,10 @@ it('shares the exact local registration name bound across server and browser con
         expect(server.validateEntityCreationContext(context)).toBe(false);
     });
 
+    /**
+     * Vary legacy capacity and optional capability fields independently from required identity/title and
+     * boolean types.
+     */
     it('preserves false, null and legacy read capacities while rejecting bad identifiers and missing fields', () => {
         const view = packingView();
         view.items[0].maxAssignees = -1;
@@ -618,6 +910,10 @@ it('shares the exact local registration name bound across server and browser con
         expect(browser.validatePackingListView({...view, archived: 'false'})).toBe(false);
     });
 
+    /**
+     * Compare permissive native edit drafts with positive integer new-item admission without asserting database
+     * coercion.
+     */
     it('preserves existing capacity edit transport without weakening the separate positive new-item policy', () => {
 
         // These are native number-control drafts, not claimed persisted values. The
@@ -641,6 +937,10 @@ it('shares the exact local registration name bound across server and browser con
         }
     });
 
+    /**
+     * Distinguish cleared saved-item edit/duplicate values from required new-item/root metadata and form
+     * context.
+     */
     it('retains native cleared item titles in edits and duplicate reads while creation and root metadata stay required', () => {
         const item = {title: '', description: null, maxAssignees: 1, requiredByAll: false};
         const duplicate = {title: '', description: null, eventId: null, items: [item],
@@ -663,6 +963,10 @@ it('shares the exact local registration name bound across server and browser con
         }
     });
 
+    /**
+     * Corrupt known Problem correlations, then distinguish strict known-code admission from safe newer-error
+     * display.
+     */
     it('correlates problem code, status, key and parameters and permits safe display of a newer error', () => {
         const problem = {type: 'about:blank', title: 'Conflict', detail: 'The item is full.', requestId: 'request-1',
             code: 'PACKING_ITEM_FULL', messageKey: 'api:errors.PACKING_ITEM_FULL', status: 409, params: {itemId}};
@@ -687,26 +991,36 @@ it('shares the exact local registration name bound across server and browser con
         expect(browser.validateSafeProblemDetails({...newer, status: 200})).toBe(false);
     });
 
-    it('validates every authored problem branch without accepting another code, status or parameter shape', function validatesEveryProblemBranch() {
+    it('validates every authored problem branch without accepting another code, status or parameter shape',
 
-        // Generated dispatch must preserve the full authored error inventory. The
-        // current required parameters are item UUIDs; derive their field names
-        // from the same manifest instead of copying an inventory of error codes.
-        for (const contract of apiContract.problems) {
-            const schema = contract.paramsSchema as FrontendContractsSchemaRequired;
-            const params = Object.fromEntries((schema.required ?? []).map(name => [name, itemId]));
-            const problem = {type: 'about:blank', title: 'Rejected', detail: 'Synthetic rejection', requestId: 'all-problems',
-                code: contract.code, status: contract.status, messageKey: contract.messageKey, params};
+        /**
+         * Exercise each actual manifest Problem branch in both generated standalone validator runtimes.
+         * Provide its required parameter names with independent UUID fixture values and require its declared status
+         * while rejecting status200.
+         * This checks generated dispatch against the authored inventory without copying an error-code registry or
+         * substituting validator output.
+         */
+        function validatesEveryProblemBranch() {
 
-            // Both standalone runtimes keep the same accept/reject boundary even
-            // when the generator selects a unique code branch more efficiently.
-            for (const validators of [server, browser]) {
-                expect(validators.validateProblem(problem), contract.code).toBe(true);
-                expect(validators.validateProblem({...problem, status: 200})).toBe(false);
+            // Generated dispatch must preserve the full authored error inventory. The
+            // current required parameters are item UUIDs; derive their field names
+            // from the same manifest instead of copying an inventory of error codes.
+            for (const contract of apiContract.problems) {
+                const schema = contract.paramsSchema as FrontendContractsSchemaRequired;
+                const params = Object.fromEntries((schema.required ?? []).map(name => [name, itemId]));
+                const problem = {type: 'about:blank', title: 'Rejected', detail: 'Synthetic rejection', requestId: 'all-problems',
+                    code: contract.code, status: contract.status, messageKey: contract.messageKey, params};
+
+                // Both standalone runtimes keep the same accept/reject boundary even
+                // when the generator selects a unique code branch more efficiently.
+                for (const validators of [server, browser]) {
+                    expect(validators.validateProblem(problem), contract.code).toBe(true);
+                    expect(validators.validateProblem({...problem, status: 200})).toBe(false);
+                }
             }
-        }
-    });
+        });
 
+    /** Vary anonymous/account Session shape and private shell fields at the generated schema boundary. */
     it('enforces anonymous session privacy without requiring an active profile for an existing account', () => {
         const session = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'opaque-context', csrfToken: 'opaque-csrf', locale: 'en',
             activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -720,6 +1034,10 @@ it('shares the exact local registration name bound across server and browser con
         expect(server.validateSessionView({...session, shell: {...session.shell, localLoginEnabled: 'true'}})).toBe(false);
     });
 
+    /**
+     * Validate business path/query fields independently of transport-owned comparison and Session header
+     * policy.
+     */
     it('derives business parameter validation while leaving precondition and session policy to transport', () => {
         expect(server.validateGetPackingMetadataParameters({path: {listId}, query: {}, header: {}})).toBe(true);
         expect(server.validateUpdatePackingMetadataParameters({path: {listId}, query: {}, header: {}})).toBe(true);
@@ -729,45 +1047,58 @@ it('shares the exact local registration name bound across server and browser con
         expect(server.validateGetHelpPageParameters({path: {}, query: {q: ['a', 'b']}, header: {}})).toBe(false);
     });
 
-    it('shares the authored comparison bound across requests and emitted field tokens', function sharedComparisonBound() {
+    it('shares the authored comparison bound across requests and emitted field tokens',
 
-        // Metadata has several independent field hashes, so its ordinary edit tag is longer
-        // than a single resource digest. The read boundary must accept the tags it returns.
-        const parameters = {path: {listId}, query: {}, header: {'If-None-Match': `"edit-${'a'.repeat(700)}"`}};
-        expect(server.validateGetPackingMetadataParameters(parameters)).toBe(true);
-        expect(server.validateGetPackingMetadataParameters({...parameters,
-            header: {'If-None-Match': 'a'.repeat(4096)}})).toBe(true);
-        expect(server.validateGetPackingMetadataParameters({...parameters,
-            header: {'If-None-Match': 'a'.repeat(4097)}})).toBe(false);
+        /**
+         * Compare ordinary and field comparison-token admission against the shared authored maximum in both runtimes.
+         * Use valid long edit tokens, exact boundary values and malformed/weak forms, then inspect actual operation
+         * header requiredness.
+         * Relationship no-op header policy remains controller-owned; business parameter validation does not enforce a
+         * second precondition policy.
+         */
+        function sharedComparisonBound() {
 
-        // Full metadata/settings baselines carry several hashes, so valid tokens
-        // exceed the old request-only limit. Both standalone runtimes must admit
-        // the same finite wire values without compiling schemas at runtime.
-        const settingsToken = `"edit-${'a'.repeat(787)}"`;
-        const largestFieldToken = `"edit-${'a'.repeat(4089)}"`;
-        for (const validators of [server, browser]) {
-            expect(validators.validateComparisonToken(settingsToken)).toBe(true);
-            expect(validators.validateFieldComparisonToken(settingsToken)).toBe(true);
-            expect(validators.validateComparisonToken(largestFieldToken)).toBe(true);
-            expect(validators.validateFieldComparisonToken(largestFieldToken)).toBe(true);
-            expect(validators.validateComparisonToken(`${largestFieldToken}a`)).toBe(false);
-            expect(validators.validateFieldComparisonToken(`W/${settingsToken}`)).toBe(false);
-            expect(validators.validateComparisonToken('')).toBe(false);
-        }
+            // Metadata has several independent field hashes, so its ordinary edit tag is longer
+            // than a single resource digest. The read boundary must accept the tags it returns.
+            const parameters = {path: {listId}, query: {}, header: {'If-None-Match': `"edit-${'a'.repeat(700)}"`}};
+            expect(server.validateGetPackingMetadataParameters(parameters)).toBe(true);
+            expect(server.validateGetPackingMetadataParameters({...parameters,
+                header: {'If-None-Match': 'a'.repeat(4096)}})).toBe(true);
+            expect(server.validateGetPackingMetadataParameters({...parameters,
+                header: {'If-None-Match': 'a'.repeat(4097)}})).toBe(false);
 
-        // Only the explicitly approved event no-op makes header presence
-        // conditional. Real changed-event admission still invokes its controller
-        // comparison; the generated business-parameter validator does not own it.
-        const requiredHeader = operationContract('updatePackingMetadata').parameters.find(parameter => parameter.name === 'If-Match');
-        const eventHeader = operationContract('changePackingEvent').parameters.find(parameter => parameter.name === 'If-Match');
-        expect(requiredHeader?.required).toBe(true);
-        expect(eventHeader?.required).toBe(false);
+            // Full metadata/settings baselines carry several hashes, so valid tokens
+            // exceed the old request-only limit. Both standalone runtimes must admit
+            // the same finite wire values without compiling schemas at runtime.
+            const settingsToken = `"edit-${'a'.repeat(787)}"`;
+            const largestFieldToken = `"edit-${'a'.repeat(4089)}"`;
+            for (const validators of [server, browser]) {
+                expect(validators.validateComparisonToken(settingsToken)).toBe(true);
+                expect(validators.validateFieldComparisonToken(settingsToken)).toBe(true);
+                expect(validators.validateComparisonToken(largestFieldToken)).toBe(true);
+                expect(validators.validateFieldComparisonToken(largestFieldToken)).toBe(true);
+                expect(validators.validateComparisonToken(`${largestFieldToken}a`)).toBe(false);
+                expect(validators.validateFieldComparisonToken(`W/${settingsToken}`)).toBe(false);
+                expect(validators.validateComparisonToken('')).toBe(false);
+            }
 
-        // Event header admission is conditional on an actual change. No-op requests
-        // ignore even malformed supplied evidence; the changed command validates it.
-        expect(eventHeader?.schema).toEqual({type: 'string'});
-    });
+            // Only the explicitly approved event no-op makes header presence
+            // conditional. Real changed-event admission still invokes its controller
+            // comparison; the generated business-parameter validator does not own it.
+            const requiredHeader = operationContract('updatePackingMetadata').parameters.find(parameter => parameter.name === 'If-Match');
+            const eventHeader = operationContract('changePackingEvent').parameters.find(parameter => parameter.name === 'If-Match');
+            expect(requiredHeader?.required).toBe(true);
+            expect(eventHeader?.required).toBe(false);
 
+            // Event header admission is conditional on an actual change. No-op requests
+            // ignore even malformed supplied evidence; the changed command validates it.
+            expect(eventHeader?.schema).toEqual({type: 'string'});
+        });
+
+    /**
+     * Compare all native card/filter/visibility entity kinds while rejecting private filters and unsupported
+     * types.
+     */
     it('accepts every native overview entity type and only explicit allowed filters', () => {
         const card = {id: listId, type: 'survey', title: 'Trip dates', description: null, url: `/survey/${listId}`,
             headerUrl: null, headerVersion: null, eventContext: null, visibility: 'default', overviewHidden: false,

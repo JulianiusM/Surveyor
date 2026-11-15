@@ -14,20 +14,35 @@
  * limitations under the License.
  */
 
-/** Add invoice correction/rejection evidence and the historical rejected status.
- * Rollback refuses rejected states and correction evidence that the earlier schema cannot retain. */
+/**
+ * Adds invoice-review corrections, rejection explanation and the historical REJECTED status.
+ * Original invoice amount/description fields remain separate from optional corrected values; this schema
+ * step does not approve, reject or recalculate an invoice itself. Reversal preflights retained status and
+ * all retiring correction/rejection fields before its historical update/enum/drop sequence. Optional-table
+ * handling supports the existing migration bootstrap without importing a live invoice enum definition.
+ */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
-import {
-    addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists, tableExists,
-} from '../modules/database/utils/migration-helper';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
+import {tableExists} from '../modules/database/utils/migrations/metadata';
 
 const TABLE = "event_invoices";
 
+/**
+ * Owns the historical invoice correction/rejection storage transition under its fixed TypeORM name.
+ * The runner adds nullable evidence fields before expanding review vocabulary. Its reverse path refuses
+ * nonrepresentable states or evidence, proving the older REJECTED-to-NEW statement affects no rows
+ * rather than using that statement to erase a real review decision.
+ */
 export class AddInvoiceReviewHistory1787875200000 implements MigrationInterface {
     name = "AddInvoiceReviewHistory1787875200000";
 
-    /** Add correction fields and expand the existing invoice status enum. */
+    /**
+     * Add corrected amount/description and rejection-reason columns before expanding the invoice status enum.
+     * The supplied runner returns for an absent invoice table, conditionally adds nullable correction evidence
+     * and retains NEW as the default while adding REJECTED in the recorded enum order. Original amounts,
+     * descriptions and statuses are not explicitly rewritten; storage or DDL failures propagate.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // Retain the absent-table guard; add nullable original-preserving corrections before expanding review states.
@@ -36,11 +51,18 @@ export class AddInvoiceReviewHistory1787875200000 implements MigrationInterface 
         await addColumnIfNotExists(queryRunner, TABLE, "corrected_amount", "decimal(10,2)", "NULL");
         await addColumnIfNotExists(queryRunner, TABLE, "corrected_description", "text", "NULL");
         await addColumnIfNotExists(queryRunner, TABLE, "rejection_reason", "text", "NULL");
+
+        // The new review state becomes representable after its optional correction/rejection evidence fields exist.
         await queryRunner.query(`ALTER TABLE \`${TABLE}\`
             CHANGE \`status\` \`status\` enum ('NEW', 'APPROVED', 'REJECTED', 'CLOSED') NOT NULL DEFAULT 'NEW'`);
     }
 
-    /** Restore the older schema only when all invoice states and evidence remain representable. */
+    /**
+     * Restore the earlier invoice vocabulary only when all states and correction evidence remain representable.
+     * Use the supplied runner to preflight status and all three retiring fields before any mutation. The
+     * historical rejected-to-new update is then empty, followed by enum contraction and reverse field removal;
+     * real rejected invoices or retained correction/reason values reject instead of being overwritten.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Inspect every retiring field before any status update or enum contraction.

@@ -1,9 +1,16 @@
+/**
+ * Owns reversible physical UUID-encoding fixtures for the real permission Group/member and Link/pair relationships.
+ * Setup verifies the selected disposable schema and actual parent/child foreign keys before changing matching UUID
+ * columns on one held QueryRunner.
+ * Original definitions, foreign-key actions and driver-returned row values are retained and checked again during
+ * restoration, including partial setup failure.
+ * The tracked fixture lifetime includes the caller's assertions, restoration and runner release; it supplies no
+ * application identity rewrite or installed migration.
+ */
+
 import type {EntityTarget, ObjectLiteral, QueryRunner} from 'typeorm';
-import type {TestValueCallback, TestValueFactory} from '../../src/types/TestTypes';
-import type {
-    TestPermissionIdentityStoredColumn, TestPermissionIdentityReference, TestPermissionResourceColumnMetadata,
-    TestPermissionSourceProjectionCollation,
-} from '../../src/types/TestPermissionTypes';
+import type {TestValueCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
+import type {TestPermissionIdentityStoredColumn, TestPermissionIdentityReference, TestPermissionResourceColumnMetadata, TestPermissionSourceProjectionCollation} from '../../src/types/tests/TestPermissionTypes';
 import {expect} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
@@ -18,7 +25,13 @@ const identityOwners = [
     {parent: PermissionLink, child: PermissionLinkPair, column: 'link_id'},
 ];
 
-/** Read actual semantic column attributes without depending on SHOW CREATE presentation choices. */
+/**
+ * Read one column's actual information_schema attributes on the supplied held runner.
+ * Table and column names are bound data predicates, and exactly one metadata row is required before returning physical
+ * type/charset/collation/nullability/default evidence.
+ * The helper neither loads ORM assumptions nor changes the selected schema; the caller must already own the disposable
+ * target.
+ */
 export async function readPermissionIdentityColumnStorage(runner: QueryRunner, table: string,
     column: string): Promise<TestPermissionResourceColumnMetadata> {
     const rows: TestPermissionResourceColumnMetadata[] = await runner.query(`SELECT COLUMN_TYPE AS type,
@@ -29,13 +42,25 @@ export async function readPermissionIdentityColumnStorage(runner: QueryRunner, t
     return rows[0]!;
 }
 
-/** Temporarily expose exact text UUID storage on real parents and dependent FKs, retaining every original row.
- * The registered lifetime includes restoration and runner release even when a test's own deadline expires. */
+/**
+ * Run one assertion callback while selected permission parent/child UUID columns use the requested supported text
+ * collation.
+ * The caller's action receives this fixture's connected QueryRunner; optional parents select only the declared
+ * Group/Link families.
+ * The selected disposable schema is checked before setup, restoration always follows a started action, and tracked
+ * lifetime includes restoration and runner release.
+ */
 export function withPermissionIdentityTextStorage(action: TestValueCallback<QueryRunner, Promise<void>>,
     collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin',
     parents: readonly EntityTarget<ObjectLiteral>[] = [PermissionGroup]): Promise<void> {
 
-    /** Own one complete encoding fixture; callers share it across related assertions instead of resetting schemas. */
+    /**
+     * Own the connected runner and complete assertion/restoration lifetime of this encoding fixture.
+     * Verify the disposable target before preparing columns, then await the caller's action and restoration before
+     * releasing the connection.
+     * Any setup, assertion or restoration failure rejects the registered fixture operation rather than allowing a
+     * later schema writer to overlap it.
+     */
     async function run(): Promise<void> {
         const runner = AppDataSource.createQueryRunner();
         try {
@@ -57,7 +82,16 @@ export function withPermissionIdentityTextStorage(action: TestValueCallback<Quer
     return withIntegrationDatabaseFixture(run)();
 }
 
-/** Preserve exact columns, keys, FK actions and retained data while changing the selected UUID representation. */
+/**
+ * Prepare reversible text encoding for the selected real permission UUID parent/child mappings on an already held
+ * runner.
+ * The supported collation and parent selection determine the bounded physical columns; selected-schema and actual FK
+ * metadata are checked before changing them.
+ * Return an async restoration function which callers must await before releasing the runner; partial setup failure
+ * restores completed changes before rejecting.
+ * Evidence preserves exact definitions/FKs and compares driver-returned row values, without claiming SQL-cast
+ * temporal-byte coverage.
+ */
 export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
     collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin',
     parents: readonly EntityTarget<ObjectLiteral>[] = [PermissionGroup]): Promise<TestValueFactory<Promise<void>>> {
@@ -104,6 +138,13 @@ export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
     }
     for (const original of originals) originalStorage.set(original,
         await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name));
+
+    /**
+     * Restore the original column definitions and foreign keys captured by this preparation invocation.
+     * The closure tracks completed drops/changes so partial setup can unwind in reverse column order, then verifies
+     * restored metadata and driver-returned row values.
+     * It must finish on the same held runner before another fixture or teardown touches the schema.
+     */
     async function restore(): Promise<void> {
 
         // Remove any recreated FK before restoring every changed column, including partially completed setup.

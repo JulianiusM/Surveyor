@@ -1,5 +1,14 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
+/**
+ * Owns source-based inventory of authored test registrations, assertion sites and bounded literal matrices.
+ * Maintainer review can compare the current tests/scripts-tests corpus with an explicit saved source baseline
+ * and optional historical decisions. Imported constant evidence still comes from the live filesystem/cache,
+ * including during saved-baseline analysis. Parsing records declaration identities and unresolved runtime work
+ * without importing tests, running fixtures or declaring semantic coverage equivalence. JSON output supplies
+ * evidence for test-preservation review; framework reports still establish actual runtime cases and outcomes.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,11 +19,25 @@ const {values} = parseArgs({options: {
     baseline: {type: 'string'}, output: {type: 'string'}, decisions: {type: 'string'},
     'historical-review': {type: 'string'},
 }});
+
+/**
+ * Hash the supplied source/identity text into deterministic SHA-256 inventory evidence.
+ * Callers choose the identity fields before hashing; a matching digest alone proves no behavioral equivalence.
+ */
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
+
+/**
+ * Normalize platform path separators for repository-relative inventory keys and baseline comparison.
+ * This changes spelling only; filesystem resolution, traversal and source selection remain with the caller.
+ */
 const normalize = value => value.replaceAll('\\', '/');
 const constantModules = new Map();
 
-/** Load only an explicitly supplied historical mapping; source discovery needs no saved review ledger. */
+/**
+ * Read the optional explicitly named historical review JSON and validate every consumed identity/reason field.
+ * An absent option contributes no history; an empty, unreadable or malformed supplied input throws rather than
+ * silently dropping evidence. Returned rows remain prior reviewer claims, not fresh approval of current tests.
+ */
 function readHistoricalReview(filename) {
     if (filename === undefined) return [];
     if (!filename.trim()) throw new Error('--historical-review requires a nonempty path');
@@ -42,13 +65,22 @@ function readHistoricalReview(filename) {
     return document.cases;
 }
 
-/** Read literal imported metadata as syntax, without evaluating module side effects or fixture factories. */
+/**
+ * Index variable initializers and relative named-import bindings from one source file without evaluating it.
+ * Cache the map before traversal so recursive imported metadata can share a stable owner. Resolve only existing
+ * supported source candidates; later staticValue decides which indexed syntax is safe to interpret or symbolic.
+ */
 function moduleConstants(filename) {
     if (constantModules.has(filename)) return constantModules.get(filename);
     const constants = new Map();
     constantModules.set(filename, constants);
     const source = fs.readFileSync(filename, 'utf8');
     const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
+
+    /**
+     * Visit syntax recursively to register simple variables, destructured metadata and relative named imports.
+     * Bindings retain their source expressions/module owners instead of invoking initializers or import side effects.
+     */
     function visit(node) {
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) constants.set(node.name.text, node.initializer);
         if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
@@ -70,7 +102,11 @@ function moduleConstants(filename) {
     return constants;
 }
 
-/** Discover authored test inputs, including shared assertion helpers outside spec files. */
+/**
+ * Recursively read supported JS/TS-family files beneath directory into the supplied repository-keyed source map.
+ * Include helpers as well as spec/test filenames so assertion owners are not lost. Filesystem errors propagate;
+ * this discovery does not load modules or decide whether a framework registers each discovered file.
+ */
 function readSources(directory, result = {}) {
     for (const entry of fs.readdirSync(directory, {withFileTypes: true})) {
         const filename = normalize(path.join(directory, entry.name));
@@ -80,7 +116,11 @@ function readSources(directory, result = {}) {
     return result;
 }
 
-/** Flatten fluent expressions without executing test registration or application imports. */
+/**
+ * Project an identifier/property/call expression into its ordered fluent name segments.
+ * Calls contribute their callee chain without evaluating arguments; unsupported syntax produces an empty chain.
+ * Registration and assertion classifiers use these names as source evidence rather than runtime binding proof.
+ */
 function chain(node) {
     if (ts.isIdentifier(node)) return [node.text];
     if (ts.isPropertyAccessExpression(node)) return [...chain(node.expression), node.name.text];
@@ -88,7 +128,11 @@ function chain(node) {
     return [];
 }
 
-/** Keep parameter placeholders visible when exact values require runtime collection. */
+/**
+ * Produce a readable source title from a literal, template or concatenation expression.
+ * Preserve template literal text while marking runtime spans as dynamic; unsupported expressions retain the
+ * same explicit placeholder instead of inventing a case name that a framework has not actually rendered.
+ */
 function title(node) {
     if (!node) return '«dynamic»';
     if (ts.isStringLiteralLike(node)) return node.text;
@@ -98,12 +142,20 @@ function title(node) {
     return '«dynamic»';
 }
 
-/** Engine selection labels do not turn an otherwise unchanged test into a deletion and addition. */
+/**
+ * Remove the established leading MySQL display label from a case title for declaration comparison.
+ * Other title content stays exact, allowing the same authored contract to retain identity across engine labeling
+ * without treating arbitrary renames as equivalent test coverage.
+ */
 function canonicalTitle(value) {
     return value.replace(/^\[mysql\]\s*/, '');
 }
 
-/** Recognize actual case registrations rather than describe blocks, steps or runner configuration. */
+/**
+ * Recognize supported it/test/specify and t.test registration calls from their fluent syntax and arguments.
+ * Exclude describe, steps and known framework configuration chains. The result identifies a declaration site,
+ * not successful registration, runtime matrix cardinality or proof that the name resolves to a real test binding.
+ */
 function isCase(node) {
     if (!ts.isCallExpression(node)) return false;
     const names = chain(node.expression);
@@ -112,7 +164,11 @@ function isCase(node) {
         && node.arguments.length > 1;
 }
 
-/** Attribute assertions in local helpers to their named owner as well as direct test bodies. */
+/**
+ * Walk an assertion/call's ancestor chain to find its enclosing case or nearest named local helper binding.
+ * Case declarations win when reached first; remaining module/hook work receives an explicit generic owner.
+ * The returned caseId/helper link records lexical ownership and does not infer dynamic callback invocation.
+ */
 function owner(node, ast, cases) {
     for (let parent = node.parent; parent; parent = parent.parent) {
         if (cases.has(parent)) return {caseId: cases.get(parent).id, helper: null};
@@ -124,7 +180,11 @@ function owner(node, ast, cases) {
     return {caseId: null, helper: 'module-or-hook'};
 }
 
-/** Enumerate assertion sites once, retaining real matcher arguments and loop/condition source. */
+/**
+ * Classify a call as an outer expect matcher, node assertion or HTTP expect assertion site.
+ * Exclude bare expect setup/poll/soft wrappers so one authored matcher is not counted repeatedly. Unknown call
+ * shapes return null; helper-call linking is separate and neither category measures runtime invocation counts.
+ */
 function assertionKind(node) {
     if (!ts.isCallExpression(node)) return null;
     const names = chain(node.expression);
@@ -138,7 +198,11 @@ function assertionKind(node) {
     return null;
 }
 
-/** Capture all symbolic repetition instead of implying a source site runs exactly once. */
+/**
+ * Record enclosing for-of/for/if source conditions in outer-to-inner order for an assertion or registration.
+ * Preserve expressions as text without evaluating iteration or branch counts. Other control constructs remain
+ * outside this explicit projection, so consumers must not interpret a source site as one runtime invocation.
+ */
 function controls(node, ast) {
     const result = [];
     for (let parent = node.parent; parent; parent = parent.parent) {
@@ -149,9 +213,17 @@ function controls(node, ast) {
     return result;
 }
 
-/** Evaluate only inert literal expressions; unsupported imports/functions remain explicit unresolved matrices. */
+/**
+ * Interpret the supported literal-expression subset against indexed constants and current loop bindings.
+ * Resolve inert relative metadata syntax, object/array operations and selected literal collection callbacks;
+ * functions, constructors and unsupported expressions remain symbolic records rather than executing source.
+ * seen breaks identifier recursion. Unsupported dynamic operations may throw, allowing expansion to retain an
+ * unresolved runtime-required matrix instead of claiming exact registration cardinality.
+ */
 function staticValue(node, constants, environment = {}, seen = new Set()) {
     if (!node) throw new Error('No static expression');
+
+    // Transparent TypeScript wrappers and primitive spellings preserve literal meaning without loading code.
     if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node)) {
         return staticValue(node.expression, constants, environment, seen);
     }
@@ -166,6 +238,8 @@ function staticValue(node, constants, environment = {}, seen = new Set()) {
         return -staticValue(node.operand, constants, environment, seen);
     }
     if (ts.isIdentifier(node)) {
+
+        // Local loop bindings take precedence; recursively indexed imports retain their own source environment.
         if (node.text === 'undefined') return undefined;
         if (node.text === 'NaN') return NaN;
         if (node.text === 'Infinity') return Infinity;
@@ -180,6 +254,8 @@ function staticValue(node, constants, environment = {}, seen = new Set()) {
         }
         return staticValue(value, constants, environment, new Set([...seen, node.text]));
     }
+
+    // Build fresh literal collections; unsupported object members cannot be silently approximated.
     if (ts.isArrayLiteralExpression(node)) {
         return node.elements.flatMap(item => ts.isSpreadElement(item)
             ? staticValue(item.expression, constants, environment, seen)
@@ -219,6 +295,8 @@ function staticValue(node, constants, environment = {}, seen = new Set()) {
         }
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+
+        // Admit only these known data operations; source callbacks are recursively interpreted, never invoked.
         const method = node.expression.name.text;
         if (node.expression.expression.getText() === 'Object' && method === 'freeze') {
             return staticValue(node.arguments[0], constants, environment, seen);
@@ -256,7 +334,11 @@ function staticValue(node, constants, environment = {}, seen = new Set()) {
     return {symbolicExpression: node.getText()};
 }
 
-/** Destructure literal loop values with the same binding names used by registered titles. */
+/**
+ * Bind a static loop/matrix value to identifier, array or object binding-pattern names.
+ * Recurse through nested supported patterns and return the corresponding environment fragment. Unsupported
+ * binding syntax throws so expansion can report unresolved runtime work instead of dropping a parameter.
+ */
 function bindValue(binding, value) {
     if (ts.isIdentifier(binding)) return {[binding.text]: value};
     const result = {};
@@ -271,7 +353,11 @@ function bindValue(binding, value) {
     return result;
 }
 
-/** Expand literal registration loops/each rows without importing a single application/test module. */
+/**
+ * Find the matrix argument in a fluent each/for registration expression.
+ * Walk call/property receivers outward until the selected matrix-owning call is found; return null for ordinary
+ * registration. This identifies source syntax only and does not evaluate rows or register a framework case.
+ */
 function matrixArgument(node) {
     for (let expression = node.expression; expression;) {
         if (ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression)
@@ -283,7 +369,12 @@ function matrixArgument(node) {
     return null;
 }
 
-/** Expand cases inside parameterized describes as well as direct for-of and test.each registrations. */
+/**
+ * Expand one registration's supported enclosing loops, conditions, parameterized describes and own matrix.
+ * Carry static binding environments through each frame, then substitute supported title placeholders per row.
+ * A statically sized matrix may retain symbolic row values or title text. A stage that throws instead returns
+ * its source/reason as runtime-required evidence rather than claiming an exact expanded row list.
+ */
 function expansion(node, ast, constants) {
     const frames = [];
     for (let parent = node.parent; parent; parent = parent.parent) {
@@ -294,6 +385,8 @@ function expansion(node, ast, constants) {
     const matrix = matrixArgument(node);
     try {
         let contexts = [{}];
+
+        // Compose outer frames before the case's own matrix so title bindings reflect the authored nesting.
         for (const frame of frames) {
             if (ts.isIfStatement(frame)) {
                 const inThen = node.pos >= frame.thenStatement.pos && node.end <= frame.thenStatement.end;
@@ -312,6 +405,8 @@ function expansion(node, ast, constants) {
                 return {...environment, ...Object.assign({}, ...callback.parameters.map((parameter, index) => bindValue(parameter.name, parameters[index])))};
             }));
         }
+
+        // Render supported printf/object placeholders while retaining the environment and source row values.
         const rows = contexts.flatMap(environment => (matrix ? staticValue(matrix, constants, environment) : [null]).map(parameters => {
             const titleValue = staticValue(node.arguments[0], constants, environment);
             let expandedTitle = typeof titleValue === 'object' ? title(node.arguments[0]) : String(titleValue);
@@ -332,7 +427,14 @@ function expansion(node, ast, constants) {
     }
 }
 
-/** Build the complete authored inventory and link historical review evidence by stable declaration identity. */
+/**
+ * Build file, registration and assertion records from the supplied source map and explicit review inputs.
+ * Stable IDs combine repository owner, canonical title/expression and occurrence; hashes retain source evidence.
+ * Local registration initializers come from sources, but moduleConstants and relative imports use live files and
+ * a shared cache even for a supplied baseline. Imported/constant evidence is not independently snapshotted.
+ * Register all cases before matrix expansion/assertion linking, then attach historical/decision rows without
+ * treating them as new semantic proof. No application/test module is imported or executed by this inventory.
+ */
 function inventory(sources, historical, decisions) {
     const cases = [];
     const assertions = [];
@@ -344,8 +446,18 @@ function inventory(sources, historical, decisions) {
         const occurrence = new Map();
         const assertionOccurrence = new Map();
         const sourceHash = hash(source);
+
+        /**
+         * Map one parsed syntax node to its one-based start/end source lines for review navigation.
+         * The enclosing file owns the source text, so positions refer to this exact inventoried snapshot.
+         */
         const position = node => ({line: ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1,
             endLine: ast.getLineAndCharacterOfPosition(node.end).line + 1});
+
+        /**
+         * Index supported case declarations, stable occurrences and explicit historical/decision links.
+         * Recursively visit source without invoking registration; body/matrix expressions remain inspectable evidence.
+         */
         function registrations(node) {
             if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) constants.set(node.name.text, node.initializer);
             if (isCase(node)) {
@@ -373,6 +485,11 @@ function inventory(sources, historical, decisions) {
 
         // Constants must be fully indexed before expanding a registration referring to a later literal.
         for (const [node, row] of caseNodes) row.expansion = expansion(node, ast, constants);
+
+        /**
+         * Link actual assertion syntax and conventionally named assertion helpers to their lexical case owners.
+         * Keep assertion occurrence IDs and surrounding controls; helper names alone do not prove dynamic coverage.
+         */
         function assertionsAndCalls(node) {
             const kind = assertionKind(node);
             if (kind) {
@@ -402,6 +519,7 @@ function inventory(sources, historical, decisions) {
     return {files, cases, assertions};
 }
 
+// Explicit optional history/baseline inputs augment current discovery; none is an implicit approval ledger.
 const historical = readHistoricalReview(values['historical-review']);
 const decisions = values.decisions ? JSON.parse(fs.readFileSync(values.decisions, 'utf8')) : [];
 const current = inventory(readSources('scripts/tests', readSources('tests')), historical, decisions);
@@ -412,6 +530,11 @@ const currentCases = new Map(current.cases.map(row => [row.id, row]));
 const removed = [...beforeCases.values()].filter(row => !currentCases.has(row.id));
 const currentAssertionIds = new Set(current.assertions.map(row => row.id));
 const removedAssertions = baseline?.assertions.filter(row => !currentAssertionIds.has(row.id)) ?? [];
+
+/**
+ * Encode an expanded row's canonical title, literal environment and parameters for exact baseline comparison.
+ * This identity detects removed static rows while keeping semantic equivalence outside automatic inventory claims.
+ */
 const expandedKey = row => JSON.stringify([canonicalTitle(row.title), row.environment, row.parameters]);
 const expandedCaseCuts = [];
 for (const before of baseline?.cases ?? []) {
@@ -422,6 +545,8 @@ for (const before of baseline?.cases ?? []) {
             ...row, review: before.review});
     }
 }
+
+// Publish counts together with retained source limitations and actual removed/changed evidence.
 const result = {schemaVersion: 1, kind: 'authored-test-and-assertion-site-inventory', observedAt: new Date().toISOString(),
     scope: 'Every authored tests/ and scripts/tests/ source, including advisory files and shared assertion helpers.',
     limitations: [

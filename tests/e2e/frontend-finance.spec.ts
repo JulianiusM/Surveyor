@@ -1,16 +1,24 @@
+/**
+ * Exercises participant Finance history, proofs, uploads, saved signed ledgers and applied/pending coverage in the browser.
+ * Distinct admitted actors and real fixture commands establish private receipt ownership and saved calculations;
+ * organizer and participant reads remain separate from current pool totals and unapplied source changes.
+ * Controlled CDP response delivery observes pending upload/locale states and uncertain committed results without replay.
+ * Original File/DOM identities, ordinary document navigation and desktop/mobile surfaces provide independent witnesses.
+ * Contexts, handles and CDP gates retain case-owned teardown; database/fixture lifecycle stays with E2E preparation.
+ */
+
 import {readFinanceForE2E as readFinance} from '../keywords/frontendFinanceE2EKeywords';
-import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
-import type {TestNamedIdentifierRow} from '../../src/types/TestTypes';
-import type {FrontendFinanceStateFinancePrivateTextAppeared} from '../../src/types/TestInvoiceTypes';
-import type {components} from '../../src/types/api/v1';
+import type {TestNamedIdentifierRow} from '../../src/types/tests/TestTypes';
+import type {FrontendFinanceStateFinancePrivateTextAppeared} from '../../src/types/tests/TestInvoiceTypes';
 import {
     submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture,
-    registerFinanceParticipantFixture,
+    registerFinanceParticipantFixture, observeFinanceResponsePause,
 } from '../keywords/frontendFinanceE2EKeywords';
 import {expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page} from '@playwright/test';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {expectUsableFrontendLayout, readSecondaryInstructionColors} from '../keywords/e2eCoreKeywords';
+import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {readSecondaryInstructionColors} from '../keywords/presentation/inspection';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 
 test.use({actionTimeout: 10_000});
@@ -58,8 +66,9 @@ async function observeFinanceDocument(page: Page) {
     return {marker, navigations, errors};
 }
 
-/** Public workflow controls retain their exact selected File through rejection;
- * compare the original DOM node rather than just its browser-rendered filename. */
+/** Fill the actual labeled amount/description controls with supplied lexical
+ * values and select one fixture proof. Submission and File-retention assertions
+ * remain with the consuming case. */
 async function fillFinanceInvoice(form: Locator, amount: string, description: string): Promise<void> {
     await form.getByLabel('Amount', {exact: true}).fill(amount);
     await form.getByLabel('Description', {exact: true}).fill(description);
@@ -106,6 +115,10 @@ async function openParticipantFinance(page: Page, eventId: string): Promise<Loca
     return root;
 }
 
+/**
+ * Prepare distinct receipt states/owners, then exercise private history filters, retained proofs and confirmed
+ * actions in place.
+ */
 test('keeps five-state personal history, attribution and retained proofs private while retracting and closing in place', async ({page, browser, baseURL}, info) => {
     test.setTimeout(150_000);
     const participant = await browser.newContext({baseURL});
@@ -293,6 +306,10 @@ test('keeps five-state personal history, attribution and retained proofs private
     }
 });
 
+/**
+ * Compare acknowledged uploads, definite rejection and held/lost committed delivery while retaining exact
+ * draft/File identity.
+ */
 test('distinguishes transferred bytes, confirmed repeated uploads, rejection and lost committed response without replay', async ({page, browser, baseURL}, info) => {
     test.setTimeout(120_000);
     const participant = await browser.newContext({baseURL});
@@ -350,17 +367,14 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             // cache key becoming cold must not unmount this Event-owned draft.
             const localeInterception = await participant.newCDPSession(participantPage);
             let heldLocaleResponse: string | undefined;
+            const localePause = observeFinanceResponsePause(localeInterception, request => {heldLocaleResponse = request.requestId;});
             try {
-                const paused = new Promise<TestPausedNetworkRequest>(resolve => {
-                    localeInterception.once('Fetch.requestPaused', resolve);
-                });
                 await localeInterception.send('Fetch.enable', {patterns: [{
                         urlPattern: new URL(`/api/v1/events/${event.id}/finance`, participantPage.url()).href,
                         requestStage: 'Response',
                     }]});
                 await participantPage.locator('#frontend-locale').selectOption('de');
-                const read = await paused;
-                heldLocaleResponse = read.requestId;
+                const read = await localePause.waitForPause();
                 expect(read.responseStatusCode).toBe(200);
                 await expect(participantPage.locator('html')).toHaveAttribute('lang', 'de');
                 expect(await originalInput!.evaluate(input => input.isConnected
@@ -383,6 +397,7 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
                 expect(await originalInput!.evaluate(input => input.isConnected)).toBe(true);
                 expect(await originalFile.evaluate(file => file === (window.document.querySelector('[data-finance-submission] input[type="file"]') as HTMLInputElement).files![0])).toBe(true);
             } finally {
+                localePause.dispose();
                 if (heldLocaleResponse) await localeInterception.send('Fetch.continueResponse', {requestId: heldLocaleResponse}).catch(() => undefined);
                 await localeInterception.send('Fetch.disable').catch(() => undefined);
                 await localeInterception.detach().catch(() => undefined);
@@ -403,17 +418,14 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
         await fillFinanceInvoice(form, '14', 'Committed response lost');
         const interception = await participant.newCDPSession(participantPage);
         let pausedId: string | undefined;
+        const pause = observeFinanceResponsePause(interception, request => {pausedId = request.requestId;});
         try {
 
             // Intercept only response delivery after the original browser POST
             // committed. Neither Playwright transport nor a stub resends it.
-            const paused = new Promise<TestPausedNetworkRequest>(resolve => {
-                interception.once('Fetch.requestPaused', resolve);
-            });
             await interception.send('Fetch.enable', {patterns: [{urlPattern: new URL(endpoint, participantPage.url()).href, requestStage: 'Response'}]});
             await submit.click();
-            const committed = await paused;
-            pausedId = committed.requestId;
+            const committed = await pause.waitForPause();
             expect(committed.responseStatusCode).toBe(200);
             await expect(submit).toBeDisabled();
             await expect(form.getByLabel('Amount', {exact: true})).toBeDisabled();
@@ -454,6 +466,7 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             await expect(pool).toHaveValue(poolId);
             expect(posts).toHaveLength(4);
         } finally {
+            pause.dispose();
             if (pausedId) await interception.send('Fetch.failRequest', {requestId: pausedId, errorReason: 'Failed'}).catch(() => undefined);
             await interception.send('Fetch.disable').catch(() => undefined);
             await interception.detach().catch(() => undefined);
@@ -474,6 +487,10 @@ async function closeFinanceFixture(request: APIRequestContext, eventId: string, 
     expect((await financeFixtureRequest(request, 'POST', `${endpoint}/close`, {data: {expectedRevision: revision, sendEmails: false}})).status()).toBe(200);
 }
 
+/**
+ * Compare saved refund/due/zero shares and lazy breakdowns with later current costs, settlement state and
+ * cancelled previews.
+ */
 test('reads saved signed ledgers and lazy calculations independently from current pool totals at desktop and mobile widths', async ({page, browser, baseURL}, info) => {
     test.setTimeout(150_000);
     const participant = await browser.newContext({baseURL});
@@ -681,6 +698,10 @@ test('reads saved signed ledgers and lazy calculations independently from curren
     }
 });
 
+/**
+ * Preserve applied versus pending coverage, then revoke registration and observe private-history retirement
+ * across warmed locales.
+ */
 test('keeps applied and pending coverage separate, opens personal coverage in place and retires denied locale history', async ({page, browser, baseURL}, info) => {
     test.setTimeout(150_000);
     const actors: BrowserContext[] = [];
@@ -766,8 +787,8 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
             }
             if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
                 await pool.locator('[data-finance-pool-coverage]').screenshot({
-                path: info.outputPath(`vue-applied-and-pending-coverage-${width}.png`), animations: 'disabled',
-            });
+                    path: info.outputPath(`vue-applied-and-pending-coverage-${width}.png`), animations: 'disabled',
+                });
             }
 
             await personalPage.setViewportSize({width, height: 900});
@@ -802,9 +823,16 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         await personalPage.locator('[data-finance-section]').getByRole('button', {name: 'Refresh', exact: true}).first().click();
         await denied;
         await expect(personalPage.locator('[data-finance-history]')).toHaveCount(0);
+
+        /**
+         * Install a page-owned text observer to record any private-history reappearance after the admitted
+         * denial.
+         */
         await personalPage.evaluate(function observeRetiredPrivateText() {
             const state = window as unknown as FrontendFinanceStateFinancePrivateTextAppeared;
             state.financePrivateTextAppeared = false;
+
+            /** Flag the prohibited saved description without changing the DOM or manufacturing a response. */
             function inspectPrivateText(): void {
                 if (window.document.body.textContent?.includes('Private coverage receipt')) state.financePrivateTextAppeared = true;
             }

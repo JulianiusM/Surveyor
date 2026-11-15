@@ -1,26 +1,37 @@
+
+import type {PageEntryOutcomeContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {deferredResponse} from '../support/frontendAsync';
 
 // @vitest-environment happy-dom
-import type {TestValueCallback, TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+
+/**
+ * Exercises shared route-readiness, pending navigation and confirmed-delivery lifetimes with real router/query owners.
+ * Controlled lazy modules and Session replies distinguish obsolete visits, actor/locale retirement, read cooldowns
+ * and receipt recovery without repeating a confirmed command. Thin mounted hosts exercise composable ownership;
+ * full feature admission and shell rendering remain separate witnesses. Cache cases observe real subscriptions
+ * and snapshot leases rather than replacing their state machine, with no server or database authorization claim.
+ */
+
+import type {TestValueCallback, TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {computed, defineComponent, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
-import {createPageReadiness, observePageNavigation} from '../../src/frontend/composables/pageNavigation';
+import {createPageReadiness, observePageNavigation} from '../../src/frontend/composables/navigation/pageNavigation';
 
-import type {FrontendPageEntryFreshEntryVisitReadEntry} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {FrontendPageEntryFreshEntryVisitReadEntry} from '../../src/types/tests/TestFrontendTypes';
+
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {mount} from '@vue/test-utils';
 import {QueryClient, QueryObserver, VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {overviewKeys} from '../../src/frontend/app/queryKeys';
-import {useQueryInvalidation, useQuerySnapshotRetention} from '../../src/frontend/app/queryCache';
+import {overviewKeys} from '../../src/frontend/app/queries/queryKeys';
+import {useQueryInvalidation, useQuerySnapshotRetention} from '../../src/frontend/app/queries/queryCache';
 import {
     completePageEntry, navigatePageEntry, useConfirmedNavigation, usePageEntry,
-} from '../../src/frontend/composables/pageEntry';
+} from '../../src/frontend/composables/navigation/pageEntry';
 
 const page = defineComponent({template: '<p>Admitted page</p>'});
 
@@ -106,7 +117,7 @@ describe('shared pending page navigation', () => {
             expect(navigation.destination.value?.path).toBe('/second');
 
             // The abandoned import settles while its replacement is still loading.
-            // Its failure must not reopen reads or remove the replacement indicator.
+            // Its settlement must not reopen reads or remove the replacement indicator.
             finishFirst(page);
             await first;
             expect(navigation.pending()).toBe(true);
@@ -173,7 +184,7 @@ describe('shared pending page navigation', () => {
 });
 
 const firstId = '11111111-1111-4111-8111-111111111111';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility},
     context: 'page-entry-context-1234567890', csrfToken: 'page-entry-csrf-1234567890', locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -185,13 +196,19 @@ afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = '';
 });
+
+/** Deliver controlled data/status with this fixture's actor header while the actual transport validates and classifies it. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
         'X-Surveyor-Context': session.context!}});
 }
 
-/** The public owner needs an actual router, context and mounted lifecycle. Feature
- * admission and shell presentation stay in their existing integration fixture. */
+/**
+ * Mount a thin persistent confirmed-navigation host with a real context, memory router and query/localization plugins.
+ * handler controls HTTP only; return the actual wrapper/context/router and request observer. Register unmount,
+ * initial-document release, query cancellation/clear, update disposal and history cleanup before case assertions.
+ * This host exercises public composable ownership, without claiming full feature admission or shell presentation.
+ */
 async function mountedPageEntry(path: string, handler: TestValueCallback<Request, Promise<Response>>) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session}, true, request);
@@ -215,6 +232,8 @@ async function mountedPageEntry(path: string, handler: TestValueCallback<Request
         plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
         provide: {[frontendContextKey as symbol]: context},
     }});
+
+    /** Release the mounted/initial-document owners before awaiting query cancellation, then dispose update and history lifetimes. */
     cleanups.push(async () => {
         wrapper.unmount(); stopInitialDocument();
         await context.queryClient.cancelQueries(); context.queryClient.clear();
@@ -223,22 +242,37 @@ async function mountedPageEntry(path: string, handler: TestValueCallback<Request
     await flushPromises();
     return {wrapper, context, router, request};
 }
+
+/**
+ * Establish one actual confirmed-navigation owner on a controlled route using the supplied external read.
+ * Return its completion/origin and a local visibility control so cases can retire that owner while the persistent host survives.
+ * No command result, retry or deadline is manufactured by the fixture.
+ */
 async function confirmedReadVisit(read: TestValueCallback<Request, Promise<Response>>) {
     const visit = await mountedPageEntry('/', read);
     let completion!: ReturnType<typeof useConfirmedNavigation>;
     const showOwner = ref(true);
-    const ConfirmedOwner = defineComponent({template: '<p>Confirmed command</p>', setup() {
-        completion = useConfirmedNavigation(); return {};
-    }});
+    const ConfirmedOwner = defineComponent({template: '<p>Confirmed command</p>',
+
+        /** Capture this real mounted owner's confirmed receipt/recovery state for the surrounding case. */
+        setup() {
+            completion = useConfirmedNavigation(); return {};
+        }});
     const ConfirmedHost = defineComponent({components: {ConfirmedOwner},
-        template: '<div><ConfirmedOwner v-if="showOwner" /></div>', setup() { return {showOwner}; }});
+        template: '<div><ConfirmedOwner v-if="showOwner" /></div>',
+
+        /** Expose only local owner visibility; Vue and the production composable perform actual retirement. */
+        setup() { return {showOwner}; }});
     visit.router.addRoute({path: '/confirmed-read-fixture', component: ConfirmedHost});
     await visit.router.push('/confirmed-read-fixture'); await flushPromises(); visit.request.mockClear();
     return {...visit, completion, showOwner, origin: visit.router.currentRoute.value.fullPath};
 }
 
-/** Exercise the shared admission owner and real query promise independently of a
- * feature's command UI, including its own denial-generation transition. */
+/**
+ * Mount the shared entry composable with the supplied controlled decision read and a stable fixture query key.
+ * Keep actual Session/locale transport, query promises and denial-generation transitions independently of command UI.
+ * Return that real admission owner with the base visit so cases can retire its route, locale or current actor.
+ */
 async function freshEntryVisit(read: TestValueFactory<Promise<FrontendPageEntryFreshEntryVisitReadEntry>>) {
     const visit = await mountedPageEntry('/', async request => {
         if (new URL(request.url).pathname === '/api/v1/locale') {
@@ -248,7 +282,10 @@ async function freshEntryVisit(read: TestValueFactory<Promise<FrontendPageEntryF
         return json(session);
     });
     let admission!: ReturnType<typeof usePageEntry<FrontendPageEntryFreshEntryVisitReadEntry>>;
-    const EntryOwner = defineComponent({template: '<p>Shared admission visit</p>', setup() {
+    const EntryOwner = defineComponent({template: '<p>Shared admission visit</p>',
+
+        /** Retain the real mounted usePageEntry result; the supplied reader provides decisions without replacing their lifecycle. */
+        setup() {
             admission = usePageEntry({key: computed(() => ['fresh-entry-fixture']), read});
             return {};
         }});
@@ -260,7 +297,7 @@ async function freshEntryVisit(read: TestValueFactory<Promise<FrontendPageEntryF
 
 describe('public page entry and confirmed navigation ownership', () => {
     it('certifies only fresh restored render admission and keeps a later typed denial retired', async () => {
-        const denied: components['schemas']['PageEntryOutcome'] = {kind: 'denied', status: 403,
+        const denied: PageEntryOutcomeContract = {kind: 'denied', status: 403,
             messageKey: 'api:errors.FORBIDDEN'};
         let value: FrontendPageEntryFreshEntryVisitReadEntry = {entry: denied};
         const read = vi.fn(async () => value);
@@ -279,7 +316,7 @@ describe('public page entry and confirmed navigation ownership', () => {
         expect(read).toHaveBeenCalledTimes(3);
     });
 
-it.each(['locale', 'route'] as const)('rejects fresh authority delivered after its %s retires', async retirement => {
+    it.each(['locale', 'route'] as const)('rejects fresh authority delivered after its %s retires', async retirement => {
         let hold = false;
         let resolveRead!: TestValueConsumer<FrontendPageEntryFreshEntryVisitReadEntry>;
         const held = new Promise<FrontendPageEntryFreshEntryVisitReadEntry>(resolve => { resolveRead = resolve; });
@@ -298,9 +335,9 @@ it.each(['locale', 'route'] as const)('rejects fresh authority delivered after i
             ? '/fresh-entry-fixture' : '/help');
     });
 
-it.each([false, true])('retires admission before Router capture without canceling a newer deliberate visit (%s)', async deliberate => {
+    it.each([false, true])('retires admission before Router capture without canceling a newer deliberate visit (%s)', async deliberate => {
         const profile = {id: firstId, name: 'Newly admitted account'};
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
+        const account: SessionViewContract = {...session, kind: 'account',
             activeProfile: profile, profiles: [profile], logoutUrl: '/users/logout'};
         const {context, router} = await mountedPageEntry('/', async () => json(account));
         const destination = '/users/login?next=/users/dashboard';
@@ -320,7 +357,7 @@ it.each([false, true])('retires admission before Router capture without cancelin
         expect(context.pageNotice.value).toBeNull();
     });
 
-it('retains a confirmed destination after lazy delivery fails and retries only navigation', async () => {
+    it('retains a confirmed destination after lazy delivery fails and retries only navigation', async () => {
         const {context, router} = await mountedPageEntry(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
@@ -332,6 +369,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         const Destination = defineComponent({template: '<p>Confirmed destination</p>'});
         let deliveries = 0;
 
+        /** Fail the first actual lazy delivery, then expose its inert destination so Retry can be observed independently of a command. */
         async function deliverDestination() {
             deliveries++;
             if (deliveries === 1) throw new Error('Failed to fetch dynamically imported module');
@@ -377,7 +415,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(completion.available.value).toBe(true);
     });
 
-it('invalidates every selected warm variant before an existing read cooldown can pause confirmed delivery', async () => {
+    it('invalidates every selected warm variant before an existing read cooldown can pause confirmed delivery', async () => {
         let unavailable = true;
         const visit = await confirmedReadVisit(async () => unavailable
             ? new Response('{}', {status: 429, headers: {'Content-Type': 'application/json',
@@ -415,7 +453,7 @@ it('invalidates every selected warm variant before an existing read cooldown can
         expect(visit.request).toHaveBeenCalledTimes(2);
     });
 
-it('retires a confirmed read dependency when its actor changes during a held read without delivering the destination', async () => {
+    it('retires a confirmed read dependency when its actor changes during a held read without delivering the destination', async () => {
         const held = deferredResponse();
         const visit = await confirmedReadVisit(async () => held.response);
         const family = ['confirmed-dependency', session.context] as const;
@@ -439,7 +477,7 @@ it('retires a confirmed read dependency when its actor changes during a held rea
         expect(visit.request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-it('delivers a confirmed receipt without forcing a hidden dependency or requiring an absent query family', async () => {
+    it('delivers a confirmed receipt without forcing a hidden dependency or requiring an absent query family', async () => {
         const visit = await confirmedReadVisit(async () => json(session));
         const family = ['confirmed-dependency', session.context] as const;
         const read = vi.fn(async () => session);
@@ -454,9 +492,11 @@ it('delivers a confirmed receipt without forcing a hidden dependency or requirin
         expect(visit.request).not.toHaveBeenCalled();
     });
 
-it('keeps confirmed dependency Retry closed during a temporary shared read barrier without consuming its receipt', async () => {
+    it('keeps confirmed dependency Retry closed during a temporary shared read barrier without consuming its receipt', async () => {
         const heldSession = deferredResponse();
         let sessionReads = 0;
+
+        /** Hold only the first real Session bootstrap; later reads can independently resume confirmed dependency delivery. */
         const visit = await confirmedReadVisit(async function readSession(): Promise<Response> {
             return ++sessionReads === 1 ? heldSession.response : json(session);
         });
@@ -499,7 +539,7 @@ it('keeps confirmed dependency Retry closed during a temporary shared read barri
         expect(visit.router.currentRoute.value.path).toBe('/help');
     });
 
-it('protects a pending confirmed destination and retires a cancelled receipt on another actor', async () => {
+    it('protects a pending confirmed destination and retires a cancelled receipt on another actor', async () => {
         const {context, router} = await mountedPageEntry(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
@@ -512,6 +552,7 @@ it('protects a pending confirmed destination and retires a cancelled receipt on 
         let finishDelivery!: TestValueConsumer<typeof Destination>;
         const held = new Promise<typeof Destination>(resolve => { finishDelivery = resolve; });
 
+        /** Keep lazy delivery pending until this case settles it; navigation and receipt cancellation remain production-owned. */
         function deliverDestination() {
             return held;
         }
@@ -543,15 +584,19 @@ it('protects a pending confirmed destination and retires a cancelled receipt on 
         expect(router.currentRoute.value.fullPath).toBe(origin);
     });
 
-it('shows a retained delivery Retry only in the same-type instance that confirmed its command', async () => {
+    it('shows a retained delivery Retry only in the same-type instance that confirmed its command', async () => {
         const {router, wrapper} = await mountedPageEntry(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
         const ConfirmedOwner = defineComponent({
             props: {identity: {type: String, required: true}},
             template: '<section><button :disabled="!completion.available.value" @click="complete">Confirm command</button><p v-if="completion.target.value">Retry confirmed delivery</p></section>',
+
+            /** Bind each same-type instance to its actual supplied identity; the shared owner decides which instance may show recovery. */
             setup(props) {
                 const completion = useConfirmedNavigation(props.identity);
+
+                /** Begin only this fixture's already-confirmed destination delivery; no application write is sent. */
                 function complete(): Promise<boolean> { return completion.navigate('/help'); }
                 return {completion, complete};
             },
@@ -573,7 +618,7 @@ it('shows a retained delivery Retry only in the same-type instance that confirme
         } finally { cancelDelivery(); }
     });
 
-it.each([false, true])('retains confirmed completion across a locale change before or during lazy navigation (before=%s)', async before => {
+    it.each([false, true])('retains confirmed completion across a locale change before or during lazy navigation (before=%s)', async before => {
         const origin = `/packing/${firstId}/guest`;
         const destination = '/packing/completion-fixture';
         const {context, router} = await mountedPageEntry(origin, async () => json({
@@ -584,6 +629,7 @@ it.each([false, true])('retains confirmed completion across a locale change befo
         const heldPage = new Promise<typeof destinationPage>(resolve => { finishPage = resolve; });
         router.addRoute({path: destination, component: readDelayedPage});
 
+        /** Expose the one held lazy component independently of locale changes, without adding a second navigation/retry policy. */
         function readDelayedPage(): Promise<typeof destinationPage> {
             return heldPage;
         }
@@ -660,6 +706,8 @@ describe('registered cache and browser-context lifetimes', () => {
         const stopped = vi.fn();
         const cache = client.getQueryCache();
         const subscribe = cache.subscribe.bind(cache);
+
+        /** Observe disposal while delegating actual subscription delivery/unsubscription to the original query cache. */
         vi.spyOn(cache, 'subscribe').mockImplementation(listener => {
             const stop = subscribe(listener);
             return () => { stopped(); stop(); };

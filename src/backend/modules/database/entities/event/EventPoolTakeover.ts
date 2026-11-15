@@ -14,15 +14,22 @@
  * limitations under the License.
  */
 
-/** Persist a pool-local agreement assigning one beneficiary's share to a payer registration.
- * The unique pool/beneficiary relation prevents simultaneous payer definitions; finance operations own eligibility and calculation. */
+/**
+ * Maps pool-local agreements by which one registration pays another registration's share.
+ * These agreements are calculation inputs rather than payments or changed attendance identity.
+ * Finance operations own payer/beneficiary eligibility, reassignment and resulting calculations.
+ */
 
 import {Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 
-// Track pre-close agreements where one participant covers another participant's share
+/**
+ * Stores a numeric agreement unique by pool and beneficiary registration.
+ * Pool, payer and beneficiary foreign keys retain cascading lifetimes. Uniqueness prevents
+ * simultaneous payer definitions for one beneficiary within the same pool.
+ */
 @Index("uniq_pool_beneficiary", ["pool", "beneficiaryRegistration"], {unique: true})
 @Entity("event_pool_takeovers", {schema: "surveyor"})
 export class EventPoolTakeover extends NumericBase {

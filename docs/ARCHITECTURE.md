@@ -4,10 +4,10 @@ documentation-metadata
 audience: maintainers; developers; AI agents
 owner: architecture maintainers
 status: current
-last-verified: 2026-11-06
+last-verified: 2026-11-09
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: MySQL/MariaDB configuration and shared maintenance/cache job startup reconciled; no installed-release or exhaustive verification claim
-source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity.ts; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/session.ts; src/backend/modules/invoice/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
+verification-scope: current class-family, subdomain, shared-contract and complete explanation boundaries reconciled; no installed-release or exhaustive verification claim
+source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity/; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/identity/session.ts; src/backend/modules/invoice/operations/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: architecture-or-help-delivery-change
 -->
 
@@ -167,12 +167,14 @@ The codebase uses practical layers rather than a framework-enforced domain archi
 Private application code lives under `src/backend/`; Vue presentation lives under `src/frontend/`.
 Browser-safe implementations used by both belong under `src/common/`, including localization and the pure Activity
 requirements engine. Shared declaration-only contracts retain their policy-owned `src/types/` directory; browser
-identity declarations are separate from server transaction contracts. `src/public/` contains only public static assets.
+identity declarations are separate from server transaction contracts. Shared wire/pure declarations live in
+`src/types/shared/`; private server and browser contracts use `server/` and `browser/`, fixture-only contracts use
+`tests/`, and generator contracts use `tooling/`. `src/public/` contains only public static assets.
 
 The maintainer's 2026-10-26 ownership clarification requires shared wire shapes in `contracts/api/v1/common.yaml`
 to use neutral names matching their actual scope. Feature-specific aliases belong to their own feature boundary;
 generic consumers use the shared declarations directly. `src/common/lib/fileMedia.ts` supplies shared image/proof media descriptors to the uploader and browser
-controls; each controller retains its own admitted-file policy. The existing `modules/lib/fileCommons.ts` owns matching stored
+controls; each controller retains its own admitted-file policy. The existing `modules/lib/files/fileCommons.ts` owns matching stored
 path resolution used by API binary delivery, header delivery and invoice proofs. Their callers retain authorization,
 existence checks, cleanup and error selection. Shared civil-date stepping lives in `src/common/lib/civilDate.ts`.
 
@@ -190,7 +192,7 @@ proof downloads retain controller authorization at their owning domain routes. P
 the versioned API keeps its separate context-protected download operation.
 
 
-Asynchronous handlers are wrapped with `asyncHandler` or `asyncParamHandler` from `src/backend/modules/lib/asyncHandler.ts`, allowing the centralized error chain to handle rejected promises.
+Asynchronous handlers are wrapped with `asyncHandler` or `asyncParamHandler` from `src/backend/modules/lib/transport/asyncHandler.ts`, allowing the centralized error chain to handle rejected promises.
 
 `guestFlowFactory` creates the common creation, duplication, guest, detail, deletion and header-download routes.
 It coordinates request middleware and delivery through typed domain hooks; existing controllers retain page/method
@@ -199,10 +201,11 @@ registers the common image mutation pipeline; `assignFlowFactory` registers list
 combined self-membership/role command. These middleware owners preserve each feature's response-preparation and
 upload-cleanup timing rather than imposing another transaction. Standalone images and exports retain authorized
 document output adapters. Surveys keep their distinct participation/ownership model without joining the general
-permission system. `entityAdminController` retains its administration, property, permission and matching list duties;
-ordinary guest and creation workflow composition does not belong there.
+permission system. `controller/entity/access.ts` and `properties.ts` coordinate shared access/property adapters;
+`controller/lists/authority.ts`, `reading.ts` and `commands.ts` coordinate matching Packing/Drivers workflows.
+Ordinary guest and creation workflow composition remains with its existing middleware/configuration owners.
 
-Shared HTTP language negotiation lives in `src/backend/modules/lib/http.ts`, independently of API wire contracts. The final
+Shared HTTP language negotiation lives in `src/backend/modules/lib/transport/http.ts`, independently of API wire contracts. The final
 generic error middleware uses bounded HTTP statuses and the shared catalog without calling a versioned response
 validator; a failed document/API projection therefore cannot repeat that failure in the last-resort delivery owner.
 
@@ -225,26 +228,30 @@ registration and logout when no explicit destination was supplied, using the sha
 
 Feature controllers expose their locally implemented public operations through named exports. Callers import those operations directly or through the controller namespace. Controllers do not instantiate class-based services and do not directly obtain TypeORM repositories.
 
-`entityAdminController` owns matching permission comparisons, administrator baselines/request adapters and safe
-profile-search projection; `permissionEngine` owns shared administrator/default-grant business decisions.
+`controller/entity/access.ts` owns matching permission comparisons, administrator baselines/request adapters and
+safe profile-search projection; `modules/permissions/legacy/administrators.ts` and `defaults.ts` own shared
+administrator/default-grant business decisions.
 Packing, Drivers, Event and Activity retain their feature admission, private field policy
 and response preparation. Feature DBAL services retain the original snapshots, locks and commit boundaries;
 Activity's direct administration path retains its separate operation order. Matching Packing/Drivers metadata,
-context, settings and permission-subject mechanics also use this existing shared controller owner.
-All four features also adopt its single admitted ACL read/projection and static creation-permission context;
+context and settings reads use `controller/lists/reading.ts`; item/page subject admission uses
+`controller/lists/authority.ts`. All four features adopt `controller/entity/access.ts` for the single admitted ACL
+read/projection and static creation-permission context;
 feature gates, optional snapshot managers and query order remain explicit. Matching full settings, narrow baselines
 and writes key typed root/profile UUID components through the shared utility; captured actor/context and opaque
 comparison evidence retain their exact semantics.
 
 The maintainer's further 2026-10-26 instruction consolidates the earlier extractions into existing owners.
-`modules/api/transport.ts` owns comparison evidence, `permissionEngine.ts` owns shared method/field selection,
+`modules/api/transport.ts` owns comparison evidence, `modules/permissions/legacy/declarations.ts` owns shared method/field selection,
 and the existing `modules/entityArchival.ts` owns lifecycle presentation, commands and automatic archival.
-Matching Packing/Drivers item admission and comparison workflows use `entityAdminController` with explicit
-feature policy and DBAL callbacks; their distinct lock, transaction and receipt timing stays in the feature adapters.
-Pure participant/card projections live in `modules/lib/util.ts`; Event and Overview supply their own admission
-and ownership decisions. Event PDF composition belongs to its controller; `modules/lib/pdf.ts` supplies shared primitives.
+The 2026-11-14 repository-wide layout repair retains matching Packing/Drivers item admission and comparison in
+`controller/lists/authority.ts`, `reading.ts` and `commands.ts` with explicit feature policy and DBAL callbacks; their distinct lock, transaction and receipt timing stays in the feature adapters.
+Pure participant projections live in `modules/lib/util.ts`, while card and header projections share
+`modules/lib/presentation/entityCards.ts`. Event and Overview supply their own admission and ownership decisions.
+Event PDF composition belongs to `modules/event/reading/exports.ts`; controllers supply admitted data and
+`modules/lib/files/pdf.ts` supplies shared primitives.
 
-The same administration owner also supplies Packing/Drivers item-editor baselines, header-only comparison evidence
+`controller/lists/reading.ts` also supplies Packing/Drivers item-editor baselines, header-only comparison evidence
 and separately admitted header paths. Public method-only editors acquire no new profile requirement. Feature row/field
 policy and snapshot callbacks remain explicit, and header writers receive no protected bytes or path. Shared counters
 consume each feature's eligible rows; Packing's Everyone exclusion and Drivers' passenger meaning remain feature policy.
@@ -256,7 +263,7 @@ direct changes keep root-only locking and captured association checks; versioned
 and current authority. Drivers' optional response preparation stays inside its transaction; Packing retains its existing
 delivery timing. Their existing DBAL services still own persistence, and shared contexts live in `ListMetadataTypes.d.ts`.
 
-That existing utility module also owns backend UUID identity keys, comparison, indexing, grouping and reference
+`modules/lib/identity/uuid.ts` owns backend UUID identity keys, comparison, indexing, grouping and reference
 resolution. Controllers, permission and lifecycle owners, and Activity calculation/job boundaries consume that single
 implementation. Lookup keys identify equivalent UUID spellings; resolved rows retain their stored IDs for writes
 and presentation. Numeric identifiers and opaque security evidence keep their existing semantics. Feature owners
@@ -296,11 +303,22 @@ sequence and CRUD operations; supplying a shared inner operation preserves the e
 Shared business implementation belongs in the corresponding feature folder,
 as established by activity recommendations and `src/backend/modules/invoice/`. Keep request orchestration in the existing
 controller and pure persistence in the existing DBAL. Reuse coherent modules rather than introduce parallel services
-or controllers. Re-exporting imported values, functions, or types is forbidden; consumers import their actual owner.
+or controllers. Consumers import their actual owner; executable forwarding facades do not establish shared adoption.
+Meaningful generated-contract aliases and private projections remain at the appropriate declaration owner.
 
-Every complex method requires method-level JSDoc **and internal comments explaining its meaningful steps in execution
-order**. JSDoc does not satisfy the internal-comment requirement. Explain data flow, business constraints, locking,
-state changes, side effects, and recovery where they occur. Pug mixins require equivalent unbuffered comments for
+Large modules organize related implementations into subdomain folders. Activity groups participation, allocation,
+recommendations and reading; permissions groups catalogue, evaluation, reading, delivery and management; invoice
+work separates calculation, guarded operations, settlement, proofs and reading. Frontend features likewise group
+their own workflows while keeping genuinely shared feature helpers discoverable. Dedicated abstract/embedded
+metadata and error families may group mundane classes without mixing in unrelated implementation. Distinct
+substantial operations retain their own owner, and equivalent implementations must actually share one definition.
+
+Every authored file, class and method supplies a substantive local explanation. Module overviews describe the
+feature, role, core operations and use cases; class/method descriptions explain their contract, relevant inputs,
+results, effects and failure conditions. A generic one-line label is insufficient. Complex or nonobvious methods
+also explain meaningful internal steps: data flow, constraints, locking, state changes, side effects and recovery.
+Separate logical blocks and comment blocks according to policy independently of complexity; a comment neither
+creates nor defines a logical block. Method JSDoc does not replace internal reasoning. Pug mixins require equivalent unbuffered comments for
 explicit inputs, conditional rendering, and browser hooks. The [Development Guide](DEVELOPMENT.md#readability-and-shared-contracts)
 contains the shared authoring rules.
 
@@ -439,7 +457,7 @@ Events own date boundaries, capacity, registration/deadline policy, dietary data
 `eventPoolController.ts` orchestrates the invoice business modules in `src/backend/modules/invoice/`, including calculation,
 locked pool/invoice/coverage operations, request normalization, notifications, presentation, exports, and proof retention.
 The existing `EventInvoiceService.ts` remains pure DBAL. Shared type-only contracts live in
-`src/types/InvoicePoolTypes.d.ts`; no forwarding or barrel exports bridge old and new paths.
+`src/types/server/InvoicePoolTypes.d.ts`; no forwarding or barrel exports bridge old and new paths.
 
 Finance management commands carry the captured actor into the existing invoice feature owner. Inside the same write
 transaction, the DBAL locks the Event before the pool and the feature owner checks fresh, uncached management authority.
@@ -629,7 +647,7 @@ credential verification. Exact entered values and existing-password login remain
 `src/backend/modules/email.ts` owns message rendering and SMTP delivery. Its required named recipient contract provides a
 Nodemailer Address object for the To header and a single personal greeting before the heading in both HTML and plain
 text. Callers supply actual account, guest, or profile names. HTML text escaping and HTTP(S)-only action links apply
-centrally to every notification. Shared email declarations live in `src/types/EmailTypes.d.ts`; callers import their
+centrally to every notification. Shared email declarations live in `src/types/server/EmailTypes.d.ts`; callers import their
 type owner directly. Optional section groups and leading primary actions reuse the existing renderer, while callers
 without those options retain their established message layout.
 
@@ -711,7 +729,7 @@ future decisions in [DEC-006](decisions/DEC-006-FRONTEND-FRAMEWORK.md#deferred-l
 without an implemented production capability.
 
 TanStack Query owns authorized snapshots; feature or shared interaction drafts own original/local/current values and Router owns URL state.
-`app/queryKeys.ts` names actor/resource/filter families, adding locale only for translated representations.
+`app/queries/queryKeys.ts` names actor/resource/filter families, adding locale only for translated representations.
 Its private family constructors supply the same prefixes to individual keys and retirement predicates.
 `app/context.ts` coordinates identity generations, session admission, language and updates without another data store.
 Ordinary session recovery pauses dispatch while readable content/drafts remain; actual actor retirement and validated
@@ -721,8 +739,8 @@ A canceled refetch or manual cache alias is not a fresh receipt; shared fresh-re
 the affected query families; inactive copies retire without discarding a live creation draft. The producing admission family
 survives inactive-family removal even when initialization or session revalidation pauses its observer, because that
 query still owns the displayed denial. The shared component infers no feature permissions or query-key positions.
-`composables/pageEntry.ts` derives the matching denial-retirement inputs for Packing, Drivers, Survey and Activity;
-Event retains its distinct administration selection. `app/transport.ts` composes admitted JSON/header reads with the
+`composables/navigation/pageEntry.ts` derives the matching denial-retirement inputs for Packing, Drivers, Survey and Activity;
+Event retains its distinct administration selection. `app/transport/transport.ts` composes admitted JSON/header reads with the
 existing response validator and actor/cancellation checks. Feature API owners select endpoints, headers and cooldown
 keys; the shared composition creates no response cache or automatic command replay.
 
@@ -878,8 +896,9 @@ explicit document ownership. Guest recovery also has its own admitted `/guest/re
 account login. Token issuance is deliberate command work, never Query, prefetch or history restoration; private
 output stays in its admitted mounted lifetime.
 
-The shared `modules/identity.ts` feature owns credential and activation/resend rules, reset/activation/guest-token
-checks, profile capability checks, transfer cleanup and deletion policy. The user controller retains input and link
+The shared `modules/identity/` feature owns credential and activation/resend rules, reset/activation/guest-token
+checks under `identity/authentication/`; `identity/profiles/` owns Profile choice, edits, capabilities, transfer cleanup
+and deletion policy, while `identity/validation.ts` owns shared name admission. The user controller retains input and link
 presentation, Session mutation and completion coordination; feature checks use the caller's existing manager and locks.
 Issuance checks current ownership under the Profile lock. Transfer locks sorted account owners, then any source
 Guest and the Profile, rechecks token/expiry, and completes transfer, required owner cleanup and response preparation
@@ -932,7 +951,8 @@ existing domain boundaries and independent reviewed evidence.
 
 ### Entity settings
 
-The existing `entityAdminController` supplies root field/method policy and authorized settings projections.
+`controller/entity/properties.ts` supplies authorized root property projections; `controller/entity/access.ts`
+and `controller/lists/reading.ts` compose the shared access/settings reads using canonical feature policies.
 Feature controllers normalize input, and their existing services persist each property patch atomically.
 App-owned components/composables host image, permission, administrator and archival commands through explicit
 props/events and injected operations. Each section has its own draft and save boundary; pending writes freeze controls
@@ -981,7 +1001,7 @@ Shared event **Things to do** retains its local filtering and ungrouped membersh
 ### Browser builds and shared assets
 
 Vue application code lives under `src/frontend/`. Feature `api.ts` owners consume generated operations/validators
-through `app/transport.ts`; app-owned controls receive explicit values, capabilities, events and injected operations.
+through `app/transport/transport.ts`; app-owned controls receive explicit values, capabilities, events and injected operations.
 Application presentation helpers and styles belong under `src/frontend/`, shared by their actual consumers.
 The client entry and development renderer reference the same authored `styles/application.sass` root. It owns the
 cascade once: Bootstrap Icons CSS, base `style.sass`, `help.sass`, then `frontend.css`. `style.sass` owns its
@@ -1023,7 +1043,7 @@ The implementation keeps these responsibilities separate:
 | `modules/archive/policy.ts` | Pure UTC cutoff, effective-state, and personal-placement rules. |
 | `database/services/EntityLifecycleService.ts` | Root and parent reads, coherent raw snapshots, lifecycle writes, conditional automatic updates, and transaction locks. |
 | Existing `database/services/UserService.ts` and feature services | Visibility preference persistence, membership queries, and bounded overview queries; feature services own the shared SQL membership predicates. |
-| Existing `controller/entityAdminController.ts` and versioned adapters | Shared administration entry points and generated API transport through the lifecycle business owner. |
+| Feature controllers, `controller/lists/reading.ts` and versioned adapters | Lifecycle command entry points, authorized list settings presentation and generated API transport through the lifecycle business owner. |
 | Existing `controller/userController.ts` | Personal visibility input admission/completion, overview navigation normalization and bounded presentation. |
 | `modules/entityArchival.ts` | Locked personal-visibility membership/write decisions, lifecycle validation/authorization, effective-state and scheduling projection, presentation capabilities, independent startup/hourly scheduling and local overlap prevention. |
 | App-owned lifecycle/card controls and feature query owners | Server-calculated state, bounded navigation, explicit commands and authorized refresh after success. |
@@ -1111,7 +1131,9 @@ unit/client test. The [Testing Guide](TESTING_GUIDE.md#vitest-configuration) own
 
 Playwright E2E initializes its database and owns the built server without existing-server reuse. Isolated built-browser
 checks use `playwright.frontend.config.ts`; source-server/persistence checks use the integration runner. Factories under
-`tests/factories/` supply production-shaped data, with workflows in `tests/keywords/` and setup in `tests/support/`.
+`tests/factories/` supply production-shaped data. Feature workflows live in `tests/keywords/`, with shared
+identity, resource, presentation and HTTP responsibilities in its corresponding subdomains. `tests/support/`
+owns runner setup and the separate integration/built-E2E database lifetimes.
 
 The layer contracts, setup files, database safeguards, command matrix, and examples are canonical in [Testing Guide](TESTING_GUIDE.md). Do not maintain test counts in architecture prose; the repository tree and runner configurations are the source of truth.
 

@@ -1,20 +1,23 @@
-import {PermissionCompiledStorageError} from './PermissionCompiledStorageError';
-import {PermissionStorageScopeError} from './PermissionStorageScopeError';
-import type {DeferredDatabaseAction} from '../../../../types/UtilTypes';
-import type {
-    PermissionRowSelection, PermissionLinkReader, CanonicalPolicyDocument, CompiledPermissionFrame,
-    ExistingPolicyRecord, PreparedPolicyRecord, StoredCompiledPermissionFrame, PermissionPair,
-    PermissionResourceReference, PermissionBoundedGroupRow, PermissionCellParent, PermissionCleanupReference,
-    PermissionEventReferenceRow, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionPolicyDataSourceRow,
-    PermissionPolicyOwnerRow, PermissionResourceCursor, PermissionResourceVisitor, PermissionStoredLink,
-    PermissionStoredPair,
-} from '../../../../types/PermissionTypes';
+/**
+ * Owns normalized permission row selection, physical identity containment and transactional persistence.
+ * Feature owners supply prepared canonical/compiled records, supported extents and admitted resource/
+ * Profile scopes; this DBAL checks storage mechanics and retains actual root/parent locks. Bounded
+ * projections keep secrets and unsupported binary payloads separate from ordinary source reads.
+ * Maintenance eligibility, effective grants and link acceptance decisions remain feature-owned.
+ */
+
+import {PermissionCompiledStorageError} from '../errors';
+import {PermissionStorageScopeError} from '../errors';
+import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
+import type {PermissionRowSelection, PermissionLinkReader, CanonicalPolicyDocument, CompiledPermissionFrame, ExistingPolicyRecord, PreparedPolicyRecord, StoredCompiledPermissionFrame, PermissionPair, PermissionResourceReference, PermissionBoundedGroupRow, PermissionCellParent, PermissionCleanupReference, PermissionEventReferenceRow, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionPolicyDataSourceRow, PermissionPolicyOwnerRow, PermissionResourceCursor, PermissionResourceVisitor, PermissionStoredLink, PermissionStoredPair} from '../../../../types/server/PermissionTypes';
 import {
     Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral,
     type SelectQueryBuilder,
 } from 'typeorm';
 
-import {generateUniqueId, generateUniqueToken, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
+import {isEntityType} from '../../../../common/lib/entityIdentity';
+import {generateUniqueId, isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {generateUniqueToken} from '../../lib/util';
 import {isPermissionIdentifier, permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {AppDataSource} from '../dataSource';
 import settings from '../../settings';
@@ -23,12 +26,11 @@ import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
 import {PermissionLink} from '../entities/permissions/PermissionLink';
 import {PermissionLinkPair} from '../entities/permissions/PermissionLinkPair';
-import {PermissionPolicyColumns} from '../entities/abstract/PermissionPolicyColumns';
+import {PermissionPolicyColumns} from '../entities/abstract/permissions';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
-import {
-    getRootEventColumn, getRootRepository, lockRootIdentity, RootIdentityScopeError,
-} from './EntityLifecycleService';
+import {getRootEventColumn, getRootRepository, lockRootIdentity} from './EntityLifecycleService';
+import {RootIdentityScopeError} from '../errors';
 import {assertProfileReferenceScope} from './UserService';
 import {sqlTextEqual, sqlUuidCandidate, sqlUuidEqual} from '../utils/textComparison';
 import {

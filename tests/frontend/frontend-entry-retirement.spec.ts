@@ -1,8 +1,16 @@
+/**
+ * Exercises actual page-entry denial retirement against real TanStack query clients and observers.
+ * Independent established key spellings expose stale detail/editor/guest/duplicate families while retaining the
+ * current denied admission, live draft and another actor's cache.
+ * Paused Event admission cases preserve the exact active token visit while retiring older inactive visits; observers
+ * and clients are released without HTTP delivery or persistence.
+ */
+
 import {describe, expect, it} from 'vitest';
 import {QueryClient, QueryObserver} from '@tanstack/vue-query';
-import {evictQueryFamilies} from '../../src/frontend/app/queryCache';
-import {activityKeys, driversKeys, packingKeys, surveyKeys} from '../../src/frontend/app/queryKeys';
-import {entityEntryRetirement} from '../../src/frontend/composables/pageEntry';
+import {evictQueryFamilies} from '../../src/frontend/app/queries/queryCache';
+import {activityKeys, driversKeys, packingKeys, surveyKeys} from '../../src/frontend/app/queries/queryKeys';
+import {entityEntryRetirement} from '../../src/frontend/composables/navigation/pageEntry';
 
 describe('denial-producing admission retirement', () => {
     it.each([

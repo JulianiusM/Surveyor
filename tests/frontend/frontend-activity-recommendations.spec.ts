@@ -1,9 +1,21 @@
+/** Exercise mounted recommendation review, manual pairing and job observation through actual UI/query owners.
+ * Controlled workspaces and HTTP outcomes separate local intent, preview/application payloads, dirty review
+ * preservation and authority retirement; they do not run maintenance, generation workers or persisted assignments. */
+
+import type {
+    ActivityRecommendationApplicationContract,
+    ActivityRecommendationJobContract,
+    ActivityRecommendationReviewContract,
+    ActivityRecommendationWarningContract,
+    ActivityViewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
 import {workspace, reciprocalWorkspace} from '../factories/frontendActivityFactory';
 
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+import type {TestValueFactory, TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -14,9 +26,9 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {activityKeys} from '../../src/frontend/app/queryKeys';
-import ActivityRecommendations from '../../src/frontend/features/activity/ActivityRecommendations.vue';
-import {manualRecommendationRows, recommendationReview} from '../../src/frontend/features/activity/recommendationDraft';
+import {activityKeys} from '../../src/frontend/app/queries/queryKeys';
+import ActivityRecommendations from '../../src/frontend/features/activity/recommendations/ActivityRecommendations.vue';
+import {manualRecommendationRows, recommendationReview} from '../../src/frontend/features/activity/recommendations/recommendationDraft';
 
 beforeAll(() => prepareFrontendInputContracts([
     'enterActivityRecommendations',
@@ -31,14 +43,15 @@ const otherId = '44444444-4444-4444-8444-444444444444';
 const recommendationId = '55555555-5555-4555-8555-555555555555';
 const jobId = '66666666-6666-4666-8666-666666666666';
 const nextId = '77777777-7777-4777-8777-777777777777';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'activity-review-context-1234567890', csrfToken: 'activity-review-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: {id: profileId, name: 'Alex'},
     profiles: [{id: profileId, name: 'Alex'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
 
-function view(): components['schemas']['ActivityView'] {
+/** Supply the recommendation component's admitted parent projection separately from its workspace reads. */
+function view(): ActivityViewContract {
     return {entityType: 'activity', id: planId, title: 'Camp duties', description: '', startDate: '2030-06-01', endDate: '2030-06-01',
         headerUrl: null, headerVersion: null, currentEventId: nextId, currentEventUrl: '/event/' + nextId, archived: false, inheritedArchived: false,
         assignmentMode: 'REQUIRED', canSelfAssign: true, allowOverfillAfterFull: false, bindingDeadline: null, requirementProgress: null,
@@ -49,9 +62,13 @@ function view(): components['schemas']['ActivityView'] {
         capabilities: {editTitle: true, editDescription: true, editDates: true, addSlot: true, reorderSlots: true, manageSettings: true,
             manageRequirements: true, manageRecommendations: true, exportSchedule: true, duplicate: true, remove: true, roleCreationAdmission: true, rulesWorkspace: true}};
 }
-function domainJob(status: components['schemas']['ActivityRecommendationJob']['status']): components['schemas']['ActivityRecommendationJob'] {
+
+/** Give one fixed job identity the selected observed status without running a worker or advancing its clock. */
+function domainJob(status: ActivityRecommendationJobContract['status']): ActivityRecommendationJobContract {
     return {id: jobId, planId, status, createdAt: '2030-06-01T00:00:00.000Z', updatedAt: '2030-06-01T00:00:01.000Z'};
 }
+
+/** Encode controlled JSON/status with the fixture's same-actor response evidence. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context}});
 }
@@ -65,8 +82,9 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
-/** Mount actual review, Query, command and generated transport owners. Only HTTP
- * delivery is substituted; persistence and built presentation have separate tests. */
+/** Mount actual review, query, command and generated transport owners against the supplied HTTP handler.
+ * The reactive parent view can change independently of workspace delivery; return captured requests and
+ * router/context for explicit reconciliation. Registered teardown retires document/query owners after unmount. */
 async function mounted(handler: TestValueCallback<Request, Promise<Response>>) {
     const requests: Request[] = [];
     const context = createFrontendContext({session}, true, (input: RequestInfo | URL) => {
@@ -157,7 +175,7 @@ describe('Activity recommendation review production frontend', () => {
         /** Supply the authored wire response, keeping UI identity/label binding
          * separate from backend warning calculation. The real producer's uppercase
          * ASSIGN/REASSIGN vectors live in activity-recommendation-input unit tests. */
-        function warningResponse(input: components['schemas']['ActivityRecommendationReview']): components['schemas']['ActivityRecommendationWarning'][] {
+        function warningResponse(input: ActivityRecommendationReviewContract): ActivityRecommendationWarningContract[] {
             return input.recommendations.map(recommendation => {
                 const target = saved.slots.find(slot => slot.id.toLowerCase() === recommendation.itemId.toLowerCase());
                 if (!target) throw new Error('Unexpected warning fixture target: ' + recommendation.itemId);
@@ -297,6 +315,9 @@ describe('Activity recommendation review production frontend', () => {
     });
 
     it.each([false, true])('observes an automatic deadline job through pure completion while preserving dirty=%s', async dirty => {
+
+        // Change only the observed job result and later workspace identity. The
+        // real job observer must perform a pure reread without another generation.
         vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
         const saved = workspace();
         saved.autoGenerationJob = domainJob('QUEUED');
@@ -440,15 +461,9 @@ describe('Activity recommendation review production frontend', () => {
         expect(requests.filter(request => path(request).endsWith('/apply'))).toHaveLength(0);
         await root.get('[data-add-recommendation][data-slot-id="' + otherId + '"]').trigger('click');
         await flushPromises();
-        async function select(id: string, value: string): Promise<void> {
-            const input = document.querySelector<HTMLSelectElement>('#' + id)!;
-            input.value = value;
-            input.dispatchEvent(new Event('change', {bubbles: true}));
-            await flushPromises();
-        }
-        await select('addRecommendationOperation', 'REASSIGN');
-        await select('addRecommendationParticipant', 'profile:' + profileId);
-        await select('addRecommendationSource', slotId);
+        await selectDialogValue('addRecommendationOperation', 'REASSIGN');
+        await selectDialogValue('addRecommendationParticipant', 'profile:' + profileId);
+        await selectDialogValue('addRecommendationSource', slotId);
         expect(document.querySelector<HTMLSelectElement>('#addRecommendationSource')!.value).toBe(slotId);
         saved.existingAssignments = [];
         await context.queryClient.invalidateQueries({queryKey: activityKeys.recommendations(session.context, planId)});
@@ -464,11 +479,14 @@ describe('Activity recommendation review production frontend', () => {
     });
 
     it('freezes preview and application as the same reviewed batch and keeps cancellation local', async () => {
-        const previews: components['schemas']['ActivityRecommendationReview'][] = [];
-        const applications: components['schemas']['ActivityRecommendationApplication'][] = [];
+
+        // Capture both real wire payloads independently: local warning cancellation
+        // must send no application, and accepted confirmation must retain its preview.
+        const previews: ActivityRecommendationReviewContract[] = [];
+        const applications: ActivityRecommendationApplicationContract[] = [];
         const {root} = await mounted(async request => {
             if (path(request).endsWith('/warnings')) {
-                const body = await request.json() as components['schemas']['ActivityRecommendationReview'];
+                const body = await request.json() as ActivityRecommendationReviewContract;
                 previews.push(body);
                 return json({warnings: [{recommendation: body.recommendations[0], warnings: [{type: 'overlap', conflicts: [otherId], confirmable: true}]}], overlapConfirmation: 'reviewed-overlap'});
             }
@@ -517,7 +535,7 @@ describe('Activity recommendation review production frontend', () => {
     it('keeps two staged swaps independent across status, removal and serialization', async () => {
         const saved = reciprocalWorkspace();
         saved.recommendations = [];
-        const previews: components['schemas']['ActivityRecommendationReview'][] = [];
+        const previews: ActivityRecommendationReviewContract[] = [];
         const {root} = await mounted(async request => {
             if (path(request).endsWith('/warnings')) {
                 previews.push(await request.json());
@@ -544,7 +562,7 @@ describe('Activity recommendation review production frontend', () => {
 
     it('requires an explicit counterpart before saved ambiguous status/removal and keeps cancellation unchanged', async () => {
         const saved = reciprocalWorkspace();
-        const previews: components['schemas']['ActivityRecommendationReview'][] = [];
+        const previews: ActivityRecommendationReviewContract[] = [];
         const {root, context, requests} = await mounted(async request => {
             if (path(request).endsWith('/warnings')) {
                 previews.push(await request.json());

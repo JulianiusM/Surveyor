@@ -1,21 +1,29 @@
+/**
+ * Exercise cross-feature actor retirement, current admission and uncertain-command departure against the real application.
+ * Persist isolated Profile-owned roots through HTTP, then delay genuine reads or drop a committed command response to order
+ * browser observations. Saved-state reads, document markers and request counts distinguish retirement/recovery from replay;
+ * held old responses provide no new authority after their original browser visit retires.
+ */
+
+import type {PackingListViewContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {expect, test, type APIRequestContext, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import type {components} from '../../src/types/api/v1';
+
 import {createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {
-    commandHeadersForE2E, createProfileForE2E, createResourceViaForm, entitySettingsHeadersForE2E, loginForE2E,
-    selectProfileForE2E, updateEntityDefaultsForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {commandHeadersForE2E} from '../keywords/transport/http';
+import {createProfileForE2E, loginForE2E, selectProfileForE2E} from '../keywords/identity/commands';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {entitySettingsHeadersForE2E, updateEntityDefaultsForE2E} from '../keywords/resources/commands';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import type {TestCrossApplicationLifecycleRootFamily} from '../../src/types/TestFrontendTypes';
+import type {TestCrossApplicationLifecycleRootFamily} from '../../src/types/tests/TestFrontendTypes';
 
 /** Obtain the real server actor rather than infer identity from a rendered label. */
-async function session(request: APIRequestContext): Promise<components['schemas']['SessionView']> {
+async function session(request: APIRequestContext): Promise<SessionViewContract> {
     const response = await request.get('/api/v1/session');
     expect(response.status()).toBe(200);
-    return response.json() as Promise<components['schemas']['SessionView']>;
+    return response.json() as Promise<SessionViewContract>;
 }
 
 /** Isolate this visit through one actually persisted Profile. */
@@ -65,25 +73,40 @@ async function holdRead(page: Page, path: string) {
     const delivered = createBrowserReadGate();
     const pattern = '**' + path;
     let delivering = false;
+    let failed = false;
+    let failure: unknown;
     await page.route(pattern, deliverRead, {times: 1});
 
+    /** Fetch one genuine admitted response and hold its unchanged delivery until finish releases the gate.
+     * Settle receipt/completion on fetch, status or delivery failure so the caller can surface that failure and drain. */
     async function deliverRead(route: Route): Promise<void> {
         delivering = true;
-        const response = await route.fetch();
-        expect([200, 304]).toContain(response.status());
-        received.release();
-        await release.promise;
         try {
+            const response = await route.fetch();
+            expect([200, 304]).toContain(response.status());
+            received.release();
+            await release.promise;
 
             // Preserve headers and body; this gate changes delivery timing only.
             await route.fulfill({response});
+        } catch (error) {
+            failed = true;
+            failure = error;
+            received.release();
+            await route.abort('failed').catch(() => undefined);
         } finally { delivered.release(); }
     }
 
-    return {received: received.promise, async finish(): Promise<void> {
+    const receipt = received.promise.then(() => {if (failed) throw failure;});
+    void receipt.catch(() => undefined);
+    return {received: receipt,
+
+        /** Release/drain this route, remove its exact handler and surface any captured transport/assertion failure. */
+        async finish(): Promise<void> {
             release.release();
             if (delivering) await delivered.promise;
             await page.unroute(pattern, deliverRead);
+            if (failed) throw failure;
         }};
 }
 
@@ -295,6 +318,8 @@ test('unknown Packing creation protects canceled cross-feature departure and nev
     await page.locator('#quick-title').fill(title);
     let sends = 0;
     const pattern = `**/api/v1/packing-lists/${packing.id}/items`;
+
+    /** Count and commit the real POST, then drop only its delivery so browser uncertainty can be compared with a later saved-state GET. */
     await page.route(pattern, async function loseCommittedCreation(route): Promise<void> {
         if (route.request().method() !== 'POST') { await route.continue(); return; }
         sends++;
@@ -327,7 +352,7 @@ test('unknown Packing creation protects canceled cross-feature departure and nev
         headers: await frontendEventHeaders(page.request),
     });
     expect(saved.status()).toBe(200);
-    const savedList = await saved.json() as components['schemas']['PackingListView'];
+    const savedList = await saved.json() as PackingListViewContract;
     expect(savedList.items.filter(item => item.title === title)).toHaveLength(1);
 
     // A same-actor return may reuse its still-fresh admitted cache. Deliberate

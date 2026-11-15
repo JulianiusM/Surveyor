@@ -1,10 +1,21 @@
-import type {Settings} from '../../src/types/SettingsTypes';
+/**
+ * Exercises UUID-value capture, root/source admission and portable ORM expression construction without connecting a
+ * datasource.
+ * Independent malformed, uppercase, nil and unrestricted-version values distinguish logical comparison from preserved
+ * physical FK spelling and exact token text.
+ * Controlled manager observations prove early rejection or empty-scope return before repository access, while real
+ * MySQL/MariaDB query builders expose bound parameters and SQL normalization.
+ * These checks establish construction/guard behavior, not executed SQL collation, physical uniqueness, lock order or
+ * persisted policy equivalence.
+ */
+
+import type {Settings} from '../../src/types/server/SettingsTypes';
 import type {EntityManager} from 'typeorm';
 import {DataSource, FindOperator} from 'typeorm';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {capturePermissionRecipient} from '../../src/backend/modules/permissions/resolution';
-import {isUuidIdentity, uuidKey} from '../../src/backend/modules/lib/util';
-import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/compilation';
+import {capturePermissionRecipient} from '../../src/backend/modules/permissions/evaluation/resolution';
+import {isUuidIdentity, uuidKey} from '../../src/backend/modules/lib/identity/uuid';
+import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {sqlTextEqual, sqlUuidEqual, sqlUuidKey} from '../../src/backend/modules/database/utils/textComparison';
 import {
     lockRootIdentity, lockTarget, preparedRootReference, resolveRootIdentityIds, rootIdentityExists,
@@ -13,42 +24,82 @@ import {
 import {
     assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager,
 } from '../../src/backend/modules/database/services/EntityAdminService';
-import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageScopeError';
+import {PermissionStorageScopeError} from '../../src/backend/modules/database/errors';
 
 const profile = 'a1234567-b89c-4def-a123-456789abcdef';
 const resourceId = 'b1234567-b89c-4def-a123-456789abcdef';
 
+/**
+ * Clear the recorded unit mock calls after each UUID boundary case without executing a database cleanup.
+ * The cases use local observed repository callbacks and uninitialized ORM query builders, so no datasource lifetime is owned here.
+ * This hook adds no spy restoration, module reset, transaction rollback or connection operation beyond the existing clearAllMocks call.
+ */
 afterEach(() => {
     vi.clearAllMocks();
 });
 
+/**
+ * Inspect the common complete UUID grammar and detached structural recipient capture with independent literal values.
+ * Nil and unrestricted-version spellings retain their full identity while case is canonicalized and unrelated actor state is excluded.
+ * These pure operations validate supplied shape only; they do not load a Profile or establish current actor control.
+ */
 describe('UUID values at permission capture', () => {
+
+    /**
+     * Pass the explicit ordinary, unrestricted-version, nil and all-ones UUID literals through the shared grammar and logical-key owner.
+     * Require every supplied uppercase spelling to recover its complete lowercase value, then distinguish a changed final hexadecimal digit.
+     * These finite independent vectors protect value preservation and case folding without a stored identity lookup or UUID reservation.
+     */
     it('preserves all 128 bits while canonicalizing case without a UUID-version restriction', () => {
         for (const value of [profile, 'a1234567-b89c-9def-a123-456789abcdef',
             '00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff']) {
             expect(isUuidIdentity(value)).toBe(true);
             expect(uuidKey(value.toUpperCase())).toBe(value);
         }
+
+        // Distinguish a real changed UUID value from the accepted case-only spellings.
         expect(uuidKey(profile)).not.toBe(uuidKey(profile.slice(0, -1) + '0'));
     });
 
+    /**
+     * Capture a full-account recipient whose uppercase Profile and unrelated privateState remain on the caller-owned object.
+     * Require an exact frozen two-field lowercase result, unchanged caller spelling, valid anonymous/null capture and TypeError for malformed identity.
+     * The actual structural capture creates no Session, Profile lookup or current-control proof.
+     */
     it('captures a canonical UUID without mutating the actor or carrying unrelated state', () => {
         const input = {accountKind: 'fullAccount' as const, profileId: profile.toUpperCase(), privateState: 'not captured'};
+
+        // Capture only the structural identity through the actual owner, then inspect its detachment and immutability.
         const captured = capturePermissionRecipient(input);
         expect(captured).toEqual({accountKind: 'fullAccount', profileId: profile});
         expect(Object.isFrozen(captured)).toBe(true);
         expect(input.profileId).toBe(profile.toUpperCase());
+
+        // Check anonymous capture and malformed identified capture independently of the positive detached result.
         expect(capturePermissionRecipient({accountKind: 'anonymous', profileId: null}))
             .toEqual({accountKind: 'anonymous', profileId: null});
         expect(() => capturePermissionRecipient({accountKind: 'fullAccount', profileId: 'not a UUID'})).toThrow(TypeError);
     });
 });
 
+/**
+ * Inspect real lifecycle/source guard ordering using a controlled manager whose repository access is observable.
+ * Malformed identities must reject before access, an empty resource set must remain query-free, and ORM bindings retain logical versus physical spelling.
+ * Only construction and early-return behavior is exercised; no source existence, executed SQL, row lock or persisted permission result is established.
+ */
 describe('approved UUID-only Root and permission-source boundaries', () => {
+
+    /**
+     * Pass each empty, accented or newline-suffixed identity through actual Root predicates, existence/discovery/lock guards and the compiled-source Profile boundary.
+     * Supply an active-transaction marker so the lock prerequisite cannot mask the malformed identity, and require each original synchronous or asynchronous TypeError form.
+     * The observed repository callback must stay untouched; no query, lock, fallback identity or source result is fabricated.
+     */
     it.each(['', 'á1234567-b89c-4def-a123-456789abcdef', resourceId + '\n'])
     ('refuses malformed Root or source Profile ID %j before any repository operation', async id => {
         const repository = vi.fn();
         const manager = {getRepository: repository, queryRunner: {isTransactionActive: true}} as unknown as EntityManager;
+
+        // Challenge each real guard with the same malformed input, retaining its original synchronous or asynchronous failure form.
         expect(() => rootIdentityWhere([id])).toThrow(TypeError);
         expect(() => preparedRootReference(id)).toThrow(TypeError);
         expect(() => rootIdentityExists(manager, {type: 'event', id})).toThrow(TypeError);
@@ -60,9 +111,16 @@ describe('approved UUID-only Root and permission-source boundaries', () => {
         expect(repository).not.toHaveBeenCalled();
     });
 
+    /**
+     * Call the real compiled-source reader with an empty resource set and each absent, null, lowercase or uppercase valid Profile input.
+     * Require the exact empty inputs/registrationReferences/participantEventIds package for every supplied variant.
+     * The observed repository callback must remain unused; acceptance of an empty scope establishes no Profile existence or permission.
+     */
     it('admits absent or case-equivalent UUID source actors without reading an empty resource scope', async () => {
         const repository = vi.fn();
         const manager = {getRepository: repository} as unknown as EntityManager;
+
+        // Retain the exact empty source package across absent and valid case-equivalent actor spellings.
         for (const profileId of [undefined, null, profile, profile.toUpperCase()]) {
             expect(await readCompiledPermissionInputsOnManager(manager, [], profileId, PERMISSION_MAX_COMPILED_BYTES))
                 .toEqual({inputs: [], registrationReferences: [], participantEventIds: []});
@@ -70,35 +128,68 @@ describe('approved UUID-only Root and permission-source boundaries', () => {
         expect(repository).not.toHaveBeenCalled();
     });
 
+    /**
+     * Construct real lifecycle ORM predicates from one uppercase caller-held physical Root UUID.
+     * Require lowercase logical discovery binding while prepared FK binding preserves that supplied physical spelling; empty prepared scope renders false and empty discovery scope rejects.
+     * Inspect the actual FindOperator data without executing SQL, acquiring a lock or resolving a physical row.
+     */
     it('normalizes lookup values while preserving a caller-held physical FK spelling', () => {
         const physical = resourceId.toUpperCase();
         const lookup = rootIdentityWhere([physical])[0]!.id;
         expect(lookup).toBeInstanceOf(FindOperator);
         if (!(lookup instanceof FindOperator)) throw new Error('Expected a bound UUID lookup');
         expect(lookup.objectLiteralParameters).toEqual({rootIdentity0: resourceId});
+
+        // Compare caller-held physical binding separately from normalized logical discovery, including their different empty-scope behavior.
         expect(preparedRootReference(physical).objectLiteralParameters).toEqual({preparedRootId: physical});
         expect(preparedRootReference([]).getSql?.('root.id')).toBe('0');
         expect(() => rootIdentityWhere([])).toThrow(TypeError);
     });
 });
 
+/**
+ * Inspect the actual selected-Group physical-owner guard with explicit malformed, repeated and competing UUID spellings.
+ * Repeated evidence for one exact physical owner is valid, while malformed text or two physical owners for one logical UUID must refuse.
+ * This finite supplied-evidence check neither scans a global Group namespace nor creates a membership or effective grant.
+ */
 describe('selected permission Group UUID evidence', () => {
+
+    /**
+     * Feed empty, accented and newline-suffixed identities to the actual selected-Group evidence guard and require its dedicated scope error.
+     * Then distinguish harmless repetition of the same physical ID from lowercase/uppercase physical owners sharing one logical UUID.
+     * These supplied evidence checks perform no repository access and select no survivor from an ambiguous namespace.
+     */
     it('refuses malformed and competing physical owners while allowing repeated evidence for one UUID', () => {
         for (const id of ['', 'á1234567-b89c-4def-a123-456789abcdef', resourceId + '\n']) {
             expect(() => assertPermissionGroupIdentityScope([id])).toThrow(PermissionStorageScopeError);
         }
+
+        // Repeated physical evidence remains valid, while a case-companion physical owner makes the selected logical identity ambiguous.
         expect(() => assertPermissionGroupIdentityScope([resourceId, resourceId])).not.toThrow();
         expect(() => assertPermissionGroupIdentityScope([resourceId, resourceId.toUpperCase()]))
             .toThrow(PermissionStorageScopeError);
     });
 });
 
+/**
+ * Build actual ORM expressions separately for the declared MySQL and MariaDB driver configurations.
+ * Uninitialized DataSource/query-builder objects expose SQL and bound parameters for shared UUID versus exact-text comparison owners.
+ * Construction connects no database and cannot prove physical collation, execution plans, uniqueness or live comparison outcomes.
+ */
 describe.each(['mysql', 'mariadb'] satisfies readonly Settings['dbType'][])('portable ORM UUID expression construction: %s', type => {
+
+    /**
+     * For this driver row, construct a real uninitialized DataSource/query builder using the common UUID equality and grouping-key expressions.
+     * Require the uppercase bound parameter, common-text lowercasing in SQL, absence of the lowercase fixture literal and no coercibility/regex/JSON work.
+     * The query is never executed, so this tests portable construction rather than actual database collation or physical identity uniqueness.
+     */
     it('binds the original UUID data while equality and grouping share a common-text normalization', () => {
         const database = new DataSource({type, database: 'uuid_expression_fixture'});
         const query = database.createQueryBuilder().select(sqlUuidEqual('fixture.id', ':key'), 'matched')
             .addSelect(sqlUuidKey('fixture.id'), 'logicalKey').from('uuid_expression_fixture', 'fixture')
             .setParameter('key', profile.toUpperCase());
+
+        // Inspect actual driver SQL and bound data without initializing or executing the datasource.
         const [sql, parameters] = query.getQueryAndParameters();
         expect(parameters).toEqual([profile.toUpperCase()]);
         expect(sql).toContain('LOWER(CONVERT(fixture.id USING utf8mb4))');
@@ -106,6 +197,11 @@ describe.each(['mysql', 'mariadb'] satisfies readonly Settings['dbType'][])('por
         expect(sql).not.toContain(profile);
     });
 
+    /**
+     * For this driver row, construct the actual exact-text equality expression using a token that happens to have UUID spelling.
+     * Require its original uppercase bound parameter and no SQL LOWER operation, preserving the distinction between exact token text and logical UUID identity.
+     * No connection or query execution occurs and no token admission, credential lookup or physical comparison outcome is inferred.
+     */
     it('keeps exact text values outside UUID normalization even when they look like UUIDs', () => {
         const database = new DataSource({type, database: 'uuid_expression_fixture'});
         const [sql, parameters] = database.createQueryBuilder().select(sqlTextEqual('fixture.token', ':token'), 'matched')

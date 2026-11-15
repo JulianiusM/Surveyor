@@ -1,4 +1,11 @@
-import type {FreeTextLimitsItemsEntityItem} from '../../src/types/TestDomainTypes';
+/**
+ * Exercises long Unicode prose through actual Event, Activity and list input/persistence owners on the guarded schema.
+ * A populated historical migration rehearsal checks six inherited storage fields, preserved short/null values and
+ * all-before-DDL lossy-down refusal. Native content journeys separately check text/note limits and short titles;
+ * repository fixture writes establish storage evidence rather than HTTP/browser validation coverage.
+ */
+
+import type {FreeTextLimitsItemsEntityItem} from '../../src/types/tests/TestDomainTypes';
 import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import {EntityTarget, ObjectLiteral} from 'typeorm';
@@ -21,7 +28,7 @@ import * as activityService from '../../src/backend/modules/database/services/Ac
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
-import {buildPermBundle} from '../../src/backend/modules/permissionEngine';
+import {buildPermBundle} from '../../src/backend/modules/permissions/legacy/evaluation';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
@@ -31,6 +38,7 @@ import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
 } from '../support/database';
+import {createTextField, updateTextField} from '../../src/backend/modules/activity/participation/text';
 
 let owner: Profile;
 
@@ -38,8 +46,11 @@ let owner: Profile;
 const description = 'Plan 食 🥜\n'.repeat(1600);
 const notes = 'Allergies: ä 食 🥜\n'.repeat(250).slice(0, 4000);
 
+/** Track schema initialization and one saved owner through settlement before native content/migration scenarios start. */
 beforeAll(async () => {
     await drainIntegrationDatabaseFixtures();
+
+    /** Rebuild the guarded disposable schema and save the shared owner; setup failure propagates through the tracked promise. */
     await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
         await initializeIntegrationDatabase();
         owner = await persistIntegrationProfile();
@@ -47,14 +58,21 @@ beforeAll(async () => {
     })();
 });
 
+/** Await registered SQL/cleanup before closing the shared datasource; draining does not change a failed case's verdict. */
 afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
+/** Register physical migration preservation and native content stories against the same actual entity schema. */
 describe('long free-text persistence and validation', () => {
 
     // This populated-schema rehearsal executes down/up DDL for six columns and
     // checks refusal/recovery. Await that bounded schema work before ordinary
     // content cases begin, rather than applying their default workflow deadline.
+
+    /** Populate every migrated owner, round-trip predecessor/current widths and compare short/null values before long writes.
+     * Long last-column notes must refuse downgrade before earlier columns narrow; long descriptions then retain the same refusal. */
     it('upgrades existing short and null values, stores longer content in every inherited column, and refuses lossy reversion', withIntegrationDatabaseFixture(async () => {
+
+        // Save real feature rows and retain their existing descriptions before changing any physical column definition.
         const planId = await createActivityPlanWithSlot(owner.id);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
         const [role] = await activityService.ensureRoleId(planId, 'Preparation', false);
@@ -69,6 +87,8 @@ describe('long free-text persistence and validation', () => {
             {entity: SurveyCombination, item: combinations[0]},
         ];
         const originalDescriptions = items.map(({item}) => item.description ?? null);
+
+        // Dietary ALLERGIES and MEAT provide independent short-text and null-value witnesses in the final migrated column.
         const eventId = await createIntegrationEvent(owner.id, 'Dietary migration');
         await registerEventAttendance(eventId, owner, {
             arrivalDate: '2027-06-01', departureDate: '2027-06-03',
@@ -80,6 +100,8 @@ describe('long free-text persistence and validation', () => {
         const migration = new IncreaseFreeTextLimits1789776000000();
         const runner = AppDataSource.createQueryRunner();
         try {
+
+            // Rehearse the predecessor widths, then repeated upgrade and unchanged saved values on current entities.
             await migration.down(runner);
             for (const {entity} of items) {
                 const table = AppDataSource.getMetadata(entity).tableName;
@@ -111,11 +133,15 @@ describe('long free-text persistence and validation', () => {
             }
             await expect(migration.down(runner)).rejects.toThrow('activity_roles.description');
         } finally {
+
+            // Retain the existing restore-before-release order; a restore rejection still propagates from this sequence.
             await migration.up(runner);
             await runner.release();
         }
     }), 120_000);
 
+    /** Create/edit long Event descriptions and save both dietary note families through native operations.
+     * Reload exact Unicode content and reject above-limit descriptions/notes at their real input owners. */
     it('creates and edits long event descriptions and saves allergy details and comments without truncation', withIntegrationDatabaseFixture(async () => {
         const body = {
             title: 'Detailed event', description,
@@ -136,6 +162,8 @@ describe('long free-text persistence and validation', () => {
         expect(event.description).toBe(edited);
         await expect(eventController.updateEventSettings(event, {description: 'x'.repeat(16001)}, permissions)).rejects.toThrow();
 
+
+        // Registration note limits are independent of the wider root description contract.
         const attendance = {
             arrivalDate: '2027-06-01', departureDate: '2027-06-03',
             dietary: ['MEAT', 'ALLERGIES', 'COMMENT'], allergyNotes: notes, dietComment: notes,
@@ -152,6 +180,8 @@ describe('long free-text persistence and validation', () => {
         }
     }));
 
+    /** Persist long root/slot descriptions and create/edit shared information through the actual Activity owners.
+     * Exact text survives reload, while independent description/text bounds and the shorter title limit reject oversized input. */
     it('creates and edits long activity descriptions and shared text while retaining short titles', withIntegrationDatabaseFixture(async () => {
         const slot = createActivitySlotEntity({id: randomUUID(), description, day: '2027-06-01'});
         const body = {
@@ -166,16 +196,20 @@ describe('long free-text persistence and validation', () => {
         await activityController.updateDescription(planId, {description});
         await expect(activityController.updateDescription(planId, {description: 'x'.repeat(16001)})).rejects.toThrow();
 
-        const field = await activityController.createTextField(planId, {title: 'Preparation', text: description});
+
+        // The adopted shared-text feature enforces its own raw lengths, independently of root/slot storage widening.
+        const field = await createTextField(planId, {title: 'Preparation', text: description});
         expect((await activityService.getActivityPlanTextFieldById(field.id))?.text).toBe(description);
         const edited = 'Updated!!\n' + description.slice(10);
-        await activityController.updateTextField(planId, field.id, {text: edited});
+        await updateTextField(planId, field.id, {text: edited});
         expect((await activityService.getActivityPlanTextFieldById(field.id))?.text).toBe(edited);
-        await expect(activityController.createTextField(planId, {title: 'Notes', text: 'x'.repeat(16001)})).rejects.toThrow('Text too long');
-        await expect(activityController.updateTextField(planId, field.id, {text: 'x'.repeat(16001)})).rejects.toThrow('Text too long');
-        await expect(activityController.createTextField(planId, {title: 'x'.repeat(256), text: ''})).rejects.toThrow('Title too long');
+        await expect(createTextField(planId, {title: 'Notes', text: 'x'.repeat(16001)})).rejects.toThrow('Text too long');
+        await expect(updateTextField(planId, field.id, {text: 'x'.repeat(16001)})).rejects.toThrow('Text too long');
+        await expect(createTextField(planId, {title: 'x'.repeat(256), text: ''})).rejects.toThrow('Title too long');
     }));
 
+    /** Submit the same long description through both list adapters and reload each actual root.
+     * Their admitted shared metadata path must preserve Unicode prose and reject the existing upper bound. */
     it('edits long driver and packing list descriptions through their controllers', withIntegrationDatabaseFixture(async () => {
         const [driversId] = await createDriversListWithItem(owner.id);
         const [packingId] = await createPackingListWithItem(owner.id);

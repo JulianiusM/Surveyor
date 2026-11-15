@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/FrontendEntityTypes';
+
+/**
+ * Edits one selected legacy permission audience within a feature-owned complete mask draft.
+ * The parent supplies admitted definitions/presets, masks, disabled policy and hydration opt-in; local state
+ * only chooses which participant/guest/authenticated/public audience the common PermissionFields displays.
+ * Changing one mask emits a complete draft preserving other audiences. Audience navigation stays outside
+ * hydration replay so existing checkbox values cannot be reinterpreted as a different audience after mount.
+ * Save admission stays with the feature command, and effective grants stay with the server permission owners.
+ */
+
+
+import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/browser/FrontendEntityTypes';
 import {ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import PermissionFields from './PermissionFields.vue';
@@ -11,7 +22,12 @@ const {messages} = useFrontend();
 const audiences = ['participant', 'guest', 'authenticated', 'public'] as const;
 const audience = ref<(typeof audiences)[number]>('participant');
 
-/** Replace only the currently selected audience while retaining every other audience's unsaved values. */
+/**
+ * Emit a new complete audience-mask object replacing only the currently selected audience with mask.
+ * Read all other values from the parent's current model so their unsaved edits remain intact; do not mutate
+ * props or persist anything locally. The selected audience is presentation state, and the owning feature
+ * still validates/submits the actual mask draft under its current command admission.
+ */
 function update(mask: number): void {
     emit('update:modelValue', {...props.modelValue, [audience.value]: mask});
 }

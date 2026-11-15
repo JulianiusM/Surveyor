@@ -1,3 +1,6 @@
+// Shared editor and compiler defaults for the checkout. This broad graph performs
+// no emission; the server build explicitly overrides output, while browser/SSR
+// and test configurations select their own source and environment boundaries.
 {
   "compilerOptions": {
     "target": "ES2024",

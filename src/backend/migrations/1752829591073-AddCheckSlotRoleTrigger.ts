@@ -14,21 +14,37 @@
  * limitations under the License.
  */
 
-/** Install the historical Activity insert trigger that enforces per-slot role capacity.
- * It reads actual assignment rows in the then-current slot-column schema; later migrations own renamed-column definitions. */
+/**
+ * Defines the historical Activity role-capacity trigger installed before later assignment-column renaming.
+ * The database rejects an inserted assignment-role link when the slot's nonnull maximum is already reached;
+ * existing rows and unlimited roles remain unchanged. TypeORM invokes this migration through the generated
+ * registry and settings-aware wrapper. This frozen definition uses the original slot_id column; the later
+ * trigger-update migration owns the item_id transition rather than importing current entity metadata.
+ */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 
+/**
+ * Installs and removes the original named Activity assignment-role insert trigger.
+ * This migration identity preserves the historical predecessor schema and capacity diagnostic; it does not
+ * backfill assignments or validate role updates. The supplied TypeORM runner executes explicit trigger DDL,
+ * whose transaction and partial-failure behavior remains the database's migration responsibility.
+ */
 export class AddCheckSlotRoleTrigger1752829591073 implements MigrationInterface {
 
-    /** Replace any existing trigger with the original slot-role capacity check. */
+    /**
+     * Replace the historical named trigger using the supplied connected migration runner.
+     * Drop any existing definition first, then install the BEFORE INSERT check over the original slot/role tables.
+     * A nonnull role maximum is compared with already saved assignment-role links and raises SQLSTATE 45000
+     * when full; null maxima impose no trigger limit. DDL failures propagate and no assignment rows are rewritten.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
-        // Install one trigger definition after removing the previous definition under the same name.
-
-        // Drop trigger if exists to make migration idempotent
+        // Replace the single historical definition, allowing retry when the named trigger already exists.
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
 
+        // SQL resolves the inserted assignment's slot, counts its existing links for this role and rejects a full limit.
+        // Keep the frozen original column spelling; a later migration owns the renamed assignment relation.
         await queryRunner.query(`
       CREATE TRIGGER trg_check_slot_role_limit
       BEFORE INSERT ON activity_assignment_roles
@@ -62,7 +78,12 @@ export class AddCheckSlotRoleTrigger1752829591073 implements MigrationInterface 
     `);
     }
 
-    /** Remove this historical trigger when reversing its installation. */
+    /**
+     * Remove only this historical named trigger through the supplied migration runner.
+     * DROP TRIGGER IF EXISTS tolerates an already absent definition, leaving all assignment and role data intact.
+     * Subsequent inserts no longer receive this trigger's capacity check until a matching definition is restored;
+     * the method neither rebuilds a later renamed-column trigger nor suppresses database errors.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Remove only the named trigger; assignment and role rows remain untouched.

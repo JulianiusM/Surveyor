@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-08
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: current persistence, transaction, identity and migration contracts; historical evidence consolidated separately
-source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/permissions/cleanup.ts; src/backend/modules/event/linkage.ts
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/permissions/management/cleanup.ts; src/backend/modules/event/linkage.ts
 next-review: persistence-or-approved-phase-change
 -->
 

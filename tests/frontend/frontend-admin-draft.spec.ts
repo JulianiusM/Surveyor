@@ -1,6 +1,18 @@
 // @vitest-environment happy-dom
-import type {TestSessionProof, FrontendAdminDraftMountSettingsProfileIdMask} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises administrator grant draft retention in the actual Packing settings component and shared command/query
+ * owners.
+ * Controlled HTTP responses remove remote grants while preserving one dirty local editor, forcing explicit review
+ * before a fresh-token regrant.
+ * Discarding a retained draft sends no write and restores no grant; pristine removed editors disappear. The fixture
+ * replaces delivery and dialog shell only, retaining real validation, forms and query lifetimes.
+ */
+
+
+import type {ListSettingsContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestSessionProof, FrontendAdminDraftMountSettingsProfileIdMask} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -11,13 +23,13 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import PackingSettings from '../../src/frontend/features/packing/PackingSettings.vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {packingKeys} from '../../src/frontend/app/queryKeys';
+import {packingKeys} from '../../src/frontend/app/queries/queryKeys';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const adminId = '33333333-3333-4333-8333-333333333333';
 const pristineAdminId = '44444444-4444-4444-8444-444444444444';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility},
     context: 'component-context-1234567890', csrfToken: 'component-csrf-1234567890', locale: 'en',
     activeProfile: {id: profileId, name: 'Owner'}, profiles: [{id: profileId, name: 'Owner'}],
@@ -27,9 +39,16 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
 
 afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = ''; });
 
-/** The HTTP fixture changes the shared grant while the production query observer owns the form. */
+/**
+ * Mount the actual Packing settings route with an admitted account context and controlled current settings delivery.
+ * Capture real POST Requests and update returned grant/token evidence while production query observers own
+ * reconciliation and draft retention.
+ * Open the administrator editor and return removal/disposal controls; no database grant or external server is mutated.
+ */
 async function mountSettings() {
-    let settings: components['schemas']['ListSettings'] = {
+
+    // Seed a current grant projection with one editable and one pristine row.
+    let settings: ListSettingsContract = {
         id: listId, title: 'Shared equipment', settingsToken: '"edit-settingsOriginal"', headerUrl: null,
         headerVersion: null, editableFields: [], currentEvent: null,
         archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null},
@@ -40,7 +59,16 @@ async function mountSettings() {
             admins: [{profileId: adminId, name: 'Alex', isGuest: false, mask: 0, editToken: '"edit-adminOriginal"'},
                 {profileId: pristineAdminId, name: 'Pristine', isGuest: false, mask: 0, editToken: '"edit-pristine"'}]},
     };
+
+    // Capture actual serialized writes; subsequent reads expose the controlled
+    // remote grant/token change without directly editing component draft state.
     const writes: Request[] = [];
+
+    /**
+     * Deliver this fixture's current settings and capture actual serialized POST commands.
+     * A POST replaces only the controlled remote grant/token projection; the mounted component still owns
+     * validation, draft reconciliation and whether to submit. This callback performs no database authorization.
+     */
     const request = vi.fn(async (input: RequestInfo | URL) => {
         const captured = input as Request;
         if (captured.method === 'POST') {
@@ -53,6 +81,9 @@ async function mountSettings() {
             headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context},
         });
     });
+
+    // Use the real routed settings component and query owner with delivery bound
+    // to this fixture; only the dialog shell is replaced for local inspection.
     const context = createFrontendContext({session}, true, request);
     context.hydrated.value = true;
     const router = createRouter({history: createMemoryHistory(), routes: [
@@ -66,13 +97,28 @@ async function mountSettings() {
             stubs: {AppDialog: defineComponent({template: '<section><slot name="navigation" /><slot /></section>'})},
         }});
     await flushPromises();
+
+    // Open the actual administrator panel before the case changes its checkbox.
     await wrapper.findAll('button').find(button => button.text() === 'Administrators')!.trigger('click');
     await wrapper.get('.accordion-button').trigger('click');
+
+    /**
+     * Replace only this fixture's remote settings projection with an empty administrator list and fresh token.
+     * Refetch the actual settings query and flush component updates so production reconciliation sees removal during
+     * editing.
+     * This simulates a later read; it neither edits the local draft nor sends an application permission command.
+     */
     async function removeRemoteAdmin() {
         settings = {...settings, settingsToken: '"edit-settingsAfterRemoval"', access: {...settings.access!, admins: []}};
         await context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, listId)});
         await flushPromises();
     }
+
+    /**
+     * Unmount this settings fixture, await cancellation of its pending query work and clear the query client.
+     * Retain production component teardown and cancellation order before the next case reuses the DOM.
+     * This releases only local test resources and performs no grant rollback or network mutation.
+     */
     async function dispose() {
         wrapper.unmount();
         await context.queryClient.cancelQueries();

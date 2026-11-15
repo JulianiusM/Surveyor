@@ -1,18 +1,23 @@
-import type {
-    EntityDetailView, EntityRouteView, GuestFlow, GuestFlowConfig, GuestFlowCreateEntry, GuestFlowResponse,
-    GuestFlowResourceEntry, GuestFlowSchemas, GuestFlowParsedInput,
-} from '../../types/GuestFlowTypes';
+/**
+ * Composes shared entity document, creation, detail, header and guest-identity transport from finite feature hooks.
+ * The same flow supplies native documents and typed entry reads while each feature retains existence,
+ * authorization, copy/creation policy and receipt timing. Upload ownership and identity completion
+ * stay explicit; page reads neither create an identity nor consume Event registration capabilities.
+ */
+
+import type {GuestEntryContract, GuestRegistrationInputContract, MutationResultContract} from '../../types/shared/ApiSchemas';
+import type {EntityDetailView, EntityRouteView, GuestFlow, GuestFlowConfig, GuestFlowCreateEntry, GuestFlowResponse, GuestFlowResourceEntry, GuestFlowSchemas, GuestFlowParsedInput} from '../../types/server/GuestFlowTypes';
 import {Router, type Request} from 'express';
 import {getAccountPageEntry, registerGuestWithSession} from '../controller/userController';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {captureApiActor, prepareGuestIdentityReplies, requireApiContext} from '../modules/api/session';
-import {ApiProblem} from '../modules/api/problem';
+import {ApiProblem} from '../modules/api/errors';
 import {
     decodeApiMultipartData, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
     sendStoredApiBinary, sendValidatedJson, validateOperationRequest,
 } from '../modules/api/transport';
-import {asyncHandler} from '../modules/lib/asyncHandler';
-import {prepareFileUploader, removeImage} from '../modules/lib/fileCommons';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
+import {prepareFileUploader, removeImage} from '../modules/lib/files/fileCommons';
 import {getResource} from '../modules/lib/util';
 import settings from '../modules/settings';
 import {renderFrontend} from '../modules/frontendRenderer';
@@ -20,16 +25,16 @@ import {applyPageEntry, bootstrap} from './frontendDocuments';
 import {createHeaderHandler} from './entityHeaderDownloadHandler';
 import {paramHandler} from './paramHandler';
 import {getIdentityAdmission} from './identityAdmission';
-import type {ApiOperationId, ApiResponseBody, ApiSuccessStatus, PreparedApiJsonResponse} from '../../types/ApiTypes';
-import type {RegistrationEmailDelivery} from '../../types/IdentityTypes';
+import type {ApiOperationId, ApiResponseBody, ApiSuccessStatus, PreparedApiJsonResponse} from '../../types/shared/ApiTypes';
+import type {RegistrationEmailDelivery} from '../../types/server/IdentityTypes';
 
-import type {SessionLike, PermissionResourceReference} from '../../types/PermissionTypes';
+import type {SessionLike, PermissionResourceReference} from '../../types/server/PermissionTypes';
 
-import {APIError} from '../modules/lib/apiError';
-import {withPermissionResourceRead} from '../modules/permissions/reading';
-import type {EntityBase} from '../../types/UserTypes';
-import type {EntityType} from '../../types/UtilTypes';
-import type {components} from '../../types/api/v1';
+import {APIError} from '../modules/lib/errors';
+import {withPermissionResourceRead} from '../modules/permissions/reading/reading';
+import type {EntityBase} from '../../types/server/UserTypes';
+import type {EntityType} from '../../types/shared/UtilityTypes';
+
 
 /** One normalized ordinary page entry for both document and typed entry delivery at coherent cutover.
  * Session/Profile presence and Event registration supply no blanket admission. Separate identity creation,
@@ -50,7 +55,11 @@ export function guestFlowResponse<Operation extends ApiOperationId, Status exten
     operation: Operation, status: Status): GuestFlowResponse<ApiResponseBody<Operation, Status>> {
     return {
         operation,
+
+        /** Capture this operation's validated immutable reply at the feature-selected preparation point without sending it. */
         prepare(request, result) { return prepareValidatedJson(request, operation, status, result); },
+
+        /** Deliver this operation's already authorized projection, retaining the shared validator and optional conditional-read ETag. */
         send(request, response, result, etag) { sendValidatedJson(request, response, operation, status, result, etag); },
     };
 }
@@ -77,7 +86,7 @@ export function createGuestFlow<Type extends EntityType, Root extends EntityBase
     }
 
     /** Guest commands expose only the existing public identity and retain their ordinary read. */
-    async function readGuestEntry(id: string): Promise<components['schemas']['GuestEntry']> {
+    async function readGuestEntry(id: string): Promise<GuestEntryContract> {
         const root = await config.loadRoot(id);
         if (!root) throw new ApiProblem('NOT_FOUND');
         return {id: root.id, title: root.title};
@@ -282,6 +291,8 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
                 validateOperationRequest(request, operations.create.operation, body => decodeApiMultipartData(body, request.file));
                 if (config.creation.imageOwnership === 'controller-entry') imageOwned = true;
                 const input = (request.body as GuestFlowParsedInput<Type>).data;
+
+                /** Transfer this request upload's cleanup responsibility at the feature's actual ownership boundary, independently of HTTP delivery. */
                 function retainImage(): void { imageOwned = true; }
                 const {operationResult: result, prepared} = await executePreparedJson(
                     (data: GuestFlowSchemas[Type]['created']) => operations.create.prepare(request, data),
@@ -295,8 +306,9 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
                 else operations.create.send(request, response, result);
             } finally {
 
-                // A committed or uncertain image must survive an interrupted response
-                // or a later inherited defaults failure. Never infer rollback from I/O.
+                // Retain bytes after the configured controller-entry/handoff or
+                // successful return. Otherwise cleanup removes this request path;
+                // the local flag does not establish rollback after uncertain persistence.
                 if (!imageOwned && request.file) removeImage(request.file.path);
             }
         }));
@@ -345,7 +357,7 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
             // Existing Activity deletion prepares invariant bytes before business
             // admission; Drivers/Survey retain their controller-owned preparation.
             const {operationResult: result, prepared} = await executePreparedJson(
-                (data: components['schemas']['MutationResult']) => operations.remove.prepare(request, data),
+                (data: MutationResultContract) => operations.remove.prepare(request, data),
                 function removeResource(prepare) {
                     if (config.deletion.receipt === 'before-command') prepare({changed: true});
                     return config.remove(String(request.params[config.parameter]), actor, prepare);
@@ -386,7 +398,7 @@ export function createGuestFlowGuestRouter<Type extends EntityType, Root extends
             const operation = config.operations.registerGuest;
             validateOperationRequest(request, operation);
             const entry = await flow.readGuestEntry(String(request.params[config.parameter]));
-            const body = request.body as components['schemas']['GuestRegistrationInput'];
+            const body = request.body as GuestRegistrationInputContract;
 
             // All five entry flows share one client budget. Optional recovery mail
             // reserves its independent budget before identity/token writes begin.

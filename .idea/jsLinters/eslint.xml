@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains the WebStorm ESLint integration's fix-on-save preference for this project.
+  The enabled option affects editor save behavior when that integration has a usable linter.
+  This component supplies neither lint rules nor a linter package; the empty root .eslintrc
+  and the npm scripts must not be mistaken for a configured executable lint pipeline.
+-->
+
 <project version="4">
   <component name="EslintConfiguration">
     <option name="fix-on-save" value="true" />

@@ -1,10 +1,21 @@
 <script setup lang="ts">
-import type {OverviewItemsProps, OverviewItemsEmits} from '../../../types/FrontendOverviewTypes';
+
+/**
+ * Renders one admitted Overview result region as entity cards, meaningful empty state and server-owned pagination.
+ * Props supply the actual result view, interaction/expansion/navigation callbacks, read revision and
+ * shared disabled/action state. Distinguish parent-child pages from outer card pages, filters from
+ * empty/hidden membership and child counts from grouped-card counts. Emit card/visibility/lifecycle
+ * intents and ordinary pager intent to the parent; native modified clicks keep their href behavior.
+ * This view stores no entity projection, page selection, authorization mirror or command result itself.
+ */
+
+
+import type {OverviewItemsProps, OverviewItemsEmits} from '../../../types/browser/FrontendOverviewTypes';
 import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
-import {isOrdinaryNavigation} from '../../composables/pageEntry';
-import StatusNotice from '../../components/StatusNotice.vue';
-import EntityCard from '../../components/EntityCard.vue';
+import {isOrdinaryNavigation} from '../../composables/navigation/pageEntry';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import EntityCard from '../../components/entity/EntityCard.vue';
 
 const props = defineProps<OverviewItemsProps>();
 const emit = defineEmits<OverviewItemsEmits>();
@@ -33,7 +44,13 @@ const range = computed(() => ({
     count: count.value,
 }));
 
-/** Disabled pagers remain inert; eligible modified clicks keep their destination. */
+/**
+ * Translate an ordinary primary pager click into the supplied page intent only when all current pager guards allow it.
+ * Modified/native-target/download behavior is left to the anchor. For ordinary clicks prevent
+ * default even when unavailable, then require the edge's available flag, component disabled state
+ * and optional navigation action admission before emitting. The parent owns URL/read commitment;
+ * this handler never changes local page state or fetches data optimistically.
+ */
 function followPage(event: MouseEvent, page: number, available: boolean): void {
     if (!isOrdinaryNavigation(event)) return;
     event.preventDefault();

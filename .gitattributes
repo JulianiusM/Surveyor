@@ -1,6 +1,3 @@
-docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_07_RELATIVE_REPAIRS.txt -text
-docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_07_WHOLE_SUITE_WORKLOAD_REPAIR.txt -text
-docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_07_INDEPENDENT_SOURCE_REVIEW.txt -text
-docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_07_COHESION_REPAIR.txt -text
-docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_07_C_REPAIR_CLOSEOUT.txt -text
-docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_07_FOUNDATION_CHECKPOINT.txt -text
+# Owns repository-specific Git path attributes for Surveyor checkout and diff behavior.
+# No active path overrides are declared here; tracked files use Git's normal text detection
+# and configured defaults unless a maintained path requires an explicit exception.

@@ -1,3 +1,6 @@
+//- Retained Activity print output consumes prepared legacy or normalized export data.
+//- Callers own admission, calendar windows and complete occupancy; this template escapes supplied text,
+//- preserves omitted protected fields and renders visible names separately from hidden-participant counts.
 doctype html
 html(lang="en")
     head
@@ -54,6 +57,7 @@ html(lang="en")
                 if data.plan.description
                     p.small= data.plan.description
 
+                //- Shared notes appear only when the prepared export actually includes that information family.
                 if data.textFields && data.textFields.length
                     .rule
                     h3 Shared notes
@@ -67,6 +71,7 @@ html(lang="en")
 
                 .rule
                 -
+                    // Keep the retained browser-locale date display over the prepared civil-day calendar.
                     const readableDate = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {
                         weekday: 'long',
                         year: 'numeric',
@@ -105,6 +110,7 @@ html(lang="en")
                                                                 span= asg.name
                                                                 if asg.roles && asg.roles.length
                                                                     span.muted= ` (${asg.roles.join(', ')})`
+                                                //- Hidden-only rosters retain the omission notice instead of claiming an empty signup list.
                                                 if slot.hiddenParticipantCount
                                                     p.small.muted= `+${slot.hiddenParticipantCount} participants you don't have the permission to view`
                                                 else if !slot.assignees || !slot.assignees.length
@@ -117,6 +123,7 @@ html(lang="en")
                     div Page <span class="pageNumber"></span>
 
         script.
+            // Preserve the existing page-number placeholder; print pagination belongs to the browser.
             (function () {
                 try {
                     const spans = document.querySelectorAll('.pageNumber');

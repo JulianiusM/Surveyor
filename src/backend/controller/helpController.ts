@@ -14,14 +14,20 @@
  * limitations under the License.
  */
 
-import type {
-    HelpTokenVisitor, HelpAssetSource, HelpDocumentSummary, HelpNavigationGroup, HelpSearchResult, HelpPageData,
-    ParsedHelpDocument, HelpFileSource, HeadingInfo, HelpDocumentPath, HelpDocumentNavigation, HelpSearchScore,
-} from '../../types/HelpTypes';
+/**
+ * Selects and presents trusted release Help articles, adjacent raster assets, navigation and search.
+ * Every reader shares the fixed corpus resolver and complete-article language fallback; authored
+ * Markdown is validated before rendering, with content locale separate from interface navigation.
+ * Routes consume these projections without accepting request-selected filesystem roots or raw HTML.
+ */
+
+import {MissingLocalizedHelpAssetsError} from '../modules/help/errors';
+import type {HelpTokenVisitor, HelpAssetSource, ParsedHelpDocument, HelpFileSource, HeadingInfo, HelpDocumentPath, HelpDocumentNavigation, HelpSearchScore} from '../../types/server/HelpTypes';
+import type {HelpDocumentSummary, HelpNavigationGroup, HelpSearchResult, HelpPageData} from '../../types/shared/HelpTypes';
 import {marked} from 'marked';
 import fs from 'node:fs';
 import path from 'node:path';
-import {ExpectedError} from '../modules/lib/expectedError';
+import {ExpectedError} from '../modules/lib/errors';
 import {
     createTranslator, helpSourceDirectory, resolveLocale, resolveSupportedLocale,
 } from '../../common/localization/translator';
@@ -40,8 +46,6 @@ const HELP_NAVIGATION = [
     {title: 'help.advanced', paths: ['permissions']},
 ] as const;
 
-/** Only absent valid localized figures permit complete-article English selection. */
-class MissingLocalizedHelpAssetsError extends Error {}
 
 /**
  * Fixed, release-controlled source for in-app help. This directory is trusted
@@ -56,10 +60,12 @@ export function getHelpDocsBasePath(requestedLocale?: string): string {
     return path.join(docsRoot, helpSourceDirectory(requestedLocale));
 }
 
+/** Resolve only the selected reviewed corpus's adjacent assets directory; a locale never supplies a filesystem root. */
 export function getHelpAssetsBasePath(requestedLocale?: string): string {
     return path.join(getHelpDocsBasePath(requestedLocale), 'assets');
 }
 
+/** Compare resolved lexical paths for directory containment, including equality, without opening either entry. */
 function isPathInside(basePath: string, candidatePath: string): boolean {
     const relative = path.relative(path.resolve(basePath), path.resolve(candidatePath));
     return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
@@ -114,6 +120,7 @@ function resolveDocSource(fileName: string, locale = 'en'): HelpFileSource | nul
     return englishPath ? {filePath: englishPath, locale: 'en'} : null;
 }
 
+/** Return the own-language asset's validated regular-file path, null for an absent/invalid name, and propagate malformed release-entry errors. */
 export function resolveHelpAssetPath(assetName: string, locale = 'en'): string | null {
     return resolveHelpAssetSource(assetName, locale)?.filePath ?? null;
 }
@@ -136,6 +143,7 @@ export function resolveHelpAssetSource(assetName: string, locale = 'en'): HelpAs
     return filePath ? {filePath, locale: sourceLocale} : null;
 }
 
+/** Remove the permitted maintainer metadata comment before visible rendering/search; other raw markup remains subject to validation. */
 function stripDocumentationMetadata(markdown: string): string {
     return markdown.replace(DOCUMENTATION_METADATA_RE, '');
 }
@@ -377,6 +385,7 @@ function tokenPlainText(token: any): string {
     return '';
 }
 
+/** Derive a normalized Unicode heading slug with a stable empty-title fallback; article-local duplicate suffixes are assigned separately. */
 function slugifyHeading(title: string): string {
     const slug = title
         .normalize('NFKD')
@@ -576,6 +585,7 @@ function resolveCompleteDocSource(fileName: string, locale = 'en'): HelpFileSour
     }
 }
 
+/** Map the logical README topic to Help home and other topic names to article routes, retaining the requested interface locale. */
 function helpDocUrl(docPath: string, locale = 'en'): string {
     const destination = docPath === 'readme' ? '/help' : `/help/${docPath}`;
     return localizedHelpUrl(destination, locale);
@@ -704,6 +714,7 @@ function markdownSearchText(markdown: string): string {
         .trim();
 }
 
+/** Return a trimmed window around the first visible-text match, marking only omitted leading/trailing content with ellipses. */
 function createSearchExcerpt(text: string, firstMatch: number): string {
     const radius = 105;
     const start = Math.max(0, firstMatch - radius);

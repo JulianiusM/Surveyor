@@ -1,8 +1,18 @@
 <script setup lang="ts">
-import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/FrontendEntityTypes';
+
+/**
+ * Presents the compact default-permission disclosure shared by creation and duplication forms.
+ * The feature owns the complete masks, admitted definitions/presets, disabled policy and submission decisions;
+ * this wrapper keeps only expanded presentation state and forwards matrix updates unchanged. v-show retains
+ * the actual audience selector and checkbox nodes when collapsed, so valid draft masks remain part of the
+ * form without hidden required-field failures or a second model that could outlive the creation owner.
+ */
+
+
+import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/browser/FrontendEntityTypes';
 import {ref} from 'vue';
 import {useFrontend} from '../../app/context';
-import AppAccordionButton from '../AppAccordionButton.vue';
+import AppAccordionButton from '../navigation/AppAccordionButton.vue';
 import AudiencePermissions from './AudiencePermissions.vue';
 
 // Matching creation and duplicate forms share this compact disclosure only.

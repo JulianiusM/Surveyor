@@ -1,13 +1,21 @@
+/**
+ * Exercises Activity recommendation allocation and its pure assignment/warning projection adapters.
+ * Independent participants, attendance windows, capacity and saved decisions expose fairness, temporal spread,
+ * constrained-slot repair, approved/rejected history, named-role protection and explicit overfill behavior.
+ * Projection cases preserve hydrated source rows and saved spelling while canonicalizing transient UUID identities
+ * and fingerprints. These inputs invoke the actual allocator and adapters without loading or persisting recommendations.
+ */
+
 import {describe, expect, it} from 'vitest';
-import {generateFairRecommendations} from '../../src/backend/modules/activity/fairAssignment';
+import {generateFairRecommendations} from '../../src/backend/modules/activity/allocation/fairAssignment';
 import {
     mergeParticipants, normalizeRecommendationForPersistence, participantsFromAssignments,
     projectActivityAssignees, toRecommendationInput,
-} from '../../src/backend/modules/activity/autoAssignment';
+} from '../../src/backend/modules/activity/allocation/autoAssignment';
 import {
     buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate,
-} from '../../src/backend/modules/activity/availability';
-import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
+} from '../../src/backend/modules/activity/participation/availability';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendations/recommendationFingerprint';
 import type {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import type {
     ActivityAssignmentRecommendation,
@@ -22,7 +30,16 @@ import {
     createAutoAssignmentContext, createAutoAssignmentParticipant, createAutoAssignmentSlot,
 } from '../factories/activityAutoAssignmentFactory';
 
+/**
+ * Exercise real allocation and projection owners with independent scalar scenes, retaining saved history,
+ * capacity and named-role boundaries.
+ */
 describe('activity recommendation allocation', () => {
+
+    /**
+     * Prefer the absent addition-target error over an earlier absent removal target, then verify the
+     * removal-only fallback uses its canonical UUID.
+     */
     it('reports an absent addition target before absent removal targets in a warning batch', () => {
         const missingAddition = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const missingRemoval = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
@@ -35,6 +52,10 @@ describe('activity recommendation allocation', () => {
         ]})).toThrow(`Slot ${missingRemoval.toLowerCase()} not found for recommendation warnings`);
     });
 
+    /**
+     * Keep physical saved/warning references intact while equivalent UUID spellings produce the same captured
+     * allocator-memory fingerprint.
+     */
     it('preserves saved warning references while canonicalizing captured recommendation memory and fingerprints', () => {
         const upperSlotId = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const upperProfileId = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
@@ -64,6 +85,7 @@ describe('activity recommendation allocation', () => {
         expect(foreignSlot.id).toBe('F0121234-ABCD-4ABC-8ABC-ABCDEF123456');
         expect(profile.id).toBe(upperProfileId);
 
+        // Change the hydrated spellings only after capturing memory; the new canonical memory must retain the prior fingerprint.
         const base = createAutoAssignmentContext({existingRecommendations: [memory]});
         const context = {...base, plan: {...base.plan, allowOverfillAfterFull: false,
                 allowArrivalDayEvening: true, allowDepartureDayMorning: true}, slots: []};
@@ -78,6 +100,10 @@ describe('activity recommendation allocation', () => {
         expect(saved.itemId).toBe('F0121234-ABCD-4ABC-8ABC-ABCDEF123456');
     });
 
+    /**
+     * Merge participant aliases into one canonical key and project uppercase saved assignments without
+     * rewriting their original Profile or slot IDs.
+     */
     it('merges UUID profile aliases and keys stored uppercase assignments without changing hydrated rows', () => {
         const profileId = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const slotId = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
@@ -95,6 +121,10 @@ describe('activity recommendation allocation', () => {
         expect(row.profile.id).toBe(profileId);
     });
 
+    /**
+     * Reject a reassignment whose source and target are the same UUID value despite different case, using the
+     * existing 400 source diagnostic.
+     */
     it('rejects differently spelled references to the same reassignment source before persistence', () => {
         const itemId = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         expect(() => normalizeRecommendationForPersistence({itemId, sourceItemId: itemId.toLowerCase(),
@@ -103,6 +133,10 @@ describe('activity recommendation allocation', () => {
         );
     });
 
+    /**
+     * Retain blank versus absent names, encountered role order and supplied assignment order in the display map
+     * without changing hydrated relations.
+     */
     it('preserves empty names, role order and saved assignment order in the slot display map', () => {
         const profile = createProfileFixture(createUserFixture(), {id: 'profile-first', name: ''});
         const absentName = Object.assign({} as Profile, {id: 'profile-second'});
@@ -122,6 +156,10 @@ describe('activity recommendation allocation', () => {
         expect(rows[0].activityAssignmentRoles).toBe(roles);
     });
 
+    /**
+     * Return no FREE-mode proposals before saved stay requirements are needed; the matching REQUIRED-mode
+     * control must reject missing requirements.
+     */
     it('bypasses all requirement validation and allocation in free mode', () => {
 
         // Protects FREE mode from spending CPU or inventing recommendations without targets.
@@ -135,6 +173,10 @@ describe('activity recommendation allocation', () => {
             .toThrow('Required mode needs saved stay-duration requirements');
     });
 
+    /**
+     * Require deterministic two-person/two-slot coverage from the fixture and omit automatic named-role
+     * selections.
+     */
     it('fills normal capacity fairly and never emits named role choices', () => {
 
         // Protects participant fairness while keeping skill-based named roles a manual decision.
@@ -149,6 +191,10 @@ describe('activity recommendation allocation', () => {
         expect(first.every((recommendation) => !('roleId' in recommendation))).toBe(true);
     });
 
+    /**
+     * Reposition a flexible participant's generated pending choice so the late-arrival participant can occupy
+     * the only remaining feasible day.
+     */
     it('moves a pending recommendation to repair a constrained empty slot', () => {
 
         // Protects total fill when retaining an old pending choice would strand a constrained slot.
@@ -177,6 +223,10 @@ describe('activity recommendation allocation', () => {
         ]));
     });
 
+    /**
+     * Reserve the supplied approved participant/slot and return only the other participant's remaining feasible
+     * proposal.
+     */
     it('treats approved recommendations as locked while recalculating pending work', () => {
 
         // Protects organizer decisions from being displaced by a later automatic run.
@@ -196,6 +246,10 @@ describe('activity recommendation allocation', () => {
         ]);
     });
 
+    /**
+     * Preserve rejection memory for the sole available participant/slot pair instead of regenerating that
+     * suggestion.
+     */
     it('does not recreate a recommendation that an organizer rejected', () => {
 
         // Protects rejection history from being counted as fill and then discarded during persistence.
@@ -212,6 +266,10 @@ describe('activity recommendation allocation', () => {
         expect(generateFairRecommendations(context)).toEqual([]);
     });
 
+    /**
+     * Compare capped and explicitly overfilled versions of the same scene, requiring normal slot fill before
+     * additional participant work.
+     */
     it('uses overfill only after all normally fillable capacity is occupied', () => {
 
         // Protects the explicit overfill flag as a last-resort way to satisfy every participant requirement.
@@ -237,6 +295,7 @@ describe('activity recommendation allocation', () => {
         );
     });
 
+    /** Give both participants one place in the shared two-person slot despite their unequal required totals. */
     it('balances fulfillment ratios before giving a participant their second shift', () => {
 
         // Protects fairness as the primary tie-breaker even when one participant has a larger target.
@@ -254,6 +313,10 @@ describe('activity recommendation allocation', () => {
         expect(new Set(recommendations.map((recommendation) => recommendation.profileId)).size).toBe(2);
     });
 
+    /**
+     * Require two assignments per participant across the four-day fixture with at least two days separating
+     * their selected slots.
+     */
     it('spreads each participant shifts across their full attendance window', () => {
 
         // Protects recommendations from clustering every participant into the earliest chronological slots.
@@ -278,6 +341,10 @@ describe('activity recommendation allocation', () => {
         }
     });
 
+    /**
+     * Treat the supplied first-day commitment as captured work and select the literal final-day slot for the
+     * participant's remaining requirement.
+     */
     it('uses locked assignments when choosing the next temporal anchor', () => {
 
         // Protects recalculation from placing a participant's remaining work beside an existing early shift.
@@ -304,6 +371,10 @@ describe('activity recommendation allocation', () => {
         ]);
     });
 
+    /**
+     * Exclude the supplied existing first-slot commitment and propose only the participant's second-slot
+     * requirement.
+     */
     it('never recommends a participant for a slot they already hold', () => {
 
         // Protects regeneration after manual assignment changes from duplicating an existing commitment.
@@ -326,6 +397,10 @@ describe('activity recommendation allocation', () => {
         ]);
     });
 
+    /**
+     * Compare enabled/disabled arrival-evening and departure-morning flags while always excluding the hard
+     * arrival-morning/departure-evening boundaries.
+     */
     it('uses only allowed arrival and departure boundary slots', () => {
 
         // Protects hard arrival-morning/departure-evening exclusions and both opt-in boundary settings.
@@ -365,6 +440,10 @@ describe('activity recommendation allocation', () => {
         expect(disabled.map(({itemId}) => itemId)).toEqual(['middle']);
     });
 
+    /**
+     * Propose moving a roleless flexible commitment to the constrained day and filling its source with the
+     * late-arrival participant.
+     */
     it('reassigns a roleless committed participant to unlock a constrained slot', () => {
 
         // Protects augmenting repair that clearly moves an existing default-role assignment before filling its source.
@@ -398,6 +477,7 @@ describe('activity recommendation allocation', () => {
         ]));
     });
 
+    /** Keep the same constrained repair unavailable when its only movable source carries a named role. */
     it('does not reassign a committed participant who holds a named role', () => {
 
         // Protects named-role commitments from being silently destroyed by automatic repair.

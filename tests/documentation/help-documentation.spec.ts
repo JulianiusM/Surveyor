@@ -1,3 +1,11 @@
+/**
+ * Inspects the maintained Help corpus through its actual index, search, trust validation and Markdown renderer.
+ * Advisory cases compare guide completeness/deduplication, packaged raster rewriting, metadata removal and visible
+ * task labels without starting an HTTP application.
+ * Editorial ordering is intentionally separate from the finite completeness oracle. Findings belong to documentation
+ * advice and do not certify application correctness or gate delivery.
+ */
+
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
 import {beforeAll, describe, expect, it} from 'vitest';

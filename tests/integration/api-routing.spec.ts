@@ -1,4 +1,11 @@
-import type {TestValueFactory} from '../../src/types/TestTypes';
+/**
+ * Integrates the real API version/domain routers, generated validation and error delivery over local HTTP.
+ * Express's actual MemoryStore observes anonymous Session lifecycle without initializing ORM persistence.
+ * Cases distinguish supported-version Problems from application fallthrough, early parser failures, public
+ * Session/locale delivery and rejected feature inputs; they do not exercise authenticated domain workflows.
+ */
+
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -14,12 +21,17 @@ import settings from '../../src/backend/modules/settings';
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 let fixture: Awaited<ReturnType<typeof apiRoutingFixture>>;
 
+/** Start one owned HTTP/router fixture shared by this file's independent protocol requests. */
 beforeAll(async function prepareApiRouter(): Promise<void> {
     fixture = await apiRoutingFixture();
 });
+
+/** Require every anonymous or rejected request scenario to leave the actual store without Session rows. */
 afterEach(async function retainEmptySessionStore(): Promise<void> {
     if (fixture) expect(await fixture.storedSessions()).toBe(0);
 });
+
+/** Close registered fixtures in reverse order, then restore settings spies and the development environment override. */
 afterAll(async function disposeApiRoutingFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     vi.restoreAllMocks();
@@ -42,6 +54,8 @@ async function apiRoutingFixture() {
     app.use(cookieParser());
     app.use(session({secret: 'api-routing-fixture', store, resave: false, saveUninitialized: false}));
     app.use('/api', apiRouter);
+
+    /** Expose unmatched-version fallthrough as the application's plain response, outside v1's Problem schema. */
     app.use(function applicationMissingRoute(req, res) {
 
         // Unregistered versions fall through to their application's ordinary
@@ -51,13 +65,15 @@ async function apiRoutingFixture() {
     app.use('/api', handleApiError);
     app.use(handleGenericError);
 
+
+    // Bind the real listener before projecting its origin into mutation admission.
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('The API routing listener has no port.');
     const origin = `http://127.0.0.1:${address.port}`;
     vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value, rootUrl: origin});
 
-    /** Observe actual stored rows without initializing or substituting a database. */
+    /** Read the actual MemoryStore count; propagate store errors or an absent count instead of assuming zero. */
     async function storedSessions(): Promise<number> {
         return new Promise((resolve, reject) => store.length(function receiveSessionCount(error, length) {
             if (error) reject(error);
@@ -79,7 +95,13 @@ async function apiRoutingFixture() {
             'X-Surveyor-Api-Compatibility': apiCompatibility}};
 }
 
+/** Register protocol scenarios on the shared listener, keeping database access outside each admitted boundary. */
 describe('layered API route composition', () => {
+
+    /**
+     * Send the same malformed private JSON to supported case/trailing-slash variants and an unsupported version.
+     * Require localized private-safe Problems only for v1, generic delivery otherwise, and no Session creation.
+     */
     it('dispatches early parsing errors by version before session middleware can run', async () => {
         const privateInput = 'private-parser-input';
         const headers = {...fixture.commandHeaders, 'X-Surveyor-Locale': 'de'};
@@ -112,7 +134,13 @@ describe('layered API route composition', () => {
         expect(await fixture.storedSessions()).toBe(0);
     });
 
+    /**
+     * Read a public anonymous Session, reject foreign-origin and undeclared locale inputs, then change locale.
+     * The preference cookie and response language may change while actor/context fields and the Session store stay empty.
+     */
     it('reaches the session domain and admits locale changes without persisting anonymous identity', async () => {
+
+        // The first read supplies a public projection without allocating persistent identity.
         const initial = await fetch(`${fixture.origin}/api/v1/session`, {headers: {'X-Surveyor-Locale': 'en'}});
         const view = await initial.json();
         expect(initial.status).toBe(200);
@@ -136,6 +164,8 @@ describe('layered API route composition', () => {
         expect((await invalid.json()).code).toBe('VALIDATION_FAILED');
         expect(invalid.headers.get('set-cookie')).toBeNull();
 
+
+        // A valid preference update uses its separate cookie rather than initializing connect.sid.
         const changed = await fetch(`${fixture.origin}/api/v1/locale`, {method: 'PUT',
             headers: fixture.commandHeaders, body: JSON.stringify({locale: 'de'})});
         expect(changed.status).toBe(200);
@@ -146,6 +176,8 @@ describe('layered API route composition', () => {
         expect(await fixture.storedSessions()).toBe(0);
     });
 
+    /** Reject undeclared Help queries and malformed feature UUIDs at the real generated request boundary.
+     * These failures require no Help source or ORM actor and leave the anonymous store untouched. */
     it('retains generated query and feature parameter validation before Help or database reads', async () => {
         const help = await fetch(`${fixture.origin}/api/v1/help?unexpected=fixture`);
         expect(help.status).toBe(400);
@@ -161,7 +193,11 @@ describe('layered API route composition', () => {
         expect(await fixture.storedSessions()).toBe(0);
     });
 
+    /** Compare declared-version misses with unsupported segment/query spellings through actual Express routing.
+     * Only v1 owns a generated NOT_FOUND Problem; other paths retain the application's original URL and response. */
     it('uses v1 Problems for known-version misses and leaves unsupported versions to the application', async () => {
+
+        // Registered version paths retain their own missing-operation contract.
         for (const route of ['/api/v1?hint=1', '/api/v1/packing-lists/84305c09-5386-47bc-b62d-520b8a8edbb2/no-such-operation']) {
             const missing = await fetch(`${fixture.origin}${route}`);
             const problem = await missing.json();

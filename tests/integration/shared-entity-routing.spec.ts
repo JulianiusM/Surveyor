@@ -1,13 +1,19 @@
-import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
-import type {
-    TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor,
-    SharedEntityRoutingCallsActorBody,
-} from '../../src/types/TestDomainTypes';
-import type {ApiActor} from '../../src/types/ApiServerTypes';
-import type {components} from '../../src/types/api/v1';
-import type {GuestFlow} from '../../src/types/GuestFlowTypes';
-import type {EntityBase} from '../../src/types/UserTypes';
-import type {EntityType} from '../../src/types/UtilTypes';
+
+/**
+ * Integrates shared entity route factories with real Express/Session HTTP, generated contracts and multipart storage.
+ * Cases cover document/API address admission, scoped search, captured actors, reply preparation and request-upload
+ * ownership while explicit feature callbacks keep persistence outside the component boundary. Named upload trees
+ * and real middleware provide observable file/delivery effects; simulated completion is not evidence of ORM commit or rollback.
+ */
+
+import type {DriversAssignmentResultContract, MutationResultContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor, SharedEntityRoutingCallsActorBody} from '../../src/types/tests/TestDomainTypes';
+import type {ApiActor} from '../../src/types/server/ApiServerTypes';
+
+import type {GuestFlow} from '../../src/types/server/GuestFlowTypes';
+import type {EntityBase} from '../../src/types/server/UserTypes';
+import type {EntityType} from '../../src/types/shared/UtilityTypes';
 import type {Request} from 'express';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
@@ -29,20 +35,22 @@ import {activityFlow} from '../../src/backend/routes/activityFlow';
 import {driversFlow} from '../../src/backend/routes/driversFlow';
 import {eventFlow} from '../../src/backend/routes/eventFlow';
 import {surveyFlow} from '../../src/backend/routes/surveyFlow';
-import {ApiProblem, handleApiProblem} from '../../src/backend/modules/api/problem';
+import {ApiProblem} from '../../src/backend/modules/api/errors';
+import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import settings from '../../src/backend/modules/settings';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
-import {prepareFileUploader} from '../../src/backend/modules/lib/fileCommons';
+import {prepareFileUploader} from '../../src/backend/modules/lib/files/fileCommons';
 import {receiveApiUpload} from '../../src/backend/modules/api/transport';
-import {createAccessLogger} from '../../src/backend/modules/lib/http';
-import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
-import {ExpectedError} from '../../src/backend/modules/lib/expectedError';
+import {createAccessLogger} from '../../src/backend/modules/lib/transport/http';
+import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
+import {ExpectedError} from '../../src/backend/modules/lib/errors';
 
 const entityId = '84305c09-5386-47bc-b62d-520b8a8edbb2';
 const itemId = '52a92e09-e6c5-47ce-9eea-6329be8415f4';
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
+/** Close registered fixtures in reverse creation order, then restore feature/settings/diagnostic spies. */
 afterEach(async function disposeRoutingFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     vi.restoreAllMocks();
@@ -52,6 +60,8 @@ afterEach(async function disposeRoutingFixtures(): Promise<void> {
  * Feature persistence is an injected callback outside this component boundary. A supplied
  * captured actor represents prior ORM hydration; it makes no account/permission claim. */
 async function routingFixture(configure: TestValueConsumer<express.Express>, capturedActor?: ApiActor, uploads = false) {
+
+    // Only upload scenarios allocate a named workspace tree; all fixtures retain their own MemoryStore and listener.
     const temporaryRoot = path.resolve('.temp');
     let directory: string | undefined;
     if (uploads) {
@@ -63,6 +73,8 @@ async function routingFixture(configure: TestValueConsumer<express.Express>, cap
     const server = http.createServer(app);
     cleanups.push(dispose);
 
+
+    // Preserve real parser/Session lifecycle and inject only a server-selected already-captured actor when requested.
     app.use(express.json());
     app.use(session({secret: 'shared-entity-routing-fixture', store, resave: false, saveUninitialized: false}));
     if (capturedActor) {
@@ -74,6 +86,8 @@ async function routingFixture(configure: TestValueConsumer<express.Express>, cap
             next();
         });
     }
+
+    // Configure actual origin/upload ownership before mounting the scenario's route components and error owner.
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('The routing fixture listener has no port.');
@@ -83,6 +97,7 @@ async function routingFixture(configure: TestValueConsumer<express.Express>, cap
     configure(app);
     app.use(handleApiProblem);
 
+    /** Supply compatible same-origin request headers, preserving explicit per-request overrides for admission tests. */
     function headers(extra: Record<string, string> = {}) {
         return {Origin: origin, 'X-Surveyor-Api-Compatibility': apiCompatibility, 'X-Surveyor-Locale': 'en', ...extra};
     }
@@ -126,7 +141,14 @@ function documentRoutingError(error: unknown, _req: express.Request, res: expres
     next(error);
 }
 
+/** Register real routing/transport stories whose injected feature results deliberately exclude persistence guarantees. */
 describe('shared entity routing components', () => {
+
+    /**
+     * Mount each actual document flow and the Packing API flow with observable feature-read boundaries.
+     * Malformed UUIDs must stop before reads with document 404 versus generated API validation; valid case aliases
+     * retain each parameter loader's own resource/context projection and missing-row behavior.
+     */
     it('keeps malformed document Root addresses at 404 across actual flows while JSON retains generated validation', async () => {
         const enteredRead = vi.fn(() => { throw new Error('Malformed Root address reached a feature read'); });
         const load = vi.fn(async (id: string) => id.toLowerCase() === entityId ? {id: entityId, event: {id: itemId}} : null);
@@ -200,11 +222,18 @@ describe('shared entity routing components', () => {
         expect(load.mock.calls).toEqual([[uppercase], [itemId]]);
     });
 
+    /**
+     * Receive real multipart files through production uploaders with authored extension/MIME controls.
+     * Deliberate allocation and disk-stream failures must produce private-safe internal diagnostics, separately from
+     * malformed/media input rejection; accepted bytes remain observable only in this fixture's upload directory.
+     */
     it('classifies actual multipart/media rejection separately from failed storage and allocation', async () => {
         const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
         const fixture = await routingFixture(app => {
             const directory = settings.value.headerImgDir;
             const ordinary = prepareFileUploader(directory).single('image');
+
+            // Replace the allocation hook alone; the production uploader still classifies the resulting error.
             const allocationFault = prepareFileUploader(directory, true, true,
                 async () => { throw new Error('Private database allocation detail'); }).single('proof');
 
@@ -212,6 +241,8 @@ describe('shared entity routing components', () => {
             // stream fail without changing host permissions or a shared folder.
             const storageFault = prepareFileUploader(directory, true, true,
                 async (_req, filename) => { await fs.mkdir(filename); }).single('proof');
+
+            // Each handler retains actual multipart reception and Problem conversion before its inert feature result.
             for (const [route, upload] of [['/ordinary', ordinary], ['/allocation', allocationFault], ['/storage', storageFault]] as const) {
                 app.post(route, asyncHandler(async function uploadFixture(req, res) {
                     await receiveApiUpload(req, res, upload);
@@ -225,6 +256,8 @@ describe('shared entity routing components', () => {
                 res.json({name: req.file?.filename, mime: req.file?.mimetype});
             }));
         }, undefined, true);
+
+        // Cross extension and declared MIME without changing platform permissions or a shared upload root.
         for (const [filename, mime, status] of [
             ['image.JPG', 'image/jpeg', 200], ['image.png', 'image/png', 200], ['image.gif', 'image/gif', 200],
             ['proof.pdf', 'application/pdf', 200], ['image.svg', 'image/svg+xml', 400],
@@ -244,6 +277,8 @@ describe('shared entity routing components', () => {
             }
         }
         expect(await fs.readdir(fixture.directory)).toHaveLength(4);
+
+        // Parser rejection and real storage failures have different status/category boundaries and privacy requirements.
         const malformed = await fetch(fixture.origin + '/ordinary', {method: 'POST',
             headers: {'Content-Type': 'multipart/form-data'}, body: 'Missing boundary'});
         expect(malformed.status).toBe(400);
@@ -266,6 +301,10 @@ describe('shared entity routing components', () => {
         expect((await fs.readdir(fixture.directory, {withFileTypes: true})).filter(entry => entry.isFile())).toHaveLength(4);
     });
 
+    /**
+     * Feed successful, provider-error and missing URLs through the actual access logger on real HTTP completion.
+     * Require secret redaction while preserving method, nonsecret path/query spelling, status and elapsed-time diagnostics.
+     */
     it('keeps full Morgan request diagnostics with only secrets redacted on success, error and missing routes', async () => {
         const logs: string[] = [];
         vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -275,6 +314,8 @@ describe('shared entity routing components', () => {
             app.get('/users/oidc/callback', (_req, _res, next) => { next(new Error('Controlled provider failure')); });
             app.use((_req, res) => { res.status(404).send('Missing'); });
         });
+
+        // Observe completed Morgan output for each transport outcome rather than calling the formatter directly.
         for (const [route, expected] of [
             ['/users/reset-password/private?next=%2fevent%2Fpublic&locale=de',
                 '/users/reset-password/[REDACTED]?next=%2fevent%2Fpublic&locale=de'],
@@ -294,6 +335,11 @@ describe('shared entity routing components', () => {
         expect(logs.every(line => line.includes(' ms'))).toBe(true);
     });
 
+    /**
+     * Send searches through the real scoped router/limiter with one explicit server-captured actor.
+     * Changed context and undeclared identity selectors must stop before the injected projection or budget spending;
+     * admitted searches preserve actor identity, decoded query and the shared remaining-count progression.
+     */
     it('admits and validates scoped searches before spending the shared limiter budget', async () => {
         const actor: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})},
             profile: Object.assign(new Profile(), {id: entityId, userId: 7})};
@@ -303,6 +349,8 @@ describe('shared entity routing components', () => {
             createUserSearchApiRouter<'packing'>(router, {
                 entityType: 'packing', parameter: 'listId',
                 search: {operation: 'searchPackingProfiles', requireProfile: false,
+
+                    /** Record the admitted transport values and return an empty projection without simulating permissions or ORM reads. */
                     async read({id, actor: captured, query}) {
 
                         // Persistence/grants are outside this component boundary.
@@ -332,6 +380,8 @@ describe('shared entity routing components', () => {
         expect(invalid.headers.get('ratelimit-remaining')).toBeNull();
         expect(observed).toHaveLength(1);
 
+
+        // A later valid search alone consumes the next unit and reaches the same captured actor object.
         const accepted = await fetch(url, {headers: fixture.headers()});
         expect(accepted.status).toBe(200);
         expect(await accepted.json()).toEqual([]);
@@ -340,6 +390,10 @@ describe('shared entity routing components', () => {
         expect(observed.every(call => call.actor === actor)).toBe(true);
     });
 
+    /**
+     * Read the real anonymous Packing creation entry with submitted destination/Event hints.
+     * Only the login return destination may be disclosed; no selected Event, authority context or Session cookie is created.
+     */
     it('registers the real guest flow create-entry without creating a session or exposing Event context', async () => {
         const fixture = await routingFixture(app => app.use('/api/v1/packing-lists', createGuestFlowApiRouter(packingFlow)));
         const destination = `/packing/${entityId}/duplicate`;
@@ -353,12 +407,19 @@ describe('shared entity routing components', () => {
                 notice: {kind: 'info', messageKey: 'auth.accountRequired'}}, context: null, selectedEvent: null});
     });
 
+    /**
+     * Drive real multipart creation through an Activity flow whose feature hook explicitly hands off image ownership then fails.
+     * Invalid JSON must clean bytes before feature entry, whereas that later rejection must retain the notified path.
+     * The callback models existing staged creation; it performs no root/default writes or rollback proof.
+     */
     it('cleans invalid creation uploads and retains a notified Activity image after a later feature failure', async () => {
         const actor: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})},
             profile: Object.assign(new Profile(), {id: entityId, userId: 7})};
         let calls = 0;
         let retainedPath: string | undefined;
         const flow = createGuestFlow({...activityFlow.config,
+
+            /** Capture the admitted actor/file, signal the feature's image handoff and reject its later modeled defaults stage. */
             async create(_input, file, captured, lifecycle) {
                 expect(captured).toBe(actor);
                 calls++;
@@ -380,6 +441,8 @@ describe('shared entity routing components', () => {
         expect(calls).toBe(0);
         await expect.poll(() => fs.readdir(fixture.directory)).toEqual([]);
 
+
+        // Valid reception reaches the simulated handoff; later failure cannot reclaim bytes explicitly retained there.
         const form = imageUpload();
         form.set('data', JSON.stringify({title: 'Plan', description: '', startDate: '2026-10-26', endDate: '2026-10-26',
             eventId: null, slots: [], defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}}));
@@ -392,6 +455,10 @@ describe('shared entity routing components', () => {
         expect(await fs.readFile(retainedPath!, 'utf8')).toBe('shared routing upload fixture');
     });
 
+    /**
+     * Exercise real role-assignment admission with stale context, an unknown identity field and a valid role command.
+     * Rejected requests never enter the feature callback; success receives only decoded input and the captured anonymous actor.
+     */
     it('rejects changed context and invalid assignment input before invoking a feature operation', async () => {
         const calls: Array<SharedEntityRoutingCallsActorBody> = [];
         const fixture = await routingFixture(app => {
@@ -400,6 +467,8 @@ describe('shared entity routing components', () => {
                 path: '/:planId/slots/:slotId/self-assignment', entityParameter: 'planId', itemParameter: 'slotId',
                 requireProfile: false,
                 command: {operation: 'setActivityAssignment', delivery: 'invariant', result: {changed: true},
+
+                    /** Retain only the admitted actor/body, leaving assignment persistence outside this route-component fixture. */
                     async execute({actor, body}) { calls.push({actor, body}); }},
             });
             app.use('/api/v1/activity-plans', router);
@@ -419,6 +488,8 @@ describe('shared entity routing components', () => {
         expect((await invalid.json()).code).toBe('VALIDATION_FAILED');
         expect(calls).toEqual([]);
 
+
+        // The invariant reply is fixed by the route declaration; no feature result or browser actor claim replaces it.
         const accepted = await fetch(url, {method: 'PUT', headers: fixture.headers({'Content-Type': 'application/json'}),
             body: JSON.stringify({assigned: true, role: 'Cook'})});
         expect(accepted.status).toBe(200);
@@ -428,10 +499,15 @@ describe('shared entity routing components', () => {
         expect(calls[0].actor.auth).toBeUndefined();
     });
 
+    /**
+     * Use the actual transactional-delivery adapter with an explicit actor and a feature completion counter.
+     * Invalid reply preparation must reject before that counter advances; a valid retry preserves the same actor/result.
+     * Completion here is a simulated callback boundary, without a database transaction or commit.
+     */
     it('passes the captured profile and prepares Drivers replies before a feature reports successful completion', async () => {
         const actor: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})},
             profile: Object.assign(new Profile(), {id: entityId, userId: 7})};
-        const result: components['schemas']['DriversAssignmentResult'] = {
+        const result: DriversAssignmentResultContract = {
             listId: entityId, itemId, selfAssigned: true, assignedCount: 1, maxAssignees: 2};
         const observedActors: ApiActor[] = [];
         let validReply = false;
@@ -442,6 +518,8 @@ describe('shared entity routing components', () => {
                 path: '/:listId/items/:itemId/self-assignment', entityParameter: 'listId', itemParameter: 'itemId',
                 requireProfile: true,
                 assign: {operation: 'assignDriversItem', delivery: 'transaction',
+
+                    /** Prepare the selected valid/invalid reply before acknowledging modeled feature completion. */
                     async execute(input, prepare) {
                         observedActors.push(input.actor);
 
@@ -451,6 +529,8 @@ describe('shared entity routing components', () => {
                         completed++;
                     }},
                 unassign: {operation: 'unassignDriversItem', delivery: 'transaction',
+
+                    /** Supply the matching removal receipt required by registration; this scenario invokes only assignment. */
                     async execute(_input, prepare) { prepare({...result, selfAssigned: false}); }},
             });
             app.use('/api/v1/drivers-lists', router);
@@ -462,6 +542,8 @@ describe('shared entity routing components', () => {
         expect(completed).toBe(0);
         expect(observedActors).toEqual([actor]);
 
+
+        // Change only the modeled reply evidence; the same route/actor must now complete once.
         validReply = true;
         const accepted = await fetch(url, {method: 'PUT', headers: fixture.headers()});
         expect(accepted.status).toBe(200);
@@ -470,6 +552,11 @@ describe('shared entity routing components', () => {
         expect(observedActors[1]).toBe(actor);
     });
 
+    /**
+     * Drive actual header upload preflight, controller rejection and acknowledged success followed by invalid reply delivery.
+     * Bytes must not precede preflight, rejected-operation bytes are removed, and acknowledged completion retains its path.
+     * This tests the adapter's local ownership flag; no injected hook establishes persistent image replacement or rollback.
+     */
     it('keeps upload preflight, rejected-byte cleanup and successful image retention in the shared header routes', async () => {
         let stage: TestSharedEntityRoutingStage = 'preflight';
         let calls = 0;
@@ -479,15 +566,20 @@ describe('shared entity routing components', () => {
             createEntityHeaderUpdateRouter(router, {
                 parameter: 'listId', uploadOperation: 'uploadPackingHeader', deleteOperation: 'deletePackingHeader',
                 requireProfile: false,
+
+                /** Reject the first stage before multipart reception; later stages pass this unchanged preflight boundary. */
                 async admitUpload() { if (stage === 'preflight') throw new ApiProblem('FORBIDDEN'); },
-                command: {receipt: 'after-write', async execute({file}) {
+                command: {receipt: 'after-write',
+
+                    /** Observe the received path, reject the selected stage or acknowledge completion with deliberately invalid delivery evidence. */
+                    async execute({file}) {
                         calls++;
                         acceptedPath = file?.path;
                         if (stage === 'reject-operation') throw new ApiProblem('FORBIDDEN');
 
                         // Deliberately invalid feature evidence exercises real response
                         // validation after the unchanged operation success boundary.
-                        return {changed: 'invalid'} as unknown as components['schemas']['MutationResult'];
+                        return {changed: 'invalid'} as unknown as MutationResultContract;
                     }},
             });
             app.use('/api/v1/packing-lists', router);
@@ -499,6 +591,8 @@ describe('shared entity routing components', () => {
         expect(calls).toBe(0);
         expect(await fs.readdir(fixture.directory)).toEqual([]);
 
+
+        // The feature rejection happens after reception but before the adapter's success acknowledgement.
         stage = 'reject-operation';
         const rejected = await fetch(url, {method: 'PUT', headers: fixture.headers(), body: imageUpload()});
         expect(rejected.status).toBe(403);
@@ -506,6 +600,8 @@ describe('shared entity routing components', () => {
         expect(calls).toBe(1);
         await expect.poll(() => fs.readdir(fixture.directory)).toEqual([]);
 
+
+        // A returned operation result transfers retention before later generated reply validation can fail.
         stage = 'completed-operation';
         const invalidReply = await fetch(url, {method: 'PUT', headers: fixture.headers(), body: imageUpload()});
         expect(invalidReply.status).toBe(500);

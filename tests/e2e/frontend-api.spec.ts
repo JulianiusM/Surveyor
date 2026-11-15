@@ -1,31 +1,47 @@
-import {expectApiProblem as expectProblem} from '../keywords/e2eCoreKeywords';
-import {frontendDocumentState} from '../keywords/e2eCoreKeywords';
+/**
+ * Exercise built-application document admission and generated API behavior through real cookie actors, saved resources and browser journeys.
+ * Literal diagnostics, narrow projection keys, current method grants and comparison baselines remain separate from document status/locale,
+ * identity completion and multipart/binary delivery. Canonical URL variants use the current document owner; they are no live legacy renderer
+ * comparison. Fixture setup uses the current versioned commands and the caller's disposable application, without activating normalized permissions.
+ */
+
 import type {
-    FrontendApiStateHelp, FrontendApiCasesValueStatus,
-} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
-import type {ListViewWithActions, ListItemViewWithActions} from '../../src/types/ListTypes';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+    EntityAdministratorBaselineContract,
+    EntityAdministratorProfileOptionsContract,
+    EntityDescriptionBaselineContract,
+    EntityHeaderBaselineContract,
+    EntityPermissionDefaultsBaselineContract,
+    IdentityResultContract,
+    ListOrderBaselineContract,
+    ListSettingsContract,
+    PackingItemEditBaselineContract,
+    PackingListViewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import {expectApiProblem as expectProblem} from '../keywords/transport/http';
+import {frontendDocumentState} from '../keywords/transport/http';
+import type {FrontendApiStateHelp, FrontendApiCasesValueStatus} from '../../src/types/tests/TestFrontendTypes';
+
+import type {ListViewWithActions, ListItemViewWithActions} from '../../src/types/server/ListTypes';
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {expect, test, type APIRequestContext, type APIResponse} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {
-    addEntityAdministratorForE2E, commandHeadersForE2E, createProfileForE2E, createResourceViaForm,
-    entitySettingsHeadersForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E,
-    updateEntityAdministratorForE2E, updateEntityDefaultKeysForE2E, updateEntityDefaultsForE2E,
-    updateEntityEventForE2E, updateEntityMetadataForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {addEntityAdministratorForE2E, entitySettingsHeadersForE2E, updateEntityAdministratorForE2E, updateEntityDefaultKeysForE2E, updateEntityDefaultsForE2E, updateEntityEventForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
+import {commandHeadersForE2E} from '../keywords/transport/http';
+import {createProfileForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E} from '../keywords/identity/commands';
+import {createResourceViaForm} from '../keywords/resources/creation';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
 /** Exercise cookie/session admission through the built application, without a test-only identity shortcut. */
-async function bootstrap(request: APIRequestContext): Promise<components['schemas']['SessionView']> {
+async function bootstrap(request: APIRequestContext): Promise<SessionViewContract> {
     const response = await request.get('/api/v1/session');
     expect(response.status()).toBe(200);
     expect(response.headers()['content-type']).toContain('application/json');
     expect(response.headers()['cache-control']).toContain('no-store');
-    const body = await response.json() as components['schemas']['SessionView'];
+    const body = await response.json() as SessionViewContract;
     if (body.context === null) {
         expect(body.kind).toBe('anonymous');
         expect(body.csrfToken).toBeNull();
@@ -38,7 +54,7 @@ async function bootstrap(request: APIRequestContext): Promise<components['schema
 }
 
 /** Reproduce browser mutation protections while preserving absent initial session evidence. */
-function headersFor(session: components['schemas']['SessionView']): Record<string, string> {
+function headersFor(session: SessionViewContract): Record<string, string> {
     const baseUrl = test.info().project.use.baseURL;
     if (!baseUrl) throw new Error('The built API fixture requires its configured application origin.');
 
@@ -266,7 +282,7 @@ test('uses one duplicate admission for serialized account login, profile switch,
             data: {username: `Audience guest ${suffix}`, email: null},
         });
         expect(registered.status()).toBe(200);
-        const guestIdentity = await registered.json() as components['schemas']['IdentityResult'];
+        const guestIdentity = await registered.json() as IdentityResultContract;
         expect(guestIdentity.personalLink).toBeTruthy();
         await guestReturn.clearCookies();
         const personal = new URL(guestIdentity.personalLink!, baseURL);
@@ -381,7 +397,7 @@ test('keeps exact duplicate destinations including query context through account
         await identityPage.locator('#frontend-main form').first().locator('button[type="submit"]').click();
         const loginResponse = await signedIn;
         expect(loginResponse.status()).toBe(200);
-        const loginResult = await loginResponse.json() as components['schemas']['IdentityResult'];
+        const loginResult = await loginResponse.json() as IdentityResultContract;
         expect(loginResult.session.locale).toBe(loginResponse.request().headers()['x-surveyor-locale']);
         await expect(identityPage).toHaveURL(new URL(frontendReturn, baseURL).href);
 
@@ -653,9 +669,8 @@ test('enforces CSRF, media types, UUIDs and closed payloads before a conditional
     await expectProblem(await request.patch(path, {headers: patchHeaders, form: {title: 'Wrong media'}}), 415, 'UNSUPPORTED_MEDIA_TYPE');
     await expectProblem(await request.patch(path, {headers: {...patchHeaders, 'Content-Type': 'application/json'}, data: '{invalid'}), 400, 'INVALID_JSON');
 
-    // The two HTTP generations share normalization and authored constraints, while the
-    // original native envelope keeps its precise field diagnostics. Literal oracles
-    // prevent a shared catalog/adapter regression from passing a native/frontend comparison.
+    // Literal expected diagnostics and unchanged saved values witness normalization/refusal
+    // at this versioned endpoint independently of another document or adapter response.
     const invalidNativeProperties = [
         {body: {title: '   '}, message: '"title" is not allowed to be empty', code: 'VALIDATION_FAILED',
             detail: 'Title: Enter a value.', fieldErrors: [
@@ -730,7 +745,7 @@ test('preserves harmless event-link no-ops without weakening changed commands', 
         // The current adapter retains the shared unchanged branch after authorization.
         // Required context/CSRF still applies; no missing or obsolete comparison writes data.
         const initial = await request.get(`${root}/settings`, {headers});
-        const settings = await initial.json() as components['schemas']['ListSettings'];
+        const settings = await initial.json() as ListSettingsContract;
         const oversized = '"edit-' + 'a'.repeat(5000) + '"';
         for (const token of [undefined, '"obsolete"', 'W/"obsolete"']) {
             const unchanged = await request.put(`${root}/event`, {
@@ -783,7 +798,7 @@ test('serves usable item and order edit baselines independently of linked detail
     const listPath = `/api/v1/packing-lists/${list.id}`;
     const ownerRead = await request.get(listPath, {headers: headersFor(owner)});
     expect(ownerRead.status()).toBe(200);
-    const original = await ownerRead.json() as components['schemas']['PackingListView'];
+    const original = await ownerRead.json() as PackingListViewContract;
     const item = original.items[0];
     expect((await request.put(`${listPath}/items/${item.id}/self-assignment`, {headers: headersFor(owner)})).status()).toBe(200);
 
@@ -801,7 +816,7 @@ test('serves usable item and order edit baselines independently of linked detail
     const itemPath = `${listPath}/items/${item.id}/edit-baseline`;
     const baselineRead = await request.get(itemPath, {headers: editorHeaders});
     expect(baselineRead.status()).toBe(200);
-    const baseline = await baselineRead.json() as components['schemas']['PackingItemEditBaseline'];
+    const baseline = await baselineRead.json() as PackingItemEditBaselineContract;
     expect(Object.keys(baseline).sort()).toEqual(['editToken', 'editableFields', 'id', 'values']);
     expect(baseline.values).toEqual({description: item.description});
     expect(baseline.editableFields).toEqual(['description']);
@@ -834,7 +849,7 @@ test('serves usable item and order edit baselines independently of linked detail
     await expectProblem(await request.get(listPath, {headers: orderHeaders}), 403, 'FORBIDDEN');
     const orderRead = await request.get(`${listPath}/item-order`, {headers: orderHeaders});
     expect(orderRead.status()).toBe(200);
-    const order = await orderRead.json() as components['schemas']['ListOrderBaseline'];
+    const order = await orderRead.json() as ListOrderBaselineContract;
     expect(Object.keys(order).sort()).toEqual(['items', 'orderToken']);
     expect(order.items).toHaveLength(original.items.length);
     for (const row of order.items) expect(Object.keys(row).sort()).toEqual(['id', 'position']);
@@ -876,11 +891,11 @@ test('honors native public method grants without disclosing protected packing pr
     const rootPath = `/api/v1/packing-lists/${list.id}`;
     const ownerRead = await request.get(rootPath, {headers: headersFor(owner)});
     expect(ownerRead.status()).toBe(200);
-    const original = await ownerRead.json() as components['schemas']['PackingListView'];
+    const original = await ownerRead.json() as PackingListViewContract;
     const item = original.items[0];
     expect((await request.put(`${rootPath}/items/${item.id}/self-assignment`, {headers: headersFor(owner)})).status()).toBe(200);
     const assigned = await request.get(rootPath, {headers: headersFor(owner)});
-    const assignedRoster = (await assigned.json() as components['schemas']['PackingListView']).items[0].assignees;
+    const assignedRoster = (await assigned.json() as PackingListViewContract).items[0].assignees;
     expect(assignedRoster).toBeDefined();
     if (!assignedRoster) throw new Error('This admitted named item must provide its participant roster.');
     const assignmentId = assignedRoster[0].assignmentId!;
@@ -924,7 +939,7 @@ test('honors native public method grants without disclosing protected packing pr
 
         const itemRead = await first.get(`${itemPath}/edit-baseline`, {headers: publicHeaders});
         expect(itemRead.status()).toBe(200);
-        const itemBaseline = await itemRead.json() as components['schemas']['PackingItemEditBaseline'];
+        const itemBaseline = await itemRead.json() as PackingItemEditBaselineContract;
         expect(Object.keys(itemBaseline).sort()).toEqual(['editToken', 'editableFields', 'id', 'values']);
         const itemHeaders = {...publicHeaders, 'If-Match': itemBaseline.editToken};
 
@@ -951,7 +966,7 @@ test('honors native public method grants without disclosing protected packing pr
 
         const orderRead = await first.get(`${rootPath}/item-order`, {headers: publicHeaders});
         expect(orderRead.status()).toBe(200);
-        const order = await orderRead.json() as components['schemas']['ListOrderBaseline'];
+        const order = await orderRead.json() as ListOrderBaselineContract;
         expect(Object.keys(order).sort()).toEqual(['items', 'orderToken']);
         const itemIds = order.items.map(row => row.id).reverse();
         expect((await first.put(`${rootPath}/item-order`, {headers: {...publicHeaders, 'If-Match': order.orderToken}, data: {itemIds}})).status()).toBe(200);
@@ -959,21 +974,21 @@ test('honors native public method grants without disclosing protected packing pr
 
         const descriptionRead = await first.get(`${rootPath}/description`, {headers: publicHeaders});
         expect(descriptionRead.status()).toBe(200);
-        const description = await descriptionRead.json() as components['schemas']['EntityDescriptionBaseline'];
+        const description = await descriptionRead.json() as EntityDescriptionBaselineContract;
         expect(Object.keys(description).sort()).toEqual(['description', 'editToken']);
         const descriptionHeaders = {...publicHeaders, 'If-Match': description.editToken};
         expect((await first.patch(`${rootPath}/description`, {headers: descriptionHeaders, data: {description: 'Explicit public description'}})).status()).toBe(200);
 
         const defaultsRead = await first.get(`${rootPath}/default-permissions`, {headers: publicHeaders});
         expect(defaultsRead.status()).toBe(200);
-        const defaults = await defaultsRead.json() as components['schemas']['EntityPermissionDefaultsBaseline'];
+        const defaults = await defaultsRead.json() as EntityPermissionDefaultsBaselineContract;
         expect(Object.keys(defaults).sort()).toEqual(['defaultPermissions', 'editToken']);
         expect((await first.put(`${rootPath}/default-permissions`, {headers: {...publicHeaders, 'If-Match': defaults.editToken}, data: {guest: 0}})).status()).toBe(200);
         const searchQuery = createE2ELogin().username;
         const profileSearch = await first.get(`${rootPath}/profiles`, {headers: publicHeaders, params: {q: searchQuery}});
         expect(profileSearch.status()).toBe(200);
         expect(profileSearch.headers()['ratelimit-limit']).toBe('120');
-        const profiles = await profileSearch.json() as components['schemas']['EntityAdministratorProfileOptions'];
+        const profiles = await profileSearch.json() as EntityAdministratorProfileOptionsContract;
         expect(profiles.length).toBeGreaterThan(0);
         for (const profile of profiles) {
             expect(Object.keys(profile).sort()).toEqual(['isGuest', 'name', 'profileId', 'username']);
@@ -982,12 +997,12 @@ test('honors native public method grants without disclosing protected packing pr
         const adminPath = `${rootPath}/admins/${target.id}`;
         const absentRead = await first.get(`${adminPath}/edit-baseline`, {headers: publicHeaders});
         expect(absentRead.status()).toBe(200);
-        const absent = await absentRead.json() as components['schemas']['EntityAdministratorBaseline'];
+        const absent = await absentRead.json() as EntityAdministratorBaselineContract;
         expect(Object.keys(absent).sort()).toEqual(['editToken', 'mask']);
         expect(absent.mask).toBeNull();
         expect((await first.post(`${rootPath}/admins`, {headers: {...publicHeaders, 'If-Match': absent.editToken}, data: {profileId: target.id, mask: 0}})).status()).toBe(200);
         const savedAdmin = await first.get(`${adminPath}/edit-baseline`, {headers: publicHeaders});
-        const admin = await savedAdmin.json() as components['schemas']['EntityAdministratorBaseline'];
+        const admin = await savedAdmin.json() as EntityAdministratorBaselineContract;
         expect(admin.mask).toBe(0);
         expect((await first.patch(adminPath, {headers: {...publicHeaders, 'If-Match': admin.editToken}, data: {mask: 1}})).status()).toBe(200);
         await expectProblem(await first.patch(adminPath, {headers: {...publicHeaders, 'If-Match': admin.editToken}, data: {mask: 0}}), 412, 'PRECONDITION_FAILED');
@@ -998,7 +1013,7 @@ test('honors native public method grants without disclosing protected packing pr
         // public upload does not grant the protected header-byte read.
         const headerRead = await first.get(`${rootPath}/header/edit-baseline`, {headers: publicHeaders});
         expect(headerRead.status()).toBe(200);
-        const header = await headerRead.json() as components['schemas']['EntityHeaderBaseline'];
+        const header = await headerRead.json() as EntityHeaderBaselineContract;
         expect(Object.keys(header)).toEqual(['editToken']);
         const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
         expect((await first.put(`${rootPath}/header`, {headers: {...publicHeaders, 'If-Match': header.editToken},
@@ -1096,6 +1111,7 @@ test('preserves native signed capacity edits and SQL rounding through the versio
     const headers = headersFor(session);
     const path = `/api/v1/packing-lists/${list.id}`;
 
+    /** Read current saved items with this captured actor's evidence; each capacity attempt is checked against a new server projection. */
     async function readItems(): Promise<ListItemViewWithActions<'packing'>[]> {
         const response = await request.get(path, {headers});
         expect(response.status()).toBe(200);
@@ -1104,8 +1120,8 @@ test('preserves native signed capacity edits and SQL rounding through the versio
     }
 
     // The full signed/decimal/integer-boundary matrix belongs at the real MariaDB
-    // integration boundary. These representatives protect HTTP parsing, native/v1
-    // envelopes, safe SQL failures and unchanged persisted values after a rejection.
+    // integration boundary. These representatives protect HTTP parsing, the versioned
+    // response, safe SQL failures and unchanged persisted values after a rejection.
     // Blank/overflow rejection uses the supported strict-SQL environment; changing
     // server SQL mode changes native persistence too, not the frontend's wire policy.
     const cases: FrontendApiCasesValueStatus[] = [
@@ -1168,12 +1184,16 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
     const id = (await created.json()).id as string;
     const root = `/api/v1/packing-lists/${id}`;
     expect(created.headers().location).toBe(root);
+
+    /** Read this newly created root's current item/header projection through its actual admitted API. */
     async function view(): Promise<ListViewWithActions<'packing'>> {
         const response = await request.get(root, {headers});
         expect(response.status()).toBe(200);
         return response.json();
     }
-    async function settings(): Promise<components['schemas']['ListSettings']> {
+
+    /** Capture current Settings comparison evidence after each independent header/default command. */
+    async function settings(): Promise<ListSettingsContract> {
         const response = await request.get(`${root}/settings`, {headers});
         expect(response.status()).toBe(200);
         return response.json();

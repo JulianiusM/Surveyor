@@ -14,15 +14,25 @@
  * limitations under the License.
  */
 
-// src/backend/modules/database/entities/event/EventRegBypassLink.ts
-
-/** Persist Event registration bypass credentials with their own use, expiry and revocation state.
- * These Event-specific links retain their existing Profile/Event lifetime and are separate from generic permission offers. */
+/**
+ * Maps Event-specific registration bypass credentials used by deadline exceptions and their management.
+ * Creation records numeric User attribution without assigning a Profile; successful consumption later
+ * records the consuming Profile and may replace that attribution on another allowed use. Use limits,
+ * expiry and revocation remain separate from ordinary registration facts and generic permission offers.
+ * Event and assigned-Profile foreign keys retain their existing cascading deletion lifetimes.
+ */
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {UuidProfileBase} from '../abstract/UuidProfileBase';
+import {UuidProfileBase} from '../abstract/profiles';
 import {Event} from './Event';
 
+/**
+ * Stores a UUID deadline-exception link with a unique opaque token, numeric creator attribution and use counters.
+ * The inherited Profile relation records the most recent consuming Profile rather than creator ownership;
+ * consumption increments usage and replaces that relation inside the caller's registration transaction.
+ * Deleting its Event or an assigned consuming Profile cascades to the link; Profile-key updates cascade,
+ * while Event-key updates are restricted. Feature operations retain token validity and registration admission.
+ */
 @Entity('event_reg_links')
 @Index('uk_event_token', ['event', 'token'], {unique: true})
 export class EventRegBypassLink extends UuidProfileBase {

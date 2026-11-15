@@ -1,4 +1,8 @@
 # Preserve the fixed-source help controller's existing presentation contract.
+# Owns the Help reader API for reviewed articles, navigation, table-of-contents and bounded search presentation.
+# The server renderer and browser reader share these named response shapes through generated declarations/validators.
+# Requests select supported topics/languages; the Help source owner retains fixed-corpus, trusted-content and asset rules.
+# Filesystem paths and parsed Markdown implementation state never form part of this browser-facing contract.
 schemas:
   HelpDocumentSummary:
     type: object

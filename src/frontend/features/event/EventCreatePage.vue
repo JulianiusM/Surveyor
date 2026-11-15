@@ -1,25 +1,45 @@
 <script setup lang="ts">
-import type {EventCreation as Creation} from '../../../types/FrontendComponentTypes';
-import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityMetadataValues} from '../../../types/FrontendEntityTypes';
+
+/**
+ * Owns Event root create/Duplicate fields, audience-mask draft and optional exact header image within shared admission/command delivery.
+ * Use the original document's eligible seed or current generated create/duplicate read, initialize
+ * matching-source values once, and keep focused lexical date/capacity/deadline fields through later
+ * locale/background reads. Duplicate-read authority remains separate from standalone submission
+ * admission. EventFields owns native controls, while the collector fixes all scalar flags and four
+ * audience masks once after current admission without client business parsing. The shared creation
+ * owner preserves unknown-result protection and confirmed destination recovery; no registration,
+ * attendance or saved linked-resource state is created by reading or copying form values.
+ */
+
+
+
+import type {
+    EventCreateInputContract,
+    EventCreatedContract,
+    PageEntryOutcomeContract,
+    PermissionDefaultsContract,
+} from '../../../types/shared/ApiSchemas';
+import type {EventCreation as Creation} from '../../../types/browser/FrontendComponentTypes';
+
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
+import type {EntityMetadataValues} from '../../../types/browser/FrontendEntityTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute, RouterLink} from 'vue-router';
 import {useFrontend} from '../../app/context';
-import {eventKeys} from '../../app/queryKeys';
-import {useCreationCommand} from '../../composables/creation';
-import {usePageEntry} from '../../composables/pageEntry';
-import {usePageTitle} from '../../composables/pageTitle';
-import {useReadRetryAt} from '../../composables/feedback';
+import {eventKeys} from '../../app/queries/queryKeys';
+import {useCreationCommand} from '../../composables/entity/creation';
+import {usePageEntry} from '../../composables/navigation/pageEntry';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {useReadRetryAt} from '../../composables/commands/feedback';
 import {useEventApi} from './api';
-import EventFields from './EventFields.vue';
+import EventFields from './settings/EventFields.vue';
 import CreationPermissions from '../../components/permissions/CreationPermissions.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import PageMessage from '../../components/PageMessage.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import CreationAdmissionNotices from '../../components/CreationAdmissionNotices.vue';
-import FileField from '../../components/FileField.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import CreationAdmissionNotices from '../../components/feedback/CreationAdmissionNotices.vue';
+import FileField from '../../components/forms/FileField.vue';
 
 const context = useFrontend();
 const {messages} = context;
@@ -28,7 +48,7 @@ const route = useRoute();
 const sourceId = computed(() => typeof route.params.eventId === 'string' ? route.params.eventId.toLowerCase() : null);
 const initial = context.initialDocumentFor(route.fullPath);
 const fields = reactive<EntityMetadataValues>({});
-const defaults = ref<components['schemas']['PermissionDefaults']>({participant: 0, guest: 0, authenticated: 0, public: 0});
+const defaults = ref<PermissionDefaultsContract>({participant: 0, guest: 0, authenticated: 0, public: 0});
 const baseline = ref<string | null>(null);
 const image = ref<File | null>(null);
 watch([sourceId, context.epoch], resetCreation, {flush: 'sync'});
@@ -39,9 +59,16 @@ const entry = usePageEntry<Creation>({
 });
 const definitions = computed(() => entry.outcome.value?.kind === 'render' ? entry.data.value?.context : undefined);
 const retryAt = useReadRetryAt(() => entry.error.value, entry.retryAvailable);
-const submission = useCreationCommand<components['schemas']['EventCreated']>({
+const submission = useCreationCommand<EventCreatedContract>({
     dirty: isDirty, eligible: () => !!definitions.value && baseline.value !== null,
     readEntry: readSubmissionEntry, navigateEntry: entry.navigate,
+
+    /**
+     * Map a confirmed Event creation result's ID to its ordinary detail destination.
+     * The common confirmed-navigation owner retains actor/origin and handles delivery recovery.
+     * This pure selector cannot create an Event, consume registration capability or infer a successful
+     * command from copied source metadata or an optimistic form value.
+     */
     destination: result => '/event/' + result.id,
     success: 'event.created', unknownMessage: 'event.leaveUnknown',
 });
@@ -50,7 +77,12 @@ const {command, blocked, createAction, submissionAdmissionError, submissionAdmit
 watch([entry.data, sourceId], receiveCreation, {immediate: true});
 usePageTitle(() => messages.value.t('event.createDocumentTitle'), true);
 
-/** SSR creation/duplicate definitions belong only to their initial admitted URL. */
+/**
+ * Adapt only the original eligible initial document's Event duplicate/create definitions into the entry envelope.
+ * Prefer actual duplicate values/form context tagged with this source ID, otherwise use supplied
+ * create context or an existing nonrender entry. Shared entry seeding rechecks document/actor/
+ * locale eligibility; this adapter issues no read, upload or resource mutation.
+ */
 function initialCreation(): Creation | undefined {
     if (!initial) return;
     if (initial.eventDuplicate) return {entry: initial.pageEntry ?? {kind: 'render'},
@@ -59,8 +91,12 @@ function initialCreation(): Creation | undefined {
     return initial.pageEntry ? {entry: initial.pageEntry, context: null} : undefined;
 }
 
-/** Duplicate admission copies only its bounded form values. This GET never
- * creates an Event, uploads bytes or consumes a registration capability. */
+/**
+ * Read standalone Event create admission or an authorized bounded duplicate source under the supplied scope/signal.
+ * Tag duplicate adaptation with the captured source ID so a briefly retained old observer cannot
+ * initialize a new source's draft. Return actual form context/values as render evidence only for
+ * that read; no Event creation, header upload or registration capability is consumed here.
+ */
 async function readCreation(scope: FrontendRequestScope, signal: AbortSignal): Promise<Creation> {
     const source = sourceId.value;
     if (!source) return api.createEntry(scope, signal, route.fullPath);
@@ -71,8 +107,12 @@ async function readCreation(scope: FrontendRequestScope, signal: AbortSignal): P
     return {entry: {kind: 'render'}, context: duplicate.formContext, values: duplicate.values, sourceId: source};
 }
 
-/** First admission establishes a feature-owned form draft; background reads and
- * locale updates refresh definitions while retaining focused input and values. */
+/**
+ * Initialize Event lexical fields and separate audience defaults once from a current admitted matching source.
+ * Start native empty/false/UTC values, then copy supplied scalar seed and masks or actual context
+ * defaults before recording the logical baseline. Later background/locale reads can update definitions
+ * without replacing focused values/image or advancing this feature-owned draft behind the user.
+ */
 function receiveCreation(): void {
     if (baseline.value !== null || entry.outcome.value?.kind !== 'render' || !entry.data.value?.context) return;
     if ((entry.data.value.sourceId ?? null) !== sourceId.value) return;
@@ -91,11 +131,28 @@ function receiveCreation(): void {
     baseline.value = snapshot();
 }
 
+/**
+ * Serialize current Event scalar fields and all audience-default masks for logical dirty comparison.
+ * Keep selected File identity separate in isDirty and preserve lexical spellings instead of
+ * normalizing date/capacity input during observation. Serialization writes no API state and
+ * does not infer whether the baseline's source remains admitted for submission.
+ */
 function snapshot(): string { return JSON.stringify({fields, defaults: defaults.value}); }
+
+/**
+ * Report an exact selected image or a changed logical snapshot after the form's initial baseline exists.
+ * An uninitialized form alone is not a dirty draft. Use current lexical fields and all audience
+ * masks so collapsed controls remain protected; this predicate neither validates server business
+ * rules nor acknowledges an unknown creation or confirmed destination receipt.
+ */
 function isDirty(): boolean { return !!image.value || baseline.value !== null && snapshot() !== baseline.value; }
 
-/** Committed create/duplicate navigation releases the old draft and chooser.
- * Fragments, failed navigation and background reads retain their current values. */
+/**
+ * Release old Event creation state after committed source-ID or actor-epoch replacement.
+ * Reset shared submission presentation, baseline/image, every stale scalar field and all four
+ * audience masks before a new admitted projection initializes them. Fragments, cancelled/failed
+ * navigation and ordinary reads retain the draft; this reset itself creates no Event or permission grant.
+ */
 function resetCreation(): void {
     submission.reset();
     baseline.value = null;
@@ -106,20 +163,34 @@ function resetCreation(): void {
     defaults.value = {participant: 0, guest: 0, authenticated: 0, public: 0};
 }
 
-/** Duplication admits copying, while creation retains its independent account
- * account journey. The shared owner captures this read's actor and return URL. */
-async function readSubmissionEntry(scope: FrontendRequestScope, returnTo: string): Promise<components['schemas']['PageEntryOutcome']> {
+/**
+ * Read independent standalone Event creation admission for the supplied captured scope and return URL.
+ * Return only its generated entry decision to shared submission preflight. Authorized duplicate
+ * copying is insufficient create authority, and no field/image collection or registration
+ * capability consumption occurs during this read.
+ */
+async function readSubmissionEntry(scope: FrontendRequestScope, returnTo: string): Promise<PageEntryOutcomeContract> {
     return (await api.createEntry(scope, undefined, returnTo)).entry;
 }
 
+/**
+ * Invoke the shared deliberate creation workflow with Event's current collector.
+ * The common owner rechecks current submission admission before collection and executes the
+ * returned operation once, retaining unknown-result review and confirmed delivery recovery.
+ * This event adapter adds no early snapshot, optimistic reset or automatic replay.
+ */
 async function create(): Promise<void> {
     await submission.submit(collectCreation);
 }
 
-/** Preserve lexical date/capacity/deadline values and all audience masks.
- * Business parsing stays with the existing Event creation operation. */
+/**
+ * Capture all Event scalar fields as the existing lexical strings, explicit boolean flags and copied audience masks.
+ * Default only according to the current creation contract and retain the exact selected image.
+ * Return a scoped operation without dispatching yet; existing generated/server owners keep
+ * business parsing of dates, local deadline/timezone and permissive capacity input authoritative.
+ */
 function collectCreation() {
-    const input: components['schemas']['EventCreateInput'] = {
+    const input: EventCreateInputContract = {
         title: String(fields.title ?? ''), description: String(fields.description ?? ''),
         startDate: String(fields.startDate ?? ''), endDate: String(fields.endDate ?? ''),
         location: String(fields.location ?? ''), maxParticipants: String(fields.maxParticipants ?? ''),
@@ -131,6 +202,13 @@ function collectCreation() {
         defaultPermissions: {...defaults.value},
     };
     const selectedImage = image.value;
+
+    /**
+     * Create Event from the collector's fixed input/image under the command's captured request scope.
+     * Return the real API result/failure without reading later mutable form values or chooser state.
+     * The shared command decides confirmation/uncertainty and confirmed navigation; this closure
+     * creates no registration or second command/draft authority owner.
+     */
     return function createEvent(scope: FrontendRequestScope) { return api.createEvent(input, selectedImage, scope); };
 }
 </script>

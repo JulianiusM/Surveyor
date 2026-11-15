@@ -1,17 +1,29 @@
+/**
+ * Compiles real generated/server/browser consumer contracts to protect type admission and private projection
+ * boundaries.
+ * Positive values and expected compiler errors cover metadata patches, operation-specific statuses/results, problem
+ * parameters and restricted assignee fields.
+ * Localization calls also protect known keys, required/plural arguments and the distinction between plain and authored
+ * rich messages.
+ * This fixture belongs to the test typecheck and generation compiler checks; it is not a runtime test, browser
+ * document or application initializer.
+ */
+
 // Compiled by the foundation generation test. Negative assertions protect actual consumer declarations.
-import type {components} from '../../src/types/api/v1.js';
-import type {ApiResponseBody, ApiSuccessStatus, ApiProblemParameters} from '../../src/types/ApiTypes.js';
+
+import type {BasicEntityMetadataPatchContract} from '../../src/types/shared/ApiSchemas.js';
+import type {ApiResponseBody, ApiSuccessStatus, ApiProblemParameters} from '../../src/types/shared/ApiTypes.js';
 import {validatePackingListView} from '../../.generated/api/v1/browser.mjs';
 import {createTranslator} from '../../src/common/localization/translator.js';
 
-const patch: components['schemas']['BasicEntityMetadataPatch'] = {description: null};
+const patch: BasicEntityMetadataPatchContract = {description: null};
 void patch;
 
 // @ts-expect-error Boolean coercion is not part of the wire contract.
-const invalidPatch: components['schemas']['BasicEntityMetadataPatch'] = {title: false};
+const invalidPatch: BasicEntityMetadataPatchContract = {title: false};
 
 // @ts-expect-error Fields outside the metadata shape must not enter a generated request.
-const broadPatch: components['schemas']['BasicEntityMetadataPatch'] = {title: 'Title', archived: true};
+const broadPatch: BasicEntityMetadataPatchContract = {title: 'Title', archived: true};
 void invalidPatch;
 void broadPatch;
 

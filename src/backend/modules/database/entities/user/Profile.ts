@@ -14,14 +14,23 @@
  * limitations under the License.
  */
 
-/** Persist the participant identity independently of its optional User or Guest controller.
- * Domain relationships retain this UUID after control is detached; migration credentials and default selection stay identity-feature owned. */
+/**
+ * Maps the participant identity referenced by registrations, assignments and resource ownership.
+ * A Profile UUID survives detachment from its optional User or Guest record, while migration credentials
+ * and default-account selection remain identity-feature concerns. Identity feature operations
+ * coordinate control changes through DBAL transactions; reading a Profile does not choose the active Session.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, OneToOne, RelationId} from 'typeorm';
-import {UuidBase} from '../abstract/UuidBase';
+import {UuidBase} from '../abstract/tracking';
 import {Guest} from './Guest';
 import {User} from './User';
 
+/**
+ * Stores a UUID identity with a display name, optional migration token/expiry and default marker.
+ * User and Guest record links are optional and use SET NULL on deletion with cascading updates.
+ * Domain records keep their Profile reference independently of a credential row's current existence.
+ */
 @Entity("profiles", {schema: "surveyor"})
 export class Profile extends UuidBase {
     @Column("varchar", {name: "name", length: 50})

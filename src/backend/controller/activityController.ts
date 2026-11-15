@@ -1,7 +1,61 @@
+/**
+ * Coordinates Activity direct/versioned adapters with participation, requirements and recommendation owners.
+ * Controllers normalize transport input, qualify current actors/fields, prepare bounded wire/print data
+ * and preserve each command's response boundary. Feature owners retain calculation, eligibility,
+ * warning and locked write decisions; DBAL supplies source graphs and transactions. Live legacy views
+ * remain distinct from prepared normalized readers until the authorized coherent cutover.
+ */
+
+import type {
+    ActivityAdminBaselineContract,
+    ActivityAssignmentInputContract,
+    ActivityCreateContextContract,
+    ActivityCreateInputContract,
+    ActivityCreatedContract,
+    ActivityDefaultsBaselineContract,
+    ActivityDuplicateContract,
+    ActivityEventChangeContract,
+    ActivityEventChangedContract,
+    ActivityEventOptionsContract,
+    ActivityHeaderBaselineContract,
+    ActivityMetadataContract,
+    ActivityMetadataPatchContract,
+    ActivityNewSlotContract,
+    ActivityOrderBaselineContract,
+    ActivityOrderInputContract,
+    ActivityParticipantContract,
+    ActivityProfileOptionsContract,
+    ActivityRecommendationApplicationContract,
+    ActivityRecommendationApplyResultContract,
+    ActivityRecommendationJobContract,
+    ActivityRecommendationJobResultContract,
+    ActivityRecommendationPreviewContract,
+    ActivityRecommendationQueuedContract,
+    ActivityRecommendationReviewContract,
+    ActivityRecommendationSlotContract,
+    ActivityRecommendationWarningContract,
+    ActivityRecommendationsContract,
+    ActivityRequirementsContract,
+    ActivityRequirementsInputContract,
+    ActivityRoleAssignmentsInputContract,
+    ActivityRoleInputContract,
+    ActivitySettingsContract,
+    ActivitySlotBaselineContract,
+    ActivitySlotPatchContract,
+    ActivitySlotViewContract,
+    ActivityTextFieldInputContract,
+    ActivityTextFieldPatchContract,
+    ActivityViewContract,
+    ActivityWarningTargetContract,
+    ActivityWeekContract,
+    EntityAccessContract,
+    EventAutomaticArchivalInputContract,
+    PermissionDefaultsPatchContract,
+} from '../../types/shared/ApiSchemas';
 import {listCapacityState} from '../../common/lib/listCapacity';
-import {projectEntityHeader} from '../modules/lib/util';
-import {presentActivityParticipant, presentActivityView} from '../modules/activity/presentation';
-import type {ApiCommandPreparation} from '../../types/ApiTypes';
+import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
+import {presentActivityParticipant, presentActivityView} from '../modules/activity/reading/presentation';
+import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -19,45 +73,44 @@ import type {ApiCommandPreparation} from '../../types/ApiTypes';
  * limitations under the License.
  */
 
-import type {EntityDetailView} from '../../types/GuestFlowTypes';
-import {
-    defaultPermissionValues as activityDefaultValues, readEntityDefaultsBaseline, updateEntityDefaults,
-    readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults,
-    getEntityPropertyPresentation, readEntitySettingsAccess, entityCreationPermissionContext,
-    basicEntityPropertyRules,
-} from './entityAdminController';
-import type {RequirementPageSection} from '../../types/ActivityRequirementTypes';
+import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
+import { defaultPermissionValues as activityDefaultValues, readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
+import { getEntityPropertyPresentation, basicEntityPropertyRules } from './entity/properties';
+import type {RequirementPageSection} from '../../types/shared/ActivityRequirementTypes';
 import * as requirementService from '../modules/database/services/ActivityRequirementService';
-import {summarizeActivityParticipants} from '../modules/activity/participants';
+import {summarizeActivityParticipants} from '../modules/activity/participation/participants';
 import {
     toParticipantKey, toParticipantName, calculateParticipantRequirement,
 } from '../../common/activity/requirements';
 import {
-    projectActivityAssignees, getActivityRequirementAnalysis, saveActivityRequirementConfiguration,
-    isActivityOversized, requireActivityDuration, invalidateEventContext, queueAutoGenerateRecommendations,
-    getAutoRecommendationJob, requireRequirementConfiguration, requireRecommendationContext,
-} from '../modules/activity/autoAssignment';
+    projectActivityAssignees, invalidateEventContext, queueAutoGenerateRecommendations,
+    getAutoRecommendationJob,
+} from '../modules/activity/allocation/autoAssignment';
+import {
+    getActivityRequirementAnalysis, saveActivityRequirementConfiguration, isActivityOversized,
+    requireActivityDuration, requireRequirementConfiguration,
+} from '../modules/activity/participation/requirements';
+import {requireRecommendationContext} from '../modules/activity/participation/context';
 import settings from '../modules/settings';
 import {
     quickAddSlot, updateSlotDescription, updateSlotAttr, activitySlotFieldPermission, applyActivityProperties,
     authorizeSelfAssignment, addActivityRole, updateRoleAssignments, assignActivityAssignmentRole,
     unassignActivityAssignmentRole,
-} from '../modules/activity/slots';
-import type {CivilDateWindow} from '../../types/CivilDateTypes';
+} from '../modules/activity/participation/slots';
+import type {CivilDateWindow} from '../../types/shared/CivilDateTypes';
 import type {
-    ActivityPrintDay, ActivityPrintWeek, ActivityPrintOccupancy, ActivityPrintDaySlots, ActivityPrintCalendar,
-    PermissionActivityPrintData, PermissionActivityPrintSlot, SlotAssignmentMap, RecommendationJobView,
-    ActivityCreationCompletion, ActivityPropertyPatch, AssignmentWarningPreview, RecommendationWarningResult,
-    RecommendationGenerationOutcome, RecommendationApplicationSummary, ActivityRequirementUpdate,
-    ActivityPropertyTransportContext, ActivitySlotCreationInput, ActivitySlotPosition, ActivitySlotViewWithActions,
-} from '../../types/ActivityTypes';
+    PermissionActivityPrintData, RecommendationJobView, ActivityCreationCompletion, ActivityPropertyPatch,
+    AssignmentWarningPreview, RecommendationWarningResult, RecommendationGenerationOutcome,
+    RecommendationApplicationSummary, ActivityRequirementUpdate, ActivityPropertyTransportContext,
+    ActivitySlotCreationInput, ActivitySlotPosition, ActivitySlotViewWithActions,
+} from '../../types/server/ActivityTypes';
 import type {
-    PermissionActivityContent, PermissionCleanupAdmission, PermBundle, PermView, PermType, SessionLike,
-} from '../../types/PermissionTypes';
-import {readPermissionActivityExport} from '../modules/activity/reading';
+    PermissionCleanupAdmission, PermBundle, PermView, PermType, SessionLike,
+} from '../../types/server/PermissionTypes';
+import {readPermissionActivityExport} from '../modules/activity/reading/reading';
 import {
     getRecommendations, getRecommendationWarningPreview, applyRecommendations, getAssignmentWarningPreview,
-} from '../modules/activity/recommendations';
+} from '../modules/activity/recommendations/recommendations';
 
 import {
     authorizeEventLink, getEventLinkOptions, readEventLinkSelection, assertEntityPropertyContext,
@@ -72,46 +125,50 @@ import type {EntityManager} from 'typeorm';
 
 import {comparisonToken, entityTag, requireFieldComparison} from '../modules/api/transport';
 import {archiveEntity, getArchivePresentations, restoreEntity, setAutomaticArchival} from '../modules/entityArchival';
-import {
-    entityMethodPermission, entityPropertyPermission, buildPermBundle, evaluateSubject, isOwner,
-    saveDefaultPermsFromBody,
-} from '../modules/permissionEngine';
+import {entityMethodPermission, entityPropertyPermission} from '../modules/permissions/legacy/declarations';
+import {buildPermBundle, evaluateSubject, isOwner} from '../modules/permissions/legacy/evaluation';
+import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
 
-import {ApiProblem} from '../modules/api/problem';
+import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
 import {
     checkNewImage, removeImage, performImageSwap,
-} from '../modules/lib/fileCommons';
+} from '../modules/lib/files/fileCommons';
 import * as adminService from '../modules/database/services/EntityAdminService';
-import {
-    getHeaderImageVersion, projectEventParticipants, uuidKey, sameUuid, resolveUuidReferences, fromISOtoLocal,
-    generateUniqueId, validateCalendarDate,
-} from '../modules/lib/util';
+import {getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
+import {projectEventParticipants} from '../modules/lib/util';
+import {uuidKey, sameUuid, resolveUuidReferences, generateUniqueId} from '../modules/lib/identity/uuid';
+import {fromISOtoLocal, validateCalendarDate} from '../modules/lib/calendar';
 import {civilDateWeeks, civilDateWindow, parseCivilDate} from '../../common/lib/civilDate';
 import {archiveKey} from '../modules/archive/policy';
-import type {components} from '../../types/api/v1';
+
 
 // Business logic for the Activity routes
 import Joi from 'joi';
+import {activityAssignmentModes, activityRoundingModes} from '../../common/generated/domainChoices';
 
 import {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../modules/database/entities/activity/ActivitySlot';
 import * as activityService from '../modules/database/services/ActivityService';
 
-import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
+import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
 import * as eventService from '../modules/database/services/EventService';
 
-import {APIError} from '../modules/lib/apiError';
-import {ValidationError} from '../modules/lib/validationError';
+import {APIError} from '../modules/lib/errors';
+import {ValidationError} from '../modules/lib/errors';
 
-import type {EntityBase} from '../../types/UserTypes';
+import type {EntityBase} from '../../types/server/UserTypes';
+import {createTextField, updateTextField, deleteTextField} from '../modules/activity/participation/text';
+import {presentActivitySchedule, presentPermissionActivitySchedule} from '../modules/activity/reading/exports';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'activity/activity-create';
 
 /**
- * Validate and sanitize creation payload.
- * Throws ValidationError on failure; returns sanitized plan data on success.
+ * Decode the direct creation form with its serialized date-keyed slots and existing Joi diagnostics.
+ * Enforce the configured duration policy before materializing valid civil ranges, then check slot
+ * dates/times and select supported root/slot fields. Return persistence input with blank optional
+ * values normalized; this decoder neither admits the creator/Event nor opens a transaction.
  */
 
 export function preprocessCreate(body: any): Partial<ActivityPlan> & ActivitySlotCreationInput {
@@ -357,7 +414,8 @@ export async function getPermissionScheduleExport(id: string, session: SessionLi
 }
 
 /**
- * Provide data for duplication form.
+ * Read structural slots for the independently admitted duplication form, preserving stored order/counts.
+ * The later wire collector selects fields and generates fresh draft identities; saved assignments stay with the source.
  */
 
 async function fetchForDuplicate(plan: ActivityPlan, _session: Request['session']) {
@@ -365,7 +423,8 @@ async function fetchForDuplicate(plan: ActivityPlan, _session: Request['session'
 }
 
 /**
- * Compose cleanup with the selected plan's existing persistence owner.
+ * Delete the held current plan through shared permission cleanup after owner and optional scope rechecks.
+ * The feature deletion uses that same manager; return its stored header for the caller's postcommit file cleanup.
  */
 
 export async function deleteEntity(plan: ActivityPlan, session: SessionLike, validateScope?: PermissionCleanupAdmission) {
@@ -400,12 +459,14 @@ function normalizeActivityProperties(body: unknown): ActivityPropertyPatch {
     return value;
 }
 
+/** Decode a direct root patch and preserve its captured parent scope in the shared locked property operation. */
 export async function updateProperties(plan: ActivityPlan, body: unknown): Promise<string> {
     const patch = normalizeActivityProperties(body);
     await saveActivityProperties(plan.id, patch, plan.eventId ?? null);
     return 'Activity plan updated';
 }
 
+/** Collect only a required direct description field and retain the optional parent-context check before persistence. */
 export async function updateDescription(planId: string, body: any, expectedEventId?: string | null) {
     const patch = normalizeActivityProperties({description: body?.description});
     if (patch.description === undefined) throw new APIError('Description is required', {}, 400);
@@ -419,11 +480,11 @@ export async function updateDescription(planId: string, body: any, expectedEvent
  * concurrent slot creation takes the same lock before deciding whether its date is allowed.
  */
 async function saveActivityProperties(planId: string, patch: ActivityPropertyPatch, expectedEventId?: string | null,
-    transport?: ActivityPropertyTransportContext): Promise<components['schemas']['ActivityMetadata'] | void> {
+    transport?: ActivityPropertyTransportContext): Promise<ActivityMetadataContract | void> {
 
     /** Recheck saved context and optional versioned field evidence under the plan lock,
      * then persist the sparse patch and prepare its requested result before commit. */
-    async function saveProperties(manager: EntityManager): Promise<components['schemas']['ActivityMetadata'] | void> {
+    async function saveProperties(manager: EntityManager): Promise<ActivityMetadataContract | void> {
 
         // Acquire the current parent/plan context before interpreting an earlier
         // relationship or projecting any field that the adapter may compare.
@@ -458,66 +519,31 @@ async function saveActivityProperties(planId: string, patch: ActivityPropertyPat
     return activityService.withActivityTransaction(saveProperties);
 }
 
-export async function createTextField(planId: string, body: any) {
-    const {title = '', text = ''} = body;
-    if (!title.trim()) throw new APIError('Title required', body, 400);
-    if (title.length > 255) throw new APIError('Title too long', body, 400);
-    if (text.length > 16000) throw new APIError('Text too long', body, 400);
-    return await activityService.createActivityPlanTextField(planId, title.trim(), text);
-}
-
-/** Validate this plan-owned text field and its optional title grant before the existing sparse write. */
-export async function updateTextField(planId: string, textFieldId: string, body: any, permData?: PermBundle) {
-
-    // Resolve actual field ownership before validating content or disclosing a write result.
-    const field = await activityService.getActivityPlanTextFieldById(textFieldId);
-    if (!sameUuid(field?.entityId, planId)) {
-        throw new APIError('Text field not found', {planId, textFieldId}, 404);
-    }
-    const {title, text = ''} = body;
-    if (title !== undefined && title.length > 255) throw new APIError('Title too long', body, 400);
-    if (text.length > 16000) throw new APIError('Text too long', body, 400);
-
-    if (title !== undefined && !permData?.entity.has('MANAGE_REQUIREMENTS')) {
-        throw new APIError('Not allowed', body, 403);
-    }
-
-    await activityService.updateActivityPlanTextField(textFieldId, text, title?.trim());
-    return 'Text field updated';
-}
-
-/** Remove only an information field belonging to the requested Activity plan. */
-export async function deleteTextField(planId: string, textFieldId: string) {
-
-    // Reject a foreign or missing field before invoking the unchanged deletion operation.
-    const field = await activityService.getActivityPlanTextFieldById(textFieldId);
-    if (!sameUuid(field?.entityId, planId)) {
-        throw new APIError('Text field not found', {planId, textFieldId}, 404);
-    }
-    await activityService.deleteActivityPlanTextField(textFieldId);
-    return 'Text field deleted';
-}
-
+/** Persist the admitted partial slot order through its existing DBAL dispatch and retain the direct success message. */
 export async function reorderSlots(id: string, order: ActivitySlotPosition[]) {
     await activityService.reorderActivitySlots(id, order);
     return 'Order saved';
 }
 
+/** Remove an already admitted signup through its existing row deletion without introducing an allocation or archive operation. */
 export async function deleteAssignment(assignId: number) {
     await activityService.deleteActivitySlotAssignment(assignId);
     return 'Assignment removed';
 }
 
+/** Remove an already admitted slot through the existing DBAL and retain its dependent foreign-key cleanup. */
 export async function deleteSlot(slotId: string) {
     await activityService.deleteActivitySlot(slotId);
     return 'Slot deleted';
 }
 
+/** Delegate replacement/reference persistence and upload-failure cleanup to the existing image-swap owner. */
 async function updateHeaderImg(entity: EntityBase, file?: Express.Multer.File) {
     await performImageSwap(entity, activityService.updateHeaderImage, file);
     return 'Image updated';
 }
 
+/** Use the same image-swap lifecycle without a new upload, preserving its established previous-file cleanup. */
 async function deleteHeaderImg(entity: EntityBase) {
     await performImageSwap(entity, activityService.updateHeaderImage);
     return 'Image deleted';
@@ -567,9 +593,9 @@ async function activityPermissionBundle(plan: ActivityPlan, session: SessionLike
 }
 
 /** Shared property policy selects values individually rather than leaking a whole root into an editor. */
-function activityMetadataProjection(plan: ActivityPlan, permissions: PermView): components['schemas']['ActivityMetadata'] {
-    const values: components['schemas']['ActivityMetadata']['values'] = {};
-    const editableFields: components['schemas']['ActivityMetadata']['editableFields'] = [];
+function activityMetadataProjection(plan: ActivityPlan, permissions: PermView): ActivityMetadataContract {
+    const values: ActivityMetadataContract['values'] = {};
+    const editableFields: ActivityMetadataContract['editableFields'] = [];
 
     // Select each field through its own property grant; a partial editor must not
     // receive other values merely because they share the same metadata response.
@@ -586,17 +612,17 @@ function activityMetadataProjection(plan: ActivityPlan, permissions: PermView): 
 }
 
 /** Metadata refresh and comparisons contain only fields currently visible to this actor. */
-function activityMetadataToken(plan: ActivityPlan, data: components['schemas']['ActivityMetadata'], session: SessionLike): string {
+function activityMetadataToken(plan: ActivityPlan, data: ActivityMetadataContract, session: SessionLike): string {
     return comparisonToken('activity-meta', uuidKey(plan.id), session, data.values);
 }
 
 /** Public creation definitions preserve the audience matrix without disclosing an existing plan. */
-export function activityFormContext(): components['schemas']['ActivityCreateContext'] {
+export function activityFormContext(): ActivityCreateContextContract {
     return {...entityCreationPermissionContext('activity'), maxDurationDays: settings.value.activityMaxDurationDays};
 }
 
 /** Initial creation retains account-only admission; duplicate GET has its own method grant. */
-export function readActivityCreateContext(session: SessionLike): components['schemas']['ActivityCreateContext'] {
+export function readActivityCreateContext(session: SessionLike): ActivityCreateContextContract {
     requireApiProfileId(session);
     if (!hasAccountProfile(session)) throw new ApiProblem('FORBIDDEN');
     return activityFormContext();
@@ -605,8 +631,10 @@ export function readActivityCreateContext(session: SessionLike): components['sch
 
 
 /** Shared field methods define every slot capability; presentation never grants authority. */
-function activitySlotCapabilities(permissions: PermView): NonNullable<components['schemas']['ActivitySlotView']['capabilities']> {
-    function allowed(field: keyof components['schemas']['ActivitySlotPatch']): boolean {
+function activitySlotCapabilities(permissions: PermView): NonNullable<ActivitySlotViewContract['capabilities']> {
+
+    /** Evaluate the feature-owned field rule without deriving a write grant from a displayed control. */
+    function allowed(field: keyof ActivitySlotPatchContract): boolean {
         const rule = activitySlotFieldPermission(field);
         return permissions.allow(rule.permission, rule.parent);
     }
@@ -621,7 +649,7 @@ function activitySlotCapabilities(permissions: PermView): NonNullable<components
 
 /** Token values mirror only editable wire fields, including canonical role
  * identities, so the read baseline and conditional write share one projection. */
-function activitySlotValues(slot: ActivitySlot, roles: number[], permissions: PermView): components['schemas']['ActivitySlotPatch'] {
+function activitySlotValues(slot: ActivitySlot, roles: number[], permissions: PermView): ActivitySlotPatchContract {
     const capabilities = activitySlotCapabilities(permissions);
     return {...(capabilities.editTitle ? {title: slot.title} : {}),
         ...(capabilities.editDescription ? {description: slot.description ?? null} : {}),
@@ -633,7 +661,7 @@ function activitySlotValues(slot: ActivitySlot, roles: number[], permissions: Pe
 /** Project the approved Vue civil calendar through the same pure owner used by
  * creation. This versioned presentation adapter performs no reads or writes;
  * shared presentation, domain calculations and printable output keep their owners. */
-export function projectActivityScheduleWeeks(startDate: string, endDate: string): components['schemas']['ActivityWeek'][] {
+export function projectActivityScheduleWeeks(startDate: string, endDate: string): ActivityWeekContract[] {
     return civilDateWeeks(startDate, endDate);
 }
 
@@ -674,7 +702,7 @@ export async function readActivityPlan(id: string, session: SessionLike, _view?:
     }
 
     // Keep the complete participant calculation internal and serialize only the independently admitted roster projection.
-    const participants: components['schemas']['ActivityParticipant'][] = [];
+    const participants: ActivityParticipantContract[] = [];
     if (permissions.has('ACCESS_PARTICIPANTS')) {
         for (const participant of source.participantList) {
 
@@ -716,7 +744,7 @@ export async function readActivityPlan(id: string, session: SessionLike, _view?:
             // empty schedules and unrelated item grants do not change its visibility.
             rulesWorkspace: Boolean(plan.eventId && permissions.any('MANAGE_REQUIREMENTS', 'MANAGE_ASSIGNMENTS')),
             duplicate: Boolean(session.auth?.user && permissions.has('DATA_DUPLICATE')), remove: owner},
-    } satisfies components['schemas']['ActivityView'];
+    } satisfies ActivityViewContract;
 
 
     // Existing action and comparison owners provide this live context explicitly; staged ordinary readers omit it.
@@ -729,8 +757,8 @@ export async function readActivityPlan(id: string, session: SessionLike, _view?:
 }
 
 /** Creation reuses existing validation, root/slot transaction and audience persistence in their established order. */
-export async function createActivityPlan(body: components['schemas']['ActivityCreateInput'], file: Express.Multer.File | undefined, session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['ActivityCreated']>, persisted?: ActivityCreationCompletion): Promise<components['schemas']['ActivityCreated']> {
+export async function createActivityPlan(body: ActivityCreateInputContract, file: Express.Multer.File | undefined, session: SessionLike,
+    prepare?: ApiCommandPreparation<ActivityCreatedContract>, persisted?: ActivityCreationCompletion): Promise<ActivityCreatedContract> {
     readActivityCreateContext(session);
     checkNewImage(file);
     const event = await authorizeEventLink(body.eventId, session);
@@ -745,6 +773,8 @@ export async function createActivityPlan(body: components['schemas']['ActivityCr
     // Preserve the admitted Event's stored FK spelling through the existing parser.
     const parsed = preprocessCreate({...body, slots: JSON.stringify(grouped), event_id: event?.id ?? ''});
     parsed.headerImg = file?.path;
+
+    /** Prepare the bounded creation receipt before the root/slot transaction can commit. */
     function prepareCreated(id: string): void { prepare?.({id}); }
     const id = await createEntity(requireApiProfileId(session), parsed, prepareCreated);
 
@@ -757,7 +787,7 @@ export async function createActivityPlan(body: components['schemas']['ActivityCr
 
 /** Duplicate form content without creation constraints: existing edits may need
  * correction in the copied form. Membership, images, history and ACLs are excluded. */
-export async function readActivityDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<components['schemas']['ActivityDuplicate']> {
+export async function readActivityDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<ActivityDuplicateContract> {
     const {plan} = await requireActivityMethod(id, 'DATA_DUPLICATE', session);
     const slots = Object.values(await fetchForDuplicate(plan, session as Request['session'])).flat();
     const selected = eventId !== undefined ? await readEventLinkSelection(eventId, session) : null;
@@ -780,15 +810,15 @@ export async function readActivityMetadata(id: string, session: SessionLike) {
 }
 
 /** Patch metadata under the existing root lock, preserving dates/assignments and preparing before commit. */
-export async function patchActivityMetadata(id: string, body: components['schemas']['ActivityMetadataPatch'], session: SessionLike, token?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['ActivityMetadata']>) {
+export async function patchActivityMetadata(id: string, body: ActivityMetadataPatchContract, session: SessionLike, token?: string,
+    prepare?: ApiCommandPreparation<ActivityMetadataContract>) {
     const patch = normalizeActivityProperties(body);
-    const data = await saveActivityProperties(id, patch, undefined, {session, token, prepare}) as components['schemas']['ActivityMetadata'];
+    const data = await saveActivityProperties(id, patch, undefined, {session, token, prepare}) as ActivityMetadataContract;
     return {data, etag: comparisonToken('activity-meta', uuidKey(data.id), session, data.values)};
 }
 
 /** Settings compose shared metadata, event, lifecycle and access owners with their existing grants. */
-export async function readActivitySettings(id: string, session: SessionLike): Promise<components['schemas']['ActivitySettings']> {
+export async function readActivitySettings(id: string, session: SessionLike): Promise<ActivitySettingsContract> {
     requireApiProfileId(session);
     const plan = await requireActivityPlan(id);
     const permissions = await activityPermissions(plan, session);
@@ -798,7 +828,7 @@ export async function readActivitySettings(id: string, session: SessionLike): Pr
     const property = await getEntityPropertyPresentation('activity', plan, session);
     const reference = {type: 'activity' as const, id};
     const archive = (await getArchivePresentations([reference], session)).get(archiveKey(reference))!;
-    let access: components['schemas']['EntityAccess'] | null = null;
+    let access: EntityAccessContract | null = null;
     if (permissions.has('MANAGE_PERMISSIONS')) {
         access = await readEntitySettingsAccess('activity', id, session);
     }
@@ -819,15 +849,15 @@ export async function readActivitySettings(id: string, session: SessionLike): Pr
 }
 
 /** Event discovery uses event-picker admission and excludes credentials/private parent fields. */
-export async function searchActivityEvents(query: unknown, session: SessionLike): Promise<components['schemas']['ActivityEventOptions']> {
+export async function searchActivityEvents(query: unknown, session: SessionLike): Promise<ActivityEventOptionsContract> {
     const result = await getEventLinkOptions(query, session);
     return {items: result.items.map(event => ({...event, description: event.description ?? null})),
         selected: result.selected ? {...result.selected, description: result.selected.description ?? null} : null, nextCursor: result.nextCursor};
 }
 
 /** Relinking delegates current parent locks, attachment policy and recommendation invalidation to the shared owner. */
-export async function changeActivityEvent(id: string, body: components['schemas']['ActivityEventChange'], session: SessionLike, token?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['ActivityEventChanged']>): Promise<components['schemas']['ActivityEventChanged']> {
+export async function changeActivityEvent(id: string, body: ActivityEventChangeContract, session: SessionLike, token?: string,
+    prepare?: ApiCommandPreparation<ActivityEventChangedContract>): Promise<ActivityEventChangedContract> {
     const plan = await requireActivityPlan(id);
 
     /** The existing relink owner invokes this only after its current authority
@@ -837,8 +867,8 @@ export async function changeActivityEvent(id: string, body: components['schemas'
         requireFieldComparison(token, comparisonToken('activity-settings', uuidKey(current.id), session, {eventId: current.eventId ?? null}), ['eventId']);
     }
 
-    // Completion is prepared in that owner's transaction and retains existing page-admission semantics.
-    async function prepareCompletion(manager: EntityManager, outcome: import('../../types/EntityTypes').EntityMutationOutcome) {
+    /** Prepare completion in the relink owner's transaction, retaining existing page-admission semantics. */
+    async function prepareCompletion(manager: EntityManager, outcome: import('../../types/server/EntityTypes').EntityMutationOutcome) {
         const result = {changed: outcome.changed, canView: await getEntityViewAdmission('activity', outcome.root, session, manager) === 'render'};
         prepare?.(result);
         return result;
@@ -847,19 +877,19 @@ export async function changeActivityEvent(id: string, body: components['schemas'
 }
 
 /** Permission-only baseline reveals masks solely to current permission managers. */
-export async function readActivityDefaultsBaseline(id: string, session: SessionLike): Promise<components['schemas']['ActivityDefaultsBaseline']> {
+export async function readActivityDefaultsBaseline(id: string, session: SessionLike): Promise<ActivityDefaultsBaselineContract> {
     await requireActivityMethod(id, 'MANAGE_PERMISSIONS', session);
     return readEntityDefaultsBaseline('activity', id, session);
 }
 
 /** Existing audience owner receives numeric masks; no copied permission collector or ACL rule is introduced. */
-export async function setActivityDefaults(id: string, defaults: components['schemas']['PermissionDefaultsPatch'], session: SessionLike, token?: string): Promise<void> {
+export async function setActivityDefaults(id: string, defaults: PermissionDefaultsPatchContract, session: SessionLike, token?: string): Promise<void> {
     await requireActivityMethod(id, 'MANAGE_PERMISSIONS', session);
     await updateEntityDefaults('activity', id, defaults, session, token);
 }
 
 /** Administrator-only baseline exposes exactly the requested profile's existing grant. */
-export async function readActivityAdminBaseline(id: string, profileId: string, session: SessionLike): Promise<components['schemas']['ActivityAdminBaseline']> {
+export async function readActivityAdminBaseline(id: string, profileId: string, session: SessionLike): Promise<ActivityAdminBaselineContract> {
     await requireActivityMethod(id, 'MANAGE_PERMISSIONS', session);
     return readEntityAdministratorBaseline('activity', id, profileId, session);
 }
@@ -873,13 +903,13 @@ export async function setActivityAdmin(id: string, profileId: string, mask: numb
 }
 
 /** Secure profile discovery retains account-only search and permission-management admission. */
-export async function searchActivityProfiles(id: string, query: string, session: SessionLike): Promise<components['schemas']['ActivityProfileOptions']> {
+export async function searchActivityProfiles(id: string, query: string, session: SessionLike): Promise<ActivityProfileOptionsContract> {
     await requireActivityMethod(id, 'MANAGE_PERMISSIONS', session);
     return searchEntityProfiles(query);
 }
 
 /** Method-only header baseline supplies no stored path or protected page fields. */
-export async function readActivityHeaderBaseline(id: string, session: SessionLike): Promise<components['schemas']['ActivityHeaderBaseline']> {
+export async function readActivityHeaderBaseline(id: string, session: SessionLike): Promise<ActivityHeaderBaselineContract> {
     const {plan} = await requireActivityMethod(id, entityMethodPermission('editHeader'), session);
     return {editToken: comparisonToken('activity-settings', uuidKey(plan.id), session, {header: plan.headerImg ?? null})};
 }
@@ -912,16 +942,18 @@ export async function setActivityArchived(id: string, archived: boolean, session
 }
 
 /** Pause/resume only the existing independent schedule through the shared lifecycle owner. */
-export async function setActivityAutomaticArchival(id: string, body: components['schemas']['EventAutomaticArchivalInput'], session: SessionLike): Promise<void> {
+export async function setActivityAutomaticArchival(id: string, body: EventAutomaticArchivalInputContract, session: SessionLike): Promise<void> {
     requireApiProfileId(session);
 
     // The shared owner checks current management and standalone scheduling under
     // its existing parent/root locks. Its completion avoids a postcommit read.
+
+    /** Supply the invariant acknowledgement before the shared scheduling write can commit. */
     function prepareScheduleCompletion() { return {changed: true}; }
     await setAutomaticArchival({type: 'activity', id}, body, session, {prepare: prepareScheduleCompletion});
 }
 
-/** Permanent deletion remains the feature's simple operation and requires the current profile owner. */
+/** Delete the current owned plan through shared permission cleanup, then retire the returned committed header reference. */
 export async function deleteActivityPlan(id: string, session: SessionLike): Promise<void> {
     const plan = await requireActivityPlan(id);
     if (!isOwner(session, plan.ownerId)) throw new ApiProblem('FORBIDDEN');
@@ -930,24 +962,24 @@ export async function deleteActivityPlan(id: string, session: SessionLike): Prom
 }
 
 /** Independent slot-edit baseline includes only fields permitted by the existing method grants. */
-export async function readActivitySlotBaseline(id: string, slotId: string, session: SessionLike): Promise<components['schemas']['ActivitySlotBaseline']> {
+export async function readActivitySlotBaseline(id: string, slotId: string, session: SessionLike): Promise<ActivitySlotBaselineContract> {
     const {plan, slot, permissions} = await requireActivitySlot(id, slotId, session);
     const configured = await activityService.getActivitySlotRoles(plan.id);
     const values = activitySlotValues(slot, (configured[uuidKey(slot.id)] ?? []).map(role => role.id), permissions);
     if (!Object.keys(values).length) throw new ApiProblem('FORBIDDEN');
-    return {values, editableFields: Object.keys(values) as components['schemas']['ActivitySlotBaseline']['editableFields'],
+    return {values, editableFields: Object.keys(values) as ActivitySlotBaselineContract['editableFields'],
         editToken: comparisonToken('activity-slot', uuidKey(slot.id), session, values)};
 }
 
 /** Slot creation delegates range/time/role validation and saved ordering to Quick Add. */
-export async function createActivitySlot(id: string, body: components['schemas']['ActivityNewSlot'], session: SessionLike): Promise<void> {
+export async function createActivitySlot(id: string, body: ActivityNewSlotContract, session: SessionLike): Promise<void> {
     const {plan} = await requireActivityMethod(id, 'ITEM_ADD', session);
     requireApiProfileId(session);
     await quickAddSlot(plan, {...body, date: body.day}, session);
 }
 
 /** Preserve sparse slot writes and plan-owned role relationships, including explicit removal of every role. */
-export async function patchActivitySlot(id: string, slotId: string, body: components['schemas']['ActivitySlotPatch'], session: SessionLike, token?: string): Promise<void> {
+export async function patchActivitySlot(id: string, slotId: string, body: ActivitySlotPatchContract, session: SessionLike, token?: string): Promise<void> {
     const {plan, permissions} = await requireActivitySlot(id, slotId, session);
     const bundle = await activityPermissionBundle(plan, session);
 
@@ -956,7 +988,7 @@ export async function patchActivitySlot(id: string, slotId: string, body: compon
     async function admitSlot(manager: EntityManager, currentPlan: ActivityPlan, currentSlot: ActivitySlot): Promise<void> {
         if (!sameUuid(currentPlan.id, id)) throw new ApiProblem('NOT_FOUND');
         const currentPermissions = await activityItemPermissions(currentPlan, currentSlot, session, manager);
-        const configured = await activityService.getActivitySlotRoles(id);
+        const configured = await activityService.getActivitySlotRoles(currentPlan.id, undefined, manager);
         const values = activitySlotValues(currentSlot, (configured[uuidKey(currentSlot.id)] ?? []).map(role => role.id), currentPermissions);
         for (const field of Object.keys(body)) {
             if (!Object.hasOwn(values, field)) throw new ApiProblem('FORBIDDEN');
@@ -983,7 +1015,7 @@ export async function removeActivitySlot(id: string, slotId: string, session: Se
 }
 
 /** Ordering baseline discloses only slot identifiers/positions to current reorder callers. */
-export async function readActivityOrderBaseline(id: string, session: SessionLike, requestedStart?: unknown): Promise<components['schemas']['ActivityOrderBaseline']> {
+export async function readActivityOrderBaseline(id: string, session: SessionLike, requestedStart?: unknown): Promise<ActivityOrderBaselineContract> {
     const {plan} = await requireActivityMethod(id, 'ITEM_EDIT', session);
     const window = civilDateWindow(plan.startDate, plan.endDate, settings.value.activityMaxDurationDays, requestedStart);
     const order = (await activityService.getActivitySlotsFlat(id, undefined, window.oversized ? window : undefined))
@@ -992,7 +1024,7 @@ export async function readActivityOrderBaseline(id: string, session: SessionLike
 }
 
 /** Direct ordering persists only submitted positions and leaves saved assignments intact. */
-export async function setActivityOrder(id: string, body: components['schemas']['ActivityOrderInput'], session: SessionLike, token?: string): Promise<void> {
+export async function setActivityOrder(id: string, body: ActivityOrderInputContract, session: SessionLike, token?: string): Promise<void> {
     const {plan} = await requireActivityMethod(id, 'ITEM_EDIT', session);
     const window = civilDateWindow(plan.startDate, plan.endDate, settings.value.activityMaxDurationDays, body.windowStart);
     const current = await activityService.getActivitySlotsFlat(id, undefined, window.oversized ? window : undefined);
@@ -1007,14 +1039,14 @@ export async function setActivityOrder(id: string, body: components['schemas']['
 }
 
 /** Warning previews reuse the existing private sibling projection and opaque exact-overlap acknowledgement. */
-export async function previewActivityAssignment(id: string, slotId: string, body: components['schemas']['ActivityWarningTarget'], session: SessionLike): Promise<AssignmentWarningPreview> {
+export async function previewActivityAssignment(id: string, slotId: string, body: ActivityWarningTargetContract, session: SessionLike): Promise<AssignmentWarningPreview> {
     const {plan} = await requireActivityMethod(id, 'ACCESS_VIEW', session);
     await requireActivitySlot(id, slotId, session);
     return getAssignmentWarningPreview(id, slotId, session as Request['session'], await activityPermissionBundle(plan, session), body);
 }
 
 /** Self commands retain distinct whole-slot/named-role behavior, deadline rules and the existing locked warning check. */
-export async function setActivityAssignment(id: string, slotId: string, body: components['schemas']['ActivityAssignmentInput'], session: SessionLike): Promise<void> {
+export async function setActivityAssignment(id: string, slotId: string, body: ActivityAssignmentInputContract, session: SessionLike): Promise<void> {
     const {plan, permissions} = await requireActivityMethod(id, 'ACCESS_VIEW', session);
     const profileId = requireApiProfileId(session);
     await requireActivitySlot(id, slotId, session);
@@ -1046,31 +1078,31 @@ export async function removeActivityAssignment(id: string, assignmentId: string,
     await deleteAssignment(Number(assignmentId));
 }
 
-/** Role creation retains the existing controller's name/default semantics and plan ownership. */
-export async function createActivityRole(id: string, body: components['schemas']['ActivityRoleInput'], session: SessionLike): Promise<void> {
+/** Role creation retains the slot feature's name/default semantics and plan ownership. */
+export async function createActivityRole(id: string, body: ActivityRoleInputContract, session: SessionLike): Promise<void> {
     const {plan} = await requireActivityMethod(id, 'MANAGE_ASSIGNMENTS', session);
     await addActivityRole(plan, {...body, isDefault: body.isDefault ? 'on' : undefined});
 }
 
 /** Organizer role assignment keeps the same signed-up participants, named-role quotas and replacement transaction. */
-export async function setActivityRoleAssignments(id: string, slotId: string, body: components['schemas']['ActivityRoleAssignmentsInput'], session: SessionLike): Promise<void> {
+export async function setActivityRoleAssignments(id: string, slotId: string, body: ActivityRoleAssignmentsInputContract, session: SessionLike): Promise<void> {
     const {permissions} = await requireActivitySlot(id, slotId, session);
     if (!permissions.allow('MANAGE_ASSIGNMENTS', 'MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
     await updateRoleAssignments(slotId, body);
 }
 
 /** Shared text creation remains distinct from local schedule filters and requires the management grant. */
-export async function createActivityTextField(id: string, body: components['schemas']['ActivityTextFieldInput'], session: SessionLike): Promise<void> {
+export async function createActivityTextField(id: string, body: ActivityTextFieldInputContract, session: SessionLike): Promise<void> {
     await requireActivityMethod(id, 'MANAGE_REQUIREMENTS', session);
     await createTextField(id, body);
 }
 
 /** Shared text writes retain ACCESS_VIEW for text and the additional MANAGE_REQUIREMENTS title grant. */
-export async function patchActivityTextField(id: string, fieldId: string, body: components['schemas']['ActivityTextFieldPatch'], session: SessionLike, token?: string): Promise<void> {
+export async function patchActivityTextField(id: string, fieldId: string, body: ActivityTextFieldPatchContract, session: SessionLike, token?: string): Promise<void> {
     const {plan} = await requireActivityMethod(id, 'ACCESS_VIEW', session);
 
     // Text/title baselines are private to their existing method grants; shared
-    // persistence remains the unchanged shared controller operation below.
+    // persistence remains with the shared text feature operation.
     const field = await activityService.getActivityPlanTextFieldById(fieldId);
     if (!field || !sameUuid(field.entityId, id)) throw new ApiProblem('NOT_FOUND');
     const permissions = await activityPermissions(plan, session);
@@ -1089,7 +1121,7 @@ export async function removeActivityTextField(id: string, fieldId: string, sessi
 /** Project private requirement inputs explicitly, retaining the shared pure engine's
  * saved analysis and calculation inputs without sending ORM relations or profile records. */
 export async function readActivityRequirements(id: string, session: SessionLike, page = 1,
-    section: RequirementPageSection = 'stays'): Promise<components['schemas']['ActivityRequirements']> {
+    section: RequirementPageSection = 'stays'): Promise<ActivityRequirementsContract> {
 
     // Requirement management has its own method grant, separate from page admission.
     const {plan: currentPlan} = await requireActivityMethod(id, 'MANAGE_REQUIREMENTS', session);
@@ -1145,28 +1177,28 @@ export async function readActivityRequirements(id: string, session: SessionLike,
 }
 
 /** Preserve the settings transaction and omission retention, with explicit saved-ID removal. */
-export async function saveActivityRequirements(id: string, input: components['schemas']['ActivityRequirementsInput'], session: SessionLike): Promise<void> {
+export async function saveActivityRequirements(id: string, input: ActivityRequirementsInputContract, session: SessionLike): Promise<void> {
 
-    // The existing controller owns all requirement decisions and its transaction lifecycle.
+    // The requirements feature owns configuration decisions and its transaction lifecycle.
     await requireActivityMethod(id, 'MANAGE_REQUIREMENTS', session);
     const {removedOverrideIds = [], ...settings} = input;
     await updateRequirements(id, settings, removedOverrideIds);
 }
 
 /** Recommendations display only their slot labels, never full slot persistence records. */
-function activityRecommendationSlot(slot: Pick<ActivitySlot, 'id' | 'title' | 'day' | 'startTime' | 'endTime'>): components['schemas']['ActivityRecommendationSlot'] {
+function activityRecommendationSlot(slot: Pick<ActivitySlot, 'id' | 'title' | 'day' | 'startTime' | 'endTime'>): ActivityRecommendationSlotContract {
     return {id: slot.id, title: slot.title, day: slot.day, startTime: slot.startTime ?? null, endTime: slot.endTime ?? null};
 }
 
 /** Domain job diagnostics remain server-owned; status and identity are sufficient
  * for the localized terminal presentation without exposing worker or database errors. */
-function activityRecommendationJob(job: RecommendationJobView): components['schemas']['ActivityRecommendationJob'] {
+function activityRecommendationJob(job: RecommendationJobView): ActivityRecommendationJobContract {
     return {id: job.id, planId: job.planId, status: job.status, createdAt: job.createdAt, updatedAt: job.updatedAt,
         ...(job.recommendationCount === undefined ? {} : {recommendationCount: job.recommendationCount})};
 }
 
 /** Whitelist a warning's operation identity after the shared warning owner redacts sibling details. */
-function activityRecommendationWarnings(results: RecommendationWarningResult[]): components['schemas']['ActivityRecommendationWarning'][] {
+function activityRecommendationWarnings(results: RecommendationWarningResult[]): ActivityRecommendationWarningContract[] {
 
     // Existing domain warnings are plain scalar projections; normalize their optional profile shape.
     return results.map(result => ({recommendation: {
@@ -1180,7 +1212,7 @@ function activityRecommendationWarnings(results: RecommendationWarningResult[]):
 
 /** Entry intentionally retains workspace maintenance/enqueue semantics. Recovery reads and
  * domain-job observation never call that mutation path, so periodic reads cannot start work. */
-export async function readActivityRecommendations(id: string, session: SessionLike, enter = false): Promise<components['schemas']['ActivityRecommendations']> {
+export async function readActivityRecommendations(id: string, session: SessionLike, enter = false): Promise<ActivityRecommendationsContract> {
 
     // Independently authorize the private recommendation workspace on every invocation.
     await requireActivityMethod(id, 'MANAGE_ASSIGNMENTS', session);
@@ -1203,7 +1235,7 @@ export async function readActivityRecommendations(id: string, session: SessionLi
 }
 
 /** Preview the exact batch with existing source validation and permission-redacted collisions. */
-export async function previewActivityRecommendations(id: string, input: components['schemas']['ActivityRecommendationReview'], session: SessionLike): Promise<components['schemas']['ActivityRecommendationPreview']> {
+export async function previewActivityRecommendations(id: string, input: ActivityRecommendationReviewContract, session: SessionLike): Promise<ActivityRecommendationPreviewContract> {
 
     // Preview remains read-only; its opaque overlap digest grants no broader authority.
     await requireActivityMethod(id, 'MANAGE_ASSIGNMENTS', session);
@@ -1214,15 +1246,15 @@ export async function previewActivityRecommendations(id: string, input: componen
 /** Apply once and prepare all finite completion variants before assignment commit.
  * Existing guarded generation reports a separate outcome; postcommit delivery
  * cannot repeat projection, authorization or the assignment operation. */
-export async function applyActivityRecommendations(id: string, input: components['schemas']['ActivityRecommendationApplication'],
+export async function applyActivityRecommendations(id: string, input: ActivityRecommendationApplicationContract,
     session: SessionLike, prepare?: ApiCommandPreparation<Readonly<Record<RecommendationGenerationOutcome,
-        components['schemas']['ActivityRecommendationApplyResult']>>>): Promise<components['schemas']['ActivityRecommendationApplyResult']> {
+        ActivityRecommendationApplyResultContract>>>): Promise<ActivityRecommendationApplyResultContract> {
 
-    // The existing controller rechecks the warning review before its transaction writes.
+    // The recommendation feature rechecks the warning review before its transaction writes.
     await requireActivityMethod(id, 'MANAGE_ASSIGNMENTS', session);
-    let variants: Record<RecommendationGenerationOutcome, components['schemas']['ActivityRecommendationApplyResult']>;
+    let variants: Record<RecommendationGenerationOutcome, ActivityRecommendationApplyResultContract>;
 
-    /** Project the same safe committed evidence before any variant is serialized. */
+    /** Project the applied summary inside the transaction before any completion variant is serialized. */
     function prepareApplication(result: RecommendationApplicationSummary): void {
         const data = {applied: result.applied, skipped: result.skipped,
             warnings: activityRecommendationWarnings(result.warnings)};
@@ -1238,7 +1270,7 @@ export async function applyActivityRecommendations(id: string, input: components
 }
 
 /** Explicit generation reuses the existing coordinator and coalescing identity. */
-export async function generateActivityRecommendations(id: string, session: SessionLike): Promise<components['schemas']['ActivityRecommendationQueued']> {
+export async function generateActivityRecommendations(id: string, session: SessionLike): Promise<ActivityRecommendationQueuedContract> {
 
     // Generation remains a deliberate command; ordinary snapshots cannot dispatch it.
     await requireActivityMethod(id, 'MANAGE_ASSIGNMENTS', session);
@@ -1247,84 +1279,12 @@ export async function generateActivityRecommendations(id: string, session: Sessi
 }
 
 /** Observe only the specified domain job, including its current terminal state. */
-export async function readActivityRecommendationJob(id: string, jobId: string, session: SessionLike): Promise<components['schemas']['ActivityRecommendationJobResult']> {
+export async function readActivityRecommendationJob(id: string, jobId: string, session: SessionLike): Promise<ActivityRecommendationJobResultContract> {
 
     // The existing owner scopes job identity to this plan and returns missing jobs honestly.
     await requireActivityMethod(id, 'MANAGE_ASSIGNMENTS', session);
     const result = await getAutoRecommendationJob(id, jobId);
     return {job: activityRecommendationJob(result.job)};
-}
-
-/** Render the existing UTC print schedule from controller-selected data without reading or mutating persistence. */
-function presentActivitySchedule(plan: ActivityPlan,
-    slotsByDate: Awaited<ReturnType<typeof activityService.getActivitySlots>>, assigneeLists: SlotAssignmentMap,
-    slotRoles: Awaited<ReturnType<typeof activityService.getActivitySlotRoles>>,
-    textFields: Awaited<ReturnType<typeof activityService.getActivityPlanTextFields>>, participantCount: number, window: CivilDateWindow) {
-    const calendar = activityPrintCalendar(window, dayKey => (slotsByDate[dayKey] || []).map(slot => ({
-        ...slot, assignees: assigneeLists[uuidKey(slot.id)] || [], roles: slotRoles[uuidKey(slot.id)] || [],
-    })));
-    return {plan, window, event: plan.event, days: calendar.days, weeks: calendar.weeks, textFields,
-        counters: {participants: participantCount, ...calendar.counters}, generatedAt: new Date().toISOString()};
-}
-
-/** Use the same calendar/occupancy and Pug format for admitted restricted output, without raw source rows. */
-export function presentPermissionActivitySchedule(content: PermissionActivityContent,
-    window: CivilDateWindow): PermissionActivityPrintData {
-    const slotsByDay = new Map<string, PermissionActivityPrintSlot[]>();
-    for (const slot of content.slots) {
-        const day = slotsByDay.get(slot.day) ?? [];
-        day.push({title: slot.title,
-            description: slot.description, startTime: slot.startTime, endTime: slot.endTime,
-            maxAssignees: slot.maxAssignees, assignedCount: slot.assignedCount,
-            assignees: slot.participants.rows.map(participant => ({name: participant.name, roles: participant.roles})),
-            hiddenParticipantCount: slot.participants.hiddenCount});
-        slotsByDay.set(slot.day, day);
-    }
-    const calendar = activityPrintCalendar(window, dayKey => slotsByDay.get(dayKey) ?? []);
-    return {plan: {title: content.title, startDate: content.startDate, endDate: content.endDate,
-        ...(content.description !== undefined ? {description: content.description} : {})}, window, ...calendar,
-        ...(content.textFields !== undefined ? {textFields: content.textFields.map(field => ({title: field.title, text: field.text}))} : {}),
-        generatedAt: new Date().toISOString()};
-}
-
-/** Group caller-selected print rows by the existing UTC civil weeks; roster projection never supplies occupancy. */
-function activityPrintCalendar<Slot extends ActivityPrintOccupancy>(window: CivilDateWindow,
-    slotsForDay: ActivityPrintDaySlots<Slot>): ActivityPrintCalendar<Slot> {
-
-    // Stored plan dates already passed feature admission. Reuse the same civil
-    // Monday-week enumeration as creation and versioned schedule presentation.
-    const dayMap = new Map<string, ActivityPrintDay<Slot>>();
-    const weeks: ActivityPrintWeek<Slot>[] = [];
-    for (const week of civilDateWeeks(window.startDate, window.endDate)) {
-        const days: ActivityPrintDay<Slot>[] = [];
-        for (const dayKey of week.days) {
-            const weekday = (new Date(dayKey + 'T00:00:00Z').getUTCDay() + 6) % 7;
-            const slots = slotsForDay(dayKey);
-            const day = {date: dayKey, dayIndex: weekday, slots};
-            dayMap.set(dayKey, day);
-            days.push(day);
-        }
-        weeks.push({start: week.start, days});
-    }
-
-    // Counters use complete supplied slot occupancy, independently of visible assignee names.
-    const slotList = Array.from(dayMap.values()).flatMap((d) => d.slots);
-    let empty = 0, open = 0;
-
-    for (const slot of slotList) {
-        if (slot.assignedCount === 0) empty++;
-        if (listCapacityState(slot.assignedCount, slot.maxAssignees).open) open++;
-    }
-
-    return {
-        days: Array.from(dayMap.values()),
-        weeks,
-        counters: {
-            slots: slotList.length,
-            open,
-            empty,
-        },
-    };
 }
 
 /** Decode the existing requirement form into its optional settings and replacement row sets. */
@@ -1349,9 +1309,9 @@ function preprocessRequirementUpdate(body: any) {
     });
 
     const schema = Joi.object({
-        assignmentMode: Joi.string().valid("FREE", "REQUIRED").optional(),
+        assignmentMode: Joi.string().valid(...activityAssignmentModes).optional(),
         generalRequiredShifts: Joi.number().integer().min(0).allow(null).optional(),
-        roundingMode: Joi.string().valid("CEIL", "ROUND", "FLOOR").allow(null).optional(),
+        roundingMode: Joi.string().valid(...activityRoundingModes).allow(null).optional(),
         bindingDeadline: Joi.alternatives()
             .try(Joi.date().iso(), Joi.string().allow(null, ""))
             .optional()

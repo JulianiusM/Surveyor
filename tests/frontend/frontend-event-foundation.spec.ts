@@ -1,9 +1,23 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {EntityMetadataEditorHandle} from '../../src/types/FrontendEntityTypes';
+
+/** Exercise Event entry intents, multipart creation and shared metadata adapters with real frontend owners.
+ * Controlled admission and scalar responses expose cache retirement, retained files and explicit draft
+ * reconciliation; these fixtures establish neither server permissions nor persisted Event changes. */
+
+import type {
+    EventCreateContextContract,
+    EventCreateInputContract,
+    EventMetadataContract,
+    EventMetadataPatchContract,
+    EventMetadataValuesContract,
+    EventResourceEntryContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
+import type {EntityMetadataEditorHandle} from '../../src/types/browser/FrontendEntityTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -14,11 +28,11 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {eventKeys} from '../../src/frontend/app/queryKeys';
+import {eventKeys} from '../../src/frontend/app/queries/queryKeys';
 import EventCreatePage from '../../src/frontend/features/event/EventCreatePage.vue';
-import EventMetadataFields from '../../src/frontend/features/event/EventMetadataFields.vue';
+import EventMetadataFields from '../../src/frontend/features/event/settings/EventMetadataFields.vue';
 import EventEntry from '../../src/frontend/features/event/EventEntry.vue';
-import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
+import TimezonePicker from '../../src/frontend/components/forms/TimezonePicker.vue';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getEventCreateEntry',
@@ -34,7 +48,7 @@ beforeAll(() => prepareFrontendInputContracts([
 
 const eventId = '11111111-1111-4111-8111-111111111111';
 const secondId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'event-foundation-context-1234567890', csrfToken: 'event-foundation-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: eventId, name: 'Organizer'}, profiles: [{id: eventId, name: 'Organizer'}],
@@ -42,8 +56,8 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
 const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
-const definitions: components['schemas']['EventCreateContext'] = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
-const copied: components['schemas']['EventCreateInput'] = {title: 'First copy', startDate: '2027-06-01', endDate: '2027-06-03',
+const definitions: EventCreateContextContract = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
+const copied: EventCreateInputContract = {title: 'First copy', startDate: '2027-06-01', endDate: '2027-06-03',
     deadlineTz: 'Europe/Berlin', bindingDeadline: '', defaultPermissions: defaults};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
@@ -54,6 +68,7 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Encode controlled same-actor JSON with the chosen comparison token and HTTP status. */
 function json(value: unknown, token = '"metadata-original"', status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context, ETag: token}});
 }
@@ -93,6 +108,7 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
     return {root, wrapper: root.findComponent(component), request, context, router};
 }
 
+/** Refuse commands and supply create/copy admission for the requested source; no source identity is persisted. */
 function readCreation(request: Request): Promise<Response> {
     if (request.method !== 'GET') throw new Error('Creation fixture accepts reads only.');
     const path = new URL(request.url).pathname;
@@ -100,6 +116,7 @@ function readCreation(request: Request): Promise<Response> {
     return Promise.resolve(json({entry: {kind: 'render'}, context: definitions}));
 }
 
+/** Publish an exact browser-owned FileList through the mounted chooser's native change event. */
 function selectImage(input: HTMLInputElement): File {
     const selection = new DataTransfer();
     const file = new File(['header'], 'selected.png', {type: 'image/png'});
@@ -111,6 +128,9 @@ function selectImage(input: HTMLInputElement): File {
 
 describe('Event foundation production consumers', () => {
     it('retires warm entry intents after a missing Event and requires fresh admission before showing another page intent', async () => {
+
+        // Warm each independent intent, then deny one resource and hold fresh
+        // admin admission so a cached render decision cannot reopen its subtree.
         const detail = `/event/${eventId}`;
         let missing = false;
         let holdAdmin = false;
@@ -149,7 +169,7 @@ describe('Event foundation production consumers', () => {
         expect(wrapper.text()).toContain('Event not found.');
         expect(context.queryClient.getQueryCache().findAll({queryKey: eventKeys.entry(session.context, eventId, 'guest')})).toHaveLength(0);
         expect(context.queryClient.getQueryCache().findAll({queryKey: eventKeys.entry(session.context, eventId, 'admin')})).toHaveLength(0);
-        const remaining = context.queryClient.getQueriesData<components['schemas']['EventResourceEntry']>({queryKey: eventKeys.entry(session.context, eventId, 'detail')});
+        const remaining = context.queryClient.getQueriesData<EventResourceEntryContract>({queryKey: eventKeys.entry(session.context, eventId, 'detail')});
         expect(remaining).toHaveLength(1);
         expect(remaining[0]?.[1]?.entry).toMatchObject({kind: 'denied', status: 404});
 
@@ -166,7 +186,7 @@ describe('Event foundation production consumers', () => {
     });
 
     it.each(['0', '001.50', ''])('submits one admitted multipart creation with raw capacity %j', async capacity => {
-        const writes: components['schemas']['EventCreateInput'][] = [];
+        const writes: EventCreateInputContract[] = [];
         let deliveredImage: FormDataEntryValue | null = null;
         let finishCreation: (TestVoidCallback) | undefined;
         const {wrapper, request, router} = await mounted(EventCreatePage, async request => {
@@ -269,14 +289,14 @@ describe('Event foundation production consumers', () => {
     });
 
     it('preserves an omitted stored deadline during unrelated edits and submits the displayed wall time together with a changed zone', async () => {
-        let value: components['schemas']['EventMetadata'] = {id: eventId, values: {title: 'Camp', bindingDeadline: '2027-05-01T12:30:45', deadlineTz: 'Europe/Berlin'},
+        let value: EventMetadataContract = {id: eventId, values: {title: 'Camp', bindingDeadline: '2027-05-01T12:30:45', deadlineTz: 'Europe/Berlin'},
             editableFields: ['title', 'bindingDeadline', 'deadlineTz'], editToken: '"edit-field-original"'};
-        const patches: components['schemas']['EventMetadataPatch'][] = [];
+        const patches: EventMetadataPatchContract[] = [];
         const {wrapper, context, request} = await mounted(EventMetadataFields, async request => {
             if (request.method === 'PATCH') {
-                const patch = await request.json() as components['schemas']['EventMetadataPatch'];
+                const patch = await request.json() as EventMetadataPatchContract;
                 patches.push(patch);
-                value = {...value, values: {...value.values, ...patch} as components['schemas']['EventMetadataValues'], editToken: '"edit-field-updated"'};
+                value = {...value, values: {...value.values, ...patch} as EventMetadataValuesContract, editToken: '"edit-field-updated"'};
             }
             return json(value, patches.length ? '"metadata-updated"' : '"metadata-original"');
         }, '/event/create', {eventId});
@@ -322,14 +342,14 @@ describe('Event foundation production consumers', () => {
     it.each(['stale read', 'lost save response'] as const)(
         'preserves false, zero and empty comparison values through Event %s review and translation',
         async function reviewsEventScalarValues(outcome) {
-            const original: components['schemas']['EventMetadata'] = {id: eventId,
+            const original: EventMetadataContract = {id: eventId,
                 values: {title: 'Original', description: null, location: '',
                     maxParticipants: outcome === 'stale read' ? 0 : 1,
                     requireDietaryInfo: false, allowDietComment: true},
                 editableFields: ['title', 'description', 'location', 'maxParticipants', 'requireDietaryInfo', 'allowDietComment'],
                 editToken: '"edit-original"'};
             let current = original;
-            const patches: components['schemas']['EventMetadataPatch'][] = [];
+            const patches: EventMetadataPatchContract[] = [];
             const {wrapper, context, request} = await mounted(EventMetadataFields, deliverMetadata,
                 '/event/create', {eventId});
 
@@ -337,7 +357,7 @@ describe('Event foundation production consumers', () => {
              * Only delivery is substituted; the shared editor owns reads, drafts and review. */
             async function deliverMetadata(request: Request): Promise<Response> {
                 if (request.method === 'PATCH') {
-                    const patch = await request.json() as components['schemas']['EventMetadataPatch'];
+                    const patch = await request.json() as EventMetadataPatchContract;
                     patches.push(patch);
                     if (outcome === 'lost save response' && patches.length === 1) throw new TypeError('Response was lost');
 

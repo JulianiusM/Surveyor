@@ -1,3 +1,7 @@
+# Composes the version-one application API from feature-owned operations and neutral shared schemas.
+# Build-time generation follows these references to publish server/browser types, validators and operation metadata.
+# Feature files retain their actual request/response ownership; this root supplies one version, session security
+# declaration and exported contract inventory without importing private implementation types or defining business authority.
 openapi: 3.1.1
 x-surveyor-api-compatibility: v1-2026-10-20-decimal-contracts
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
@@ -994,3 +998,41 @@ components:
       $ref: ./common.yaml#/schemas/position
     orderToken:
       $ref: ./common.yaml#/schemas/orderToken
+    ActivityAssignmentMode:
+      $ref: ./activity.yaml#/schemas/ActivityAssignmentMode
+    ActivityRoundingMode:
+      $ref: ./activity.yaml#/schemas/ActivityRoundingMode
+    ActivityRecommendationStatus:
+      $ref: ./activity.yaml#/schemas/ActivityRecommendationStatus
+    ActivityRecommendationOperation:
+      $ref: ./activity.yaml#/schemas/ActivityRecommendationOperation
+    SurveyAnswerValue:
+      $ref: ./surveys.yaml#/schemas/SurveyAnswerValue
+    FinancePoolStatus:
+      $ref: ./finance.yaml#/schemas/FinancePoolStatus
+    FinanceSubmissionState:
+      $ref: ./finance.yaml#/schemas/FinanceSubmissionState
+    FinanceInvoiceStatus:
+      $ref: ./finance.yaml#/schemas/FinanceInvoiceStatus
+    FinanceShareStatus:
+      $ref: ./finance.yaml#/schemas/FinanceShareStatus
+    FinancePoolDistribution:
+      $ref: ./finance.yaml#/schemas/FinancePoolDistribution
+    ApiRetryPolicy:
+      $ref: ./common.yaml#/schemas/ApiRetryPolicy
+    ApiPrecondition:
+      $ref: ./common.yaml#/schemas/ApiPrecondition
+    ApiCommandPolicy:
+      $ref: ./common.yaml#/schemas/ApiCommandPolicy
+    EntityRootType:
+      $ref: ./common.yaml#/schemas/EntityRootType
+    ListCreationInput:
+      $ref: ./common.yaml#/schemas/ListCreationInput
+    ListDuplicateFields:
+      $ref: ./common.yaml#/schemas/ListDuplicateFields
+    ListCreationTitle:
+      $ref: ./common.yaml#/schemas/ListCreationTitle
+    ListCopiedTitle:
+      $ref: ./common.yaml#/schemas/ListCopiedTitle
+    ListDescriptionValue:
+      $ref: ./common.yaml#/schemas/ListDescriptionValue

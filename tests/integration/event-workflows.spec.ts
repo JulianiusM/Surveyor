@@ -14,11 +14,21 @@
  * limitations under the License.
  */
 
+/**
+ * Exercises native Event user stories through real feature/controller operations and TypeORM persistence.
+ * The three scenarios cover creation and sparse settings, owner-scoped discovery and actual linked-root
+ * queries; registration identity/dietary replacement and chronological discovery; and capacity plus
+ * locked deadline-link consumption. Existing child DBAL creators deliberately establish relationship
+ * fixtures directly. Legacy owner-as-member admission remains distinct from an actual attendance row.
+ * Tracked setup/case callbacks and drain hooks own registered database work; this file starts no HTTP
+ * server, cookie login, browser workflow or normalized permission activation.
+ */
+
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import * as eventController from '../../src/backend/controller/eventController';
 import {
     canBypassDeadlineWithToken, isEventFull, listDeadlineBypassLinks, updateRegistrationDates,
-} from '../../src/backend/modules/event/registration';
+} from '../../src/backend/modules/event/participation/registration';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
@@ -35,24 +45,64 @@ import {
 let owner: Profile;
 let participant: Profile;
 
+/**
+ * Initialize the guarded disposable schema and persist independent owner and participant Profiles.
+ * The beforeAll caller registers this whole asynchronous lifetime with the shared fixture tracker.
+ * Return only after both identities are saved; initialization/persistence failures remain hook failures
+ * rather than supplying synthetic actors or modifying the normal native Event behavior.
+ */
 async function prepareNativeIntegrationFixture(): Promise<void> {
+
+    // Rebuild only the guarded disposable schema before any story-specific Event or attendance can exist.
     await initializeIntegrationDatabase();
+
+    // Keep the organizer and registering participant on separate persisted account/Profile relationships.
     owner = await persistIntegrationProfile();
     participant = await persistIntegrationProfile();
 }
-beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); });
+beforeAll(
+
+    /**
+     * Run the native fixture initializer through the existing integration database callback tracker.
+     * Await actual schema and Profile preparation before any Event story starts under the existing hook budget.
+     * The setup establishes no HTTP Session, attendance row or expected permission result.
+     */
+    async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); });
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 
-afterAll(async () => {
-    await drainIntegrationDatabaseFixtures();
-    await closeIntegrationDatabase();
-});
+afterAll(
 
+    /**
+     * Await all registered Event fixture callbacks before closing this file's integration datasource.
+     * Cases retain their own native operation outcomes while the shared lifetime owner prevents teardown
+     * from outrunning registered work. This hook performs no Event deletion or installed-data conversion.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
+
+/**
+ * Register three native Event stories covering saved creation/settings, attendance and linked-root discovery.
+ * The cases reuse distinct prepared owner/participant Profiles but create their own Events and actual child rows.
+ * Capacity and deadline-link observations remain separate persisted witnesses; owner-as-member admission does
+ * not imply attendance. Setup, draining and datasource closure remain with this file's surrounding hooks.
+ */
 describe('event user stories', () => {
+
+    /**
+     * Create an actual Event and a foreign owner's witness, then require owner-list filtering and saved creation fields.
+     * Apply title/description and date/metadata changes through the existing DBAL methods, including opposite
+     * flag transitions. Legacy owner membership is checked separately from attendance, and genuine Activity,
+     * Packing and Drivers roots provide relationship-discovery witnesses without replacing their services.
+     */
     it('creates, edits and discovers the actual Event and its linked modules', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Workflow event', 20);
+
         {
+
+            // Inspect actual creation defaults and contrast a separately owned Event so owner-list filtering has a positive exclusion witness.
             expect(await eventService.getEventById(eventId)).toMatchObject({
                 id: eventId,
                 title: 'Workflow event',
@@ -69,7 +119,10 @@ describe('event user stories', () => {
             expect(ownedIds).toContain(eventId);
             expect(ownedIds).not.toContain(otherEventId);
         }
+
         {
+
+            // Update title and description through their native DBAL owners, then reread the saved Event instead of trusting the caller object.
             await eventService.updateEventTitle(eventId, 'Participant title');
             await eventService.updateEventDescription(eventId, 'Participant description');
             expect(await eventService.getEventById(eventId)).toMatchObject({
@@ -77,7 +130,10 @@ describe('event user stories', () => {
                 description: 'Participant description'
             });
         }
+
         {
+
+            // Change saved dates and metadata, including form-to-column flag mappings and the opposite dietary option transition.
             await eventService.updateEventDates(eventId, '2027-07-01', '2027-07-05');
             await eventService.updateEventMeta(eventId, {
                 location: 'Mountain',
@@ -114,10 +170,16 @@ describe('event user stories', () => {
             expect(Boolean(enabled?.requireDietaryInfo)).toBe(true);
             expect(Boolean(enabled?.allowDietComment)).toBe(true);
         }
+
         {
+
+            // Check the native Event-owner membership exception separately; this does not create or count an attendance row.
             expect(await eventService.isRegisteredForEvent(owner.id, eventId)).toBe(true);
         }
+
         {
+
+            // Create genuine linked Activity, Packing and Drivers roots through their services and require each relationship query to find its saved child.
             const activityId = await activityService.createActivityPlanTx(owner.id, 'Event activity', 'Shared', '2027-06-01', '2027-06-03', [], eventId);
             const packingId = await packingService.createPackingListTx(owner.id, 'Event packing', 'Shared', [], eventId);
             const driversId = await driverService.createDriversList(owner.id, 'Event drivers', 'Shared', eventId);
@@ -127,21 +189,36 @@ describe('event user stories', () => {
         }
     }));
 
+    /**
+     * Register the participant through the native feature path and repeatedly update the same attendance identity.
+     * Require dietary deduplication with saved allergy notes, then complete replacement by later scalar choices.
+     * A later real Event supplies the chronological discovery witness; organizer date editing and deletion
+     * finish against the original Event's registration with saved-date and absence checks.
+     */
     it('retains native registration updates, dietary replacement, discovery and deletion', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Workflow event', 20);
+
         {
+
+            // Register the actual participant through native admission and inspect its saved arrival and departure dates.
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
             expect(await eventService.getRegistrationFor(participant.id, eventId)).toMatchObject({
                 arrivalDate: '2027-06-01',
                 departureDate: '2027-06-03'
             });
         }
+
         {
+
+            // Update that same Profile/Event attendance repeatedly and require one registration rather than duplicate insertion.
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-02'});
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-02', departureDate: '2027-06-03'});
             expect(await eventService.getRegistrationsForEvent(eventId)).toHaveLength(1);
         }
+
         {
+
+            // Submit duplicate dietary choices with allergy notes and inspect the canonical saved choices and supplementary text.
             await registerEventAttendance(eventId, participant, {
                 arrivalDate: '2027-06-01', departureDate: '2027-06-03',
                 dietary: ['VEGETARIAN', 'VEGETARIAN', 'ALLERGIES'], allergyNotes: 'Peanuts',
@@ -153,7 +230,10 @@ describe('event user stories', () => {
                 additionalInfo: 'Peanuts'
             }));
         }
+
         {
+
+            // Replace earlier dietary state with successive scalar choices; the final saved set must contain only the latest choice.
             await registerEventAttendance(eventId, participant, {
                 arrivalDate: '2027-06-01',
                 departureDate: '2027-06-03',
@@ -166,7 +246,10 @@ describe('event user stories', () => {
             });
             expect((await eventService.getRegistrationFor(participant.id, eventId))?.dietaryChoices).toMatchObject([{choice: 'VEGAN'}]);
         }
+
         {
+
+            // Persist a later Event and real attendance on both so chronological participant discovery has two distinct dated witnesses.
             const laterId = await eventService.createEventTx(owner.id, {
                 title: 'Later event',
                 startDate: '2027-08-01',
@@ -177,7 +260,10 @@ describe('event user stories', () => {
             const registered = await eventService.getRegisteredEventsFor(participant.id);
             expect(registered.findIndex((event) => event.id === laterId)).toBeLessThan(registered.findIndex((event) => event.id === eventId));
         }
+
         {
+
+            // Edit dates through the organizer registration operation using the actual saved registration ID and Event relationship.
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-02'});
             const registration = await eventService.getRegistrationFor(participant.id, eventId);
             const event = await eventService.getEventById(eventId);
@@ -190,7 +276,10 @@ describe('event user stories', () => {
                 departureDate: '2027-06-03'
             });
         }
+
         {
+
+            // Delete that actual registration through the native controller and reread absence under the same parent.
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
             const registration = await eventService.getRegistrationFor(participant.id, eventId);
             const event = await eventService.getEventById(eventId);
@@ -199,17 +288,32 @@ describe('event user stories', () => {
         }
     }));
 
+    /**
+     * Compare unlimited capacity with a one-place Event filled by the actual participant.
+     * On a separate expired Event, issue a genuine one-use link and inspect it before native registration.
+     * Submission must consume that token in the real registration transaction, after which link listing
+     * reports consumed and the same bearer token no longer qualifies a deadline bypass.
+     */
     it('retains unlimited and full capacity plus actual one-use deadline bypass consumption', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Unlimited event', null);
+
         {
+
+            // Read unlimited capacity from the actual null-limit Event before any attendee is registered.
             expect(await isEventFull(eventId)).toBe(false);
         }
+
         {
+
+            // Constrain that Event to one place, persist real attendance and require its current capacity calculation to report full.
             await eventService.updateEventMeta(eventId, {maxParticipants: 1});
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
             expect(await isEventFull(eventId)).toBe(true);
         }
+
         {
+
+            // Use a separate expired Event for the token story so capacity and deadline-use witnesses cannot accidentally share state.
             const eventId = await createIntegrationEvent(owner.id, 'Workflow event', 20);
 
             const link = await eventService.createDeadlineBypassLink(eventId, owner.user!.id, {maxUses: 1});

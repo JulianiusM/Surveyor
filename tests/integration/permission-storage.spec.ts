@@ -1,14 +1,17 @@
-import type {TestValueCallback, TestVoidCallback, TestValueFactory} from '../../src/types/TestTypes';
-import type {TestPermissionStorageHandles} from '../../src/types/TestPermissionTypes';
-import type {TestResourceReferenceRow} from '../../src/types/TestDomainTypes';
+/**
+ * Exercises prepared normalized policy/storage owners directly over real synchronized storage and the existing
+ * identity/root transaction entries. Controlled SQL scheduling retains actual rows, locks and native failures.
+ * Lifecycle cleanup is shared with real feature deletion/relinking, while these fixtures do not activate normalized
+ * routes or establish end-user grant admission merely by entering the storage transaction.
+ */
+import type {TestValueCallback, TestVoidCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
+import type {TestPermissionStorageHandles} from '../../src/types/tests/TestPermissionTypes';
+import type {TestResourceReferenceRow} from '../../src/types/tests/TestDomainTypes';
 import type {EntityManager, QueryRunner} from 'typeorm';
 import {QueryFailedError} from 'typeorm';
-import type {
-    PermissionCell, PermissionCompiledSourceRow, PermissionPair, PermissionResourceReference, PermissionCellParent,
-    PermissionHeaderTarget, PermissionStoredDecision,
-} from '../../src/types/PermissionTypes';
+import type {PermissionCell, PermissionCompiledSourceRow, PermissionPair, PermissionResourceReference, PermissionCellParent, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/server/PermissionTypes';
 
-import type {EntityType} from '../../src/types/UtilTypes';
+import type {EntityType} from '../../src/types/shared/UtilityTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as activityController from '../../src/backend/controller/activityController';
@@ -17,7 +20,7 @@ import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
+import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
@@ -39,10 +42,10 @@ import {Session} from '../../src/backend/modules/database/entities/session/Sessi
 import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
 import * as lifecycle from '../../src/backend/modules/database/services/EntityLifecycleService';
 import * as storage from '../../src/backend/modules/database/services/PermissionStorageService';
-import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageScopeError';
+import {PermissionStorageScopeError} from '../../src/backend/modules/database/errors';
 import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/PermissionSourceService';
-import * as policies from '../../src/backend/modules/permissions/policies';
-import {compilePermissionPolicy, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
+import * as policies from '../../src/backend/modules/permissions/management/policies';
+import {compilePermissionPolicy, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
@@ -51,8 +54,12 @@ import * as surveyService from '../../src/backend/modules/database/services/Surv
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
 import {archiveEntity} from '../../src/backend/modules/entityArchival';
-import * as identity from '../../src/backend/modules/identity';
-import {cleanupOrphanPermissionState, runPermissionCleanup} from '../../src/backend/modules/permissions/cleanup';
+import {
+    migrateProfile,
+    deactivateProfile,
+    updateProfile
+} from '../../src/backend/modules/identity/profiles/lifecycle';
+import {cleanupOrphanPermissionState, runPermissionCleanup} from '../../src/backend/modules/permissions/management/cleanup';
 import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
@@ -122,7 +129,7 @@ function personalPolicy(resource: PermissionResourceReference, profileId: string
     return AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({...resource, profile: {id: profileId}});
 }
 
-/** Populate every ordinary source family through production DBAL on the actual root transaction. */
+/** Populate every ordinary source family through the actual policy feature and DBAL on the root transaction. */
 async function seedSources(resource: PermissionResourceReference, profileId: string) {
     return locked(resource, async manager => {
         await policies.ensurePermissionPolicy(manager, resource, {kind: 'personal', profileId}, 42);
@@ -169,7 +176,16 @@ async function seedPhysicalPermissionEvidence(resource: TestResourceReferenceRow
     return {group, link};
 }
 
+/**
+ * Inspect canonical persistence, reference/transaction scope, read snapshots and lifecycle cleanup through actual
+ * production owners.
+ */
 describe('canonical permission persistence', () => {
+
+    /**
+     * Initialize the guarded synchronized schema through tracked setup; physical migration equivalence remains a
+     * separate rehearsal.
+     */
     beforeAll(async function preparePermissionStorage() {
 
         // Runtime service cases use the actual synchronized application schema.
@@ -178,11 +194,17 @@ describe('canonical permission persistence', () => {
     }, 60_000); // Guarded full-schema DDL took 34s on the measured MySQL fixture; case budgets stay unchanged.
     beforeEach(drainIntegrationDatabaseFixtures);
     afterEach(drainIntegrationDatabaseFixtures);
+
+    /** Drain tracked operations before closing this file’s database owner. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
         await closeIntegrationDatabase();
     });
 
+    /**
+     * Discover independent orphan source families over bounded pages, remove their actual FK children and retain an
+     * archived live root’s sources.
+     */
     it('discovers every independent source family across root types in one bounded orphan sweep', withIntegrationDatabaseFixture(async () => {
         const live = await createResource('survey');
         const liveSources = await seedSources(live.resource, live.owner.id);
@@ -265,6 +287,10 @@ describe('canonical permission persistence', () => {
         expect(await personalPolicy(live.resource, live.owner.id)).toBeDefined();
     }));
 
+    /**
+     * Preserve malformed/future byte-distinct references while one-row cursors still progress through later
+     * canonical orphan state.
+     */
     it('preserves every distinct malformed reference while deleting later canonical orphan pages', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const fixtures = [];
@@ -300,6 +326,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Hold the real missing-root fence, queue a same-ID creator and verify cleanup/creation plus later managed
+     * deletion remain correctly scoped.
+     */
     it('protects a same-ID creator against an orphan sweep holding the real missing-root gap lock', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const resource: PermissionResourceReference = {resourceType: 'drivers', resourceId: randomUUID()};
@@ -344,6 +374,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Vary actual reference charset/storage, reject repeated cursor visits and retain unsupported references while
+     * sweeping canonical orphans.
+     */
     it('uses returned byte cursors through both physical columns and charsets without repeating pages', withIntegrationDatabaseFixture(async () => {
         const runner = AppDataSource.createQueryRunner();
         try {
@@ -402,6 +436,10 @@ describe('canonical permission persistence', () => {
         } finally {await runner.release();}
     }));
 
+    /**
+     * Keep numeric policy namespaces separate, remove only submitted inherit cells and retain an empty personal
+     * header’s creator/audit identity.
+     */
     it('preserves separate numeric policy namespaces, creator attribution and empty personal headers', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const originalTime = new Date('2020-01-01T00:00:00.000Z');
@@ -437,6 +475,10 @@ describe('canonical permission persistence', () => {
         expect((await policyCells('audience', audience.id)).length).toBe(0);
     }));
 
+    /**
+     * Refuse missing/wrong subjects, absent roots and unowned transaction use without broadening the persisted
+     * source scope.
+     */
     it('rejects missing/wrong subjects and missing roots instead of broadening storage predicates', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         await seedSources(resource, owner.id);
@@ -455,6 +497,10 @@ describe('canonical permission persistence', () => {
         expect(await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4)).toEqual(before);
     }));
 
+    /**
+     * Attempt SQL null writes at each required policy position and compare exact saved fields/audit values and
+     * authority afterward.
+     */
     it('rejects NULL in all thirteen required policy positions without changing stored authority', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group} = await seedSources(resource, owner.id);
@@ -480,6 +526,10 @@ describe('canonical permission persistence', () => {
         expect(await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4)).toEqual(beforeAccess);
     }), 30_000);
 
+    /**
+     * Exercise real subject uniqueness/FKs and reject duplicate/invalid canonical decisions without replacing
+     * retained valid cells.
+     */
     it('keeps SQL subject uniqueness and rejects duplicate or invalid canonical cells before persistence', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'),
@@ -505,6 +555,10 @@ describe('canonical permission persistence', () => {
         expect(await policyCells('audience', audience.id)).toEqual([{...reading, value: 'deny'}]);
     }));
 
+    /**
+     * Enter independent sparse updates concurrently and require one personal header containing both responsibility
+     * cells.
+     */
     it('serializes concurrent sparse writes through the existing source owner without losing independent cells', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const target: PermissionHeaderTarget = {kind: 'personal', profileId: owner.id};
@@ -521,6 +575,10 @@ describe('canonical permission persistence', () => {
                 expect.objectContaining({responsibility: 'share', value: 'allow'})]));
     }));
 
+    /**
+     * Update/delete the actual referenced Profile and retain Group/Link definitions and issuer attribution
+     * independently of Profile-FK children.
+     */
     it('preserves the existing Profile FK update/delete behavior without cascading a creator lifecycle into links', withIntegrationDatabaseFixture(async () => {
         const {resource} = await createResource();
         const subject = await persistIntegrationProfile();
@@ -551,6 +609,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLinkPair).findBy({linkId: link.id})).toEqual([expect.objectContaining(reading)]);
     }));
 
+    /**
+     * Control the held SQL connection clock and retain unchanged set-member audit values while adding/removing exact
+     * members/pairs.
+     */
     it('preserves unchanged membership/accepted-pair creation times when replacing sets', withIntegrationDatabaseFixture(async () => {
         const {owner} = await createResource();
         const event = await createResource('event', owner);
@@ -583,6 +645,10 @@ describe('canonical permission persistence', () => {
         }, [owner.id, added.id]);
     }));
 
+    /**
+     * Persist delimiter-colliding future tuples at the mechanical boundary and retain/remove only their exact pair
+     * identities.
+     */
     it('retains and removes exact accepted tuples even when their former delimiter keys collide', withIntegrationDatabaseFixture(async () => {
         const event = await createResource('event');
         const child = await createResource('packing', event.owner, event.root.id);
@@ -605,6 +671,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Compare ORM binary bytes and reconstructed UTF-8 pair identities, then remove only selected transformer-backed
+     * primary-key values.
+     */
     it('[mysql] round-trips exact UTF-8 acceptance and link identities through actual ORM binary mappings', withIntegrationDatabaseFixture(async () => {
         const event = await createResource('event');
         const child = await createResource('packing', event.owner, event.root.id);
@@ -645,6 +715,7 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /** Refuse cross-root Group/Link IDs and absent membership Profiles before replacing any current set. */
     it('rejects cross-root group/link operations and missing membership references before replacement', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const other = await createResource('packing', owner);
@@ -661,10 +732,19 @@ describe('canonical permission persistence', () => {
         expect(await storage.readPermissionLinkToken(resource, link.id)).toBe(link.token);
     }));
 
+    /**
+     * Temporarily install each real text collation, resolve UUID aliases and refuse malformed/ambiguous Group/Link
+     * identities while restoring exact storage afterward.
+     */
     it.each(['utf8mb4_general_ci', 'utf8mb4_bin'] as const)('[mysql] preserves Group and Link UUID values on %s storage', withIntegrationDatabaseFixture(async function preservesPermissionUuidStorage(collation) {
 
         // One physical fixture serves all admission, read/write and adverse cases for this encoding.
         // Existing suite preparation and the fixture's exact restoration replace per-assertion schema resets.
+
+        /**
+         * Exercise the selected physical encoding with real root/source writes and retire only this fixture’s
+         * managed root before restoration.
+         */
         await withPermissionIdentityTextStorage(async function exerciseUuidStorage() {
             const {owner, resource} = await createResource();
             const {group, link} = await seedSources(resource, owner.id);
@@ -677,6 +757,11 @@ describe('canonical permission persistence', () => {
                 await AppDataSource.getRepository(PermissionGroup).update(group.id, {id: groupId});
                 await AppDataSource.getRepository(PermissionLink).update(link.id, {id: linkId});
                 for (const selected of [groupId, groupId.toLowerCase()]) {
+
+                    /**
+                     * Resolve the chosen Group alias under the admitted transaction and retain its actual physical
+                     * parent during sparse/prepared policy writes.
+                     */
                     await locked(resource, async function updateSelectedGroup(manager) {
                         await storage.renamePermissionGroup(manager, resource, selected, 'Same UUID Group');
                         await storage.replacePermissionGroupMembers(manager, resource, selected, [owner.id]);
@@ -693,6 +778,11 @@ describe('canonical permission persistence', () => {
                 expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).toMatchObject({id: groupId, name: 'Same UUID Group'});
                 for (const selected of [linkId, linkId.toLowerCase()]) {
                     expect(await storage.readPermissionLinkToken(resource, selected)).toBe(link.token);
+
+                    /**
+                     * Resolve the chosen Link alias under the transaction before reading its token, changing
+                     * metadata and accounting for one use.
+                     */
                     await locked(resource, async function updateSelectedLink(manager) {
                         expect(await storage.readCurrentPermissionLinkToken(manager, resource, selected)).toBe(link.token);
                         await storage.updatePermissionLinkMetadata(manager, resource, selected, {remainingUses: 3});
@@ -774,6 +864,11 @@ describe('canonical permission persistence', () => {
                     await AppDataSource.getRepository(PermissionGroup).delete(groupId.toLowerCase());
                     await AppDataSource.getRepository(PermissionLink).delete(linkId.toLowerCase());
                 }
+
+                /**
+                 * Revoke the resolved Link and delete only the selected Group through the same guarded storage
+                 * entry.
+                 */
                 await locked(resource, async function finishSelectedRecords(manager) {
                     await storage.revokePermissionLink(manager, resource, linkId.toLowerCase());
                     await storage.deletePermissionGroup(manager, resource, groupId.toLowerCase());
@@ -788,6 +883,10 @@ describe('canonical permission persistence', () => {
         }, collation, [PermissionGroup, PermissionLink]);
     }), 30_000);
 
+    /**
+     * Retain accepted pairs for an unchanged parent, roll back failed completion and clear optional selection only
+     * with a committed actual relink/unlink.
+     */
     it('clears optional selection through the actual guarded relationship feature and preserves unchanged Event edits', withIntegrationDatabaseFixture(async () => {
         const {owner, root, resource} = await createResource();
         const first = await createResource('event', owner);
@@ -811,6 +910,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(0);
     }));
 
+    /**
+     * Retain accented-kind evidence while atomically clearing UUID-case-equivalent accepted state for the actual
+     * changed resource.
+     */
     it('limits real relink resets to exact resource kinds and retains UUID-case equivalence atomically', withIntegrationDatabaseFixture(async () => {
         const {owner, root, resource} = await createResource('packing', undefined, undefined, `abcdef${randomUUID().slice(6)}`);
         const first = await createResource('event', owner);
@@ -840,6 +943,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Delete the issuer Profile without cascading permanent Link definitions/fixed pairs or another subject’s
+     * already accepted personal policy.
+     */
     it('keeps permanent link definitions, issuer identity and accepted personal grants after issuer deletion', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const issuer = await persistIntegrationProfile();
@@ -860,6 +967,10 @@ describe('canonical permission persistence', () => {
             .toEqual(expect.not.arrayContaining(['link_id', 'issuer_profile_id', 'claim_id']));
     }));
 
+    /**
+     * Hold a real Profile transfer, compose policy/membership references through planned owners and retain Link
+     * definitions after later Profile deactivation.
+     */
     it('composes a combined policy/member Save with actual Profile transfer and retains definitions after deactivation', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group} = await seedSources(resource, owner.id);
@@ -876,11 +987,14 @@ describe('canonical permission persistence', () => {
             if (query.includes('FROM `users`') && query.includes('FOR UPDATE') && parameters?.includes(recipient.user!.id)) attempted.resolve();
             realLogQuery(query, parameters, runner);
         });
-        const transfer = identity.migrateProfile(recipient.user!.id, token, async cleanup => {
+        const transfer = migrateProfile(recipient.user!.id, token, async cleanup => {
             entered.resolve();
             await release.promise;
             return cleanup;
         });
+
+        // Reject the callback-arrival signal if transfer fails before its held cleanup hook is reached.
+        void transfer.catch(entered.reject);
         let membership: Promise<void> | undefined;
         let settled = false;
         let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -911,8 +1025,8 @@ describe('canonical permission persistence', () => {
         expect(transferred).toMatchObject({id: guest.profile.id, userId: recipient.user!.id, guestId: null});
         expect(await AppDataSource.getRepository(PermissionGroupMember).findOneBy({groupId: group.id, profileId: guest.profile.id})).not.toBeNull();
         expect(await personalPolicy(resource, recipient.id)).toBeDefined();
-        const actor = {profile: transferred!, auth: {user: recipient.user!}} as Parameters<typeof identity.deactivateProfile>[1];
-        await identity.deactivateProfile({name: transferred!.name}, actor);
+        const actor = {profile: transferred!, auth: {user: recipient.user!}} as Parameters<typeof deactivateProfile>[1];
+        await deactivateProfile({name: transferred!.name}, actor);
         await runPermissionCleanup();
         expect(await userService.getProfileById(guest.profile.id)).toMatchObject({id: guest.profile.id, userId: null, guestId: null});
         expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: link.id}))
@@ -920,6 +1034,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLinkPair).findBy({linkId: link.id})).toEqual([expect.objectContaining(reading)]);
     }));
 
+    /**
+     * Hold real default editing before a multi-batch membership Save and require both operations to commit without
+     * acquiring membership FK locks early.
+     */
     it('commits both Profile-default editing and a multi-batch membership Save through the existing owner order', withIntegrationDatabaseFixture(async () => {
         const accountProfile = await persistIntegrationProfile();
         const sibling = await userService.createProfile(accountProfile.user!.id, 'Other default candidate');
@@ -948,7 +1066,7 @@ describe('canonical permission persistence', () => {
             if (query.startsWith('INSERT INTO `permission_group_members`')) insertsStarted = true;
             realLogQuery(query, parameters, runner);
         });
-        const defaultEdit = userService.withUserTransaction(manager => identity.updateProfile({isDefault: true},
+        const defaultEdit = userService.withUserTransaction(manager => updateProfile({isDefault: true},
             {profile: selected, auth: {user: accountProfile.user!}}, manager));
         let membership: Promise<void> | undefined;
         try {
@@ -975,6 +1093,10 @@ describe('canonical permission persistence', () => {
         }
     }), 30_000);
 
+    /**
+     * Lock current account/Guest/detached Profile references and return only identity-owner facts while refusing
+     * absent or untransactional scope.
+     */
     it('retains only minimal current Profile facts through the existing identity reference owner', withIntegrationDatabaseFixture(async () => {
         const account = await persistIntegrationProfile();
         const guest = await userService.createGuest('Reference scope guest');
@@ -993,6 +1115,10 @@ describe('canonical permission persistence', () => {
             .rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'missing-profile'});
     }));
 
+    /**
+     * Enter reciprocal multi-owner Saves and inspect each real runner’s numeric User then UUID Guest lock order
+     * before both membership sets persist.
+     */
     it('commits reciprocal multi-owner Saves with the same numeric User then UUID Guest order', withIntegrationDatabaseFixture(async () => {
         const accounts = await Promise.all([persistIntegrationProfile(), persistIntegrationProfile()]);
         const guests = await Promise.all([userService.createGuest('First reciprocal Guest'), userService.createGuest('Second reciprocal Guest')]);
@@ -1011,12 +1137,13 @@ describe('canonical permission persistence', () => {
             realLogQuery(query, parameters, runner);
         });
         const discovery = pauseAfterQuery(isProfileReferenceDiscoveryQuery, 2);
-        const writes = Promise.all(roots.map(({resource}, index) => locked(resource, async manager => {
+        const writers = roots.map(({resource}, index) => locked(resource, async manager => {
             const group = await policies.createPermissionGroup(manager, resource, 'Reciprocal owner set');
             await storage.replacePermissionGroupMembers(manager, resource, group.id, [...profileIds].reverse());
             await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: accounts[index].id}, [allowRead]);
             return group;
-        }, index === 0 ? profileIds : [...profileIds].reverse())));
+        }, index === 0 ? profileIds : [...profileIds].reverse()));
+        const writes = Promise.all(writers);
         try {
             await requireQueryAttempt(discovery.reached, writes);
             discovery.release();
@@ -1026,12 +1153,18 @@ describe('canonical permission persistence', () => {
             for (const group of groups) expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId: group.id})).toBe(4);
         } finally {
             discovery.release();
-            await Promise.allSettled([writes]);
+
+            // A failed aggregate may precede its sibling; retain both actual transactions through settlement.
+            await Promise.allSettled(writers);
             discovery.stop();
             observer.mockRestore();
         }
     }));
 
+    /**
+     * Move discovery to an unplanned owner and refuse the complete Save before its callback or any permission
+     * mutation begins.
+     */
     it('rejects an entire combined Save when discovery moves to an unplanned owner before any permission writes', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group, link} = await seedSources(resource, owner.id);
@@ -1051,7 +1184,7 @@ describe('canonical permission persistence', () => {
         }, [owner.id, guest.profile.id]);
         try {
             await requireQueryAttempt(discovery.reached, save);
-            await identity.migrateProfile(recipient.user!.id, token, async cleanup => cleanup);
+            await migrateProfile(recipient.user!.id, token, async cleanup => cleanup);
             discovery.release();
             await expect(save).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'unplanned-owner'});
         } finally {
@@ -1065,6 +1198,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: link.id})).toMatchObject({remainingUses: 1});
     }));
 
+    /**
+     * Change all supplied policy/member/Group/Link fields then reject the single entry-owned transaction and compare
+     * the prior complete access state.
+     */
     it('[mysql] rolls back personal cells, membership, group metadata and link metadata on the one entry-owned transaction', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group, link} = await seedSources(resource, owner.id);
@@ -1082,6 +1219,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: link.id})).toMatchObject({remainingUses: 1});
     }));
 
+    /**
+     * Observe Session validation before reference-owner/Profile/root locks on one runner, then refuse changed stored
+     * admission without permission writes.
+     */
     it('retains the existing Session lock before reference owners and the root on the same real connection', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const session = await AppDataSource.getRepository(Session).save({id: generateUniqueToken(), expiredAt: Date.now() + 60_000, json: '{"admitted":true}'});
@@ -1125,6 +1266,10 @@ describe('canonical permission persistence', () => {
         expect(await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4)).toEqual(before);
     }));
 
+    /**
+     * Select valid scalar policy/Group identities from another root and roll back earlier writes instead of widening
+     * the admitted scope.
+     */
     it('rejects a valid scalar policy or group identity belonging to another admitted root', withIntegrationDatabaseFixture(async () => {
         const first = await createResource();
         const second = await createResource();
@@ -1142,6 +1287,10 @@ describe('canonical permission persistence', () => {
         expect(await admin.readPermissionAccess([first.resource, second.resource], PERMISSION_WORD_COUNT * 4)).toEqual(before);
     }));
 
+    /**
+     * Reject late caller transactions, omitted references and an expired entry manager while preserving current root
+     * and permission state.
+     */
     it('rejects late root/FK transactions and omitted current or proposed Profile references without replacement', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group} = await seedSources(resource, owner.id);
@@ -1179,14 +1328,19 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PackingList).findOneByOrFail({id: resource.resourceId})).toMatchObject({title});
     }));
 
+    /**
+     * Hold two detached-Profile shared locks concurrently and require both independent-root personal policies to
+     * commit without a joined lock upgrade.
+     */
     it('commits different-resource personal policies sharing a detached Profile without upgrading its shared lock', withIntegrationDatabaseFixture(async () => {
         const subject = await AppDataSource.getRepository(Profile).save({id: randomUUID(), name: 'Detached shared policy subject'});
         const first = await createResource();
         const second = await createResource();
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `profiles`') && isSharedLockQuery(query)
             && parameters?.includes(subject.id) === true, 2);
-        const writes = Promise.all([first.resource, second.resource].map(resource => locked(resource,
-            manager => policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: subject.id}, [allowRead]), [subject.id])));
+        const writers = [first.resource, second.resource].map(resource => locked(resource,
+            manager => policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: subject.id}, [allowRead]), [subject.id]));
+        const writes = Promise.all(writers);
         try {
 
             // Both real transactions retain their Profile S lock before either header
@@ -1196,13 +1350,19 @@ describe('canonical permission persistence', () => {
             await writes;
         } finally {
             held.release();
-            await Promise.allSettled([writes]);
+
+            // Drain each transaction even when the shared success aggregate has already rejected.
+            await Promise.allSettled(writers);
             held.stop();
         }
         expect(await personalPolicy(first.resource, subject.id)).toBeDefined();
         expect(await personalPolicy(second.resource, subject.id)).toBeDefined();
     }));
 
+    /**
+     * Transfer a discovered Profile to an already planned owner and return its current locked facts instead of the
+     * earlier discovery snapshot.
+     */
     it('revalidates transfer to an already planned owner using current facts rather than a stale discovery snapshot', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest('Already planned reference owner');
         const recipient = await persistIntegrationProfile();
@@ -1213,7 +1373,7 @@ describe('canonical permission persistence', () => {
             [guest.profile.id, recipient.id]));
         try {
             await requireQueryAttempt(discovery.reached, referenceLock);
-            await identity.migrateProfile(recipient.user!.id, token, async cleanup => cleanup);
+            await migrateProfile(recipient.user!.id, token, async cleanup => cleanup);
             discovery.release();
             expect(await referenceLock).toEqual(expect.arrayContaining([
                 {id: guest.profile.id, userId: recipient.user!.id, guestId: null},
@@ -1226,6 +1386,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Transfer between two real Users after discovery and let the combined Save commit only from revalidated planned
+     * ownership.
+     */
     it('commits a combined Save after a real User-to-User Profile transfer between discovery and locks', withIntegrationDatabaseFixture(async () => {
 
         // No mail is prepared for this fixture's former owner. A spare Profile keeps
@@ -1245,7 +1409,7 @@ describe('canonical permission persistence', () => {
         });
         try {
             await requireQueryAttempt(discovery.reached, save);
-            await expect(identity.migrateProfile(recipient.user!.id, token, async cleanup => cleanup)).resolves.toBe('none');
+            await expect(migrateProfile(recipient.user!.id, token, async cleanup => cleanup)).resolves.toBe('none');
             discovery.release();
             await save;
         } finally {
@@ -1257,6 +1421,10 @@ describe('canonical permission persistence', () => {
         expect(await personalPolicy(resource, source.id)).toBeDefined();
     }));
 
+    /**
+     * Roll policy/use accounting back together, serialize one remaining use and preserve revocation/fixed-pair
+     * definition lifetime.
+     */
     it('rolls personal writes and finite-use accounting back together, without reversing revocation or fixed pairs', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const link = await locked(resource, manager => storage.createPermissionLink(manager, {resource, issuerProfileId: owner.id, pairs: [reading]}));
@@ -1280,6 +1448,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLinkPair).findBy({linkId: link.id})).toEqual([expect.objectContaining(reading)]);
     }));
 
+    /**
+     * Read recipient-scoped compiled inputs without other personal sources, credentials, roster labels or bearer
+     * tokens; compare the separate administration projection.
+     */
     it('returns minimal recipient facts without roster, other personal policies, link tokens or Profile credentials', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const outsider = await persistIntegrationProfile();
@@ -1312,6 +1484,10 @@ describe('canonical permission persistence', () => {
         expect(JSON.stringify(await storage.readPermissionLinks(resource))).not.toContain(link.token);
     }));
 
+    /**
+     * Pause one real reader after its personal fetch, commit replacement sources and retain a coherent old snapshot
+     * followed by a fresh complete read.
+     */
     it('keeps one coherent reader snapshot when a real concurrent writer replaces headers and group cells', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group} = await seedSources(resource, owner.id);
@@ -1327,11 +1503,21 @@ describe('canonical permission persistence', () => {
         // This is scheduling instrumentation only: every query and returned row remains real.
         // Pausing after a personal-policy fetch exposes a personal/Group mismatch
         // deterministically if the later statements leave the original snapshot.
+
+        /**
+         * Wrap only the first real reader runner, returning actual SQL results after the selected fetch gate
+         * releases.
+         */
         const runnerFactory = vi.spyOn(AppDataSource, 'createQueryRunner').mockImplementation(mode => {
             const runner = realCreateRunner(mode);
             if (!selectedReader) {
                 selectedReader = true;
                 const realQuery = runner.query.bind(runner);
+
+                /**
+                 * Execute the actual query before pausing its selected personal-source result; no row data or
+                 * snapshot is substituted.
+                 */
                 runner.query = async (...args: Parameters<typeof runner.query>) => {
                     const result = await realQuery(...args);
                     if (!intercepted && args[0].startsWith('SELECT') && args[0].includes('permission_personal_policies')) {
@@ -1367,14 +1553,18 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Pin an older repeatable-read snapshot, commit fresh sources elsewhere and inspect current locking reads on the
+     * supplied manager without granting late write scope.
+     */
     it('reads current facts on the supplied locked manager despite its older repeatable-read snapshot', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource();
         const {group, link} = await seedSources(resource, owner.id);
         const original = await personalPolicy(resource, owner.id);
         const supplied = AppDataSource.createQueryRunner();
-        await supplied.connect();
-        await supplied.startTransaction('REPEATABLE READ');
         try {
+            await supplied.connect();
+            await supplied.startTransaction('REPEATABLE READ');
 
             // Pin a real old consistent snapshot before a different source transaction commits.
             expect((await policyCells('personal', original.id, supplied.manager))[0])
@@ -1414,8 +1604,11 @@ describe('canonical permission persistence', () => {
             expect(await storage.readCurrentPermissionLinkToken(supplied.manager, resource, link.id)).toBe(link.token);
             await supplied.commitTransaction();
         } finally {
-            if (supplied.isTransactionActive) await supplied.rollbackTransaction();
-            await supplied.release();
+            try {
+                if (supplied.isTransactionActive) await supplied.rollbackTransaction();
+            } finally {
+                await supplied.release();
+            }
         }
         await expect(locked(resource, async manager => {
             await storage.renamePermissionGroup(manager, resource, group.id, 'Uncommitted command name');
@@ -1430,6 +1623,10 @@ describe('canonical permission persistence', () => {
         await expect(storage.readCurrentPermissionLinkToken(AppDataSource.manager, resource, link.id)).rejects.toThrow('transaction');
     }));
 
+    /**
+     * Cross a real read-batch boundary while keeping same-UUID resource types distinct and retaining Survey’s
+     * generic prepared source storage.
+     */
     it('keeps exact root-type/UUID boundaries beyond a read batch and adopts Survey generic policy storage', withIntegrationDatabaseFixture(async () => {
         const {owner, root, resource} = await createResource();
         await AppDataSource.getRepository(Survey).save({id: root.id, title: 'Same UUID Survey', owner: {id: owner.id}});
@@ -1459,6 +1656,10 @@ describe('canonical permission persistence', () => {
         expect(await admin.readPermissionAccess([], PERMISSION_WORD_COUNT * 4)).toEqual([]);
     }));
 
+    /**
+     * Change the held root’s current owner after the feature row was captured and refuse deletion without clearing
+     * normalized state.
+     */
     it.each(['activity', 'packing', 'drivers', 'survey'] as const)('refuses a captured %s deletion after the held owner changed', withIntegrationDatabaseFixture(async type => {
         const {owner, resource} = await createResource(type);
         const nextOwner = await persistIntegrationProfile();
@@ -1499,6 +1700,10 @@ describe('canonical permission persistence', () => {
         expect(await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4)).toEqual(accessBefore);
     }));
 
+    /**
+     * Delete each root through its actual feature owner, remove exact normalized state and retain same-ID
+     * foreign-type and legacy-grant sentinels.
+     */
     it.each(['event', 'activity', 'packing', 'drivers', 'survey'] as const)('cleans normalized state through the actual %s feature deletion owner', withIntegrationDatabaseFixture(async type => {
         const {owner, resource} = await createResource(type);
 
@@ -1522,6 +1727,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(EntityPermissions).countBy({entityType: type, entityId: resource.resourceId})).toBe(1);
     }));
 
+    /**
+     * Delete each actual Event-hosted child while clearing its state and retaining the parent and same-ID
+     * foreign-type root.
+     */
     it.each(['activity', 'drivers', 'packing'] as const)('cleans permission state through the actual Event-hosted %s deletion hook', withIntegrationDatabaseFixture(async type => {
         const parent = await createResource('event');
         const child = await createResource(type, parent.owner, parent.root.id);
@@ -1539,6 +1748,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(Event).findOneBy({id: parent.root.id})).not.toBeNull();
     }));
 
+    /**
+     * Pause post-discovery child loading, revoke current registration or relationship and refuse Event-hosted
+     * deletion without changing retained sources.
+     */
     it.each(['registration', 'relationship'] as const)('refuses Event-hosted Packing deletion after current %s changed', withIntegrationDatabaseFixture(async change => {
         const parent = await createResource('event');
         const child = await createResource('packing', await persistIntegrationProfile(), parent.root.id);
@@ -1582,6 +1795,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Delete an Event with actual child cascades and clear their exact normalized state while retaining same-ID
+     * Survey sources.
+     */
     it('cleans Event-cascaded children while preserving a different root type with the same UUID', withIntegrationDatabaseFixture(async () => {
         const parent = await createResource('event');
         const children = [];
@@ -1601,6 +1818,10 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLink).findOneBy({id: surveySources.link.id})).not.toBeNull();
     }));
 
+    /**
+     * Reject real root deletion with a fixture trigger and verify prior normalized cleanup rolls back with it,
+     * including physical identity sentinels.
+     */
     it('rolls cleanup back if the owning root deletion fails', withIntegrationDatabaseFixture(async function verifiesDeletionRollback() {
         const {owner, resource} = await createResource();
         const {group, link} = await seedSources(resource, owner.id);
@@ -1644,6 +1865,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Delete actual canonical/UUID-case state through the feature owner while retaining unsupported-kind definitions
+     * and fixed pairs.
+     */
     it('removes canonical and UUID-case state through real deletion while preserving an unsupported kind', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource('packing', undefined, undefined, `abcdef${randomUUID().slice(6)}`);
         const canonical = await seedSources(resource, owner.id);
@@ -1668,46 +1893,62 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Temporarily use binary reference collation and verify managed deletion removes a legitimate mixed-case
+     * reference before restoring physical attributes.
+     */
     it('removes legitimate mixed-case references through real deletion on binary-collated storage', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource('packing', undefined, undefined, `abcdef${randomUUID().slice(6)}`);
         const runner = AppDataSource.createQueryRunner();
-        await runner.connect();
-        const table = (await runner.getTable('permission_groups'))!;
-        const physical = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id');
-        if (!physical) throw new Error('Expected physical resource reference column');
-        const original = table.findColumnByName('resource_id')!.clone();
-
-        // The ORM omits attributes matching server defaults. Snapshot actual storage
-        // before changing it so restoration explicitly reinstates those attributes.
-        original.charset = physical.characterSet ?? undefined;
-        original.collation = physical.collation ?? undefined;
-        const binary = original.clone();
-        binary.charset = 'utf8mb4';
-        binary.collation = 'utf8mb4_bin';
-        let changed = false;
-        let groupId: string | undefined;
         try {
+            await runner.connect();
+            const table = (await runner.getTable('permission_groups'))!;
+            const physical = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id');
+            if (!physical) throw new Error('Expected physical resource reference column');
+            const original = table.findColumnByName('resource_id')!.clone();
 
-            // The native same-type column change preserves physical rows/attributes.
-            // Only this disposable fixture's text comparison is changed temporarily.
-            await runner.changeColumn(table, original, binary);
-            changed = true;
-            const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource,
-                resourceId: `AbCdEf${resource.resourceId.slice(6)}`, name: 'Mixed-case binary reference'});
-            groupId = group.id;
-            await deleteManagedResource(resource, owner);
-            expect(await AppDataSource.getRepository(PackingList).findOneBy({id: resource.resourceId})).toBeNull();
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
-        } finally {
-            if (groupId) await AppDataSource.getRepository(PermissionGroup).delete(groupId);
-            if (changed) {
-                await runner.changeColumn('permission_groups', 'resource_id', original);
-                expect(await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id')).toEqual(physical);
+            // The ORM omits attributes matching server defaults. Snapshot actual storage
+            // before changing it so restoration explicitly reinstates those attributes.
+            original.charset = physical.characterSet ?? undefined;
+            original.collation = physical.collation ?? undefined;
+            const binary = original.clone();
+            binary.charset = 'utf8mb4';
+            binary.collation = 'utf8mb4_bin';
+            let changed = false;
+            let groupId: string | undefined;
+            try {
+
+                // The native same-type column change preserves physical rows/attributes.
+                // Only this disposable fixture's text comparison is changed temporarily.
+                await runner.changeColumn(table, original, binary);
+                changed = true;
+                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource,
+                    resourceId: `AbCdEf${resource.resourceId.slice(6)}`, name: 'Mixed-case binary reference'});
+                groupId = group.id;
+                await deleteManagedResource(resource, owner);
+                expect(await AppDataSource.getRepository(PackingList).findOneBy({id: resource.resourceId})).toBeNull();
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
+            } finally {
+                try {
+                    if (groupId) await AppDataSource.getRepository(PermissionGroup).delete(groupId);
+                } finally {
+
+                    // Physical restoration and outer release must still run after fixture-row removal fails.
+                    if (changed) {
+                        await runner.changeColumn('permission_groups', 'resource_id', original);
+                        expect(await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id')).toEqual(physical);
+                    }
+                }
             }
+        } finally {
             await runner.release();
         }
     }));
 
+    /**
+     * Seed malformed physical kind/ID evidence and refuse normalized operations that would widen their admitted
+     * resource predicates.
+     */
     it.each(['kind', 'resourceId'] as const)('refuses normalized writes outside the physical %s scope', withIntegrationDatabaseFixture(async malformed => {
         const owner = await persistIntegrationProfile();
         const parent = await createResource('event', owner);
@@ -1771,6 +2012,9 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Persist enum-accepted input spellings and use the actual canonical stored audience for ensure/write/removal.
+     */
     it.each(['Profile', 'profile '] as const)('uses the actual canonical audience stored by the native enum for input %j', withIntegrationDatabaseFixture(async audience => {
         const {resource} = await createResource();
         const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
@@ -1794,6 +2038,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Corrupt only retained canonical cells and require each sparse writer to refuse rather than silently replacing
+     * invalid evidence.
+     */
     it.each(['personal', 'audience', 'group'] as const)('refuses invalid retained canonical cells before a sparse %s writer can replace them', withIntegrationDatabaseFixture(async kind => {
         const {owner, resource} = await createResource();
         const target = kind === 'personal' ? {kind, profileId: owner.id} as const
@@ -1820,6 +2068,10 @@ describe('canonical permission persistence', () => {
         }
     }));
 
+    /**
+     * Schedule real Event deletion and child relinking in both orders, preserving whichever operation’s held context
+     * legitimately commits first.
+     */
     it.each(['delete-first', 'relink-first'] as const)('coordinates Event deletion and actual child relinking with %s', withIntegrationDatabaseFixture(async order => {
         const first = await createResource('event');
         const next = await createResource('event', first.owner);
@@ -1855,12 +2107,20 @@ describe('canonical permission persistence', () => {
         } else {
             const prepared = Promise.withResolvers<void>();
             const release = Promise.withResolvers<void>();
+
+            /**
+             * Hold the actual prepared relink before commit so concurrent parent deletion must wait at the
+             * existing Event lock.
+             */
             const linking = changeEntityEvent('packing', child.root, {eventId: next.root.id, expectedEventId: first.root.id}, actor,
                 undefined, undefined, {prepare: async function retainRelinkBeforeCommit() {
                     prepared.resolve();
                     await release.promise;
                     return true;
                 }});
+
+            // A precommit failure must reject arrival rather than strand this held fixture callback.
+            void linking.catch(prepared.reject);
             let deleting: Promise<void> | undefined;
             let attempt: ReturnType<typeof observeQuery> | undefined;
             try {

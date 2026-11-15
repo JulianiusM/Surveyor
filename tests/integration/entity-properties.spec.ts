@@ -1,13 +1,16 @@
 
+/**
+ * Exercises direct property admission, real persistence and Event discovery/reassociation with captured server-side
+ * Profile actors. Existing legacy grant evaluation, destination authority and page-admission rules stay distinct.
+ * These direct callers cover persisted fields and narrowed projections, not HTTP transport or browser controls.
+ */
 import {authorizeEventLink, getEventLinkOptions} from '../../src/backend/modules/event/linkage';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
-import {
-    getEntityPropertyPresentation, requireEntityPropertyUpdate,
-} from '../../src/backend/controller/entityAdminController';
+import { getEntityPropertyPresentation, requireEntityPropertyUpdate } from '../../src/backend/controller/entity/properties';
 import {canAccessEntityView, changeEntityEvent} from '../../src/backend/modules/event/linkage';
 import {archiveEntity} from '../../src/backend/modules/entityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -21,8 +24,8 @@ import * as eventService from '../../src/backend/modules/database/services/Event
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import {buildPermBundle} from '../../src/backend/modules/permissionEngine';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import {buildPermBundle} from '../../src/backend/modules/permissions/legacy/evaluation';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {
     createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile,
 } from '../keywords/coreDomainKeywords';
@@ -35,29 +38,45 @@ let owner: Profile;
 let editor: Profile;
 let outsider: Profile;
 
+/** Build the direct caller’s account/Profile authority from its persisted fixture identity. */
 function sessionFor(profile: Profile): SessionLike {
     return {profile, auth: {user: profile.user!}};
 }
 
+/** Evaluate the saved Event subject through the real legacy permission bundle for the selected Profile. */
 async function eventPermissions(event: Event, profile: Profile) {
     return buildPermBundle({entityType: 'event', entityId: event.id, ownerId: event.ownerId, eventId: event.id}, [], sessionFor(profile));
 }
 
-beforeAll(async () => {
+/**
+ * Initialize the guarded schema and independent owner/editor/outsider actors used by property and linkage cases.
+ */
+const preparePropertyFixture = withIntegrationDatabaseFixture(async () => {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Property owner'});
     editor = await persistIntegrationProfile({name: 'Property editor'});
     outsider = await persistIntegrationProfile({name: 'Other property owner'});
-}, 120_000);
+});
+
+// Expose a zero-argument suite hook to Vitest while retaining the tracked initializer's complete lifetime.
+beforeAll(async () => { await preparePropertyFixture(); }, 120_000);
 
 afterEach(drainIntegrationDatabaseFixtures);
+
+/** Drain fixture work before closing the shared database owner. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
+/** Separate field-level presentation/admission from whole-patch validation and actual property persistence. */
 describe('entity property permissions and atomic persistence', () => {
-    it('projects only title data for a title-only editor and rejects forged metadata', async () => {
+
+    /**
+     * Grant only title editing, refuse forged metadata before writing and verify an authorized title preserves
+     * description.
+     */
+    it('projects only title data for a title-only editor and rejects forged metadata', withIntegrationDatabaseFixture(async () => {
         const [id] = await createPackingListWithItem(owner.id);
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_TITLE);
         const list = (await packingService.getPackingListById(id))!;
@@ -70,18 +89,22 @@ describe('entity property permissions and atomic persistence', () => {
         await requireEntityPropertyUpdate('packing', list, {title: 'Saved title'}, sessionFor(editor));
         await packingController.updateProperties(list, {title: 'Saved title'});
         expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Saved title', description: list.description});
-    });
+    }));
 
-    it('validates the entire basic property update before saving either field', async () => {
+    /**
+     * Refuse an invalid combined patch before either field saves, then exercise explicit empty-description clearing.
+     */
+    it('validates the entire basic property update before saving either field', withIntegrationDatabaseFixture(async () => {
         const [id] = await createPackingListWithItem(owner.id);
         const list = (await packingService.getPackingListById(id))!;
         await expect(packingController.updateProperties(list, {title: 'Must not save', description: 'x'.repeat(16001)})).rejects.toMatchObject({status: 400});
         expect(await packingService.getPackingListById(id)).toMatchObject({title: list.title, description: list.description});
         await packingController.updateDescription(id, {description: ''});
         expect((await packingService.getPackingListById(id))!.description).toBeNull();
-    });
+    }));
 
-    it('keeps survey property writes owner-only despite general permission rows', async () => {
+    /** Retain Survey’s owner-only field rule despite polymorphic general permission rows for another Profile. */
+    it('keeps survey property writes owner-only despite general permission rows', withIntegrationDatabaseFixture(async () => {
         const [id] = await createSurveyWithCombinations(owner.id);
         const survey = (await surveyService.getSurveyById(id))!;
         await adminService.addAdmin('survey', id, editor.id, PERM.EDIT_TITLE | PERM.EDIT_DESC);
@@ -90,9 +113,12 @@ describe('entity property permissions and atomic persistence', () => {
         await requireEntityPropertyUpdate('survey', survey, {title: 'Owner title'}, sessionFor(owner));
         await surveyController.updateProperties(survey, {title: 'Owner title'});
         expect((await surveyService.getSurveyById(id))!.title).toBe('Owner title');
-    });
+    }));
 
-    it('checks canonical event flag permissions and allows a requirements-only editor', async () => {
+    /**
+     * Evaluate distinct Event flag grants and permit only requirements-related settings for the selected editor.
+     */
+    it('checks canonical event flag permissions and allows a requirements-only editor', withIntegrationDatabaseFixture(async () => {
         const id = await createIntegrationEvent(owner.id, 'Canonical property permissions');
         const event = (await eventService.getEventById(id))!;
         await adminService.addAdmin('event', id, editor.id, PERM.MANAGE_REQUIREMENTS);
@@ -103,9 +129,13 @@ describe('entity property permissions and atomic persistence', () => {
         const saved = (await eventService.getEventById(id))!;
         expect(Boolean(saved.allowRegDietUpdateAfterDeadline)).toBe(true);
         expect(Boolean(saved.requireDietaryInfo)).toBe(false);
-    });
+    }));
 
-    it('keeps dates and zoned deadline untouched on title-only saves and rejects invalid combined dates atomically', async () => {
+    /**
+     * Project the saved zoned deadline, refuse invalid combined dates and retain untouched dates/zone on a
+     * title-only write.
+     */
+    it('keeps dates and zoned deadline untouched on title-only saves and rejects invalid combined dates atomically', withIntegrationDatabaseFixture(async () => {
         const id = await createIntegrationEvent(owner.id, 'Atomic event properties');
         await eventService.updateEventProperties(id, {bindingDeadline: '2027-06-01T10:30:00Z', timezone: 'Europe/Berlin'});
         const event = (await eventService.getEventById(id))!;
@@ -119,18 +149,24 @@ describe('entity property permissions and atomic persistence', () => {
         expect(saved.startDate).toBe(event.startDate);
         expect(saved.bindingDeadline).toEqual(event.bindingDeadline);
         expect(saved.timezone).toBe('Europe/Berlin');
-    });
+    }));
 });
 
+/** Keep candidate discovery private and recheck current source/destination authority during reassociation. */
 describe('authorized event discovery and reassociation', () => {
-    it('treats search wildcard characters as literal title text', async () => {
+
+    /** Search a literal wildcard-containing title and exclude a similarly named ordinary title. */
+    it('treats search wildcard characters as literal title text', withIntegrationDatabaseFixture(async () => {
         const exact = await createIntegrationEvent(editor.id, 'Picker literal 100%_done!');
         await createIntegrationEvent(editor.id, 'Picker literal 100-percent-done!');
         const result = await getEventLinkOptions({q: '100%_done!'}, sessionFor(editor));
         expect(result.items.map(item => item.id)).toEqual([exact]);
-    });
+    }));
 
-    it('includes archived ended destinations and participant-derived attachment grants', async () => {
+    /**
+     * Discover an ended archived destination through real participant authority and refuse an unrelated Profile.
+     */
+    it('includes archived ended destinations and participant-derived attachment grants', withIntegrationDatabaseFixture(async () => {
         const id = await createIntegrationEvent(owner.id, 'Historical picker destination');
         await eventService.updateEventDates(id, '2000-01-01', '2000-01-02');
         await archiveEntity({type: 'event', id}, {}, sessionFor(owner));
@@ -140,8 +176,11 @@ describe('authorized event discovery and reassociation', () => {
         expect(result.items).toEqual([expect.objectContaining({id, archived: true})]);
         expect((await authorizeEventLink(id, sessionFor(editor)))!.id).toBe(id);
         await expect(authorizeEventLink(id, sessionFor(outsider))).rejects.toMatchObject({status: 403});
-    });
+    }));
 
+    /**
+     * Inspect real SQL candidate results and bounded private cursors across all grant sources after a denied prefix.
+     */
     it('prefilters a denied prefix and pages every grant source without exposing denied events', withIntegrationDatabaseFixture(async () => {
         const events: Array<Partial<Event>> = [];
         const assignments: Array<Partial<EntityAdminAssignment>> = [];
@@ -246,7 +285,11 @@ describe('authorized event discovery and reassociation', () => {
         }
     }));
 
-    it('requires destination authority even for a child owner and preserves committed items', async () => {
+    /**
+     * Require destination attachment authority independently of child ownership while preserving items and direct
+     * versus inherited archive state.
+     */
+    it('requires destination authority even for a child owner and preserves committed items', withIntegrationDatabaseFixture(async () => {
         const [id, item] = await createPackingListWithItem(owner.id);
         const targetId = await createIntegrationEvent(outsider.id, 'Other owner destination');
         const list = (await packingService.getPackingListById(id))!;
@@ -261,9 +304,13 @@ describe('authorized event discovery and reassociation', () => {
         const unlink = await changeEntityEvent('packing', list, {eventId: null, expectedEventId: targetId}, sessionFor(owner));
         expect(unlink.archive).toMatchObject({archived: true, directArchived: true});
         expect((await packingService.getPackingListById(id))!.eventId).toBeNull();
-    });
+    }));
 
-    it('checks child grants against the old event and blocks stale relationship/property writes', async () => {
+    /**
+     * Evaluate participant grants against the old relationship and refuse stale relink/property writes after another
+     * association commits.
+     */
+    it('checks child grants against the old event and blocks stale relationship/property writes', withIntegrationDatabaseFixture(async () => {
         const [id] = await createPackingListWithItem(owner.id);
         const sourceId = await createIntegrationEvent(owner.id, 'Source event');
         const targetId = await createIntegrationEvent(owner.id, 'Target event');
@@ -278,9 +325,10 @@ describe('authorized event discovery and reassociation', () => {
         await expect(changeEntityEvent('packing', oldSnapshot, {eventId: null, expectedEventId: sourceId}, sessionFor(owner))).rejects.toMatchObject({status: 409});
         await expect(packingController.updateProperties(oldSnapshot, {title: 'Stale participant edit'})).rejects.toMatchObject({status: 409});
         expect((await packingService.getPackingListById(id))!.title).toBe(list.title);
-    });
+    }));
 
-    it('does not reveal an unviewable parent in projected edit data', async () => {
+    /** Remove parent authority after linking and retain only its identity in editable-field presentation. */
+    it('does not reveal an unviewable parent in projected edit data', withIntegrationDatabaseFixture(async () => {
         const [id] = await createPackingListWithItem(owner.id);
         const targetId = await createIntegrationEvent(outsider.id, 'Private parent title');
         await adminService.addAdmin('event', targetId, owner.id, PERM.MANAGE_ASSIGNMENTS);
@@ -290,9 +338,13 @@ describe('authorized event discovery and reassociation', () => {
         const projection = await getEntityPropertyPresentation('packing', (await packingService.getPackingListById(id))!, sessionFor(owner));
         expect(projection.currentEvent).toEqual({id: targetId});
         await expect(changeEntityEvent('packing', list, {eventId: randomUUID(), expectedEventId: targetId}, sessionFor(owner))).rejects.toMatchObject({status: 404});
-    });
+    }));
 
-    it('uses the page admission rule after linking and unlinking with changed participant grants', async () => {
+    /**
+     * Re-evaluate the resulting page admission after moving/unlinking the child and select the existing safe
+     * redirect behavior.
+     */
+    it('uses the page admission rule after linking and unlinking with changed participant grants', withIntegrationDatabaseFixture(async () => {
         const sourceId = await createIntegrationEvent(owner.id, 'Admission source');
         const targetId = await createIntegrationEvent(outsider.id, 'Admission destination');
         const id = await packingService.createPackingListTx(owner.id, 'Admission child', '', [], sourceId);
@@ -315,9 +367,13 @@ describe('authorized event discovery and reassociation', () => {
         const unlinked = await changeEntityEvent('packing', moved, {eventId: null, expectedEventId: targetId}, sessionFor(editor));
         expect(unlinked.redirectUrl).toBeUndefined();
         expect(await canAccessEntityView('packing', (await packingService.getPackingListById(id))!, sessionFor(editor))).toBe(true);
-    });
+    }));
 
-    it('keeps batched participant grants equivalent for an event owner without registration', async () => {
+    /**
+     * Keep batched relink authority equivalent to ordinary legacy evaluation for an Event owner without a
+     * registration.
+     */
+    it('keeps batched participant grants equivalent for an event owner without registration', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(editor.id, 'Owner membership parity');
         const id = await packingService.createPackingListTx(owner.id, 'Other owner child', '', [], eventId);
         await adminService.updatePerms('packing', id, {participant: PERM.EDIT_META});
@@ -330,5 +386,5 @@ describe('authorized event discovery and reassociation', () => {
         // Without the ownership input, the modal would offer a change which its API denies.
         expect(await changeEntityEvent('packing', list, {eventId: null, expectedEventId: eventId}, sessionFor(editor)))
             .toMatchObject({changed: true});
-    });
+    }));
 });

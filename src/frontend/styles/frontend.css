@@ -1,3 +1,12 @@
+/*
+ * Owns Vue-specific shared layout and interaction-state styling layered after the base and Help themes.
+ * Rules keep native disclosures, page/dialog notification hosts, wrapped translated actions and modal
+ * scroll/focus geometry consistent with their actual component owners. Decorative route/section skeletons
+ * reserve matching space without real records or controls, respect reduced motion and retain responsive
+ * table clipping; reorder edge classes expose the gesture owner's chosen insertion point without moving
+ * DOM state themselves. Component/query/command code still owns admission, pending lifetimes and selection.
+ */
+
 /* Keep the rendered Bootstrap theme while giving Vue exclusive ownership of interactive state. */
 .frontend-app { color: var(--bs-body-color); }
 

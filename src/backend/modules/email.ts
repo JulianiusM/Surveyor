@@ -14,25 +14,30 @@
  * limitations under the License.
  */
 
+/**
+ * Owns shared named-recipient mail rendering, cached SMTP transport and existing identity message definitions.
+ * HTML and text derive from the same structured content; dynamic HTML values are escaped and action
+ * URLs admit HTTP(S) only. Transactional callers prepare private immutable delivery handles before
+ * commit, then perform SMTP afterward; acceptance/failure evidence never promises inbox delivery.
+ */
+
 import nodemailer, {Transporter} from 'nodemailer';
 import {MailOptions} from 'nodemailer/lib/smtp-pool';
-import type {GuestLinkData} from '../../types/UserTypes';
-import type {
-    EmailAction, EmailContent, EmailDetail, EmailFormula, EmailRecipient, EmailSection, EmailSectionGroup,
-    PreparedIdentityEmail, RenderedEmail, StructuredEmailContent,
-} from '../../types/EmailTypes';
+import type {GuestLinkData} from '../../types/server/UserTypes';
+import type {EmailAction, EmailContent, EmailDetail, EmailFormula, EmailRecipient, EmailSection, EmailSectionGroup, PreparedIdentityEmail, RenderedEmail, StructuredEmailContent} from '../../types/server/EmailTypes';
 import {Guest} from './database/entities/user/Guest';
 import {Profile} from './database/entities/user/Profile';
 import {User} from './database/entities/user/User';
 import settings from './settings';
 import {escapeHtml} from './lib/util';
-import {errorCategory} from './lib/errors';
+import {errorCategory} from './lib/presentation/errorDiagnostics';
 
 let transporter: Transporter | undefined;
 const LINK_EMAIL_SUBJECT = 'Your personal editing link';
 const ACTIVATION_EMAIL_SUBJECT = 'Activate your account';
 const PASSWORD_RESET_SUBJECT = 'Reset your password';
 
+/** Lazily construct the configured sender once without connecting or verifying SMTP; transport-construction errors propagate. */
 function init(): void {
     const transportOptions = {
         ...(settings.value.smtpPool ? {pool: true as const} : {}),
@@ -47,6 +52,7 @@ function init(): void {
     transporter ??= nodemailer.createTransport(transportOptions);
 }
 
+/** Escape dynamic text before replacing its line breaks with presentation markup; authored input never becomes raw HTML. */
 function renderMultiline(value: string): string {
     return escapeHtml(value).replace(/\r?\n/g, '<br>');
 }
@@ -63,12 +69,14 @@ function safeHttpUrl(value: string): string | null {
     }
 }
 
+/** Use the configured six-digit hex brand color or the existing fixed fallback, excluding arbitrary CSS from HTML interpolation. */
 function normalizedAccentColor(): string {
     return /^#[0-9a-f]{6}$/i.test(settings.value.emailAccentColor)
         ? settings.value.emailAccentColor
         : '#6d5dfc';
 }
 
+/** Select the existing light/dark foreground from a normalized hex color's weighted brightness; this is presentation, not contrast certification. */
 function contrastingTextColor(hexColor: string): string {
     const red = Number.parseInt(hexColor.slice(1, 3), 16);
     const green = Number.parseInt(hexColor.slice(3, 5), 16);
@@ -116,6 +124,7 @@ function normalizeContent(subject: string, rawContent: EmailContent, recipient: 
     return {...content, paragraphs, greeting: `Hello ${recipient.name},`};
 }
 
+/** Render one admitted HTTP(S) action and copyable fallback with escaped label/URL, or omit an invalid destination entirely. */
 function renderAction(action: EmailAction, accentColor: string, accentTextColor: string): string {
     const safeUrl = safeHttpUrl(action.url);
     if (!safeUrl) return '';
@@ -230,6 +239,7 @@ function renderSectionGroups(groups: EmailSectionGroup[], accentColor: string, a
     return rendered.join('');
 }
 
+/** Render one escaped configured footer link only when its destination passes the shared HTTP(S) boundary. */
 function renderFooterLink(label: string, value: string, accentColor: string): string {
     const url = safeHttpUrl(value);
     if (!url) return '';
@@ -403,6 +413,7 @@ function createSender(): MailOptions['from'] {
     };
 }
 
+/** Validate the named recipient and render both bodies with the configured sender; return private options without initializing SMTP or sending. */
 export function createMailOptions(to: EmailRecipient, subject: string, content: EmailContent): MailOptions {
     const recipient = normalizeRecipient(to);
     const rendered = renderEmail(subject, content, recipient);
@@ -446,6 +457,7 @@ async function sendMailOptions(mailOptions: MailOptions, reportDelivery = false,
     }
 }
 
+/** Render and immediately submit one message through the shared sender; preparation/setup can reject, while the existing SMTP catch logs delivery failure. */
 export async function sendEmail(to: EmailRecipient, subject: string, content: EmailContent): Promise<void> {
     const mailOptions = createMailOptions(to, subject, content);
     await sendMailOptions(mailOptions);
@@ -463,6 +475,7 @@ function activationContent(activationLink: string): StructuredEmailContent {
     };
 }
 
+/** Immediately deliver the shared activation message to its named recipient; the caller owns token creation and transaction timing. */
 async function sendActivationEmail(userEmail: EmailRecipient, activationLink: string): Promise<void> {
     await sendEmail(userEmail, ACTIVATION_EMAIL_SUBJECT, activationContent(activationLink));
 }
@@ -484,6 +497,7 @@ function passwordResetContent(resetLink: string): StructuredEmailContent {
     };
 }
 
+/** Immediately send the common reset message without issuing/replacing its caller-owned token or acknowledging reset completion. */
 async function sendPasswordResetEmail(userEmail: EmailRecipient, resetLink: string): Promise<void> {
     await sendEmail(userEmail, PASSWORD_RESET_SUBJECT, passwordResetContent(resetLink));
 }
@@ -511,6 +525,7 @@ function personalLinkContent(surveyLink: string): StructuredEmailContent {
     };
 }
 
+/** Immediately send the supplied private editing capability using the same message definition as transactional guest preparation. */
 async function sendLinkEmail(userEmail: EmailRecipient, surveyLink: string): Promise<void> {
     await sendEmail(userEmail, LINK_EMAIL_SUBJECT, personalLinkContent(surveyLink));
 }
@@ -538,6 +553,7 @@ function prepareIdentityDelivery(mailOptions: MailOptions, preparedTransport?: T
     return Object.freeze({deliver});
 }
 
+/** Format the supplied stored creation instant in the recovery message's existing English UTC presentation; invalid instants retain Intl's rejection. */
 function formatGuestCreatedAt(value: Date): string {
     return new Intl.DateTimeFormat('en-GB', {
         day: 'numeric',
@@ -586,6 +602,7 @@ function migrationContent(profile: Profile, newOwner: User): StructuredEmailCont
     };
 }
 
+/** Immediately send the shared migration notification from caller-supplied Profile/new-owner facts without changing ownership itself. */
 async function sendMigrationEmail(email: EmailRecipient, profile: Profile, newOwner: User): Promise<void> {
     await sendEmail(email, 'Your profile was migrated', migrationContent(profile, newOwner));
 }
@@ -608,6 +625,7 @@ function deletionContent(account: User | Guest): StructuredEmailContent {
     };
 }
 
+/** Immediately send the shared closure notification for the supplied completed account operation; no account or Profile is deleted here. */
 async function sendDeletionEmail(email: EmailRecipient, account: User | Guest): Promise<void> {
     await sendEmail(email, 'Your account has been closed', deletionContent(account));
 }

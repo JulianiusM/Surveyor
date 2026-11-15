@@ -1,38 +1,76 @@
-// Controller-admitted header delivery is reusable HTTP middleware, not a route registry.
-import type {EntityHeaderPathReader} from '../../types/EntityTypes';
-import type {PermissionResourceType, SessionLike} from '../../types/PermissionTypes';
+/**
+ * Adapts an admitted feature header-path reader to the existing private binary HTTP delivery boundary.
+ * Current guest-flow routers inject their real controller read; the normalized permission adapter prepares ordinary-Read
+ * adoption without switching any route. Both use captured current actor evidence, the shared working-directory lexical
+ * stored-file guard and a readability check before Express sendFile. Feature readers retain resource admission and stored
+ * path ownership; this middleware adds no image write, grant, MIME catalogue, physical realpath/symlink proof or transaction.
+ */
+
+import type {EntityHeaderPathReader} from '../../types/server/EntityTypes';
+import type {PermissionResourceType, SessionLike} from '../../types/server/PermissionTypes';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs/promises';
 import {captureApiActor} from '../modules/api/session';
-import {asyncHandler} from '../modules/lib/asyncHandler';
-import {APIError} from '../modules/lib/apiError';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
+import {APIError} from '../modules/lib/errors';
 
 import settings from '../modules/settings';
-import {resolveStoredFile} from '../modules/lib/fileCommons';
-import {readPermissionHeaderPath} from '../modules/permissions/reading';
+import {resolveStoredFile} from '../modules/lib/files/fileCommons';
+import {readPermissionHeaderPath} from '../modules/permissions/reading/reading';
 
-/** Normalized header transport for coherent route adoption: the same file confinement and delivery owner
- * consumes current ordinary Read. Merely constructing this adapter does not switch a legacy route. */
+/**
+ * Construct header delivery for the supplied normalized permission resource type.
+ * Adapt each headerId/current actor to the shared readPermissionHeaderPath resource request, whose ordinary Read owner
+ * admits its internal path on the held source. Reuse createHeaderHandler for unchanged confinement and HTTP delivery;
+ * constructing this adapter alone does not register a route or replace any active legacy feature reader.
+ */
 export function createPermissionHeaderHandler(type: PermissionResourceType): RequestHandler {
-    return createHeaderHandler((id, session) => readPermissionHeaderPath({resource: {resourceType: type, resourceId: id}, session}));
+
+    // Bind only resource identity to the shared ordinary-Read owner; delivery uses the same feature-reader adapter.
+    return createHeaderHandler(
+
+        /**
+         * Read this resource type's internal header path for the matched id and captured current actor.
+         * The shared normalized reader retains ordinary Read and source-completeness admission.
+         * Return its path or real failure without registering a route or supplying an editing grant.
+         */
+        (id, session) => readPermissionHeaderPath({resource: {resourceType: type, resourceId: id}, session}));
 }
 
-/** Serve a domain-authorized header file with its stored MIME and private cache
- * policy. The calling domain supplies its controller read; this adapter owns
- * only application-relative file confinement and HTTP delivery. */
+/**
+ * Create one Express handler around the supplied asynchronous domain-authorized stored-path read.
+ * The reader receives the matched headerId and actual captured actor and retains its own absence/denial diagnostics.
+ * Delivery then applies the existing lexical configured-directory guard, maps failed readability to 404 and streams the
+ * file privately with Express's ordinary filename-derived content handling. This adapter performs no image mutation,
+ * content sniffing, realpath/symlink validation or additional controller authorization.
+ */
 export function createHeaderHandler(read: EntityHeaderPathReader): RequestHandler {
-    return asyncHandler(/** Read only the actor-admitted header path, constrain it
-     * to configured storage, and retain distinct absent/unreadable diagnostics
-     * before private file delivery. */
+
+    // Keep domain reading inside the normal asynchronous Express rejection boundary before any file delivery.
+    return asyncHandler(
+
+        /**
+         * Deliver the matched header only after current actor capture and the injected feature read succeed.
+         * Convert headerId to its existing string input, then resolve the returned stored path under configured header storage.
+         * A rejected lexical path yields the existing 400; any failed R_OK check becomes the existing 404. Set private no-store
+         * before Express sendFile; later stream/filesystem errors retain Express's normal error path. The access check neither
+         * locks the file nor proves its physical containment, and this callback writes no bytes or database relation.
+         */
         async function downloadHeader(req, res) {
+
+            // The actual actor and domain reader own admission; no stored path is resolved before that read succeeds.
             const actor = await captureApiActor(req);
             const storedPath = await read(String(req.params.headerId), actor);
 
-            // Resolve only beneath the configured header root before touching the file.
+            // Apply the shared lexical working-directory guard before touching the returned file path.
             const file = resolveStoredFile(settings.value.headerImgDir, storedPath);
             if (!file) throw new APIError('No image available', {}, 400);
+
+            // Preserve the existing unavailable-file diagnostic; this access check acquires no lock on later streaming.
             try { await fs.access(file, fs.constants.R_OK); }
             catch { throw new APIError('No image available', {}, 404); }
+
+            // Private noncached delivery leaves MIME inference and subsequent stream failures with Express sendFile.
             res.set('Cache-Control', 'private, no-store').sendFile(file);
         });
 }

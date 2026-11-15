@@ -1,3 +1,7 @@
+# Owns Packing list API content, shared assignments, needed-by-everyone state and list administration workflows.
+# Both runtimes derive their item, counter, creation and command contracts from these named definitions.
+# Common metadata/root creation fields reference neutral shared owners; Packing-specific initial/copied items remain here.
+# The server owns capacity and mutation admission; a browser's personal Packed checklist remains its separate local state.
 schemas:
   PackingCreateEntry:
     $ref: ./common.yaml#/schemas/EntityCreationEntry
@@ -272,23 +276,18 @@ schemas:
       - defaultPermissions
     properties:
       title:
-        type: string
-        minLength: 1
-        maxLength: 255
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/title
       description:
-        type:
-          - string
-          - "null"
-        maxLength: 65535
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/description
       eventId:
-        $ref: ./common.yaml#/schemas/NullableUuid
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/eventId
       items:
         type: array
         items:
           $ref: "#/schemas/PackingNewItem"
         minItems: 1
       defaultPermissions:
-        $ref: "#/schemas/PermissionDefaults"
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/defaultPermissions
   PackingCreated:
     $ref: ./common.yaml#/schemas/EntityCreationResult
   MutationResult:
@@ -398,28 +397,21 @@ schemas:
       - formContext
     properties:
       title:
-        type: string
-        maxLength: 255
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/title
       description:
-        type:
-          - string
-          - "null"
-        maxLength: 65535
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/description
       eventId:
-        $ref: ./common.yaml#/schemas/NullableUuid
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/eventId
       items:
         type: array
         items:
           $ref: "#/schemas/PackingDuplicateItem"
       defaultPermissions:
-        $ref: "#/schemas/PermissionDefaults"
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/defaultPermissions
       formContext:
-        $ref: "#/schemas/PackingCreateContext"
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/formContext
       selectedEvent:
-        description: Present only when eventId context was requested. Authorized initial URL selection, independently of the duplicated source's parent event.
-        anyOf:
-          - $ref: './events.yaml#/schemas/EventPickerOption'
-          - type: 'null'
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/selectedEvent
     description: Draft copied from persisted rows, including cleared titles and historical invalid capacity. Creation validates the edited
       draft independently.
   PackingDuplicateItem:

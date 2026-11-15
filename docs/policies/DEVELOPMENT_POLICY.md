@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI coding agents
 owner: project maintainers
 status: current
-last-verified: 2026-11-08
+last-verified: 2026-11-09
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: explicit maintainer correction for feature-consolidated declarations, implementation ownership and human-readable logical blocks; relative verification retained
+verification-scope: 9 November policy amendment reviewed as rules only; repository implementation and whole-file acceptance remain incomplete
 source-anchors: AGENTS.md; docs/policies/DOCUMENTATION_POLICY.md; docs/policies/development-check.json; scripts/check-development-policy.mjs; scripts/tests/development-policy-check.test.mjs; docs/DEVELOPMENT.md; docs/ARCHITECTURE.md; docs/TESTING_GUIDE.md; docs/DATABASE.md; src/; tests/; package.json
 next-review: explicit-maintainer-policy-amendment
 -->
@@ -340,6 +340,43 @@ review or evidence identifiers are forbidden; a comment such as an implementatio
 does not explain a contract. Necessary protocol names and actual runtime identifiers retain their meaning.
 The author and independent reviewer check actual shared adoption, complete method implementations, logical
 spacing and comment meaning. Passing syntax checks cannot establish those semantic properties.
+
+### Dedicated class families, subdomains and complete explanations (2026-11-09)
+
+The maintainer explicitly corrects the 8 November implementation-file rule above: mundane abstract base classes
+and error classes may share a cohesive, dedicated family owner. Do not mix those families into unrelated feature,
+DBAL or utility implementations. Prefer a readable family to many boilerplate files shorter than fifty lines;
+this is a cohesion judgment, not a line-count threshold. Keep substantial implementations in their own appropriate
+owners. Inspect semantics before merging: equivalent implementations must have one adopted owner, while distinct
+error contracts and persistence inheritance must retain their actual behavior and identity.
+
+Large modules must organize implementation files into meaningful subdomain folders, rather than accumulate every
+responsibility at the module root. Group by domain use case and ownership, preserve layer boundaries, and update
+actual callers, worker entry paths and tooling. Avoid forwarding facades, one-file folder proliferation and a
+second hierarchy which merely repeats filenames. Review navigation and likely maintenance over five years.
+
+Frontend and backend must adopt one definition of every shared contract. Shared declaration-only definitions
+belong under `src/types/shared/`; test-only definitions belong separately under `src/types/tests/`. Keep private
+server and browser implementation contracts scoped to their owners. API definitions remain authored once under
+`contracts/api/v1/`, with both consumers enforcing that contract. Provide meaningful feature aliases for generated
+API types, and use aliases, reference compositions or projections where needed to avoid exposing private details;
+do not copy structural shapes that can drift. These meaningful aliases supersede the earlier blanket rejection
+of forwarding aliases only for contract naming and information boundaries, not executable forwarding modules.
+
+Every authored code file, class and method needs a substantive explanation at its own owner. A module overview
+describes its feature, role, core operations, supported parts of use cases, callers and boundaries. Class and
+method descriptions explain their own purpose and contract, including relevant parameters, results, effects,
+constraints and failure behavior. A generic one-line label never suffices for a module, class or method. Describe
+the actual operation in enough depth to understand it locally; repetitive boilerplate is not an explanation.
+Generated output remains generator-owned; authored generator inputs explain their contract rather than manually
+editing output. Use the language's established comment form for templates, styles and configuration where available.
+
+Logical blocks follow the existing spacing and explanatory rules independently of complexity. A code comment
+may explain a block, but neither the presence nor absence of a comment defines where a logical block exists.
+Inspect the full method implementation for coherent steps and useful explanations; complex or nonobvious work
+also requires comments explaining its reasoning, transformations, invariants and recovery. Method documentation
+does not replace internal explanations. This amendment records the explicit 9 November correction and preserves
+the earlier rule as history at its original scope; it grants no permission for unrelated behavior changes.
 
 ## Test selection and evidence
 

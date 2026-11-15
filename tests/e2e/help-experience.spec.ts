@@ -1,3 +1,10 @@
+/**
+ * Checks application-owned contextual Help navigation from the hydrated account-registration page.
+ * Use the real document and visible contextual link to require its declared topic/language destination.
+ * The case does not navigate into the maintained Help corpus; corpus wording, figures and search examples retain their
+ * separate advisory owners.
+ */
+
 import {expect, test} from '@playwright/test';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 

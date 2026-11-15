@@ -1,8 +1,21 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory} from '../../src/types/TestTypes';
+
+/**
+ * Exercises actual shell, mixed-family overview, entity-header and Event-summary link consumers against production
+ * route declarations.
+ * Controlled GET delivery supplies admitted cards and binary image bytes while real feature adapters retain
+ * actor/version lifetimes.
+ * The mounted host observes RouterLink destination dispatch without rendering every target; one separate control
+ * resolves a real lazy creation module. Cases protect parent links and modified native clicks without claiming
+ * integrated server admission or persistence.
+ */
+
+
+import type {OverviewCardContract, OverviewRegionContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {DOMWrapper} from '@vue/test-utils';
 import type {Component} from 'vue';
-import type {components} from '../../src/types/api/v1';
+
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
@@ -11,10 +24,10 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {frontendRoutes} from '../../src/frontend/routes';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import AppHeader from '../../src/frontend/components/AppHeader.vue';
-import EntityHeader from '../../src/frontend/components/EntityHeader.vue';
+import AppHeader from '../../src/frontend/components/shell/AppHeader.vue';
+import EntityHeader from '../../src/frontend/components/entity/EntityHeader.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
-import EventSummary from '../../src/frontend/features/event/EventSummary.vue';
+import EventSummary from '../../src/frontend/features/event/reading/EventSummary.vue';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 
 const session = createFrontendEventSession();
@@ -28,7 +41,7 @@ const familyCases = [
 ] as const;
 const shellDestinations = [...familyCases.map(({type}) => `/${type}/create`),
     '/users/profile', '/users/profile/manage', '/users/account/delete'];
-const cards: components['schemas']['OverviewCard'][] = familyCases.map(({type}) => ({
+const cards: OverviewCardContract[] = familyCases.map(({type}) => ({
     id: resourceId, type, title: `Admitted ${type}`, description: null,
     url: `/${type}/${resourceId}`, headerUrl: null, headerVersion: 'header-version',
     eventContext: type === 'packing' || type === 'drivers' || type === 'activity'
@@ -36,7 +49,7 @@ const cards: components['schemas']['OverviewCard'][] = familyCases.map(({type}) 
     children: null, archived: false, inheritedArchived: false, visibility: 'default', overviewHidden: false,
     capabilities: {archive: false, restore: false, duplicate: true, remove: false},
 }));
-const region: components['schemas']['OverviewRegion'] = {collection: 'owner', region: 'main', q: '',
+const region: OverviewRegionContract = {collection: 'owner', region: 'main', q: '',
     type: 'all', availableTypes: familyCases.map(value => value.type), page: 1, childPage: 1, eventId: null,
     pageSize: 12, totalEntities: 5, hiddenEntities: 0, regionEntities: 5, matchingEntities: 5,
     totalCards: 5, totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: cards};
@@ -48,26 +61,44 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
-/** Mount a real link consumer against the production route declarations. This
- * client-layer fixture supplies only HTTP; it neither substitutes destination
- * modules nor claims their integrated server admission/persistence behavior. */
+/**
+ * Mount the selected real link consumer with production route declarations and an admitted application context.
+ * Supply only controlled overview/header GET delivery, observe router.push while keeping the outgoing host mounted,
+ * and retain a bound real navigate control for lazy-route adoption.
+ * Return actual wrapper/router/request evidence and register cancellation/unmount/history cleanup; destination
+ * rendering and server admission remain outside this fixture.
+ */
 async function visit(component: Component, props: Record<string, unknown> = {}, path = '/users/dashboard') {
-    const requests: Request[] = [];
-    const send = vi.fn(async function serveAdmittedProjection(input: RequestInfo | URL): Promise<Response> {
-        const request = input as Request;
-        requests.push(request);
-        const target = new URL(request.url);
 
-        // Mixed cards select their real feature image adapters. The test replaces
-        // binary delivery only, keeping each adapter's actor/version lifecycle.
-        if (target.pathname.endsWith('/header')) return new Response(new Blob(['image'], {type: 'image/png'}), {
-            headers: {'Content-Type': 'image/png', 'X-Surveyor-Context': session.context},
+    // Observe only the outgoing GET boundaries required by these link consumers.
+    const requests: Request[] = [];
+    const send = vi.fn(
+
+        /**
+         * Record the actual client request and supply this fixture's controlled overview JSON or header-image bytes.
+         * Preserve the admitted context header and reject any unexpected endpoint instead of silently supplying a default
+         * response.
+         * Real link consumers retain their actor/version lifecycle; this delivery seam neither decides server authority
+         * nor commits navigation.
+         */
+        async function serveAdmittedProjection(input: RequestInfo | URL): Promise<Response> {
+            const request = input as Request;
+            requests.push(request);
+            const target = new URL(request.url);
+
+            // Mixed cards select their real feature image adapters. The test replaces
+            // binary delivery only, keeping each adapter's actor/version lifecycle.
+            if (target.pathname.endsWith('/header')) return new Response(new Blob(['image'], {type: 'image/png'}), {
+                headers: {'Content-Type': 'image/png', 'X-Surveyor-Context': session.context},
+            });
+            if (target.pathname === '/api/v1/overview') return new Response(JSON.stringify(region), {
+                headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context},
+            });
+            throw new Error(`Unexpected navigation-fixture request: ${request.method} ${target.pathname}`);
         });
-        if (target.pathname === '/api/v1/overview') return new Response(JSON.stringify(region), {
-            headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context},
-        });
-        throw new Error(`Unexpected navigation-fixture request: ${request.method} ${target.pathname}`);
-    });
+
+    // Resolve the genuine source visit with a private admitted application and
+    // memory history before instrumenting later outgoing link dispatch.
     const context = createFrontendContext({session, initialUrl: path}, true, send);
     context.hydrated.value = true;
     context.visible.value = true;
@@ -89,15 +120,27 @@ async function visit(component: Component, props: Record<string, unknown> = {}, 
 
     // The host remains mounted to exercise its outgoing links independently of
     // target rendering. Application E2E owns that full destination workflow.
-    cleanups.push(async function retireNavigationFixture(): Promise<void> {
-        wrapper.unmount();
-        await context.queryClient.cancelQueries();
-        context.queryClient.clear();
-        router.options.history.destroy();
-    });
+    cleanups.push(
 
-    /** Observe actual RouterLink dispatch and resolve its declared destination
-     * without loading a component that this fixture never renders. */
+        /**
+         * Unmount the real link consumer before awaiting cancellation of its owned query work.
+         * Clear the query client and destroy this memory router's history after cancellation settles.
+         * The cleanup changes no server state and cannot roll back a dispatched feature operation.
+         */
+        async function retireNavigationFixture(): Promise<void> {
+            wrapper.unmount();
+            await context.queryClient.cancelQueries();
+            context.queryClient.clear();
+            router.options.history.destroy();
+        });
+
+    /**
+     * Trigger an ordinary click on the supplied actual link wrapper and inspect only newly observed router.push calls.
+     * Require one exact requested destination and a declared matched component without loading an unrendered target
+     * graph.
+     * The separate real navigate control covers actual lazy delivery; this helper supplies no replacement route or
+     * destination view.
+     */
     async function followLink(link: Pick<DOMWrapper<Element>, 'trigger'>, destination: string): Promise<void> {
         const previousCalls = push.mock.calls.length;
         await link.trigger('click');

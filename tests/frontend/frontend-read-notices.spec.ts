@@ -1,13 +1,22 @@
 // @vitest-environment happy-dom
-import type {TestVoidCallback} from '../../src/types/TestTypes';
+
+/**
+ * Exercises shared read-failure presentation through real StatusNotice, Teleport and per-application notice ownership.
+ * Controlled visible inputs distinguish the same Error identity from later independent failures and prevent
+ * cross-application deduplication.
+ * Cases retain actual freshness/retry times while host availability, hiding and disclosure move one existing notice;
+ * supplied geometry compensates only for the test DOM's absent layout.
+ */
+
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent, provide, ref, shallowRef} from 'vue';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {noticeTargetKey} from '../../src/frontend/composables/feedback';
-import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
+import {noticeTargetKey} from '../../src/frontend/composables/commands/feedback';
+import StatusNotice from '../../src/frontend/components/feedback/StatusNotice.vue';
 import {createFrontendEventSession} from '../factories/frontendEventFactory';
 
 const cleanups: Array<TestVoidCallback> = [];
@@ -17,26 +26,45 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-/** Only visible notice inputs are supplied. The real shared notice, Teleport,
- * lifecycle and per-application presentation owner remain production code. */
+/**
+ * Mount real local/common read notices with controlled error references and a conditionally available Teleport target.
+ * Supply only nonempty visible geometry; production hidden-ancestor and per-application ownership checks remain
+ * active.
+ * Return mutable input refs and the actual wrapper/context after flush, registering unmount/query cleanup with the
+ * suite.
+ */
 async function mounted(initialError: Error | null, ready = true) {
 
     // Happy DOM has no layout. Supply visible geometry while the production
     // helper still checks hidden/disclosed ancestors independently.
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+
+    // Keep error identity and host disclosure under explicit test control while
+    // the real notice owner decides which presentation remains visible.
     const context = createFrontendContext({session: createFrontendEventSession()}, true);
     context.hydrated.value = true;
     const readError = shallowRef(initialError);
     const commonError = shallowRef(initialError);
     const common = ref(true);
     const hostReady = ref(ready);
-    const source = defineComponent({components: {StatusNotice}, setup() {
+    const source = defineComponent({components: {StatusNotice},
+
+        /**
+         * Provide this controlled host's target element ref through the real noticeTarget injection key.
+         * Expose the enclosing error/common/readiness refs to the fixture template so cases can change presentation
+         * ownership.
+         * The setup does not implement notice deduplication or replace the production component's lifecycle.
+         */
+        setup() {
             const target = ref<HTMLElement | null>(null);
             provide(noticeTargetKey, target);
             return {readError, commonError, common, hostReady, target};
         }, template: '<section><div v-if="hostReady" ref="target" data-frontend-notices></div>'
             + '<StatusNotice class="local-read" :read-error="readError" :last-updated-at="1700000000000" :retry-at="1900000000000">Ordinary read</StatusNotice>'
             + '<StatusNotice v-if="common" class="common-read" placement="notification" :read-error="commonError">Confirmed action; read failed</StatusNotice></section>'});
+
+    // Mount the real Teleport/notice lifecycle with the context's translator;
+    // cleanup releases that lifecycle before clearing its query state.
     const wrapper = mount(source, {attachTo: document.body, global: {
             plugins: [[I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context},
         }});

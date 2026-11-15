@@ -14,14 +14,24 @@
  * limitations under the License.
  */
 
-/** Coordinate Event finance reads and commands through invoice-owned admission,
- * calculation, settlement, proof and notification operations. */
+/** Coordinate Event Finance reads and commands for direct/document and generated API callers.
+ * Capture audience or method admission, normalize inputs through invoice owners, and delegate current locked
+ * business transitions to feature operations. Read responses use shared financial presenters; proof uploads
+ * retain durable ownership through the operation, and notifications follow confirmed commit. Organizer-page
+ * visibility, public method grants and participant ownership remain independent boundaries. */
+
 
 import type {
-    InvoiceReviewAction, SavedPoolNoticeReason, InvoiceSharesPdfData, InvoiceManagementContext,
-} from '../../types/InvoicePoolTypes';
+    FinanceBreakdownContract,
+    FinanceNotificationResultContract,
+    FinancePreviewContract,
+    FinancePreviewTotalsContract,
+    FinanceRollbackResultContract,
+    FinanceViewContract,
+} from '../../types/shared/ApiSchemas';
+import type {InvoiceReviewAction, SavedPoolNoticeReason, InvoiceSharesPdfData, InvoiceManagementContext} from '../../types/server/InvoicePoolTypes';
 
-import type {DeferredDatabaseAction} from '../../types/UtilTypes';
+import type {DeferredDatabaseAction} from '../../types/server/UtilTypes';
 import {Request} from 'express';
 import {isProofMimeType} from '../../common/lib/fileMedia';
 import path from 'node:path';
@@ -29,51 +39,52 @@ import {Event} from '../modules/database/entities/event/Event';
 import * as invoiceService from '../modules/database/services/EventInvoiceService';
 import * as eventService from '../modules/database/services/EventService';
 
-import {APIError} from '../modules/lib/apiError';
+import {APIError} from '../modules/lib/errors';
 import {resolveActorLabel, projectEventParticipants} from '../modules/lib/util';
-import * as poolOperations from '../modules/invoice/poolOperations';
-import * as invoiceOperations from '../modules/invoice/invoiceOperations';
-import {savePoolTakeovers} from '../modules/invoice/takeovers';
+import * as poolOperations from '../modules/invoice/operations/poolOperations';
+import * as invoiceOperations from '../modules/invoice/operations/invoiceOperations';
+import {savePoolTakeovers} from '../modules/invoice/operations/takeovers';
 import {
     withInvoiceManagementEvent, getInvoiceActorRegistrationId, requireEventPool, assertPoolRegistrationAllowed,
-} from '../modules/invoice/state';
+} from '../modules/invoice/operations/state';
 import type {EntityManager} from 'typeorm';
 import {
     preparePoolCreation, preparePoolAssignments, prepareTakeoverRequest, preparePoolSettings,
     prepareSurchargeRequest, prepareSubmittedInvoice, prepareOrganizerInvoice, prepareInvoiceAcceptance,
     prepareInvoiceRejection, prepareConfirmedInvoiceChange, prepareCalculationOptions, prepareInvoiceRevision,
     prepareAcceptedInvoiceRejection, prepareSharesPdfOptions, preparePoolSubmissionState,
-} from '../modules/invoice/requests';
+} from '../modules/invoice/operations/requests';
 import {
     preparePoolCalculation as calculatePoolInputs, buildPoolCalculationPreview,
-} from '../modules/invoice/calculation';
+} from '../modules/invoice/calculation/calculation';
 import {
     notifyTakeoverChanges, notifySavedInvoiceChange, notifyAcceptedInvoice, notifyClosedInvoice,
     notifyRejectedInvoice, notifyShareSettlement, notifySubmittedInvoice, notifyCommittedPoolCalculation,
     sendSavedPoolShareNotices,
-} from '../modules/invoice/notifications';
-import {getInvoiceProofPath, withInvoiceProofUpload} from '../modules/invoice/proofs';
+} from '../modules/invoice/settlement/notifications';
+import {getInvoiceProofPath, withInvoiceProofUpload} from '../modules/invoice/proofs/proofs';
 import {assertInvoiceSharesExportable} from '../modules/invoice/validation';
 import {invoiceText, invoiceRejectionCause} from '../modules/invoice/wording';
 import {
     invoiceSettledShareNotice, invoiceShareComponents, invoicePayerCalculation, invoicePoolCalculationBreakdown,
     invoicePoolCalculation, presentInvoiceShare, formatInvoiceMoney, invoiceShareColumns,
-} from '../modules/invoice/presentation';
+} from '../modules/invoice/reading/presentation';
 
-import {ApiProblem, declaredApiProblem} from '../modules/api/problem';
+import {ApiProblem} from '../modules/api/errors';
+import {declaredApiProblem} from '../modules/api/problem';
 import {requireApiProfileId} from '../modules/api/session';
 
-import type {components} from '../../types/api/v1';
 
-import type {PermBundle, SessionLike} from '../../types/PermissionTypes';
+
+import type {PermBundle, SessionLike} from '../../types/server/PermissionTypes';
 
 import {
     admitFinance, loadFinanceSubject, financeFormatter, financeShareValues, financeMetric, readAdmittedFinanceView,
-} from '../modules/invoice/financeReading';
+} from '../modules/invoice/reading/financeReading';
 
 /** Read saved finance on one held snapshot; the shared invoice owner retains audience and complete calculation inputs. */
 export async function readEventFinance(eventId: string, session: SessionLike,
-    audience: components['schemas']['FinanceView']['audience'] = 'participant', locale?: string): Promise<components['schemas']['FinanceView']> {
+    audience: FinanceViewContract['audience'] = 'participant', locale?: string): Promise<FinanceViewContract> {
     requireApiProfileId(session);
     return eventService.withEventReadSnapshot(eventId, async (manager, event) => {
 
@@ -85,7 +96,7 @@ export async function readEventFinance(eventId: string, session: SessionLike,
 
 /** Load only the selected saved payer explanation after rechecking its audience and event/pool ownership. */
 export async function readEventFinanceBreakdown(eventId: string, poolId: string, shareId: string,
-    session: SessionLike, audience: components['schemas']['FinanceView']['audience'], locale?: string): Promise<components['schemas']['FinanceBreakdown']> {
+    session: SessionLike, audience: FinanceViewContract['audience'], locale?: string): Promise<FinanceBreakdownContract> {
     const {event, registration} = await admitFinance(eventId, session, audience);
     const text = financeFormatter(locale);
     const pool = await requireEventPool(event, poolId);
@@ -259,7 +270,7 @@ export async function updateEventFinanceTakeovers(eventId: string, poolId: strin
 
 /** Present the shared read-only calculation with decimal wire values and request-local explanations. */
 export async function previewEventFinancePool(eventId: string, poolId: string, session: SessionLike,
-    locale?: string): Promise<components['schemas']['FinancePreview']> {
+    locale?: string): Promise<FinancePreviewContract> {
     const event = await admitEventFinanceOrganizer(eventId, session);
     const text = financeFormatter(locale);
 
@@ -277,7 +288,7 @@ export async function previewEventFinancePool(eventId: string, poolId: string, s
     });
     const totals = Object.fromEntries(
         Object.entries(preview.totals).map(([key, amount]) => [key, formatInvoiceMoney(amount)]),
-    ) as components['schemas']['FinancePreviewTotals'];
+    ) as FinancePreviewTotalsContract;
     return {revision: preview.revision, roundUpShares: preview.roundUpShares, shares, columns: invoiceShareColumns(preview.shares, text),
         calculation: invoicePoolCalculationBreakdown(preview.explanation, pool.surcharges, text),
         exampleCalculation: invoicePoolCalculation(preview.explanation, preview.shares, pool.surcharges, text),
@@ -297,14 +308,14 @@ export async function calculateEventFinancePool(eventId: string, poolId: string,
 
 /** Restore the saved local inputs without changing existing shares or recorded transfers. */
 export async function rollbackEventFinancePool(eventId: string, poolId: string, body: unknown,
-    session: SessionLike): Promise<components['schemas']['FinanceRollbackResult']> {
+    session: SessionLike): Promise<FinanceRollbackResultContract> {
     const event = await admitEventFinanceOrganizer(eventId, session);
     return runFinanceOperation(() => rollbackPoolChanges(event, poolId, body, {eventId: event.id, actor: session}));
 }
 
 /** Queue the existing reachable-payer notices from saved shares, independently of current browser filters. */
 export async function notifyEventFinancePool(eventId: string, poolId: string, body: unknown,
-    session: SessionLike): Promise<components['schemas']['FinanceNotificationResult']> {
+    session: SessionLike): Promise<FinanceNotificationResultContract> {
     const event = await admitEventFinanceOrganizer(eventId, session);
     return runFinanceOperation(() => notifyPoolShares(event, poolId, body, session as Request['session'], 'requested', [],
         {eventId: event.id, actor: session}));

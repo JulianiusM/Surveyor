@@ -14,12 +14,23 @@
  * limitations under the License.
  */
 
+/**
+ * Maps saved dietary choices and additional notes within an Event registration.
+ * The API-authored finite vocabulary is reused for ORM storage and UI options. Insert/update hooks
+ * normalize only a present choice; registration operations own information admission and note validation.
+ */
+
 import {BeforeInsert, BeforeUpdate, Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import type {DIETARY} from '../../../../../types/EventTypes';
-import {NumericBase} from '../abstract/NumericBase';
+import type {DIETARY} from '../../../../../types/server/EventTypes';
+import {NumericBase} from '../abstract/tracking';
 import {EventRegistration} from './EventRegistration';
 import {eventDietaryChoices} from '../../../../../common/generated/domainChoices';
 
+/**
+ * Stores a numeric row unique by registration and choice, with optional long-form additional information.
+ * The registration relation cascades deletion. The normalization hook preserves separate free text
+ * and rejects unsupported enum values before persistence.
+ */
 @Entity("event_registration_dietary", {schema: "surveyor"})
 @Index("uk_registration_choice", ["registration", "choice"], {unique: true})
 export class EventRegistrationDietary extends NumericBase {
@@ -39,7 +50,12 @@ export class EventRegistrationDietary extends NumericBase {
     @JoinColumn([{name: "registration_id", referencedColumnName: "id"}])
     registration!: EventRegistration;
 
-    /** Normalize a non-null dietary enum before persistence and reject unknown choices. */
+    /**
+     * Normalize this row's present choice before insertion or update, using the shared authored enum.
+     * With no method arguments, the hook reads this.choice, uppercases its string representation and
+     * replaces it only after membership succeeds. Nullish values remain untouched; an unknown value
+     * raises Error before persistence. additionalInfo stays exact and is never normalized with the choice.
+     */
     @BeforeInsert()
     @BeforeUpdate()
     private normalizeChoice() {
@@ -48,6 +64,8 @@ export class EventRegistrationDietary extends NumericBase {
         // is canonicalized by this storage hook.
         const v = this.choice;
         if (v != null) {
+
+            // Admit the canonical enum spelling before replacing the saved value or exposing it to ORM writes.
             const up = String(v).toUpperCase() as DIETARY;
             if (!eventDietaryChoices.includes(up)) {
                 throw new Error(`Invalid dietary choice: ${v}`);

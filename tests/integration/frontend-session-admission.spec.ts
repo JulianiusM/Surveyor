@@ -1,4 +1,11 @@
-import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+/**
+ * Integrates production actor/context admission with actual Express Session load, explicit save and response completion.
+ * MemoryStore and controlled HTTP milestones model later server transitions without replacing middleware lifecycle methods.
+ * Cases distinguish stale/removed/unavailable storage, sessionless transport evidence and forged browser claims while
+ * observing original Session identity and real set/touch calls. No ORM identity, schema or business transaction is exercised.
+ */
+
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
 import type {NextFunction, Request, Response} from 'express';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
@@ -7,8 +14,8 @@ import flash from 'express-flash';
 import http from 'node:http';
 import {captureApiActor, requireApiContext, sessionView} from '../../src/backend/modules/api/session';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
-import {persistSession, readStoredSession} from '../../src/backend/modules/lib/session';
-import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
+import {persistSession, readStoredSession} from '../../src/backend/modules/lib/identity/session';
+import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
 import settings from '../../src/backend/modules/settings';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
@@ -20,6 +27,7 @@ const csrfB = 'server-csrf-b-12345678901234567890123';
 const csrfC = 'server-csrf-c-12345678901234567890123';
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
+/** Release registered held handlers/listeners, then restore store/settings spies for the next independent fixture. */
 afterEach(async function disposeSessionFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks();
@@ -49,10 +57,15 @@ async function replaceStoredContext(store: session.MemoryStore, sessionId: strin
     });
 }
 
-/** Integrate production admission with Express's real load/save/touch lifecycle.
- * MemoryStore confines this response-completion boundary to HTTP middleware; it
- * neither initializes TypeORM nor claims transaction/identity workflow coverage. */
+/**
+ * Compose production admission and delivery with Express's real load/save/touch lifecycle on one owned listener.
+ * Optional holds pause after middleware load and after admission; optional seeding persists only server-authored
+ * anonymous context. Return milestone gates, current cookie/ID and write spies so each case controls later store
+ * transitions. MemoryStore keeps ORM identity and transaction workflows outside this boundary.
+ */
 async function createSessionFixture(holdBefore = false, holdAfter = false, seed = true) {
+
+    // Observe the actual store while keeping the middleware's Session object and lifecycle methods intact.
     const store = new session.MemoryStore();
     const writes = vi.spyOn(store, 'set');
     const touches = vi.spyOn(store, 'touch');
@@ -60,6 +73,8 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
     let admitted = deferred<string | null>();
     let beforeAdmission = deferred<void>();
     let beforeResponse = deferred<void>();
+
+    // Mount distinct read, command and explicit-save handlers around the same controlled admission schedule.
     const app = express();
     app.use(express.json());
     app.use(session({secret: 'frontend-session-admission-fixture', resave: false,
@@ -74,6 +89,8 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
     app.post('/write', asyncHandler(writeSession));
     app.use(holdRejectedResponse);
     app.use(handleApiProblem);
+
+    // Bind before seeding and derive origin admission from this fixture's real listener.
     const server = http.createServer(app);
     await new Promise<void>(function listen(resolve) {
         server.listen(0, '127.0.0.1', resolve);
@@ -85,6 +102,8 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
     cleanups.push(dispose);
     let cookie = '';
     let sessionId = '';
+
+    /** Reset milestone gates, seed through real HTTP and retain its cookie/ID before clearing setup write observations. */
     async function seedStoredSession(): Promise<void> {
         loaded = deferred<Request>();
         admitted = deferred<string | null>();
@@ -174,6 +193,7 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
         });
     }
 
+    /** Build same-origin compatible headers, optionally adding this synthetic generation's context/CSRF evidence. */
     function headers(stateful = true): Record<string, string> {
         return {Origin: origin, 'X-Surveyor-Api-Compatibility': apiCompatibility,
             ...(cookie ? {Cookie: cookie} : {}),
@@ -185,7 +205,11 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
         admit: () => beforeAdmission.resolve(), respond: () => beforeResponse.resolve()};
 }
 
+/** Register response-boundary schedules that compare stored authority, middleware object identity and actual store effects. */
 describe('frontend admission at the real session response boundary', () => {
+
+    /** Reject a changed generation after Express loads A, then finish the rejection after a later C transition.
+     * Neither a replacement Session nor a response save may overwrite C; ordinary expiry touch remains observable. */
     it('rejects changed stored context without replacing Express A or writing over later C', async () => {
         const fixture = await createSessionFixture(true, true);
         const response = fetch(`${fixture.origin}/capture`, {headers: {Cookie: fixture.cookie}});
@@ -220,6 +244,8 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.touches).toHaveBeenCalledOnce();
     });
 
+    /** Compare an ordinary admitted read with one completed after another server transition.
+     * Both retain Express's unchanged-read behavior, and the delayed response must not restore its earlier admitted generation. */
     it('does not restore an admitted read after a later explicit server transition', async () => {
         const fixture = await createSessionFixture(false, true);
         fixture.respond();
@@ -251,6 +277,8 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.writes).not.toHaveBeenCalled();
     });
 
+    /** Allow the operation's one explicit middleware save before a later stored-generation transition.
+     * Finishing the held response must retain the saved return destination without replaying its earlier Session snapshot. */
     it('keeps an explicit admitted save and never repeats it after a later transition', async () => {
         const fixture = await createSessionFixture(false, true);
         const response = fetch(`${fixture.origin}/write`, {method: 'POST', headers: fixture.headers()});
@@ -274,6 +302,8 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.writes).not.toHaveBeenCalled();
     });
 
+    /** Project a cookie-free anonymous visit despite forged transport tokens, requiring no context, stored row or cookie.
+     * The real store spies also exclude both initial persistence and ordinary renewal for this uninitialized candidate. */
     it('leaves a new anonymous visit uninitialized despite forged browser fields', async () => {
         const fixture = await createSessionFixture(false, false, false);
         const response = await fetch(`${fixture.origin}/session`, {headers: {
@@ -291,8 +321,13 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.writes).not.toHaveBeenCalled();
         expect(fixture.touches).not.toHaveBeenCalled();
     });
+
+    /** Exercise the authored sessionless origin/Fetch-Metadata matrix plus compatibility/media controls on one listener.
+     * Accepted evidence supplies browser CSRF protection only; every allowed or rejected request must remain stateless. */
     it('admits and rejects every sessionless evidence class without creating state', async () => {
         const fixture = await createSessionFixture(false, false, false);
+
+        // Either exact Origin or affirmative same-origin Fetch Metadata can admit a token-free browser request.
         for (const source of ['Origin', 'Fetch Metadata'] as const) {
             const headers = fixture.headers(false);
             if (source === 'Fetch Metadata') {
@@ -306,6 +341,8 @@ describe('frontend admission at the real session response boundary', () => {
             expect(fixture.writes).not.toHaveBeenCalled();
             expect(fixture.touches).not.toHaveBeenCalled();
         }
+
+        // Missing, opaque, foreign or merely same-site/navigation evidence cannot substitute for that proof.
         for (const {origin, site} of [
             {name: 'missing origin evidence', origin: '', site: ''},
             {name: 'opaque origin', origin: 'null', site: ''},
@@ -325,6 +362,8 @@ describe('frontend admission at the real session response boundary', () => {
             expect(fixture.writes).not.toHaveBeenCalled();
             expect(fixture.touches).not.toHaveBeenCalled();
         }
+
+        // Origin alone does not replace the compatibility header required for a sessionless command.
         {
             const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers: {Origin: fixture.origin}});
             expect(response.status).toBe(403);
@@ -332,6 +371,8 @@ describe('frontend admission at the real session response boundary', () => {
             expect(fixture.writes).not.toHaveBeenCalled();
             expect(fixture.touches).not.toHaveBeenCalled();
         }
+
+        // The same otherwise valid browser evidence still obeys the admitted command's media boundary.
         {
             const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers: fixture.headers(false), body: 'untrusted'});
             expect(response.status).toBe(415);
@@ -341,8 +382,12 @@ describe('frontend admission at the real session response boundary', () => {
         }
     });
 
+    /** Separate missing context/CSRF diagnostics from an actual stored-generation change after middleware load.
+     * Later matching browser tokens cannot adopt the replacement generation or turn a rejected request into a store write. */
     it('keeps distinct stored-session evidence failures isolated on one listener', async () => {
         const fixture = await createSessionFixture(true);
+
+        // Reseed independent current authority before testing each omitted transport field.
         for (const field of ['context', 'csrf'] as const) {
             await fixture.seedStoredSession();
             const headers = fixture.headers();
@@ -355,6 +400,8 @@ describe('frontend admission at the real session response boundary', () => {
             expect((await response.json()).code).toBe(field === 'context' ? 'CONTEXT_REQUIRED' : 'CSRF_INVALID');
             expect(fixture.writes).not.toHaveBeenCalled();
         }
+
+        // Hold after loading A, replace storage with B, then try old, mixed and matching-later token pairs.
         for (const {context, csrf} of [
             {name: 'old middleware context', context: contextA, csrf: csrfB},
             {name: 'old middleware CSRF', context: contextB, csrf: csrfA},
@@ -380,6 +427,8 @@ describe('frontend admission at the real session response boundary', () => {
         }
     });
 
+    /** Submit forged principal/Profile/capability JSON with otherwise valid server-issued transport evidence.
+     * Profile-required admission must still reject the actual anonymous stored identity without persisting those claims. */
     it('does not turn browser identity and capability claims into a stored principal', async () => {
         const fixture = await createSessionFixture();
         const response = await fetch(`${fixture.origin}/private`, {method: 'POST', headers: {
@@ -396,6 +445,8 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.writes).not.toHaveBeenCalled();
     });
 
+    /** Remove the real stored Session after middleware load and before capture, then require authentication rejection.
+     * Response completion must neither recreate the removed row nor save its earlier recognized context. */
     it('rejects an actually removed stored session without recreating its old context', async () => {
         const fixture = await createSessionFixture(true);
         const response = fetch(`${fixture.origin}/capture`, {headers: {Cookie: fixture.cookie}});
@@ -414,6 +465,8 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.writes).not.toHaveBeenCalled();
     });
 
+    /** Fail only admission's second store read after actual middleware load, keeping the normal lifecycle intact.
+     * Require one private-safe internal error and diagnostic while preserving stored authority with no save. */
     it('keeps store failure distinct from expiry without saving or disclosing its snapshot', async () => {
         const fixture = await createSessionFixture(true);
         const response = fetch(`${fixture.origin}/capture`, {headers: {Cookie: fixture.cookie}});

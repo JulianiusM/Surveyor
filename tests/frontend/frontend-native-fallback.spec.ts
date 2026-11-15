@@ -1,22 +1,51 @@
 // @vitest-environment happy-dom
-import type {OverviewCollection, OverviewRegion} from '../../src/types/UserTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises source server rendering and validated hydration bootstrap from explicitly admitted fixture projections.
+ * The actual SSR entry and backend card whitelist preserve protected-field omission, localized startup/admission
+ * output and independent Overview seeds without self HTTP.
+ * Creation, identity, reset and guest inputs remain withheld until client initialization, while supplied Help content
+ * stays readable in the initial document.
+ * These are isolated renderer/bootstrap composition checks rather than integrated database or browser workflows. The
+ * fixture supplies admission results and does not prove a normalized producer or permission cutover.
+ */
+
+
+import type {
+    EventPickerOptionContract,
+    HelpPageDataContract,
+    OverviewRegionContract,
+    PageEntryOutcomeContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {OverviewCollection, OverviewRegion} from '../../src/types/server/UserTypes';
+
 
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {render} from '../../src/frontend/app/entry-server';
-import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {projectEntityCard} from '../../src/backend/modules/lib/entityCards';
+import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
+import {projectEntityCard} from '../../src/backend/modules/lib/presentation/entityCards';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const entityId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] = {kind: 'anonymous', context: 'native-context',
+const session: SessionViewContract = {kind: 'anonymous', context: 'native-context',
     csrfToken: 'native-csrf', locale: 'en', activeProfile: null, profiles: [], loginUrl: '/users/login',
     logoutUrl: null, deployment: {buildId: 'native-build', apiCompatibility},
     shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy',
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
 
-function region(collection: OverviewCollection, visibility: OverviewRegion): components['schemas']['OverviewRegion'] {
+/**
+ * Construct one controlled Overview region with explicit collection/visibility, counters and a single typed Packing
+ * card.
+ * Return fresh navigation and card data for SSR/bootstrap preservation assertions without querying or computing
+ * access.
+ * The fixture's counts are supplied evidence, and the production renderer must not recount them or create interactive
+ * controls during SSR.
+ */
+function region(collection: OverviewCollection, visibility: OverviewRegion): OverviewRegionContract {
+
+    // Preserve independently supplied navigation/count facts rather than calculating an Overview from visible cards.
     return {collection, region: visibility, q: '', type: 'all', availableTypes: ['packing'], page: 1, childPage: 1,
         eventId: null, pageSize: 24, totalEntities: 2, hiddenEntities: 1, regionEntities: 1, matchingEntities: 1,
         totalCards: 1, totalChildren: 0, hasPrevious: false, hasNext: false, parent: null,
@@ -26,6 +55,11 @@ function region(collection: OverviewCollection, visibility: OverviewRegion): com
             capabilities: {archive: false, restore: false, duplicate: false, remove: false}, children: null}]};
 }
 
+/**
+ * Restore browser globals and clear DOM content after each isolated rendering case.
+ * The actual renderer owns its request-local context disposal; this hook creates no shared application or schema.
+ * No persisted resource is removed and no rendering error is converted into a passing result.
+ */
 afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
 describe('admitted initial document delivery', () => {
@@ -33,18 +67,31 @@ describe('admitted initial document delivery', () => {
     // Cold Vitest compilation belongs to preparation, not the timed observable
     // SSR contract. Resolve each lazy route graph with one bounded startup budget;
     // the actual render/assertion bodies retain the ordinary five-second budget.
-    beforeAll(async function prepareSsrRouteModules(): Promise<void> {
-        await Promise.all([
-            import('../../src/frontend/features/packing/PackingCreatePage.vue'),
-            import('../../src/frontend/features/packing/PackingEntry.vue'),
-            import('../../src/frontend/features/identity/IdentityPage.vue'),
-            import('../../src/frontend/features/overview/OverviewPage.vue'),
-            import('../../src/frontend/features/help/HelpPage.vue'),
-        ]);
-    }, 60_000);
+    beforeAll(
 
+        /**
+         * Resolve the selected actual SSR feature module graphs before timed rendering cases begin.
+         * Await all imports under the existing setup budget without rendering, seeding query data or changing per-case
+         * timeout limits.
+         * Individual cases still invoke the real request-local renderer with their own admitted fixture inputs.
+         */
+        async function prepareSsrRouteModules(): Promise<void> {
+            await Promise.all([
+                import('../../src/frontend/features/packing/PackingCreatePage.vue'),
+                import('../../src/frontend/features/packing/PackingEntry.vue'),
+                import('../../src/frontend/features/identity/IdentityPage.vue'),
+                import('../../src/frontend/features/overview/OverviewPage.vue'),
+                import('../../src/frontend/features/help/HelpPage.vue'),
+            ]);
+        }, 60_000);
+
+    /**
+     * Pass an admitted source with private sentinels through the actual card whitelist, SSR and validated bootstrap decoder.
+     * Require denied page output and ordinary Overview structure to preserve omitted protected fields, while explicit null/readable description controls remain distinct.
+     * Reject every self-HTTP attempt and inspect both HTML and bootstrap bytes for private source/owner/parent values; the fixture supplies admission, not a normalized producer.
+     */
     it('preserves normalized omission through source SSR and validated hydration bootstrap', async () => {
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
+        const account: SessionViewContract = {...session, kind: 'account',
             activeProfile: {id: profileId, name: 'Read recipient'}, profiles: [{id: profileId, name: 'Read recipient'}],
             logoutUrl: '/users/logout'};
         const privateParent = '33333333-3333-4333-8333-333333333333';
@@ -60,13 +107,13 @@ describe('admitted initial document delivery', () => {
             ownerId: privateOwner, url: `/activity/${entityId}`, eventId: privateParent,
             description: undefined, privateDescription, email: privateContact, sharedText: privateText};
         const card = projectEntityCard(source, false);
-        const overview: components['schemas']['OverviewRegion'] = {...region('participant', 'main'),
+        const overview: OverviewRegionContract = {...region('participant', 'main'),
             totalEntities: 1, hiddenEntities: 0, regionEntities: 1, matchingEntities: 1, totalCards: 1,
             availableTypes: ['activity'], items: [card]};
         const request = vi.fn(() => {throw new Error('SSR must use admitted projections without self HTTP');});
         vi.stubGlobal('fetch', request);
 
-        const deniedEntry: components['schemas']['PageEntryOutcome'] = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'};
+        const deniedEntry: PageEntryOutcomeContract = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'};
         const denied = await render(`/packing/${entityId}`, {session: account, pageEntry: deniedEntry});
         const deniedDocument = new DOMParser().parseFromString(denied.html, 'text/html');
         expect(deniedDocument.querySelector('main [role="alert"]')).not.toBeNull();
@@ -99,6 +146,11 @@ describe('admitted initial document delivery', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
+    /**
+     * Render supplied Help data with English and German Session locales through the real SSR entry.
+     * Require exactly one localized startup notice between shared header and main, with the expected Help link and reload button type.
+     * No form may appear inside this notice; this checks emitted document structure rather than browser startup recovery.
+     */
     it('renders one localized startup notice beneath the shared header in the same SSR tree', async () => {
         for (const locale of ['en', 'de']) {
             const result = await render('/help', {session: {...session, locale}, help: {
@@ -117,11 +169,16 @@ describe('admitted initial document delivery', () => {
         }
     });
 
+    /**
+     * Supply a null context/CSRF pair to real public Help and login SSR while replacing fetch with a refusal sentinel.
+     * Help must render its supplied article immediately, whereas login retains its initialization disclosure and withholds interactive identity controls.
+     * Require the null pair to survive bootstrap and verify no self-HTTP request or accidental stored-anonymous requirement.
+     */
     it('renders initial public Help and first login with no stored anonymous evidence or self HTTP', async () => {
         const fetch = vi.fn(() => { throw new Error('SSR must render admitted request data without self HTTP'); });
         vi.stubGlobal('fetch', fetch);
-        const initial: components['schemas']['SessionView'] = {...session, context: null, csrfToken: null};
-        const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Public Help', content: '<p>Read this task.</p><p>English article authority</p>',
+        const initial: SessionViewContract = {...session, context: null, csrfToken: null};
+        const help: HelpPageDataContract = {locale: 'en', title: 'Public Help', content: '<p>Read this task.</p><p>English article authority</p>',
             currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
 
         // Public content stays server-rendered. A null pair describes absence of
@@ -152,10 +209,15 @@ describe('admitted initial document delivery', () => {
         expect(fetch).not.toHaveBeenCalled();
     });
 
+    /**
+     * Render Packing creation with an admitted Event option or explicit absence, then render a controlled public duplication projection.
+     * Require initialization output and exact supplied seed preservation without rendering a creation/copy form.
+     * The real renderer must consume provided selection rather than reread its own API or infer a missing Event from navigation text.
+     */
     it('retains admitted creation selection and public copy projections while withholding SSR forms', async () => {
         const fetch = vi.fn(() => {throw new Error('SSR must retain server-owned initial selection');});
         vi.stubGlobal('fetch', fetch);
-        const option: components['schemas']['EventPickerOption'] = {id: entityId, title: 'Admitted initial event',
+        const option: EventPickerOptionContract = {id: entityId, title: 'Admitted initial event',
             description: null, startDate: '2026-10-07', endDate: '2026-10-08', archived: false, deadlinePassed: false};
         for (const selectedEvent of [option, null]) {
             const result = await render(`/packing/create?eventId=${entityId}`, {
@@ -183,42 +245,61 @@ describe('admitted initial document delivery', () => {
         expect(fetch).not.toHaveBeenCalled();
     });
 
+    /**
+     * Render the exact supplied Packing error for detail, guest and duplicate entries across the selected locales.
+     * Require the localized error card/home navigation, no form, preserved bootstrap error and no JavaScript requirement.
+     * Fetch is a refusal sentinel so an admission error cannot secretly request private Packing content.
+     */
     it('renders localized packing admission errors without private views or unsupported-page fallback', async () => {
         const fetch = vi.fn(() => {throw new Error('An admission error must not request private packing data');});
         vi.stubGlobal('fetch', fetch);
         for (const {locale, suffix} of [{locale: 'en', suffix: ''}, {locale: 'de', suffix: '/guest'}, {locale: 'en', suffix: '/duplicate'}]) {
-                const result = await render(`/packing/${entityId}${suffix}`, {
-                    session: {...session, locale}, packingError: 'packing.notFound',
-                });
-                const document = new DOMParser().parseFromString(result.html, 'text/html');
-                expect(document.querySelector('main [role="alert"]')?.textContent).toContain(
-                    locale === 'de' ? 'Packliste nicht gefunden.' : 'packing not found',
-                );
-                const card = document.querySelector('main section.card')!;
-                expect(card.querySelector('h1.card-header')?.textContent).toBe(locale === 'de' ? 'Fehler' : 'Error');
-                expect(card.querySelector('a.btn-primary')?.getAttribute('href')).toBe('/');
-                expect(card.querySelector('a.btn-primary')?.textContent).toBe(locale === 'de' ? 'Startseite' : 'Home');
-                expect(document.querySelector('main form')).toBeNull();
-                expect(result.javascriptRequired).toBe(false);
-                expect(JSON.parse(result.state).packingError).toBe('packing.notFound');
+            const result = await render(`/packing/${entityId}${suffix}`, {
+                session: {...session, locale}, packingError: 'packing.notFound',
+            });
+            const document = new DOMParser().parseFromString(result.html, 'text/html');
+            expect(document.querySelector('main [role="alert"]')?.textContent).toContain(
+                locale === 'de' ? 'Packliste nicht gefunden.' : 'packing not found',
+            );
+            const card = document.querySelector('main section.card')!;
+            expect(card.querySelector('h1.card-header')?.textContent).toBe(locale === 'de' ? 'Fehler' : 'Error');
+            expect(card.querySelector('a.btn-primary')?.getAttribute('href')).toBe('/');
+            expect(card.querySelector('a.btn-primary')?.textContent).toBe(locale === 'de' ? 'Startseite' : 'Home');
+            expect(document.querySelector('main form')).toBeNull();
+            expect(result.javascriptRequired).toBe(false);
+            expect(JSON.parse(result.state).packingError).toBe('packing.notFound');
         }
         expect(fetch).not.toHaveBeenCalled();
     });
 
+    /**
+     * Render account registration with the controlled admitted Session through the actual SSR entry.
+     * Require initialization output and retained context/CSRF/locale while excluding form controls and identity-field/problem bootstrap copies.
+     * The fixture checks initial delivery only, without creating an account or granting permission from its Session-shaped input.
+     */
     it('withholds local identity forms while retaining session admission', async () => {
+
+        // Initial identity delivery retains admitted Session evidence without copying private form state into bootstrap.
         const locale = 'en';
-            const result = await render('/users/register', {session: {...session, locale}});
-            const document = new DOMParser().parseFromString(result.html, 'text/html');
-            expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
-            expect(document.querySelector('main form')).toBeNull();
-            const bootstrap = JSON.parse(result.state);
-            expect(bootstrap.session).toMatchObject({context: session.context, csrfToken: session.csrfToken, locale});
-            expect(bootstrap).not.toHaveProperty('identityFields');
-            expect(bootstrap).not.toHaveProperty('identityFormProblem');
-            expect(result.javascriptRequired).toBe(true);
+        const result = await render('/users/register', {session: {...session, locale}});
+        const document = new DOMParser().parseFromString(result.html, 'text/html');
+        expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
+        expect(document.querySelector('main form')).toBeNull();
+        const bootstrap = JSON.parse(result.state);
+        expect(bootstrap.session).toMatchObject({context: session.context, csrfToken: session.csrfToken, locale});
+        expect(bootstrap).not.toHaveProperty('identityFields');
+        expect(bootstrap).not.toHaveProperty('identityFormProblem');
+        expect(result.javascriptRequired).toBe(true);
     });
 
+    /**
+     * Render a valid reset-token projection and controlled Packing guest-entry projection through the real SSR entry.
+     * Require initialization output and no forms while each admitted seed survives bootstrap unchanged.
+     * No token reset, Guest creation or backend admission occurs in these renderer-only scenarios.
+     */
     it('withholds reset and guest forms while retaining their initial admission', async () => {
+
+        // Keep token validity and guest-entry seeds as distinct admitted inputs while deferring their forms to initialization.
         const reset = await render('/users/reset-password/fixture-token', {session, passwordReset: {valid: true}});
         const resetDoc = new DOMParser().parseFromString(reset.html, 'text/html');
         expect(resetDoc.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
@@ -233,10 +314,15 @@ describe('admitted initial document delivery', () => {
         expect(guest.javascriptRequired).toBe(true);
     });
 
+    /**
+     * Supply four independently identified owner/participant and visible/hidden Overview regions with the actual initial URL.
+     * Require one initialization disclosure, the Overview skeleton and exact seed/URL preservation without forms or collection controls.
+     * Reject self HTTP and visible zero-count placeholders rather than interpreting these controlled regions as actual database discovery.
+     */
     it('retains independent admitted overview regions without exposing their interactive controls during SSR', async () => {
         const fetch = vi.fn(() => { throw new Error('SSR must not call its own API'); });
         vi.stubGlobal('fetch', fetch);
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
+        const account: SessionViewContract = {...session, kind: 'account',
             activeProfile: {id: profileId, name: 'Account fixture'}, profiles: [{id: profileId, name: 'Account fixture'}], logoutUrl: '/users/logout'};
         const url = '/users/dashboard?participant_hidden_open=1&owner_main_q=equipment';
         const overview = [region('participant', 'main'), region('participant', 'hidden'), region('owner', 'main'), region('owner', 'hidden')];

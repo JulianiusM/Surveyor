@@ -1,9 +1,15 @@
-import type {
-    InputDiagnosticTranslator, FieldDiagnostic, InputDiagnostic, ScalarParameterResult,
-} from '../../types/InputValidationTypes';
+/**
+ * Owns safe validation diagnostics shared by API replies and retained browser form feedback.
+ * Scalar transport values are decoded with the API's authored grammar. Validator failures become
+ * finite field/rule metadata without submitted values or parser prose; feature-specific labels
+ * and row identities can use the same localized presentation. Translation happens at display time
+ * so changing language does not freeze old messages or discard a rejected draft.
+ */
+
+import type {InputDiagnosticTranslator, FieldDiagnostic, InputDiagnostic, ScalarParameterResult} from '../../types/shared/InputValidationTypes';
 import type {ErrorObject} from 'ajv';
 
-import type {LocalizationContext, MessageKey} from '../../types/LocalizationTypes';
+import type {LocalizationContext, MessageKey} from '../../types/shared/LocalizationTypes';
 import {formatCivilDate} from '../lib/civilDate';
 import {isPlainMessageKey} from './translator';
 
@@ -74,13 +80,21 @@ const rules = new Set<FieldDiagnostic['rule']>(['required', 'type', 'format', 'm
 const valueTypes = new Set<NonNullable<FieldDiagnostic['type']>>(
     ['integer', 'number', 'string', 'boolean', 'array', 'object', 'email', 'date', 'time', 'uuid']);
 
-/** Decode the API's authored scalar serialization without coercing malformed
- * numbers, repeated values or structured parameters into valid input. Callers
- * retain their own field pointers and error presentation. */
+/**
+ * Decode a string transport value according to an authored scalar type hint.
+ * Booleans accept only true/false; integers require canonical decimal grammar and safe range;
+ * numbers permit a decimal fraction without exponent notation and must be finite. Nonstrings,
+ * including repeated/structured parameters, fail. Other type hints retain the string unchanged
+ * for schema validation rather than coercing it into another input shape.
+ */
 export function decodeScalarParameter(value: unknown, type: unknown): ScalarParameterResult {
+
+    // Repeated/structured parameters cannot become scalars through implicit JavaScript coercion.
     if (typeof value !== 'string') return {valid: false};
     if (type === 'boolean') return value === 'true' || value === 'false'
         ? {valid: true, value: value === 'true'} : {valid: false};
+
+    // Match the authored decimal grammar before conversion; finite/safe checks prevent loss of meaning.
     if (type === 'integer' || type === 'number') {
         const pattern = type === 'integer' ? /^-?(?:0|[1-9]\d*)$/u : /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
         const number = Number(value);
@@ -88,13 +102,18 @@ export function decodeScalarParameter(value: unknown, type: unknown): ScalarPara
             return {valid: false};
         return {valid: true, value: number};
     }
+
+    // Other schema types still receive their original string for ordinary schema validation.
     return {valid: true, value};
 }
 
-/** Retain only safe generated metadata for one actionable validation failure.
- * Branch summaries carry no field/rule explanation and are deliberately skipped.
- * No value, validator prose, schema path or arbitrary additional-property name is
- * retained; row positions are limited to actual known array collections. */
+/**
+ * Project one AJV failure into bounded shared field/rule metadata for user feedback.
+ * Branch-summary failures return undefined. Authored field aliases, finite rule/type names,
+ * numeric limits and known collection-row positions may survive; submitted values, validator
+ * prose and arbitrary property names do not. Required failures include their missing property
+ * for label selection, while unknown fields/rules fall back to request/invalid.
+ */
 export function fieldDiagnostic(error: ErrorObject): FieldDiagnostic | undefined {
     if (['anyOf', 'oneOf', 'if', 'discriminator'].includes(error.keyword)) return;
 
@@ -117,20 +136,29 @@ export function fieldDiagnostic(error: ErrorObject): FieldDiagnostic | undefined
         : Array.isArray(error.params.type) ? error.params.type.find(type => type !== 'null') : error.params.type;
     if (valueTypes.has(candidate)) diagnostic.type = candidate;
 
+    // Row context is admitted only for known collections and bounded one-based positions.
     const match = /\/(?:items|combinations|overrides|roleRequirements|entries)\/(\d+)(?:\/|$)/u.exec(path);
     const row = match ? Number(match[1]) + 1 : undefined;
     if (row && Number.isSafeInteger(row) && row <= 1_000_000) diagnostic.row = row;
     return diagnostic;
 }
 
-/** Render the same wire diagnostic in server replies and retained client errors,
- * translating at display time so switching language never freezes old prose. */
+/**
+ * Render a shared wire diagnostic using the supplied current localization context.
+ * The diagnostic is first converted to the common feature-label shape, then formatted through
+ * the single rule presentation owner. Translation is deliberately deferred to this call so
+ * retained form errors follow later language changes without storing localized prose.
+ */
 export function formatFieldDiagnostic(messages: LocalizationContext, diagnostic: FieldDiagnostic): string {
     return formatInputDiagnostic(messages, fieldDiagnosticInput(diagnostic));
 }
 
-/** Convert the contract's finite field vocabulary into the common feature
- * presentation shape without translating early or retaining submitted values. */
+/**
+ * Convert finite wire field metadata into the shared feature-facing diagnostic shape.
+ * The diagnostic's authored field becomes a catalog key, and a present row number gains the
+ * generic entry label. Rule, limit and type are preserved without translating early, copying
+ * request values or creating a second schema for the originating input.
+ */
 export function fieldDiagnosticInput(diagnostic: FieldDiagnostic): InputDiagnostic {
     const label = ('validation.fields.' + diagnostic.field) as MessageKey;
     return {
@@ -139,9 +167,13 @@ export function fieldDiagnosticInput(diagnostic: FieldDiagnostic): InputDiagnost
     };
 }
 
-/** Explain safe generated metadata using the feature's visible labels. Feature
- * labels can be more specific than the generic transport vocabulary, including
- * an actual row/day, while sharing this one localized rule presentation. */
+/**
+ * Explain a safe input diagnostic with current messages and feature-visible field/row labels.
+ * Only parameter-free catalog labels are admitted, with generic fallbacks for invalid identities.
+ * Optional row/day context is localized before selecting the finite rule explanation; constraints
+ * come from the originating validator. Unknown rules retain a safe invalid message rather than
+ * exposing parser details or changing the rejected draft.
+ */
 export function formatInputDiagnostic(messages: LocalizationContext, diagnostic: InputDiagnostic): string {
     const {field, rule, limit, type} = diagnostic;
 

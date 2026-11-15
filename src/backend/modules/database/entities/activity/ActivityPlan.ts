@@ -14,10 +14,18 @@
  * limitations under the License.
  */
 
-import type {ActivityAssignmentMode, RoundingMode} from '../../../../../types/ActivityRequirementTypes';
+/**
+ * Maps the Activity-plan root used by schedule viewing, participant assignment and requirements management.
+ * Dates, attendance switches and requirement settings are persisted alongside slots, roles, shared text
+ * and recommendation collections. An optional Event relation supplies linked context. Activity feature
+ * operations own admission, calculation and relinking decisions; DBAL services supply their queries,
+ * transactions and persistence.
+ */
+
+import type {ActivityAssignmentMode, RoundingMode} from '../../../../../types/shared/ActivityRequirementTypes';
 import {Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
 
-import {DefaultEntity} from '../abstract/DefaultEntity';
+import {DefaultEntity} from '../abstract/resources';
 import {Event} from '../event/Event';
 import {ActivityAssignment} from './ActivityAssignment';
 import {ActivityAssignmentRecommendation} from './ActivityAssignmentRecommendation';
@@ -27,7 +35,14 @@ import {ActivityPlanStayRequirement} from './ActivityPlanStayRequirement';
 import {ActivityPlanTextField} from './ActivityPlanTextField';
 import {ActivityRole} from './ActivityRole';
 import {ActivitySlot} from './ActivitySlot';
+import {activityAssignmentModes, activityRoundingModes} from '../../../../../common/generated/domainChoices';
 
+/**
+ * Stores a UUID resource root with its own saved date window and assignment configuration.
+ * Standalone plans may pause their automatic archive schedule; linked plans derive Event archival
+ * without copying its choice. Child collections are ORM relations, not automatically loaded or saved
+ * commands, and their individual mappings define cascade behavior.
+ */
 @Entity("activity_plans", {schema: "surveyor"})
 
 // Match the automatic sweep's eligibility filters and (endDate, id) batch cursor.
@@ -49,7 +64,7 @@ export class ActivityPlan extends DefaultEntity {
     @Column("date", {name: "end_date"})
     endDate!: string;
 
-    @Column('simple-enum', {name: 'assignment_mode', enum: ['FREE', 'REQUIRED'], default: 'FREE'})
+    @Column('simple-enum', {name: 'assignment_mode', enum: activityAssignmentModes, default: 'FREE'})
     assignmentMode!: ActivityAssignmentMode;
 
     @Column('smallint', {name: 'general_required_shifts', nullable: true})
@@ -67,7 +82,7 @@ export class ActivityPlan extends DefaultEntity {
     })
     allowExternalAssignees!: boolean;
 
-    @Column('simple-enum', {name: 'rounding_mode', enum: ['CEIL', 'ROUND', 'FLOOR'], nullable: true})
+    @Column('simple-enum', {name: 'rounding_mode', enum: activityRoundingModes, nullable: true})
     roundingMode?: RoundingMode | null;
 
     @Column("timestamp", {name: "binding_deadline", nullable: true})

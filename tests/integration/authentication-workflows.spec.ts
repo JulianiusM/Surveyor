@@ -1,39 +1,55 @@
+
+/**
+ * Exercises real controller/feature transactions, configured Session storage and identity rows. Generated reply
+ * preparation stays live; selected SMTP delivery and OIDC discovery boundaries are controlled. These direct callers
+ * cover persistence and completion authority, not browser routing or a live provider handshake.
+ */
 import type {
-    TestAuthenticationWorkflowsMethod, AuthenticationWorkflowsCode, AuthenticationWorkflowsDeactivationValueError,
-    AuthenticationWorkflowsCreationValueError, AuthenticationWorkflowsOrdinaryIdentityKind as OrdinaryIdentityKind,
-} from '../../src/types/TestIdentityTypes';
-import type {TestVoidCallback} from '../../src/types/TestTypes';
+    IdentityResultContract,
+    MutationResultContract,
+    ProfileWorkflowCompletionContract,
+    RegistrationResultContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestAuthenticationWorkflowsMethod, AuthenticationWorkflowsCode, AuthenticationWorkflowsDeactivationValueError, AuthenticationWorkflowsCreationValueError, AuthenticationWorkflowsOrdinaryIdentityKind as OrdinaryIdentityKind} from '../../src/types/tests/TestIdentityTypes';
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {Request, Response} from 'express';
 import type {SessionData} from 'express-session';
 import type {QueryRunner} from 'typeorm';
 import type {Transporter} from 'nodemailer';
-import type {PreparedApiJsonResponse} from '../../src/types/ApiTypes';
-import type {
-    AccountRegistrationTransactionOptions, GuestRegistrationTransactionOptions, IdentityCompletionOptions,
-} from '../../src/types/IdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import {findOrCreateUserFromOidc} from '../../src/backend/modules/identity';
+import type {PreparedApiJsonResponse} from '../../src/types/shared/ApiTypes';
+import type {AccountRegistrationTransactionOptions, GuestRegistrationTransactionOptions, IdentityCompletionOptions} from '../../src/types/server/IdentityTypes';
+
+import {
+    findOrCreateUserFromOidc
+} from '../../src/backend/modules/identity/authentication/oidc';
+import {
+    migrateProfile,
+    deactivateProfile
+} from '../../src/backend/modules/identity/profiles/lifecycle';
+import {
+    getDefaultProfile
+} from '../../src/backend/modules/identity/profiles/selection';
 import {randomUUID} from 'node:crypto';
 import nodemailer from 'nodemailer';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as userController from '../../src/backend/controller/userController';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {User} from '../../src/backend/modules/database/entities/user/User';
-import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
+import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import email from '../../src/backend/modules/email';
 import * as emailOwner from '../../src/backend/modules/email';
-import {persistSession, readStoredSession} from '../../src/backend/modules/lib/session';
-import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/frontendSession';
+import {persistSession, readStoredSession} from '../../src/backend/modules/lib/identity/session';
+import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {
     captureApiActor, prepareAccountRegistrationReplies, prepareGuestIdentityReplies, prepareIdentityReply,
     sessionView,
 } from '../../src/backend/modules/api/session';
 import {prepareValidatedJson, sendPreparedJson} from '../../src/backend/modules/api/transport';
-import {ApiProblem} from '../../src/backend/modules/api/problem';
+import {ApiProblem} from '../../src/backend/modules/api/errors';
 import {
     createPackingListWithItem, persistIntegrationProfile, registerLocalAccount,
 } from '../keywords/coreDomainKeywords';
@@ -41,7 +57,7 @@ import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
-import * as identity from '../../src/backend/modules/identity';
+
 import * as oidc from '../../src/backend/modules/oidc';
 import * as openid from 'openid-client';
 import settings from '../../src/backend/modules/settings';
@@ -53,18 +69,25 @@ vi.mock('openid-client', async importOriginal => {
     return {...original, discovery: vi.fn(original.discovery)};
 });
 
+/** Initialize through the guarded fixture owner before any identity or Session work. */
 beforeAll(async () => {
     await withIntegrationDatabaseFixture(initializeIntegrationDatabase)();
 });
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 
+/** Drain tracked fixture work before releasing this file’s database owner. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
+/** Check the configured store’s callback against durable soft-deletion evidence. */
 describe('configured Session destruction persistence', () => {
+
+    /**
+     * Destroy a real stored Session and inspect retained JSON/expiry through the explicit soft-deleted-row read.
+     */
     it('acknowledges committed soft deletion while retaining the stored row evidence', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const repository = AppDataSource.getRepository(Session);
@@ -83,7 +106,10 @@ describe('configured Session destruction persistence', () => {
     }));
 });
 
+/** Exercise shared guest-name admission through related-row creation and real completion. */
 describe('shared guest-name bounds through committed creation', () => {
+
+    /** Reject a supplementary-code-point overflow before either related table or the admitted request changes. */
     it('rejects an overlong guest before either related row or Session changes', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const before = JSON.stringify(req.session);
@@ -96,6 +122,7 @@ describe('shared guest-name bounds through committed creation', () => {
         expect(JSON.stringify(req.session)).toBe(before);
     }));
 
+    /** Complete an accepted boundary name and read its exact text from both persisted identity records. */
     it('persists fifty supplementary code points exactly in both guest and profile', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const name = '😀'.repeat(50);
@@ -107,7 +134,13 @@ describe('shared guest-name bounds through committed creation', () => {
     }));
 });
 
+/** Keep Profile creation/edit admission aligned without moving validation into persistence. */
 describe('shared profile-name bounds', () => {
+
+    /**
+     * Compare refused writes/defaults first, then verify accepted decomposed text survives creation and Session
+     * refresh.
+     */
     it('rejects names before profile/default writes and preserves exact accepted code points', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const original = (await userService.getProfileById(req.session.profile!.id))!;
@@ -132,7 +165,13 @@ describe('shared profile-name bounds', () => {
     }));
 });
 
+/** Exercise current-Profile edits against stored generation, live ownership and required completion preparation. */
 describe('atomic current-profile editing', () => {
+
+    /**
+     * Complete a competing logout before the old edit and compare durable Profile, stored authority and
+     * request-local snapshots.
+     */
     it('retains a completed logout and rejects the earlier admitted edit before profile writes', withIntegrationDatabaseFixture(async () => {
         const {req} = await compatibleLogoutFixture('account');
         const original = JSON.stringify(req.session);
@@ -172,6 +211,10 @@ describe('atomic current-profile editing', () => {
                 defaultForOwner: profile.defaultForOwner, laterSessionRetained: true, originalUnchanged: true});
     }));
 
+    /**
+     * Reject the actual configured-store write and verify that the Profile/default transaction and original Session
+     * remain unchanged.
+     */
     it('rolls back the name and peer defaults when required Session persistence fails', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = (await userService.getProfileById(req.session.profile!.id))!;
@@ -206,6 +249,10 @@ describe('atomic current-profile editing', () => {
             'Original request Session must remain byte-for-byte unchanged').toBe(true);
     }));
 
+    /**
+     * Call the internal omission path for each owner kind, then ensure its acknowledged receipt cannot resave over
+     * later logout.
+     */
     it.each(['account', 'guest'] as const)('preserves internal omitted fields and acknowledged saves for %s edits', withIntegrationDatabaseFixture(async kind => {
         const {req} = await ordinaryLogoutFixture(kind);
         const original = req.session;
@@ -235,6 +282,10 @@ describe('atomic current-profile editing', () => {
             'An acknowledged profile edit must not overwrite later logout').toBe(true);
     }));
 
+    /**
+     * Fail the generated mutation acknowledgement after writes and retain the prior Profile/default and Session
+     * state.
+     */
     it('rolls back profile and defaults when generated acknowledgement preparation fails', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = (await userService.getProfileById(req.session.profile!.id))!;
@@ -246,7 +297,7 @@ describe('atomic current-profile editing', () => {
         /** Exercise actual output validation after the required business writes. */
         function prepareInvalidResult() {
             return prepareValidatedJson(req, 'updateIdentityProfile', 200,
-                {changed: 'invalid'} as unknown as components['schemas']['MutationResult']);
+                {changed: 'invalid'} as unknown as MutationResultContract);
         }
         await expect(userController.updateProfileWithSession({name: 'Uncommitted acknowledgement', isDefault: true}, req,
             {context: req.apiActor!.context, prepareResult: prepareInvalidResult}))
@@ -257,6 +308,10 @@ describe('atomic current-profile editing', () => {
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === stored).toBe(true);
     }));
 
+    /**
+     * Move the Profile to a real recipient before editing; a matching Session generation cannot replace a live
+     * ownership check.
+     */
     it('rechecks transferred profile ownership before editing a still-matching Session generation', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const original = JSON.stringify(req.session);
@@ -272,6 +327,7 @@ describe('atomic current-profile editing', () => {
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === stored).toBe(true);
     }));
 
+    /** Select a sibling through the same stored Session before retrying the request’s original Profile edit. */
     it('rejects a prior profile edit after the same Session selects another owned profile', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
@@ -289,6 +345,9 @@ describe('atomic current-profile editing', () => {
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === later).toBe(true);
     }));
 
+    /**
+     * Edit an admitted legacy actor without installing missing transport metadata or rotating its stored generation.
+     */
     it.each(['absent', 'partial'] as const)('retains %s legacy transport metadata without generation rotation', withIntegrationDatabaseFixture(async kind => {
         const {req} = await ordinaryLogoutFixture('account');
         if (kind === 'absent') delete req.session.frontendContext;
@@ -307,77 +366,96 @@ describe('atomic current-profile editing', () => {
     }));
 });
 
+/** Separate byte-exact provider identity from bounded, one-time display-name projection. */
 describe('exact provider identity and bounded display provisioning', () => {
+
+    /**
+     * Temporarily vary physical identity-column encodings, compare full/private exact lookups and restore original
+     * storage metadata.
+     */
     it.each([['utf8mb4', 'utf8mb4_general_ci'], ['ucs2', 'ucs2_general_ci']] as const)(
         'shares exact issuer/subject lookup across full and private projected callers with %s storage', withIntegrationDatabaseFixture(async (charset, collation) => {
             const runner = AppDataSource.createQueryRunner();
-            await runner.connect();
-            const tableName = AppDataSource.getMetadata(User).tableName;
-            const table = (await runner.getTable(tableName))!;
-            const originals = await Promise.all(['oidc_issuer', 'oidc_sub'].map(async name => {
-                const physical = await getMigrationColumnStorage(runner, tableName, name);
-                if (!physical) throw new Error('Expected physical provider identity column');
-                const column = table.findColumnByName(name)!.clone();
-                column.charset = physical.characterSet ?? undefined;
-                column.collation = physical.collation ?? undefined;
-                return {name, column, physical};
-            }));
-            const changed: string[] = [];
             try {
-                for (const {name, column} of originals) {
-                    const encoded = column.clone();
-                    encoded.charset = charset;
-                    encoded.collation = collation;
-                    await runner.changeColumn(table, column, encoded);
-                    changed.push(name);
-                    expect(await getMigrationColumnStorage(runner, tableName, name)).toMatchObject({characterSet: charset, collation});
-                }
-                const account = await registerLocalAccount('oidc-byte-exact');
-                const issuer = 'https://identity.example/CaseSensitive-café';
-                const subject = `CaseSensitiveSubject-café-${randomUUID()}`;
-                await userService.linkUserToOidc(account.id, issuer, subject);
-                const full = await userService.findOidcAccount(issuer, subject);
-                const projected = await userService.getUserByOidc(issuer, subject);
-                expect(full).toMatchObject({id: account.id, oidcIssuer: issuer, oidcSub: subject});
-                expect(full!.password).toEqual(expect.any(String));
-                expect(projected).toMatchObject({id: full!.id, name: full!.name, username: full!.username,
-                    email: full!.email, isActive: full!.isActive});
-
-                // TypeORM constructs User class fields even when SQL did not select them.
-                // Undefined credentials must stay absent from the serialized private projection.
-                expect(projected!.password).toBeUndefined();
-                const serializedProjection = JSON.parse(JSON.stringify(projected)) as Record<string, unknown>;
-                expect(Object.keys(serializedProjection).sort()).toEqual(['email', 'id', 'isActive', 'name', 'profiles', 'username']);
-                expect(projected!.profiles.map(profile => profile.id)).toEqual(full!.profiles.map(profile => profile.id));
-                for (const [differentIssuer, differentSubject] of [
-                    [issuer.toLowerCase(), subject], [issuer, subject.toLowerCase()],
-                    [issuer + ' ', subject], [issuer, subject + ' '],
-                    [issuer.replace('café', 'cafe'), subject], [issuer, subject.replace('café', 'cafe')],
-                    [issuer.normalize('NFD'), subject], [issuer, subject.normalize('NFD')],
-                ]) {
-                    expect(await userService.findOidcAccount(differentIssuer, differentSubject)).toBeNull();
-                    expect(await userService.getUserByOidc(differentIssuer, differentSubject)).toBeNull();
-                }
-                const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
-                    oidcLinkByEmail: false, oidcAllowEmailRebinding: false});
+                await runner.connect();
+                const tableName = AppDataSource.getMetadata(User).tableName;
+                const table = (await runner.getTable(tableName))!;
+                const originalReads = ['oidc_issuer', 'oidc_sub'].map(async name => {
+                    const physical = await getMigrationColumnStorage(runner, tableName, name);
+                    if (!physical) throw new Error('Expected physical provider identity column');
+                    const column = table.findColumnByName(name)!.clone();
+                    column.charset = physical.characterSet ?? undefined;
+                    column.collation = physical.collation ?? undefined;
+                    return {name, column, physical};
+                });
                 try {
-                    const distinct = await findOrCreateUserFromOidc(issuer, {sub: subject.toLowerCase(),
-                        preferred_username: `distinct-${randomUUID()}`, name: 'Distinct identity'});
-                    expect(distinct.id).not.toBe(account.id);
-                    expect(distinct.oidcSub).toBe(subject.toLowerCase());
-                } finally { configuration.mockRestore(); }
-            } finally {
-                try {
-                    for (const {name, column, physical} of originals.reverse()) {
-                        if (changed.includes(name)) {
-                            await runner.changeColumn(tableName, name, column);
-                            expect(await getMigrationColumnStorage(runner, tableName, name)).toEqual(physical);
+                    const originals = await Promise.all(originalReads);
+                    const changed: string[] = [];
+                    try {
+                        for (const {name, column} of originals) {
+                            const encoded = column.clone();
+                            encoded.charset = charset;
+                            encoded.collation = collation;
+                            await runner.changeColumn(table, column, encoded);
+                            changed.push(name);
+                            expect(await getMigrationColumnStorage(runner, tableName, name)).toMatchObject({characterSet: charset, collation});
                         }
+                        const account = await registerLocalAccount('oidc-byte-exact');
+                        const issuer = 'https://identity.example/CaseSensitive-café';
+                        const subject = `CaseSensitiveSubject-café-${randomUUID()}`;
+                        await userService.linkUserToOidc(account.id, issuer, subject);
+                        const full = await userService.findOidcAccount(issuer, subject);
+                        const projected = await userService.getUserByOidc(issuer, subject);
+                        expect(full).toMatchObject({id: account.id, oidcIssuer: issuer, oidcSub: subject});
+                        expect(full!.password).toEqual(expect.any(String));
+                        expect(projected).toMatchObject({id: full!.id, name: full!.name, username: full!.username,
+                            email: full!.email, isActive: full!.isActive});
+
+                        // TypeORM constructs User class fields even when SQL did not select them.
+                        // Undefined credentials must stay absent from the serialized private projection.
+                        expect(projected!.password).toBeUndefined();
+                        const serializedProjection = JSON.parse(JSON.stringify(projected)) as Record<string, unknown>;
+                        expect(Object.keys(serializedProjection).sort()).toEqual(['email', 'id', 'isActive', 'name', 'profiles', 'username']);
+                        expect(projected!.profiles.map(profile => profile.id)).toEqual(full!.profiles.map(profile => profile.id));
+                        for (const [differentIssuer, differentSubject] of [
+                            [issuer.toLowerCase(), subject], [issuer, subject.toLowerCase()],
+                            [issuer + ' ', subject], [issuer, subject + ' '],
+                            [issuer.replace('café', 'cafe'), subject], [issuer, subject.replace('café', 'cafe')],
+                            [issuer.normalize('NFD'), subject], [issuer, subject.normalize('NFD')],
+                        ]) {
+                            expect(await userService.findOidcAccount(differentIssuer, differentSubject)).toBeNull();
+                            expect(await userService.getUserByOidc(differentIssuer, differentSubject)).toBeNull();
+                        }
+                        const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
+                            oidcLinkByEmail: false, oidcAllowEmailRebinding: false});
+                        try {
+                            const distinct = await findOrCreateUserFromOidc(issuer, {sub: subject.toLowerCase(),
+                                preferred_username: `distinct-${randomUUID()}`, name: 'Distinct identity'});
+                            expect(distinct.id).not.toBe(account.id);
+                            expect(distinct.oidcSub).toBe(subject.toLowerCase());
+                        } finally { configuration.mockRestore(); }
+                    } finally {
+
+                        // Attempt both changed-column restorations and retain the first restoration failure for the case.
+                        const restorationFailures: unknown[] = [];
+                        for (const {name, column, physical} of originals.reverse()) {
+                            try {
+                                if (changed.includes(name)) {
+                                    await runner.changeColumn(tableName, name, column);
+                                    expect(await getMigrationColumnStorage(runner, tableName, name)).toEqual(physical);
+                                }
+                            } catch (error) { restorationFailures.push(error); }
+                        }
+                        if (restorationFailures.length) throw restorationFailures[0];
                     }
-                } finally { await runner.release(); }
-            }
+                } finally { await Promise.allSettled(originalReads); }
+            } finally { await runner.release(); }
         }), 60_000);
 
+    /**
+     * Provision an overlength provider display once, then reuse the exact account without applying later display
+     * claims.
+     */
     it('projects a new provider display once and never changes an existing exact account name', withIntegrationDatabaseFixture(async () => {
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
             oidcLinkByEmail: false, oidcAllowEmailRebinding: false});
@@ -397,7 +475,13 @@ describe('exact provider identity and bounded display provisioning', () => {
     }));
 });
 
+/** Exercise local registration name limits before persistence and mail preparation. */
 describe('local registration name bounds through committed completion', () => {
+
+    /**
+     * Refuse each overlength name independently and compare account/Profile counts, preparation calls and the
+     * original Session.
+     */
     it('rejects either overlength name before account/profile writes or mail preparation', withIntegrationDatabaseFixture(async () => {
         const req = await initialIdentityRequest();
         const originalSession = JSON.stringify(req.session);
@@ -418,6 +502,7 @@ describe('local registration name bounds through committed completion', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /** Register accepted supplementary text and read it back from the account and its default Profile. */
     it('persists fifty Unicode code points exactly in the account and default profile', withIntegrationDatabaseFixture(async () => {
         const suffix = randomUUID().slice(0, 8);
         const input = {...accountRegistrationInput('😀'.repeat(42) + suffix),
@@ -437,7 +522,13 @@ describe('local registration name bounds through committed completion', () => {
     }));
 });
 
+/** Check new-password admission at real registration/reset callers while retaining existing-login compatibility. */
 describe('approved new-password admission through committed completion', () => {
+
+    /**
+     * Refuse a short supplementary password before identity rows, mail preparation or an anonymous Session row
+     * exist.
+     */
     it('rejects a short Unicode password before registration writes or mail preparation', withIntegrationDatabaseFixture(async () => {
         const req = await initialIdentityRequest();
         const originalSession = JSON.stringify(req.session);
@@ -464,6 +555,10 @@ describe('approved new-password admission through committed completion', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /**
+     * Keep an existing short hash usable while an invalid replacement leaves its reset capability and stored Session
+     * unchanged.
+     */
     it('rejects invalid replacement passwords without changing the hash, reset capability or stored session', withIntegrationDatabaseFixture(async () => {
 
         // Pure DBAL intentionally seeds an existing short credential; creation
@@ -491,6 +586,10 @@ describe('approved new-password admission through committed completion', () => {
         expect(await userService.verifyPassword(account.id, 'initial-secret')).toBe(true);
     }));
 
+    /**
+     * Verify exact accepted password bytes with the real hash owner; the selected reset row also consumes its real
+     * capability.
+     */
     it.each([
         {label: 'exactly 72 UTF-8 bytes', password: '😀'.repeat(18), resetPassword: false},
         {label: 'decomposed Unicode and surrounding spaces', password: '  cafe\u0301-not-normalized  ', resetPassword: true},
@@ -529,7 +628,13 @@ describe('approved new-password admission through committed completion', () => {
     }));
 });
 
+/** Exercise migration capability issuance and consumption under the existing owner/Profile lock protocol. */
 describe('approved profile migration locking and completion', () => {
+
+    /**
+     * Reject former-owner issuance and retain the previous capability when replacement acknowledgement preparation
+     * fails.
+     */
     it('rejects former-owner issuance and rolls back capability replacement when its reply cannot prepare', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`Migration source ${randomUUID().slice(0, 8)}`);
         const actor = {auth: {guest}, profile: guest.profile};
@@ -544,6 +649,10 @@ describe('approved profile migration locking and completion', () => {
         expect(await userService.getProfileById(guest.profile.id)).toMatchObject({userId: recipient.id, migrationToken: null});
     }));
 
+    /**
+     * Hold the first transfer in its completion callback, enter a second consumer and verify only one consumes the
+     * capability.
+     */
     it('allows only one competing transfer to consume the same current capability', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`One consumption ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('first-recipient');
@@ -551,35 +660,51 @@ describe('approved profile migration locking and completion', () => {
         const {token} = await userController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
         const entered = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
-        const first = identity.migrateProfile(recipient.id, token, async cleanup => {
+        const first = migrateProfile(recipient.id, token, async cleanup => {
             entered.resolve();
             await release.promise;
             return cleanup;
         });
-        await entered.promise;
-        const second = identity.migrateProfile(contender.id, token, cleanup => cleanup);
+        let second: typeof first | undefined;
+        try {
+            await Promise.race([entered.promise, first.then(() => {
+                throw new Error('Profile transfer completed before its preparation callback');
+            })]);
+            second = migrateProfile(contender.id, token, cleanup => cleanup);
 
-        // Both actual database operations are entered before releasing the first
-        // transaction; the capability check must be repeated after any lock wait.
-        release.resolve();
-        const results = await Promise.allSettled([first, second]);
-        expect(results[0]).toMatchObject({status: 'fulfilled', value: 'guest-deleted'});
-        expect(results[1]).toMatchObject({status: 'rejected', reason: {cause: 'TOKEN_INVALID'}});
-        expect(await userService.getProfileById(guest.profile.id)).toMatchObject({userId: recipient.id,
-            guestId: null, migrationToken: null, migrationTokenExpiration: null});
-        expect(await AppDataSource.getRepository(Guest).findOneBy({id: guest.id})).toBeNull();
+            // Both workflow calls are invoked before releasing the first
+            // transaction; the capability check must be repeated after any lock wait.
+            release.resolve();
+            const results = await Promise.allSettled([first, second]);
+            expect(results[0]).toMatchObject({status: 'fulfilled', value: 'guest-deleted'});
+            expect(results[1]).toMatchObject({status: 'rejected', reason: {cause: 'TOKEN_INVALID'}});
+            expect(await userService.getProfileById(guest.profile.id)).toMatchObject({userId: recipient.id,
+                guestId: null, migrationToken: null, migrationTokenExpiration: null});
+            expect(await AppDataSource.getRepository(Guest).findOneBy({id: guest.id})).toBeNull();
+        } finally {
+            release.resolve();
+            await Promise.allSettled(second ? [first, second] : [first]);
+        }
     }));
 
+    /**
+     * Reject completion preparation inside transfer and verify ownership, capability and former Guest deletion roll
+     * back together.
+     */
     it('rolls back transfer, token consumption and former-owner deletion when completion preparation fails', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`Rollback transfer ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('rollback-recipient');
         const {token} = await userController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
-        await expect(identity.migrateProfile(recipient.id, token, () => { throw new Error('Rejected transfer receipt'); }))
+        await expect(migrateProfile(recipient.id, token, () => { throw new Error('Rejected transfer receipt'); }))
             .rejects.toThrow('Rejected transfer receipt');
         expect(await userService.getProfileById(guest.profile.id)).toMatchObject({guestId: guest.id, userId: null, migrationToken: token});
         expect(await AppDataSource.getRepository(Guest).findOneBy({id: guest.id})).not.toBeNull();
     }));
 
+    /**
+     * Enter reciprocal real transfers concurrently and verify both retain their other owned Profiles without
+     * conflicting lock order.
+     */
     it('serializes reciprocal transfers through a consistent account lock order', withIntegrationDatabaseFixture(async () => {
         const first = await registerLocalAccount('reciprocal-first');
         const second = await registerLocalAccount('reciprocal-second');
@@ -596,14 +721,18 @@ describe('approved profile migration locking and completion', () => {
         });
         try {
             await expect(Promise.all([
-                identity.migrateProfile(second.id, firstToken, cleanup => cleanup),
-                identity.migrateProfile(first.id, secondToken, cleanup => cleanup),
+                migrateProfile(second.id, firstToken, cleanup => cleanup),
+                migrateProfile(first.id, secondToken, cleanup => cleanup),
             ])).resolves.toEqual(['none', 'none']);
         } finally { prepared.mockRestore(); }
         expect(await userService.getProfileById(firstProfile.id)).toMatchObject({userId: second.id, migrationToken: null});
         expect(await userService.getProfileById(secondProfile.id)).toMatchObject({userId: first.id, migrationToken: null});
     }));
 
+    /**
+     * Reject required former-Guest deletion with real SQL and verify transfer ownership and its capability remain
+     * uncommitted.
+     */
     it('rolls back ownership and capability when required former-owner database cleanup fails', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`Cleanup failure ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('cleanup-recipient');
@@ -616,7 +745,7 @@ describe('approved profile migration locking and completion', () => {
         try {
             await AppDataSource.query("CREATE TRIGGER reject_migration_cleanup BEFORE DELETE ON guests FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Controlled owner cleanup failure'");
             triggerCreated = true;
-            await expect(identity.migrateProfile(recipient.id, token, cleanup => cleanup)).rejects.toThrow('Controlled owner cleanup failure');
+            await expect(migrateProfile(recipient.id, token, cleanup => cleanup)).rejects.toThrow('Controlled owner cleanup failure');
         } finally { if (triggerCreated) await AppDataSource.query('DROP TRIGGER reject_migration_cleanup'); }
         expect(await userService.getProfileById(guest.profile.id)).toMatchObject({guestId: guest.id, userId: null, migrationToken: token});
         expect(await AppDataSource.getRepository(Guest).findOneBy({id: guest.id})).not.toBeNull();
@@ -652,6 +781,10 @@ async function initialIdentityRequest(): Promise<Request> {
 
 /** Bind the same production response preparer used by the versioned route. */
 function atomicGuestOptions(req: Request): GuestRegistrationTransactionOptions<PreparedApiJsonResponse> {
+
+    /**
+     * Prepare both generated guest-delivery variants from isolated identity staging and its private personal link.
+     */
     function prepareResult(staged: Request['session'], personalLink: string) {
         return prepareGuestIdentityReplies(req, staged, personalLink);
     }
@@ -666,6 +799,8 @@ async function expectGuestAbsent(username: string): Promise<void> {
 
 /** Signup uses the production generated reply owner while preserving this anonymous actor. */
 function atomicAccountOptions(req: Request): AccountRegistrationTransactionOptions<PreparedApiJsonResponse> {
+
+    /** Prepare registration mail-status variants without replacing the currently admitted actor. */
     function prepareResult() {
         return prepareAccountRegistrationReplies(req);
     }
@@ -683,6 +818,8 @@ function preparedMailDelivery(accepted: boolean,
     method: TestAuthenticationWorkflowsMethod = 'prepareActivationEmail') {
     const render = emailOwner[method];
     const deliver = vi.fn().mockResolvedValue(accepted);
+
+    /** Run the actual recipient/template preparation, returning only the controlled delivery result. */
     const prepared = vi.spyOn(emailOwner, method).mockImplementation(function prepareMail(recipient, link) {
         render(recipient, link);
         return {deliver};
@@ -692,6 +829,8 @@ function preparedMailDelivery(accepted: boolean,
 
 /** Use the actual activation contract before token consumption and optional document persistence. */
 function activationOptions(req: Request, persistCompletion = false): IdentityCompletionOptions<PreparedApiJsonResponse> {
+
+    /** Validate the activation acknowledgement before capability consumption commits. */
     function prepareResult() {
         return prepareValidatedJson(req, 'activateIdentity', 200, {changed: true});
     }
@@ -700,6 +839,8 @@ function activationOptions(req: Request, persistCompletion = false): IdentityCom
 
 /** Keep profile-edit regressions on the live route's generated acknowledgement. */
 function profileEditOptions(req: Request): IdentityCompletionOptions<PreparedApiJsonResponse> {
+
+    /** Validate the Profile-edit acknowledgement within its transaction. */
     function prepareResult() {
         return prepareValidatedJson(req, 'updateIdentityProfile', 200, {changed: true});
     }
@@ -711,24 +852,23 @@ function profileEditOptions(req: Request): IdentityCompletionOptions<PreparedApi
 async function preserveZeroAccountFixture(seedUserId: number): Promise<User> {
     expect(await userService.getUserById(0)).toBeNull();
     const runner = AppDataSource.createQueryRunner();
-    await runner.connect();
-    const [configuration] = await runner.query('SELECT @@SESSION.sql_mode AS mode');
-    const originalMode = String(configuration.mode);
-    const mode = [...new Set([...originalMode.split(','), 'NO_AUTO_VALUE_ON_ZERO'])].filter(Boolean).join(',');
-    const username = 'zero-' + randomUUID();
     try {
+        await runner.connect();
+        const [configuration] = await runner.query('SELECT @@SESSION.sql_mode AS mode');
+        const originalMode = String(configuration.mode);
+        const mode = [...new Set([...originalMode.split(','), 'NO_AUTO_VALUE_ON_ZERO'])].filter(Boolean).join(',');
+        const username = 'zero-' + randomUUID();
+        try {
 
-        // Only fixture INSERT needs this mode. Restore the exact connection
-        // setting before returning it to the pool; no global setting changes.
-        await runner.query('SET SESSION sql_mode = ?', [mode]);
-        await runner.query('INSERT INTO users (id, username, name, email, PASSWORD, is_active) SELECT 0, ?, name, ?, PASSWORD, is_active FROM users WHERE id = ?',
-            [username, username + '@example.test', seedUserId]);
-        await runner.query('UPDATE profiles SET user_id = 0 WHERE user_id = ?', [seedUserId]);
-        await userService.deleteUser(seedUserId, runner.manager);
-    } finally {
-        try { await runner.query('SET SESSION sql_mode = ?', [originalMode]); }
-        finally { await runner.release(); }
-    }
+            // Only fixture INSERT needs this mode. Restore the exact connection
+            // setting before returning it to the pool; no global setting changes.
+            await runner.query('SET SESSION sql_mode = ?', [mode]);
+            await runner.query('INSERT INTO users (id, username, name, email, PASSWORD, is_active) SELECT 0, ?, name, ?, PASSWORD, is_active FROM users WHERE id = ?',
+                [username, username + '@example.test', seedUserId]);
+            await runner.query('UPDATE profiles SET user_id = 0 WHERE user_id = ?', [seedUserId]);
+            await userService.deleteUser(seedUserId, runner.manager);
+        } finally { await runner.query('SET SESSION sql_mode = ?', [originalMode]); }
+    } finally { await runner.release(); }
     return (await userService.getUserById(0))!;
 }
 
@@ -764,7 +904,7 @@ async function ordinaryIdentityFixture(kind: OrdinaryIdentityKind, storedZero = 
                 defaultForOwner: false, user: user!});
             const current = await userService.getUserById(account.id);
             req.session.auth = {user: current!};
-            req.session.profile = identity.getDefaultProfile(current!.profiles);
+            req.session.profile = getDefaultProfile(current!.profiles);
             await persistSession(req.session);
             req.apiActor = {context: req.session.frontendContext!, auth: req.session.auth, profile: req.session.profile};
             profileId = second.id;
@@ -772,10 +912,17 @@ async function ordinaryIdentityFixture(kind: OrdinaryIdentityKind, storedZero = 
     }
     const operation: Parameters<typeof prepareIdentityReply>[2] = kind === 'account' ? 'loginIdentity'
         : kind === 'guest' ? 'loginGuestIdentity' : 'switchIdentityProfile';
+
+    /** Validate the selected login/Profile-switch reply against the completed staged Session. */
     function prepareResult(staged: Request['session']) {
         return prepareIdentityReply(req, staged, operation);
     }
     const options: IdentityCompletionOptions<PreparedApiJsonResponse> = {context: req.apiActor!.context, prepareResult};
+
+    /**
+     * Dispatch to the actual completion adapter for this fixture kind, retaining optional caller-supplied
+     * preparation faults.
+     */
     function run(selected = options) {
         if (kind === 'account') return userController.loginUserWithSession({username, password: 'initial-secret'}, req, selected);
         if (kind === 'guest') return userController.loginGuestWithSession(guestId, guestToken, req, selected);
@@ -812,7 +959,7 @@ async function storedAccountLogoutFixture(accountId: number) {
     if (!user) throw new Error('The compatible Session account was unexpectedly consumed');
     const req = await atomicGuestRequest();
     req.session.auth = {user};
-    req.session.profile = identity.getDefaultProfile(user.profiles);
+    req.session.profile = getDefaultProfile(user.profiles);
     await persistSession(req.session);
     return prepareLogoutSession(req);
 }
@@ -853,6 +1000,7 @@ async function prepareLogoutSession(req: Request, storedZero = false) {
         req.apiActor = await captureApiActor(req);
     }
 
+    /** Prepare the anonymous projection from logout staging before the stored actor changes. */
     function prepareResult(staged: Request['session']) {
         return prepareIdentityReply(req, staged, 'logoutIdentity');
     }
@@ -888,7 +1036,10 @@ async function invalidAdmissionRequest(): Promise<Request> {
     return req;
 }
 
+/** Project admitted frontend authority without repairing, replacing or extending the middleware Session. */
 describe('read-only frontend session admission', () => {
+
+    /** Read a cookie-free candidate and verify no stored row or request mutation is introduced. */
     it('projects a cookie-free anonymous visit without creating or mutating its server session', withIntegrationDatabaseFixture(async () => {
         const req = identityRequest();
         const original = req.session;
@@ -902,6 +1053,10 @@ describe('read-only frontend session admission', () => {
         expect(await AppDataSource.getRepository(Session).findOneBy({id: req.sessionID})).toBeNull();
     }));
 
+    /**
+     * Derive stable per-Session legacy context/CSRF values without writing metadata, then compare another real
+     * Session.
+     */
     it.each(['account', 'guest'] as const)('projects a valid legacy %s without persisting metadata or changing its Session', withIntegrationDatabaseFixture(async kind => {
         const {req} = await compatibleLegacyFixture(kind);
         const stored = await readStoredSession(req.sessionStore, req.sessionID);
@@ -940,6 +1095,10 @@ describe('read-only frontend session admission', () => {
         expect(other.session.frontendCsrfToken).toBeUndefined();
     }));
 
+    /**
+     * Run signup and activation as actor-preserving operations and retain the derived scope without repairing
+     * partial legacy metadata.
+     */
     it.each(['account', 'guest'] as const)('retains the admitted partial-legacy %s scope in actor-preserving prepared receipts', withIntegrationDatabaseFixture(async kind => {
         const {req} = await compatibleLegacyFixture(kind);
         const stored = await readStoredSession(req.sessionStore, req.sessionID);
@@ -983,6 +1142,7 @@ describe('read-only frontend session admission', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /** Refuse malformed persisted principals while retaining the original Session and its provider evidence. */
     it('rejects malformed stored authority without clearing provider evidence or writing on admission', withIntegrationDatabaseFixture(async () => {
         const req = await invalidAdmissionRequest();
         const original = req.session;
@@ -996,6 +1156,10 @@ describe('read-only frontend session admission', () => {
         expect(original.tokens?.id_token).toBe('stored-provider-evidence');
     }));
 
+    /**
+     * Read a later stored generation and refuse admission without installing that authority into the earlier
+     * request.
+     */
     it('rejects a changed stored generation without installing it into the middleware Session', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         req.apiActor = undefined;
@@ -1013,6 +1177,10 @@ describe('read-only frontend session admission', () => {
         });
     }));
 
+    /**
+     * Fail the store’s actual admission read and retain its stored evidence rather than treating failure as
+     * anonymous admission.
+     */
     it('retains stored authority when its actual admission store read fails', withIntegrationDatabaseFixture(async () => {
         const req = await invalidAdmissionRequest();
         const before = await AppDataSource.getRepository(Session).findOneByOrFail({id: req.sessionID});
@@ -1028,6 +1196,10 @@ describe('read-only frontend session admission', () => {
         } finally { failedRead.mockRestore(); }
     }));
 
+    /**
+     * Remove a previously recognized metadata-less row and ensure registration cannot reinterpret it as a first
+     * visit.
+     */
     it('does not reinterpret a recognized metadata-less record as a first session after it disappears', withIntegrationDatabaseFixture(async () => {
         const req = identityRequest();
         await persistSession(req.session);
@@ -1044,7 +1216,13 @@ describe('read-only frontend session admission', () => {
         expect(await AppDataSource.getRepository(Session).findOneBy({id: req.sessionID})).toBeNull();
     }));
 });
+
+/** Exercise guest creation, stored identity and prepared receipt as one required transaction. */
 describe('atomic versioned guest registration', () => {
+
+    /**
+     * Create the first real Guest/Profile and Session together while leaving the middleware candidate unchanged.
+     */
     it('creates the first guest, profile, completed session and receipt in one transaction', withIntegrationDatabaseFixture(async () => {
         const req = await initialIdentityRequest();
         const original = req.session;
@@ -1053,7 +1231,7 @@ describe('atomic versioned guest registration', () => {
         expect(await readStoredSession(req.sessionStore, req.sessionID)).toBeUndefined();
 
         const committed = await userController.registerGuestWithSession(username, undefined, req, atomicGuestOptions(req));
-        const reply = JSON.parse(committed.result.json) as components['schemas']['IdentityResult'];
+        const reply = JSON.parse(committed.result.json) as IdentityResultContract;
         const stored = await readStoredSession(req.sessionStore, req.sessionID);
         expect(stored?.auth.guest?.username).toBe(username);
         expect(stored?.profile?.name).toBe(username);
@@ -1064,11 +1242,14 @@ describe('atomic versioned guest registration', () => {
         expect(committed.session).not.toBe(original);
     }));
 
+    /** Reject first-completion preparation and verify neither identity rows nor an anonymous Session row escape. */
     it('leaves no anonymous row or identity rows when first guest result preparation fails', withIntegrationDatabaseFixture(async () => {
         const req = await initialIdentityRequest();
         const username = `Rejected first guest ${randomUUID().slice(0, 8)}`;
         const failure = new Error('Controlled first completion failure');
         const options = atomicGuestOptions(req);
+
+        /** Fail before prepared output is available so the first-completion transaction must roll back. */
         function rejectPreparedResult(): never { throw failure; }
         options.prepareResult = rejectPreparedResult;
 
@@ -1079,13 +1260,17 @@ describe('atomic versioned guest registration', () => {
         expect(req.session.frontendContext).toBeUndefined();
     }));
 
+    /**
+     * Commit from an existing anonymous Session and inspect the narrowed private receipt and real Guest/Profile
+     * linkage.
+     */
     it('commits guest, profile and stored identity together with a prevalidated private receipt', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const original = req.session;
         const context = original.frontendContext;
         const username = `Atomic ${randomUUID().slice(0, 8)}`;
         const committed = await userController.registerGuestWithSession(username, undefined, req, atomicGuestOptions(req));
-        const reply = JSON.parse(committed.result.json) as components['schemas']['IdentityResult'];
+        const reply = JSON.parse(committed.result.json) as IdentityResultContract;
         const stored = await readStoredSession(req.sessionStore, req.sessionID);
 
         expect(req.session).toBe(original);
@@ -1099,11 +1284,14 @@ describe('atomic versioned guest registration', () => {
         expect(committed.result.json).not.toContain('"token"');
     }));
 
+    /** Invalidate the staged generated reply and verify related-row rollback before Session persistence. */
     it('rolls back both new rows when output validation rejects before session persistence', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const original = JSON.stringify(req.session);
         const username = `Invalid receipt ${randomUUID().slice(0, 8)}`;
         const options = atomicGuestOptions(req);
+
+        /** Remove required staged CSRF evidence before the actual generated guest-reply validator runs. */
         function prepareInvalidResult(staged: Request['session'], personalLink: string) {
             staged.frontendCsrfToken = '';
             return prepareGuestIdentityReplies(req, staged, personalLink);
@@ -1117,11 +1305,17 @@ describe('atomic versioned guest registration', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe(req.apiActor!.context);
     }));
 
+    /**
+     * Introduce a staging-only serialization cycle after valid reply preparation and verify store failure rolls back
+     * creation.
+     */
     it('rolls back guest and profile when the configured store cannot serialize the staged session', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const original = JSON.stringify(req.session);
         const username = `Invalid stored ${randomUUID().slice(0, 8)}`;
         const options = atomicGuestOptions(req);
+
+        /** Prepare valid replies first, then make only the staged store payload unserializable. */
         function prepareUnserializableSession(staged: Request['session'], personalLink: string) {
             const replies = prepareGuestIdentityReplies(req, staged, personalLink);
 
@@ -1138,6 +1332,9 @@ describe('atomic versioned guest registration', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe(req.apiActor!.context);
     }));
 
+    /**
+     * Alter actual stored admission evidence and verify each refused state leaves guest/Profile creation absent.
+     */
     it.each(['stale', 'expired', 'destroyed', 'missing', 'malformed'] as const)('rejects %s stored admission without creating an identity', withIntegrationDatabaseFixture(async condition => {
         const req = await atomicGuestRequest();
         const username = `Rejected ${condition} ${randomUUID().slice(0, 8)}`;
@@ -1158,11 +1355,15 @@ describe('atomic versioned guest registration', () => {
         expect(req.session.frontendContext).toBe(req.apiActor!.context);
     }));
 
+    /**
+     * Adopt a completed guest receipt after a later stored actor and ensure save acknowledges instead of rewriting
+     * old authority.
+     */
     it('retains the committed guest receipt and never resaves over a later session actor', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const username = `Final commit ${randomUUID().slice(0, 8)}`;
         const committed = await userController.registerGuestWithSession(username, undefined, req, atomicGuestOptions(req));
-        const completed = JSON.parse(committed.result.json) as components['schemas']['IdentityResult'];
+        const completed = JSON.parse(committed.result.json) as IdentityResultContract;
         const later = {...JSON.parse(JSON.stringify(req.session)), frontendContext: 'later-actor-context'};
         await AppDataSource.getRepository(Session).update({id: req.sessionID}, {json: JSON.stringify(later)});
 
@@ -1176,6 +1377,10 @@ describe('atomic versioned guest registration', () => {
         expect(await AppDataSource.getRepository(Guest).countBy({username})).toBe(1);
     }));
 
+    /**
+     * Hold creation during reply preparation, queue a real second Session writer and observe that writer after the
+     * creation commit.
+     */
     it('serializes a later identity write behind guest creation until its atomic commit', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const username = `Locked identity ${randomUUID().slice(0, 8)}`;
@@ -1184,6 +1389,8 @@ describe('atomic versioned guest registration', () => {
         let releasePreparation!: TestVoidCallback;
         const entered = new Promise<void>(function captureEntry(resolve) { enterPreparation = resolve; });
         const released = new Promise<void>(function captureRelease(resolve) { releasePreparation = resolve; });
+
+        /** Prepare valid guest replies while holding the transaction until the competing update is requested. */
         async function prepareUnderLock(staged: Request['session'], personalLink: string) {
             const results = prepareGuestIdentityReplies(req, staged, personalLink);
             enterPreparation();
@@ -1193,13 +1400,17 @@ describe('atomic versioned guest registration', () => {
         options.prepareResult = prepareUnderLock;
 
         const registering = userController.registerGuestWithSession(username, undefined, req, options);
-        await entered;
         const writer = AppDataSource.createQueryRunner();
+        let changing: ReturnType<typeof writer.manager.update> | undefined;
         try {
+            await Promise.race([entered, registering.then(() => {
+                throw new Error('Guest registration completed before its preparation callback');
+            })]);
             await writer.connect();
             await writer.startTransaction();
             const later = {...JSON.parse(JSON.stringify(req.session)), frontendContext: 'queued-later-context'};
-            const changing = writer.manager.update(Session, {id: req.sessionID}, {json: JSON.stringify(later)});
+            changing = writer.manager.update(Session, {id: req.sessionID}, {json: JSON.stringify(later)});
+            void changing.catch(() => undefined);
 
             // This real second transaction targets the row still locked by
             // registration. Release output preparation so creation can commit.
@@ -1212,11 +1423,16 @@ describe('atomic versioned guest registration', () => {
             expect(await AppDataSource.getRepository(Guest).countBy({username})).toBe(1);
         } finally {
             releasePreparation();
-            if (writer.isTransactionActive) await writer.rollbackTransaction();
-            await writer.release();
+            try {
+                await Promise.allSettled(changing ? [registering, changing] : [registering]);
+            } finally {
+                try { if (writer.isTransactionActive) await writer.rollbackTransaction(); }
+                finally { await writer.release(); }
+            }
         }
     }));
 
+    /** Keep the real recipient validator active and verify its failure rolls back the newly prepared identity. */
     it('rolls back before commit when the actual guest-mail renderer rejects its recipient', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const username = '  \r\n  ';
@@ -1227,6 +1443,10 @@ describe('atomic versioned guest registration', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe(req.apiActor!.context);
     }));
 
+    /**
+     * Keep recipient/template preparation real and compare committed creation under both controlled postcommit SMTP
+     * outcomes.
+     */
     it.each([true, false])('keeps committed creation when prepared SMTP acceptance is %s', withIntegrationDatabaseFixture(async accepted => {
         const req = await atomicGuestRequest();
         const username = `Mail receipt ${randomUUID().slice(0, 8)}`;
@@ -1241,7 +1461,7 @@ describe('atomic versioned guest registration', () => {
         });
         try {
             const committed = await userController.registerGuestWithSession(username, 'atomic-guest@example.test', req, atomicGuestOptions(req));
-            const result = JSON.parse(committed.result.json) as components['schemas']['IdentityResult'];
+            const result = JSON.parse(committed.result.json) as IdentityResultContract;
             expect(result.emailDelivery).toBe(accepted ? 'sent' : 'failed');
             expect(result.personalLink).toBeTruthy();
             expect(result.session.kind).toBe('guest');
@@ -1252,7 +1472,13 @@ describe('atomic versioned guest registration', () => {
     }));
 });
 
+/**
+ * Keep account registration actor-preserving while committing account, default Profile and activation capability
+ * together.
+ */
 describe('atomic versioned account registration', () => {
+
+    /** Complete first signup, verify real lookup/hash behavior and retain an unpersisted anonymous candidate. */
     it('commits first account signup without initializing or persisting an anonymous session', withIntegrationDatabaseFixture(async () => {
         const req = await initialIdentityRequest();
         const original = JSON.stringify(req.session);
@@ -1280,6 +1506,9 @@ describe('atomic versioned account registration', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /**
+     * Compare SMTP outcomes after account/Profile/capability commit without changing the previously admitted actor.
+     */
     it.each([true, false])('commits account/profile/activation together and reports SMTP acceptance %s without changing actor', withIntegrationDatabaseFixture(async accepted => {
         const req = await atomicGuestRequest();
         const original = req.session;
@@ -1288,7 +1517,7 @@ describe('atomic versioned account registration', () => {
         const {prepared, deliver} = preparedMailDelivery(accepted);
         try {
             const committed = await userController.registerUserWithSession(accountRegistrationInput(username), req, atomicAccountOptions(req));
-            const result = JSON.parse(committed.result.json) as components['schemas']['RegistrationResult'];
+            const result = JSON.parse(committed.result.json) as RegistrationResultContract;
             const account = await AppDataSource.getRepository(User).findOneOrFail({where: {username}, relations: {profiles: true}});
 
             // This established tinyint column hydrates as 0/1 in the MariaDB
@@ -1309,18 +1538,27 @@ describe('atomic versioned account registration', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /**
+     * Invalidate the generated registration acknowledgement and verify related rows, mail delivery and Session state
+     * remain uncommitted.
+     */
     it('rolls back account, default profile and activation token when its generated completion is invalid', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const originalJson = JSON.stringify(req.session);
         const username = `invalid-account-${randomUUID().slice(0, 8)}`;
         const {prepared, deliver} = preparedMailDelivery(true);
         const options = atomicAccountOptions(req);
+
+        /**
+         * Run normal variant preparation, then fail the generated registration validator before its result can
+         * commit.
+         */
         function prepareInvalidResult() {
 
             // Exercise the production generated validator after record/token
             // preparation, without substituting DBAL or transaction behavior.
             const replies = prepareAccountRegistrationReplies(req);
-            const malformed = {changed: 'yes'} as unknown as components['schemas']['RegistrationResult'];
+            const malformed = {changed: 'yes'} as unknown as RegistrationResultContract;
             const invalid = prepareValidatedJson(req, 'registerAccount', 200, malformed);
             return {...replies, sent: invalid};
         }
@@ -1336,6 +1574,7 @@ describe('atomic versioned account registration', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /** Reject the real activation recipient renderer and verify registration rows are rolled back. */
     it('rolls back the prepared account and token when the actual activation renderer rejects its recipient', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const username = `invalid-mail-${randomUUID().slice(0, 8)}`;
@@ -1347,6 +1586,10 @@ describe('atomic versioned account registration', () => {
         expect(req.session.auth).toBeUndefined();
     }));
 
+    /**
+     * Replace the stored generation before signup and refuse it before allocating identity rows or preparing
+     * activation mail.
+     */
     it('rejects a later stored actor before allocating an account or preparing activation mail', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const username = `stale-account-${randomUUID().slice(0, 8)}`;
@@ -1364,7 +1607,13 @@ describe('atomic versioned account registration', () => {
     }));
 });
 
+/** Consume activation capabilities with required reply preparation and optional document-feedback persistence. */
 describe('atomic frontend activation completion', () => {
+
+    /**
+     * Persist staged activation feedback with capability consumption, then acknowledge the old completed Session
+     * after a later actor.
+     */
     it('consumes its token with a prevalidated receipt and staged document feedback without a later session save', withIntegrationDatabaseFixture(async () => {
         const {id} = await registerLocalAccount('atomic-activation');
         const token = await userService.generateActivationToken(id);
@@ -1372,6 +1621,8 @@ describe('atomic frontend activation completion', () => {
         const req = await atomicGuestRequest();
         const original = req.session;
         const options = activationOptions(req, true);
+
+        /** Add document-adapter feedback only to isolated staging and validate the ordinary activation receipt. */
         function prepareDocumentCompletion(staged: Request['session']) {
 
             // The document adapter writes this same connect-flash shape only on
@@ -1400,12 +1651,17 @@ describe('atomic frontend activation completion', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe('later-activation-actor');
     }));
 
+    /**
+     * Fail staged document serialization and retain the usable activation capability and prior Session authority.
+     */
     it('retains the usable activation token when staged document serialization fails', withIntegrationDatabaseFixture(async () => {
         const {id} = await registerLocalAccount('rolled-back-activation');
         const token = await userService.generateActivationToken(id);
         const req = await atomicGuestRequest();
         const originalJson = JSON.stringify(req.session);
         const options = activationOptions(req, true);
+
+        /** Prepare a valid reply but introduce a staging-only cycle before required document persistence. */
         function prepareUnserializableCompletion(staged: Request['session']) {
             const reply = prepareValidatedJson(req, 'activateIdentity', 200, {changed: true});
             Object.defineProperty(staged, 'serializationCycle', {value: staged, enumerable: true});
@@ -1420,6 +1676,7 @@ describe('atomic frontend activation completion', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe(req.apiActor!.context);
     }));
 
+    /** Enter two real Sessions concurrently and verify exactly one activation consumes the account capability. */
     it('allows only one activation when two independently admitted sessions consume the same token', withIntegrationDatabaseFixture(async () => {
         const {id} = await registerLocalAccount('concurrent-activation');
         const token = await userService.generateActivationToken(id);
@@ -1440,12 +1697,20 @@ describe('atomic frontend activation completion', () => {
     }));
 });
 
+/** Exercise account login, Guest login and Profile selection through their existing staged completion adapters. */
 describe('atomic ordinary frontend identity completion', () => {
+
+    /**
+     * Reject bad credentials without a bootstrap row, then create the first stored account Session from successful
+     * completion.
+     */
     it('creates its first account session only after credentials and prepared identity completion succeed', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('first-account-login');
         await userService.activateUser(account.id);
         const req = await initialIdentityRequest();
         const original = JSON.stringify(req.session);
+
+        /** Prepare the first login’s generated identity projection from staging. */
         function prepareResult(staged: Request['session']) {
             return prepareIdentityReply(req, staged, 'loginIdentity');
         }
@@ -1464,6 +1729,10 @@ describe('atomic ordinary frontend identity completion', () => {
         expect(JSON.stringify(req.session)).toBe(original);
     }));
 
+    /**
+     * Admit a read-only legacy context and verify explicit Profile selection writes a new stored generation only on
+     * completion.
+     */
     it('accepts a validated legacy context under the lock and rotates ordinary stored metadata on profile selection', withIntegrationDatabaseFixture(async () => {
         const {req, run, options} = await ordinaryIdentityFixture('profile');
         delete req.session.frontendContext;
@@ -1482,10 +1751,18 @@ describe('atomic ordinary frontend identity completion', () => {
         expect(req.session.frontendContext).toBeUndefined();
     }));
 
+    /**
+     * Invalidate each adapter’s generated reply after its deferred inner save and verify request and stored
+     * authority remain unchanged.
+     */
     it.each(['account', 'guest', 'profile'] as const)('rolls back %s authority when its generated completion rejects after inner deferred save', withIntegrationDatabaseFixture(async kind => {
         const {req, options, run, operation} = await ordinaryIdentityFixture(kind);
         const original = req.session;
         const originalJson = JSON.stringify(original);
+
+        /**
+         * Make staged output invalid after the adapter’s deferred save so preparation must refuse the transaction.
+         */
         function rejectGeneratedCompletion(staged: Request['session']) {
 
             // Existing controller logic has already called persistSession on
@@ -1504,11 +1781,15 @@ describe('atomic ordinary frontend identity completion', () => {
         expect(stored?.auth?.guest?.id).toBe(original.auth?.guest?.id);
     }));
 
+    /**
+     * Inspect each committed identity reply, then ensure acknowledgement of that receipt cannot overwrite a later
+     * stored actor.
+     */
     it.each(['account', 'guest', 'profile'] as const)('returns prepared %s confirmation without overwriting a later actor', withIntegrationDatabaseFixture(async kind => {
         const {req, run} = await ordinaryIdentityFixture(kind);
         const original = req.session;
         const committed = await run();
-        const reply = JSON.parse(committed.result.json) as components['schemas']['IdentityResult'];
+        const reply = JSON.parse(committed.result.json) as IdentityResultContract;
         expect(reply).toMatchObject({session: {kind: kind === 'guest' ? 'guest' : 'account'}, personalLink: null, redirect: null});
         expect(reply.session.context).not.toBe(original.frontendContext);
         expect(committed.result.context).toBe(reply.session.context);
@@ -1523,6 +1804,10 @@ describe('atomic ordinary frontend identity completion', () => {
         expect(JSON.parse(committed.result.json).session.context).toBe(reply.session.context);
     }));
 
+    /**
+     * Retain inactive-login activation resend/token behavior even though login rejects and no identity reply
+     * prepares.
+     */
     it('preserves inactive-login activation resend before rejection without rolling its token back or mutating authority', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('ordinary-inactive');
         const req = await atomicGuestRequest();
@@ -1547,12 +1832,18 @@ describe('atomic ordinary frontend identity completion', () => {
     }));
 });
 
+/** Keep ordinary local logout atomic and separate from provider-bearing sign-out. */
 describe('atomic ordinary frontend logout completion', () => {
+
+    /**
+     * Commit anonymous staging and its receipt for each local owner kind, then acknowledge it after a later stored
+     * actor.
+     */
     it.each(['account', 'guest'] as const)('commits anonymous %s logout and its prepared receipt without a later actor resave', withIntegrationDatabaseFixture(async kind => {
         const {req, options} = await compatibleLogoutFixture(kind);
         const original = req.session;
         const committed = await userController.logoutUserWithSession(req, options);
-        const reply = JSON.parse(committed.result.json) as components['schemas']['IdentityResult'];
+        const reply = JSON.parse(committed.result.json) as IdentityResultContract;
         expect(reply).toMatchObject({session: {kind: 'anonymous', activeProfile: null, profiles: []}, personalLink: null, redirect: null});
         expect(reply.session.context).not.toBe(original.frontendContext);
         expect(reply.session.csrfToken).not.toBe(original.frontendCsrfToken);
@@ -1575,10 +1866,15 @@ describe('atomic ordinary frontend logout completion', () => {
         expect(JSON.parse(committed.result.json).session.context).toBe(reply.session.context);
     }));
 
+    /**
+     * Invalidate the anonymous generated reply and retain local identity, return destination and stored generation.
+     */
     it('rolls back ordinary logout when its generated response cannot prepare', withIntegrationDatabaseFixture(async () => {
         const {req, options} = await compatibleLogoutFixture('account');
         const original = req.session;
         const originalJson = JSON.stringify(original);
+
+        /** Remove required anonymous CSRF evidence before generated logout reply preparation. */
         function rejectCompletion(staged: Request['session']) {
 
             // The retained API requires a complete anonymous projection before
@@ -1600,6 +1896,9 @@ describe('atomic ordinary frontend logout completion', () => {
         expect(JSON.stringify(stored)).not.toContain('auth.logoutDone');
     }));
 
+    /**
+     * Store a later Guest before logout and verify the stale request cannot mutate authority or prepare a result.
+     */
     it('rejects stale ordinary logout before mutating request authority or a later stored guest', withIntegrationDatabaseFixture(async () => {
         const {req, options} = await compatibleLogoutFixture('account');
         const originalJson = JSON.stringify(req.session);
@@ -1619,6 +1918,10 @@ describe('atomic ordinary frontend logout completion', () => {
         expect(stored?.profile?.id).toBe(guest.profile.id);
     }));
 
+    /**
+     * Add provider evidence only to the stored Session and verify the locked ordinary-logout path refuses before
+     * provider access.
+     */
     it.each([
         {name: 'empty', kind: 'account', tokens: {}},
         {name: 'populated', kind: 'guest', tokens: {access_token: 'provider-fixture', token_type: 'Bearer'}},
@@ -1646,12 +1949,22 @@ describe('atomic ordinary frontend logout completion', () => {
     }));
 });
 
+/**
+ * Consume reset capabilities with password writes and generated completion in the existing required transaction.
+ */
 describe('atomic frontend password-reset consumption', () => {
+
+    /**
+     * Race two independently admitted Sessions and verify only the winning replacement password and capability
+     * consumption persist.
+     */
     it('allows only one of two independent frontend sessions to consume a reset token and write its password', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('concurrent-reset');
         const token = await userService.generatePasswordResetToken(account.username);
         const first = await atomicGuestRequest();
         const second = await atomicGuestRequest();
+
+        /** Bind each independent reset actor to its own generated acknowledgement. */
         function options(req: Request): IdentityCompletionOptions<PreparedApiJsonResponse> {
             function prepareResult() {
                 return prepareValidatedJson(req, 'resetAccountPassword', 200, {changed: true});
@@ -1674,14 +1987,23 @@ describe('atomic frontend password-reset consumption', () => {
         expect(second.session.auth).toBeUndefined();
     }));
 
+    /**
+     * Fail output serialization after generated field validation and verify the old password and reset capability
+     * survive.
+     */
     it('rolls back password and token consumption when the actual API completion cannot serialize', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('serialization-failed-reset');
         const token = await userService.generatePasswordResetToken(account.username);
         const req = await atomicGuestRequest();
         const originalJson = JSON.stringify(req.session);
         const response = preparedResponse();
+
+        /**
+         * Introduce a non-enumerable serializer fault after constructing an otherwise valid generated mutation
+         * reply.
+         */
         function prepareInvalidReply() {
-            const result: components['schemas']['MutationResult'] = {changed: true};
+            const result: MutationResultContract = {changed: true};
 
             // The real generated validator admits the ordinary wire fields. A
             // non-enumerable serializer fault then proves output preparation still
@@ -1710,6 +2032,10 @@ describe('atomic frontend password-reset consumption', () => {
         expect(response.body).toBeNull();
     }));
 
+    /**
+     * Commit the reset without unchanged-actor Session writes and deliver its prepared reply after a later actor is
+     * stored.
+     */
     it('prepares the API success receipt without unchanged session writes or later actor resaves', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('prepared-reset-reply');
         const token = await userService.generatePasswordResetToken(account.username);
@@ -1720,6 +2046,8 @@ describe('atomic frontend password-reset consumption', () => {
         const original = req.session;
         const before = await AppDataSource.getRepository(Session).findOneByOrFail({id: req.sessionID});
         const response = preparedResponse();
+
+        /** Prepare the real reset acknowledgement without sending it during the transaction. */
         function prepareReply() {
             return prepareValidatedJson(req, 'resetAccountPassword', 200, {changed: true});
         }
@@ -1749,22 +2077,33 @@ describe('atomic frontend password-reset consumption', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe('later-reset-actor');
     }));
 
+    /**
+     * Submit mismatched passwords with an invalid token and retain the established mismatch-before-token diagnostic
+     * order.
+     */
     it('preserves mismatch-before-invalid-token diagnostics at the live completion', withIntegrationDatabaseFixture(async () => {
         const req = await atomicGuestRequest();
         const body = {password: 'first-value', confirmPassword: 'other-value'};
+
+        /** Fail if the mismatch path incorrectly reaches output preparation. */
         function unusedResult(): PreparedApiJsonResponse { throw new Error('Mismatch must precede preparation'); }
         await expect(userController.resetPasswordWithSession('invalid-token', body, req,
             {context: req.apiActor!.context, prepareResult: unusedResult})).rejects.toMatchObject({cause: 'PASSWORD_MISMATCH'});
     }));
 });
 
+/** Separate required reset-mail preparation from opaque delivery after capability commit. */
 describe('atomic frontend password-reset mail preparation', () => {
+
+    /** Reject lazy SMTP setup before commit and retain the account’s previous reset capability. */
     it('rolls back a known account token when cached SMTP setup fails before commit', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('reset-setup-failed');
         const oldToken = await userService.generatePasswordResetToken(account.username);
         const req = await atomicGuestRequest();
         const failedSetup = new Error('Controlled SMTP setup failure');
         const create = vi.spyOn(nodemailer, 'createTransport').mockImplementation(function failSetup(): never { throw failedSetup; });
+
+        /** Validate the generic reset-request acknowledgement before capability replacement commits. */
         function prepareReply() {
             return prepareValidatedJson(req, 'requestPasswordReset', 200, {changed: true});
         }
@@ -1777,6 +2116,9 @@ describe('atomic frontend password-reset mail preparation', () => {
         } finally { create.mockRestore(); }
     }));
 
+    /**
+     * Compare unknown-account and postcommit SMTP-refusal receipts while a delivery callback stores a later actor.
+     */
     it('keeps identical generic unknown/SMTP-failed receipts and never overwrites a later session actor', withIntegrationDatabaseFixture(async () => {
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});
         const create = vi.spyOn(nodemailer, 'createTransport').mockReturnValue(transport as unknown as Transporter);
@@ -1785,6 +2127,8 @@ describe('atomic frontend password-reset mail preparation', () => {
         const account = await registerLocalAccount('reset-smtp-failed');
         const unknown = await atomicGuestRequest();
         const known = await atomicGuestRequest();
+
+        /** Bind the generic reset request to its admitted Session without exposing account existence. */
         function options(req: Request): IdentityCompletionOptions<PreparedApiJsonResponse> {
             function prepareResult() {
                 return prepareValidatedJson(req, 'requestPasswordReset', 200, {changed: true});
@@ -1795,6 +2139,8 @@ describe('atomic frontend password-reset mail preparation', () => {
             const absent = await userController.requestPasswordResetWithSession('missing-reset-account', unknown, options(unknown));
             expect(create).not.toHaveBeenCalled();
             expect(send).not.toHaveBeenCalled();
+
+            /** Observe the committed reset token, install a later stored actor and refuse only opaque delivery. */
             send.mockImplementationOnce(async function failDeliveryAfterCommit() {
                 const target = await AppDataSource.getRepository(User).findOneByOrFail({id: account.id});
                 expect(target.resetToken).toBeTruthy();
@@ -1813,15 +2159,23 @@ describe('atomic frontend password-reset mail preparation', () => {
         } finally { create.mockRestore(); send.mockRestore(); log.mockRestore(); transport.close(); }
     }));
 
+    /**
+     * Reject only the returned delivery promise and retain the committed generic receipt and usable reset
+     * capability.
+     */
     it('retains the committed generic confirmation if the opaque delivery boundary unexpectedly rejects', withIntegrationDatabaseFixture(async () => {
         const account = await registerLocalAccount('reset-opaque-rejection');
         const req = await atomicGuestRequest();
         const prepare = emailOwner.preparePasswordResetEmail;
         const delivery = vi.fn().mockRejectedValue(new Error('Controlled opaque delivery rejection'));
+
+        /** Keep actual reset-mail rendering while replacing the opaque delivery promise. */
         const replacement = vi.spyOn(emailOwner, 'preparePasswordResetEmail').mockImplementation(function prepareCapturedMail(recipient, link) {
             prepare(recipient, link);
             return {deliver: delivery};
         });
+
+        /** Validate the generic acknowledgement before exercising postcommit delivery rejection. */
         function prepareReply() {
             return prepareValidatedJson(req, 'requestPasswordReset', 200, {changed: true});
         }
@@ -1836,7 +2190,13 @@ describe('atomic frontend password-reset mail preparation', () => {
     }));
 });
 
+/** Exercise existing local-login, recovery-link and provider-linking policies through real identity records. */
 describe('authentication user stories', () => {
+
+    /**
+     * Fail only staged identity serialization and verify the original middleware/store Session receives no
+     * completion feedback.
+     */
     it('preserves the original Session and discards staged completion feedback when identity persistence fails', withIntegrationDatabaseFixture(async () => {
         const {id, username} = await registerLocalAccount('frontend-failed-identity-save');
         await userService.activateUser(id);
@@ -1869,6 +2229,7 @@ describe('authentication user stories', () => {
         expect(JSON.stringify(stored)).not.toContain('auth.loginDone');
     }));
 
+    /** Verify successful credentials cannot authorize replacing a newer stored Session generation. */
     it('rechecks transport admission after credential verification before replacing an identity', withIntegrationDatabaseFixture(async () => {
         const {id, username} = await registerLocalAccount('frontend-stale-login');
         await userService.activateUser(id);
@@ -1886,6 +2247,10 @@ describe('authentication user stories', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.frontendContext).toBe('later-login-context');
     }));
 
+    /**
+     * Inspect actual prepared account/Guest links and normalized recovery data while retaining bounded internal
+     * return destinations.
+     */
     it('uses one controller workflow for frontend account and guest email links with bounded return destinations', withIntegrationDatabaseFixture(async () => {
         const {prepared: activation} = preparedMailDelivery(true);
         const {prepared: reset} = preparedMailDelivery(true, 'preparePasswordResetEmail');
@@ -1928,6 +2293,10 @@ describe('authentication user stories', () => {
         }
     }));
 
+    /**
+     * Compare blank-name fallback and whitespace normalization in the stored account, default Profile and prepared
+     * recipient.
+     */
     it.each([
         ['blank-name-account', '   ', 'blank-name-account'],
         ['spaced-name-account', '  Morgan\r\n  Example  ', 'Morgan Example'],
@@ -1948,6 +2317,7 @@ describe('authentication user stories', () => {
         }
     }));
 
+    /** Seed a legacy blank saved name and verify password recovery addresses the existing username fallback. */
     it('falls back to an existing account username for password recovery when its stored name is blank', withIntegrationDatabaseFixture(async () => {
         const profile = await persistIntegrationProfile({name: ' \r\n ', username: 'legacy-blank-name', email: 'legacy-name@example.test'});
         const {prepared: recovery} = preparedMailDelivery(true, 'preparePasswordResetEmail');
@@ -1961,6 +2331,7 @@ describe('authentication user stories', () => {
         }
     }));
 
+    /** Inspect real activation/reset recipient preparation for a saved display name distinct from its username. */
     it('addresses activation and password recovery to the saved account name', withIntegrationDatabaseFixture(async () => {
         const {prepared: activation} = preparedMailDelivery(true);
         const {prepared: recovery} = preparedMailDelivery(true, 'preparePasswordResetEmail');
@@ -1984,6 +2355,9 @@ describe('authentication user stories', () => {
         }
     }));
 
+    /**
+     * Recover two real Guest identities sharing an address and inspect both names in the supplied recovery data.
+     */
     it('uses the actual guest names when one recovery email represents multiple guest identities', withIntegrationDatabaseFixture(async () => {
         const recovery = vi.spyOn(email, 'sendGuestRecoveryEmail').mockResolvedValue(undefined);
         try {
@@ -2001,6 +2375,10 @@ describe('authentication user stories', () => {
         }
     }));
 
+    /**
+     * Authenticate the existing short credential independently by username and email, checking each resulting
+     * account/Profile Session.
+     */
     it('logs in an active local account with its username and email in independent sessions', withIntegrationDatabaseFixture(async () => {
 
         // This existing 14-character credential is intentionally below the new
@@ -2028,6 +2406,10 @@ describe('authentication user stories', () => {
         expect(emailSession.profile?.id).toBe(emailSession.auth?.user?.profiles[0].id);
     }));
 
+    /**
+     * Read unknown/expired reset capabilities through the form-admission owner without consuming or changing the
+     * existing password.
+     */
     it('rejects unknown and expired reset links before presenting the password form', withIntegrationDatabaseFixture(async () => {
         await expect(userController.checkPasswordForgotToken('unknown-reset-token'))
             .rejects.toMatchObject({status: 401, cause: 'TOKEN_INVALID'});
@@ -2040,6 +2422,10 @@ describe('authentication user stories', () => {
         await expect(userService.verifyPassword(id, 'initial-secret')).resolves.toBe(true);
     }));
 
+    /**
+     * Resolve the real Guest and its Profile through the saved private-link token lookup; no HTTP Session
+     * installation is exercised.
+     */
     it('restores a guest session using its private link token', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest('Returning Guest');
         const token = await userService.getGuestLinkToken(guest.id);
@@ -2049,6 +2435,7 @@ describe('authentication user stories', () => {
         });
     }));
 
+    /** Write and remove the provider binding through persistence while retaining the local account. */
     it('links and unlinks OIDC without deleting the existing local account', withIntegrationDatabaseFixture(async () => {
         const {id: userId} = await registerLocalAccount('oidc-link');
 
@@ -2059,6 +2446,10 @@ describe('authentication user stories', () => {
         expect(await userService.getUserById(userId)).not.toBeNull();
     }));
 
+    /**
+     * Match the exact saved issuer/subject before changed provider claims and retain local account, activation, hash
+     * and Profiles.
+     */
     it('keeps an exact OIDC account match authoritative over changed provider email and name claims', withIntegrationDatabaseFixture(async () => {
         const {id, email, username} = await registerLocalAccount('oidc-exact-policy');
         await userService.linkUserToOidc(id, 'https://identity.example', 'exact-policy-subject');
@@ -2080,6 +2471,10 @@ describe('authentication user stories', () => {
         expect(await AppDataSource.getRepository(User).findOneBy({id})).toMatchObject({email, username, oidcSub: 'exact-policy-subject'});
     }));
 
+    /**
+     * Enable email linking and verify it activates/binds the existing account without replacing local credentials or
+     * Profiles.
+     */
     it('links an existing email account and activates it without replacing its password or profiles', withIntegrationDatabaseFixture(async () => {
         const {id, email, username} = await registerLocalAccount('oidc-email-policy');
         await userService.createProfile(id, 'Additional OIDC policy profile');
@@ -2110,6 +2505,7 @@ describe('authentication user stories', () => {
         expect(Boolean(saved.isActive)).toBe(true);
     }));
 
+    /** Provision an unmatched subject under each email-linking setting and inspect the selected email fallback. */
     it.each([false, true])('provisions an unmatched OIDC subject with email linking set to %s', withIntegrationDatabaseFixture(async linkByEmail => {
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
             oidcLinkByEmail: linkByEmail, oidcAllowEmailRebinding: false});
@@ -2129,6 +2525,10 @@ describe('authentication user stories', () => {
         } finally { configuration.mockRestore(); }
     }));
 
+    /**
+     * Disable automatic email linking and retain the colliding local account while creating a separate provider
+     * identity.
+     */
     it('keeps a matching local account untouched when automatic email linking is disabled', withIntegrationDatabaseFixture(async () => {
         const local = await registerLocalAccount('oidc-disabled');
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
@@ -2146,6 +2546,10 @@ describe('authentication user stories', () => {
         } finally { configuration.mockRestore(); }
     }));
 
+    /**
+     * Enable email linking without rebinding and refuse a conflicting saved issuer/subject before activation or
+     * replacement.
+     */
     it('rejects a conflicting binding before activation or replacement without its separate opt-in', withIntegrationDatabaseFixture(async () => {
         const local = await registerLocalAccount('oidc-conflict');
         await userService.linkUserToOidc(local.id, 'https://original.example', 'original-subject');
@@ -2162,6 +2566,10 @@ describe('authentication user stories', () => {
         } finally { configuration.mockRestore(); }
     }));
 
+    /**
+     * Enable both linking and rebinding, replacing only the provider binding/activation fields while retaining local
+     * identity records.
+     */
     it('replaces a binding only with both operator settings enabled while preserving local records', withIntegrationDatabaseFixture(async () => {
         const local = await registerLocalAccount('oidc-rebind');
         await userService.linkUserToOidc(local.id, 'https://original.example', 'original-rebind-subject');
@@ -2179,6 +2587,7 @@ describe('authentication user stories', () => {
         } finally { configuration.mockRestore(); }
     }));
 
+    /** Enter competing first links for one email account and verify a single subject wins the current binding. */
     it('serializes competing first links so only one subject acquires the email account', withIntegrationDatabaseFixture(async () => {
         const local = await registerLocalAccount('oidc-concurrent');
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
@@ -2241,6 +2650,8 @@ function observeDeactivationCleanup(userId: number, profileId: string, barrier: 
         if (reached.has(name)) return;
         const signal = Promise.withResolvers<void>();
         const timer = setTimeout(() => signal.reject(new Error('Missing deactivation SQL milestone: ' + name)), 2500);
+
+        /** Resolve waiting observers when the requested logged SQL attempt has appeared. */
         function changed(): void { if (reached.has(name)) signal.resolve(); }
         listeners.add(changed);
         try { await signal.promise; }
@@ -2249,14 +2660,19 @@ function observeDeactivationCleanup(userId: number, profileId: string, barrier: 
     return {waitFor, stop: () => observer.mockRestore()};
 }
 
+/** Keep local deletion, short deactivation transactions and provider follow-up outcomes distinct. */
 describe('approved local identity deletion and provider outcome', () => {
+
+    /**
+     * Hydrate a real stored zero-key account and compare a competing NOWAIT lock before and after owner-lock commit.
+     */
     it('loads a stored User 0 and retains its actual owner lock until commit', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account', true);
         const holder = AppDataSource.createQueryRunner();
         const contender = AppDataSource.createQueryRunner();
-        await holder.connect();
-        await contender.connect();
         try {
+            await holder.connect();
+            await contender.connect();
 
             // This request used normal credential verification and stored Session
             // admission. The zero key never came from a submitted actor claim.
@@ -2273,14 +2689,22 @@ describe('approved local identity deletion and provider outcome', () => {
             expect(await userService.lockIdentityOwner({userId: 0}, contender.manager)).toMatchObject({id: 0});
             await contender.commitTransaction();
         } finally {
-            if (holder.isTransactionActive) await holder.rollbackTransaction();
-            if (contender.isTransactionActive) await contender.rollbackTransaction();
-            await holder.release();
-            await contender.release();
-            await removeZeroAccountFixture(req);
+            try {
+                try { if (holder.isTransactionActive) await holder.rollbackTransaction(); }
+                finally { if (contender.isTransactionActive) await contender.rollbackTransaction(); }
+            } finally {
+                try {
+                    try { await holder.release(); }
+                    finally { await contender.release(); }
+                } finally { await removeZeroAccountFixture(req); }
+            }
         }
     }));
 
+    /**
+     * Select the current zero-account Profile as default through the real edit and retain an unrelated owner’s
+     * default.
+     */
     it('selects one zero-account default through the real identity edit without clearing another account', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account', true);
         const profile = req.session.profile!;
@@ -2304,23 +2728,30 @@ describe('approved local identity deletion and provider outcome', () => {
 
     // These cleanup regressions include real scheduling-trigger DDL in their
     // fixture budget; existing test and application deadlines remain unchanged.
+
+    /**
+     * Schedule real creation before final-owner cleanup and verify cleanup’s fresh roster retains the newly owned
+     * Profile.
+     */
     it.each([true])('retains a concurrently created profile when creation precedes final-profile account cleanup (stored zero=%s)', withIntegrationDatabaseFixture(async storedZero => {
         const {req} = await ordinaryLogoutFixture('account', storedZero);
         const profile = req.session.profile!;
         const userId = req.session.auth!.user!.id;
         const barrier = AppDataSource.createQueryRunner();
-        await barrier.connect();
         const lock = 'deactivation-profile-insert-' + userId;
         const observed = observeDeactivationCleanup(userId, profile.id, barrier);
         const smtp = vi.spyOn(email, 'sendDeletionEmail').mockResolvedValue(undefined);
         let deactivation: Promise<AuthenticationWorkflowsDeactivationValueError> | undefined;
         let creation: Promise<AuthenticationWorkflowsCreationValueError> | undefined;
         let triggerCreated = false;
+        let lockAcquired = false;
         try {
+            await barrier.connect();
 
             // Install scheduling before taking a table transaction: trigger DDL
             // must never wait for this fixture's own metadata lock.
             await barrier.query('SELECT GET_LOCK(?, 0)', [lock]);
+            lockAcquired = true;
             await AppDataSource.query(`CREATE TRIGGER hold_deactivation_profile_insert AFTER INSERT ON profiles FOR EACH ROW BEGIN IF NEW.user_id = ${userId} THEN SET @deactivation_insert_wait = GET_LOCK('${lock}', 10); SET @deactivation_insert_release = RELEASE_LOCK('${lock}'); END IF; END`);
             triggerCreated = true;
             await barrier.startTransaction('READ COMMITTED');
@@ -2328,7 +2759,7 @@ describe('approved local identity deletion and provider outcome', () => {
 
             // Deactivation owns User and waits for Profile. Queue the real
             // creation behind that User fence, then let detachment commit.
-            deactivation = identity.deactivateProfile({name: profile.name}, req.session)
+            deactivation = deactivateProfile({name: profile.name}, req.session)
                 .then(value => ({value}), error => ({error}));
             await observed.waitFor('detach');
             creation = userController.createProfile({name: 'Created before cleanup'}, userId)
@@ -2349,25 +2780,31 @@ describe('approved local identity deletion and provider outcome', () => {
             expect(await userService.getProfileById(profile.id)).toMatchObject({userId: null});
             expect(smtp).not.toHaveBeenCalled();
         } finally {
-            if (barrier.isTransactionActive) await barrier.rollbackTransaction();
-            await barrier.query('SELECT RELEASE_LOCK(?)', [lock]);
-            await Promise.allSettled([deactivation, creation]);
-            try { if (triggerCreated) await AppDataSource.query('DROP TRIGGER IF EXISTS hold_deactivation_profile_insert'); }
-            finally {
-                observed.stop();
-                smtp.mockRestore();
-                await barrier.release();
-                if (storedZero) await removeZeroAccountFixture(req);
+            try {
+                try { if (barrier.isTransactionActive) await barrier.rollbackTransaction(); }
+                finally { if (lockAcquired) await barrier.query('SELECT RELEASE_LOCK(?)', [lock]); }
+            } finally {
+                await Promise.allSettled([deactivation, creation]);
+                try { if (triggerCreated) await AppDataSource.query('DROP TRIGGER IF EXISTS hold_deactivation_profile_insert'); }
+                finally {
+                    observed.stop();
+                    smtp.mockRestore();
+                    try { await barrier.release(); }
+                    finally { if (storedZero) await removeZeroAccountFixture(req); }
+                }
             }
         }
     }), 30_000);
 
+    /**
+     * Hold final-owner deletion after its fence is acquired and verify a queued Profile insert cannot outlive the
+     * deleted owner.
+     */
     it('rejects concurrent profile creation after final-profile account cleanup acquires its fence', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
         const userId = req.session.auth!.user!.id;
         const barrier = AppDataSource.createQueryRunner();
-        await barrier.connect();
         const lock = 'deactivation-account-delete-' + userId;
         const observed = observeDeactivationCleanup(userId, profile.id, barrier);
         const smtp = vi.spyOn(email, 'sendDeletionEmail').mockImplementation(async () => {
@@ -2378,11 +2815,14 @@ describe('approved local identity deletion and provider outcome', () => {
         let deactivation: Promise<AuthenticationWorkflowsDeactivationValueError> | undefined;
         let creation: Promise<AuthenticationWorkflowsCreationValueError> | undefined;
         let triggerCreated = false;
+        let lockAcquired = false;
         try {
+            await barrier.connect();
             await barrier.query('SELECT GET_LOCK(?, 0)', [lock]);
+            lockAcquired = true;
             await AppDataSource.query(`CREATE TRIGGER hold_deactivation_account_delete BEFORE DELETE ON users FOR EACH ROW BEGIN IF OLD.id = ${userId} THEN SET @deactivation_delete_wait = GET_LOCK('${lock}', 10); SET @deactivation_delete_release = RELEASE_LOCK('${lock}'); END IF; END`);
             triggerCreated = true;
-            deactivation = identity.deactivateProfile({name: profile.name}, req.session)
+            deactivation = deactivateProfile({name: profile.name}, req.session)
                 .then(value => ({value}), error => ({error}));
             await observed.waitFor('deletion');
 
@@ -2399,17 +2839,24 @@ describe('approved local identity deletion and provider outcome', () => {
             expect(await AppDataSource.getRepository(Profile).countBy({name: 'Must not outlive deleted owner'})).toBe(0);
             expect(smtp).toHaveBeenCalledOnce();
         } finally {
-            await barrier.query('SELECT RELEASE_LOCK(?)', [lock]);
-            await Promise.allSettled([deactivation, creation]);
-            try { if (triggerCreated) await AppDataSource.query('DROP TRIGGER IF EXISTS hold_deactivation_account_delete'); }
-            finally {
-                observed.stop();
-                smtp.mockRestore();
-                await barrier.release();
+            try {
+                if (lockAcquired) await barrier.query('SELECT RELEASE_LOCK(?)', [lock]);
+            } finally {
+                await Promise.allSettled([deactivation, creation]);
+                try { if (triggerCreated) await AppDataSource.query('DROP TRIGGER IF EXISTS hold_deactivation_account_delete'); }
+                finally {
+                    observed.stop();
+                    smtp.mockRestore();
+                    await barrier.release();
+                }
             }
         }
     }), 30_000);
 
+    /**
+     * Reject the separate account-cleanup transaction and retain the earlier committed detach without claiming
+     * whole-workflow rollback.
+     */
     it('keeps detachment committed when the separate account cleanup transaction rolls back', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
@@ -2432,6 +2879,10 @@ describe('approved local identity deletion and provider outcome', () => {
         }
     }), 30_000);
 
+    /**
+     * Transfer ownership through the real migration operation, then refuse the earlier admitted owner’s deactivation
+     * without domain changes.
+     */
     it('rejects an admitted former-owner deactivation after actual transfer without detaching the recipient profile', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
@@ -2473,6 +2924,10 @@ describe('approved local identity deletion and provider outcome', () => {
             item: await AppDataSource.query('SELECT * FROM packing_items WHERE id = ?', [item.id])}).toEqual(domainBefore);
     }));
 
+    /**
+     * Reject later mail under ordinary or reused API-code errors and retain the earlier detach/account cleanup as an
+     * unknown partial outcome.
+     */
     it.each(['ordinary', 'same-code'] as const)('preserves %s deactivation mail failure without a whole-operation transaction', withIntegrationDatabaseFixture(async kind => {
         const {req} = await ordinaryLogoutFixture('account');
         const user = req.session.auth!.user!;
@@ -2492,6 +2947,9 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { delivery.mockRestore(); }
     }));
 
+    /**
+     * Detach or delete the current Profile before deactivation and refuse before owner cleanup or Session mutation.
+     */
     it.each(['detached', 'missing'] as const)('rejects an already %s profile before cleanup or Session changes', withIntegrationDatabaseFixture(async kind => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
@@ -2510,6 +2968,10 @@ describe('approved local identity deletion and provider outcome', () => {
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === stored).toBe(true);
     }));
 
+    /**
+     * Enter two captured requests for one Profile and verify only one detach completes under actual persistence
+     * locks.
+     */
     it('serializes two admitted deactivations and rejects only the later detach', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
@@ -2531,21 +2993,33 @@ describe('approved local identity deletion and provider outcome', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.auth).toBeUndefined();
     }));
 
+    /**
+     * Call the shared Guest lifecycle owner directly and verify detach/Guest cleanup without widening the
+     * account-only API.
+     */
     it('retains shared guest deactivation rights without extending the account-only API', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('guest');
         const profile = req.session.profile!;
         const guestId = req.session.auth!.guest!.id;
-        await expect(identity.deactivateProfile({name: profile.name}, req.session)).resolves.toBe('guest-deleted');
+        await expect(deactivateProfile({name: profile.name}, req.session)).resolves.toBe('guest-deleted');
         expect(await userService.getProfileById(profile.id)).toMatchObject({guestId: null, defaultForOwner: false});
         expect(await AppDataSource.getRepository(Guest).findOneBy({id: guestId})).toBeNull();
     }));
 
+    /**
+     * Reject the later configured-store save and retain committed detach/account cleanup while the prior stored
+     * Session remains.
+     */
     it('retains detach and cleanup when the later local Session save fails', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
         const userId = req.session.auth!.user!.id;
         const stored = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
         const storeFailures: string[] = [];
+
+        /**
+         * Record safe store error codes to distinguish the failed local-save phase from earlier optional delivery.
+         */
         function observeStoreFailure(error: unknown): void {
             storeFailures.push((error as AuthenticationWorkflowsCode)?.code ?? 'unclassified');
         }
@@ -2574,6 +3048,7 @@ describe('approved local identity deletion and provider outcome', () => {
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === stored).toBe(true);
     }));
 
+    /** Fail deletion-mail preparation before the account/Session transaction and retain the admitted identity. */
     it.each([false])('leaves account and Session intact when mail preparation fails (provider=%s)', withIntegrationDatabaseFixture(async provider => {
         const {req} = await ordinaryLogoutFixture('account');
         if (provider) {
@@ -2593,6 +3068,10 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /**
+     * Reject required account/Guest completion preparation and verify deletion, detached ownership and Session
+     * writes roll back together.
+     */
     it.each(['account', 'guest'] as const)('rolls back %s deletion and Session when its prepared response fails', withIntegrationDatabaseFixture(async kind => {
         const {req} = await ordinaryLogoutFixture(kind);
         const original = req.session;
@@ -2610,6 +3089,10 @@ describe('approved local identity deletion and provider outcome', () => {
             frontendContext: original.frontendContext, frontendCsrfToken: original.frontendCsrfToken});
     }));
 
+    /**
+     * Use real SQL rejection during provider-bearing deletion and verify identity/dependent changes and Session
+     * persistence roll back.
+     */
     it.each([true])('rolls back deletion and dependents when the real Session write fails (provider=%s)', withIntegrationDatabaseFixture(async provider => {
         const {req} = await ordinaryLogoutFixture('account');
         if (provider) {
@@ -2635,6 +3118,9 @@ describe('approved local identity deletion and provider outcome', () => {
         expect((await readStoredSession(req.sessionStore, req.sessionID))?.auth?.user?.id).toBe(user.id);
     }));
 
+    /**
+     * Reject only postcommit delivery and retain completed deletion with anonymous request and stored authority.
+     */
     it('retains committed deletion and anonymous authority after delivery rejects', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const user = req.session.auth!.user!;
@@ -2656,6 +3142,10 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { prepared.mockRestore(); }
     }));
 
+    /**
+     * Fail controlled provider discovery after real local sign-out and report the provider outcome separately from
+     * stored anonymity.
+     */
     it('reports provider discovery failure only after real local sign-out is persisted', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         req.session.tokens = {id_token: 'private-provider-evidence', access_token: 'private-access', token_type: 'bearer'};
@@ -2680,6 +3170,10 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { discovery.mockRestore(); configuration.mockRestore(); }
     }));
 
+    /**
+     * Reject the required local provider-bearing save and verify no discovery occurs while the stored account
+     * authority remains.
+     */
     it('keeps a failed local save outside the confirmed provider outcome', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         req.session.tokens = {} as NonNullable<Request['session']['tokens']>;
@@ -2702,6 +3196,10 @@ describe('approved local identity deletion and provider outcome', () => {
         }
     }));
 
+    /**
+     * Compare metadata/URL failure in outcome and default-error modes after each fresh real Session has locally
+     * signed out.
+     */
     it.each(['metadata', 'URL'] as const)('separates provider %s failure while preserving the default error contract', withIntegrationDatabaseFixture(async failure => {
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value, initialized: true,
             oidcIssuerBaseUrl: 'https://identity.example.test'});
@@ -2723,6 +3221,10 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { discovery.mockRestore(); configuration.mockRestore(); }
     }));
 
+    /**
+     * Complete provider-bearing account deletion and retain a separate warning when provider metadata cannot prepare
+     * a handoff.
+     */
     it('confirms provider-bearing deletion with a separate provider failure warning', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const user = req.session.auth!.user!;
@@ -2745,6 +3247,9 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { discovery.mockRestore(); configuration.mockRestore(); delivery.prepared.mockRestore(); }
     }));
 
+    /**
+     * Fail serialization only for a postcommit provider URL and retain the prevalidated local deletion confirmation.
+     */
     it('keeps a prepared local confirmation when only postcommit provider URL serialization fails', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const user = req.session.auth!.user!;
@@ -2757,7 +3262,12 @@ describe('approved local identity deletion and provider outcome', () => {
             return {redirect: 'https://identity.example/logout'};
         });
         try {
-            function prepareCompletion(completion: components['schemas']['ProfileWorkflowCompletion']) {
+
+            /**
+             * Validate local completion but refuse a later external redirect to exercise the preserved local
+             * fallback receipt.
+             */
+            function prepareCompletion(completion: ProfileWorkflowCompletionContract) {
                 if (completion.redirect) throw new Error('Controlled external URL serialization failure');
                 return prepareValidatedJson(req, 'deleteIdentityAccount', 200, completion, completion.resultingContext);
             }
@@ -2771,6 +3281,10 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { provider.mockRestore(); delivery.prepared.mockRestore(); }
     }));
 
+    /**
+     * Refuse postcommit mail acceptance and retain local provider-bearing deletion without attempting a provider
+     * handoff.
+     */
     it('keeps provider-bearing deletion confirmed and local when mail delivery fails', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const user = req.session.auth!.user!;
@@ -2789,6 +3303,10 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { provider.mockRestore(); delivery.prepared.mockRestore(); }
     }));
 
+    /**
+     * Prepare a provider logout URL from controlled discovery metadata only after the real local Session is
+     * anonymous.
+     */
     it('preserves a successful provider handoff after confirmed local sign-out', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         req.session.tokens = {id_token: 'provider-hint', access_token: 'private-access', token_type: 'bearer'};

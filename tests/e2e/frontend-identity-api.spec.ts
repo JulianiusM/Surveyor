@@ -1,24 +1,32 @@
-import {expectApiProblem as identityProblem} from '../keywords/e2eCoreKeywords';
-import {frontendDocumentState as documentBootstrap} from '../keywords/e2eCoreKeywords';
-import type {TestVoidCallback} from '../../src/types/TestTypes';
-import type {
-    FrontendIdentityApiCasesPathApiPath, FrontendIdentityApiPresentationsSurfaceSize,
-    FrontendIdentityApiAssetsSurfaceUrl, TestSessionView as SessionView,
-} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+/**
+ * Exercises built identity entry, versioned commands, context rotation, Unicode credentials and private guest links.
+ * Real Session reads and guarded registration observations distinguish validation, rejection and persisted identity;
+ * returned personal links authenticate through their actual initial GET without claiming an email delivery witness.
+ * Held controller-response delivery exposes pending credential focus/clearing while original commands stay real.
+ * Reset cases separate document preflight, generated/browser admission, one token-consuming command and later login.
+ * Browser contexts and fixture callbacks retain their existing teardown; presentation/asset captures use actual pages.
+ */
+
+import type {IdentityResultContract, ProblemContract} from '../../src/types/shared/ApiSchemas';
+import {expectApiProblem as identityProblem} from '../keywords/transport/http';
+import {frontendDocumentState as documentBootstrap} from '../keywords/transport/http';
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {FrontendIdentityApiCasesPathApiPath, FrontendIdentityApiPresentationsSurfaceSize, FrontendIdentityApiAssetsSurfaceUrl, TestSessionView as SessionView} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {
     test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route,
 } from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {
-    createProfileForE2E, createResourceViaForm, loginForE2E, readAccountRegistrationCountsForE2E,
-    readGuestRegistrationCountsForE2E, readIdentityRegistrationCountsForE2E, withPasswordResetAccountForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {createProfileForE2E, loginForE2E} from '../keywords/identity/commands';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {readAccountRegistrationCountsForE2E, readGuestRegistrationCountsForE2E, readIdentityRegistrationCountsForE2E} from '../keywords/identity/observations';
+import {withPasswordResetAccountForE2E} from '../keywords/identity/fixtures';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
+/** Read the actual Session projection and require its context header to agree with the returned actor evidence. */
 async function session(request: APIRequestContext): Promise<SessionView> {
     const response = await request.get('/api/v1/session');
     expect(response.status()).toBe(200);
@@ -43,7 +51,7 @@ function passwordInputValidity(input: HTMLElement) {
         tooShort: field.validity.tooShort, valid: field.checkValidity()};
 }
 
-/** Use the ordinary native creation route to supply a publicly readable guest-entry list. */
+/** Create a publicly readable guest-entry list through the real historical-form-to-versioned-command adapter. */
 async function createGuestEntryList(request: APIRequestContext) {
     await loginForE2E(request, createE2ELogin());
     const input = createE2EPackingList();
@@ -63,6 +71,10 @@ function headers(view: SessionView): Record<string, string> {
         'X-Surveyor-Locale': 'de'};
 }
 
+/**
+ * Compare mounted field bounds and typed rejection, then hold actual login delivery to inspect focus and secret
+ * clearing.
+ */
 test('mounted identity constraints retain the shared typed API problems', async ({request, page}) => {
     const before = await session(request);
     const username = `unmatched-${randomUUID()}`;
@@ -96,8 +108,8 @@ test('mounted identity constraints retain the shared typed API problems', async 
         }
     }
 
-    // Fully valid input reaches the native controller. The long credential must not
-    // become a schema failure, and a mismatch/taken username must create no account.
+    // These valid wire inputs reach the existing controller's mismatch/taken-name
+    // classifications. The separate registration case also observes persisted row counts.
     for (const testCase of cases) {
         const api = await request.post(testCase.apiPath, {data: testCase.form,
             headers: {...headers(before), 'X-Surveyor-Locale': 'en'}, maxRedirects: 0});
@@ -117,6 +129,11 @@ test('mounted identity constraints retain the shared typed API problems', async 
         let received!: TestVoidCallback;
         const held = new Promise<void>(resolve => { release = resolve; });
         const receivedRejection = new Promise<void>(resolve => { received = resolve; });
+
+        /**
+         * Forward the real login, observe its rejection and hold only delivery until the case releases pending
+         * focus.
+         */
         async function holdCredentialRejection(route: Route): Promise<void> {
             const response = await route.fetch();
             expect(response.status()).toBe(401);
@@ -266,6 +283,10 @@ test('local registration preserves fifty Unicode code points through native cont
         }
     });
 
+/**
+ * Log in through the mounted existing-account form using a fixture credential below the separate new-password
+ * bound.
+ */
 test('existing Login keeps its current browser minimum and accepts a credential below the new-password limit', async ({page}) => {
     await withPasswordResetAccountForE2E(async function loginExistingAccount(username, password) {
         await page.goto('/users/login?locale=en');
@@ -283,6 +304,10 @@ test('existing Login keeps its current browser minimum and accepts a credential 
     }, 'oldpass1');
 });
 
+/**
+ * Submit long unmatched recovery identifiers, retain neutral completion wording and reject malformed/extra
+ * fields.
+ */
 test('mounted recovery retains unbounded inputs and privacy-preserving API completion', async ({page}) => {
     const request = page.request;
     const before = await session(request);
@@ -328,10 +353,11 @@ test('mounted recovery retains unbounded inputs and privacy-preserving API compl
     expect(await document.text()).toContain('surveyor-frontend');
 });
 
-async function identity(response: APIResponse | Response, previous: SessionView): Promise<components['schemas']['IdentityResult']> {
+/** Inspect a successful uncached identity reply and compare its response header plus rotated context/CSRF pair. */
+async function identity(response: APIResponse | Response, previous: SessionView): Promise<IdentityResultContract> {
     expect(response.status()).toBe(200);
     expect(response.headers()['cache-control']).toContain('no-store');
-    const result = await response.json() as components['schemas']['IdentityResult'];
+    const result = await response.json() as IdentityResultContract;
     expect(response.headers()['x-surveyor-context']).toBe(result.session.context);
     expect(result.session.context).not.toBe(previous.context);
     expect(result.session.csrfToken).not.toBe(previous.csrfToken);
@@ -357,6 +383,7 @@ function resetPresentation() {
     };
 }
 
+/** Exercise login/Profile/logout context rotation, stale caller refusal and independent cookie-loss rejection. */
 test('identity commands bind old admission and new results while retaining localized credential distinctions', async ({context, browser, baseURL}) => {
     const request = context.request;
     const anonymous = await session(request);
@@ -433,6 +460,10 @@ test('identity commands bind old admission and new results while retaining local
     expect((await session(request)).context).toBe(logout.session.context);
 });
 
+/**
+ * Create a guest without contact mail and follow its returned personal link in a separate cookie jar with safe
+ * return handling.
+ */
 test('guest creation and emailed personal URLs stay in the frontend and authenticate on their initial GET', async ({request, browser, baseURL}) => {
     const list = await createGuestEntryList(request);
     const guestBrowser = await browser.newContext({baseURL});
@@ -466,6 +497,10 @@ test('guest creation and emailed personal URLs stay in the frontend and authenti
     } finally { await guestBrowser.close(); }
 });
 
+/**
+ * Race two registrations from one established anonymous Session and compare responses, stored counts and
+ * winning-link login.
+ */
 test('parallel guest registrations commit exactly one identity and restore its persisted profile from the winning link',
     async function concurrentGuestFinality({request, browser, baseURL}) {
         const list = await createGuestEntryList(request);
@@ -528,6 +563,7 @@ test('parallel guest registrations commit exactly one identity and restore its p
         }
     });
 
+/** Observe one mounted guest's private completion link and retire it after a real account transition/reload. */
 test('mounted guest creation exposes its committed personal link only to the matching identity',
     async function mountedGuestFinality({request, browser, baseURL}) {
         const list = await createGuestEntryList(request);
@@ -566,6 +602,10 @@ test('mounted guest creation exposes its committed personal link only to the mat
         }
     });
 
+/**
+ * Submit the listed retired document POSTs and compare unchanged anonymous actor evidence and identity row
+ * counts.
+ */
 test('retired frontend HTML POST adapters reject without creating rows or changing the admitted actor', async ({request, browser, baseURL}) => {
     const list = await createGuestEntryList(request);
     const anonymous = await browser.newContext({baseURL});
@@ -592,6 +632,10 @@ test('retired frontend HTML POST adapters reject without creating rows or changi
     } finally { await anonymous.close(); }
 });
 
+/**
+ * Compare unscoped/stale/current reset preflight and a no-script document denial without exposing password
+ * controls.
+ */
 test('invalid password-reset links are denied before rendering a form, with scoped localized uncached preflight', async ({request, browser, baseURL}) => {
     const anonymous = await session(request);
     const path = '/api/v1/auth/reset-password?token=not-a-valid-reset-token';
@@ -607,7 +651,7 @@ test('invalid password-reset links are denied before rendering a form, with scop
     expect(denied.headers()['content-language']).toBe('de');
     expect(denied.headers()['cache-control']).toContain('no-store');
     expect(denied.headers()['x-surveyor-context']).toBe(anonymous.context ?? undefined);
-    const problem = await denied.json() as components['schemas']['Problem'];
+    const problem = await denied.json() as ProblemContract;
     expect(problem).toMatchObject({code: 'TOKEN_INVALID', status: 401, messageKey: 'api:errors.TOKEN_INVALID'});
     expect((await session(request)).context).toBe(anonymous.context);
 
@@ -626,6 +670,7 @@ test('invalid password-reset links are denied before rendering a form, with scop
     } finally { await noScript.close(); }
 });
 
+/** Retain the invalid-token document message through hydration without mounting an activation form. */
 test('activation denial preserves its exact English message before and after frontend hydration', async ({page}) => {
     const response = await page.goto(`/users/activate/${randomUUID()}?locale=en`);
     expect(response?.status()).toBe(401);
@@ -638,6 +683,11 @@ test('activation denial preserves its exact English message before and after fro
 });
 
 for (const surface of ['api'] as const) {
+
+    /**
+     * Reject invalid drafts before one reset, then require consumed-token refusal and login with the exact new
+     * credential.
+     */
     test(`successful ${surface} password reset consumes the link and preserves unchanged identity`, async ({request}) => {
         await withPasswordResetAccountForE2E(async function exerciseReset(username, previousPassword, token) {
             const pagePath = `/users/reset-password/${token}?locale=en`;
@@ -673,8 +723,8 @@ for (const surface of ['api'] as const) {
             }
             expect(await mismatch.text()).not.toContain(password);
 
-            // Both real transports invoke their existing shared controller. The API
-            // commits its prepared scalar receipt; native keeps its document Success.
+            // The versioned reset invokes the shared operation and returns its
+            // prepared scalar receipt; document GET preflight stays separate.
             const completion = await request.post(commandPath, {data: {...input, token}, headers: headers(before)});
             expect(completion.status()).toBe(200);
             expect(completion.headers().location).toBeUndefined();
@@ -695,15 +745,30 @@ for (const surface of ['api'] as const) {
 }
 
 for (const surface of ['frontend'] as const) {
+
+    /**
+     * Submit the mounted Unicode/byte-valid reset, inspect actual completion/assets and log in with that exact
+     * credential.
+     */
     test(`${surface} browser reset shares Unicode and byte admission and the exact credential subsequently logs in`, async ({page}, testInfo) => {
         const presentations: Array<FrontendIdentityApiPresentationsSurfaceSize> = [];
         const assets: Array<FrontendIdentityApiAssetsSurfaceUrl> = [];
         const currentSurface = surface;
+
+        /**
+         * Capture actual resource status by host/path while excluding request query strings and non-asset
+         * traffic.
+         */
         function recordAsset(response: Response): void {
             if (!['stylesheet', 'script', 'font', 'image'].includes(response.request().resourceType())) return;
             const url = new URL(response.url());
             assets.push({surface: currentSurface, url: url.host + url.pathname, status: response.status()});
         }
+
+        /**
+         * Capture failed asset delivery using the same bounded host/path projection as successful asset
+         * observations.
+         */
         function recordFailedAsset(request: Request): void {
             if (!['stylesheet', 'script', 'font', 'image'].includes(request.resourceType())) return;
             const url = new URL(request.url());
@@ -739,6 +804,7 @@ for (const surface of ['frontend'] as const) {
             }
             await expect(page.locator('form button[type="submit"]')).toBeEnabled();
 
+            /** Match the actual versioned reset POST independently of document admission or lazy asset delivery. */
             function isResetCommand(response: Response): boolean {
                 const expected = '/api/v1/auth/reset-password';
                 return response.request().method() === 'POST' && new URL(response.url()).pathname === expected;
@@ -780,7 +846,7 @@ for (const surface of ['frontend'] as const) {
             }
 
             // This is a real isolated account, not a seed mutation or a validation-only
-            // probe. Both transports must accept the same full Unicode credential.
+            // probe. Reset and later login must accept the same full Unicode credential.
             await loginForE2E(page.request, {username, password});
             const account = await session(page.request);
             expect(account.kind).toBe('account');

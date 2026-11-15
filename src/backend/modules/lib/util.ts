@@ -14,33 +14,30 @@
  * limitations under the License.
  */
 
-import {listCapacityState} from '../../../common/lib/listCapacity';
+/**
+ * Supplies small shared server text, token, collection and selected-row projection utilities.
+ * Controllers and feature operations reuse HTML escaping, narrow email-text cleanup, actor labels,
+ * legacy input/serialization handling and supplied Event/list aggregates. These helpers preserve their
+ * explicit coercion/fallback contracts without loading source state or proving authority. UUID identity,
+ * calendar arithmetic, maintenance jobs, invoice costs and resource cards have separate adopted owners.
+ */
 
-import type {
-    HourlyJobTask, HourlyJobFailureReporter, HourlyJobInterval, HourlyJobRun, UuidIdentitySelector,
-    IgnoredOperation, EntityItemType, EntityType, InvoiceCostInput, InvoiceAdjustmentInput, InvoiceCostTotals,
-    ListCounterItem, ListCounterAssignee, UtilityIdentityRow, AttendanceDateRange,
-} from '../../../types/UtilTypes';
+import {listCapacityState} from '../../../common/lib/listCapacity';
+import type {IgnoredOperation} from '../../../types/server/UtilTypes';
+import type {ListCounterItem, ListCounterAssignee} from '../../../types/shared/UtilityTypes';
 import {Request} from 'express';
 import crypto from 'node:crypto';
-import {v4 as uuidv4} from 'uuid';
-import type {DashboardEntities, Entity, EntityBase} from '../../../types/UserTypes';
-
 import settings from '../settings';
-import {addCivilDays, parseCivilDate} from '../../../common/lib/civilDate';
-import type {CustomHelpers, ErrorReport} from 'joi';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
-import type {ParticipantRow} from '../../../types/EventTypes';
-import type {components} from '../../../types/api/v1';
+import type {ParticipantRow} from '../../../types/server/EventTypes';
+import {uuidKey} from './identity/uuid';
 
-/** Reject impossible or pre-1000 stored calendar dates without applying a local timezone. */
-export function validateCalendarDate(value: string, helpers: CustomHelpers): string | ErrorReport {
-    const date = parseCivilDate(value);
-    if (!date || date.getUTCFullYear() < 1000) return helpers.error('any.invalid');
-    return value;
-}
-
-/** Project already loaded Event registration rows for business consumers, retaining their order and fallback contract. */
+/**
+ * Project already loaded Event registrations into the shared business participant-row contract.
+ * Preserve input order and registration/Profile identity while selecting the existing Profile/account/
+ * Guest name and contact fallbacks. Trim only selected names, retain date values and nullable dietary
+ * absence, and perform no query or disclosure check; callers must admit the loaded relationships first.
+ */
 export function projectEventParticipants(rows: readonly EventRegistration[]): ParticipantRow[] {
 
     // Names prefer the profile's explicit name; only names are trimmed. Contact
@@ -58,59 +55,31 @@ export function projectEventParticipants(rows: readonly EventRegistration[]): Pa
 
 const HTML_ENTITIES: Record<string, string> = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
 
-/** Encode plain text for HTML text and quoted attributes. Script-element JSON
- * serialization and URL admission remain with their distinct delivery owners. */
+/**
+ * Encode the supplied plain string's five HTML-sensitive characters for text and quoted attributes.
+ * Use the fixed shared entity map and return a new string without touching other characters. This
+ * is context-specific HTML escaping, not script-element JSON serialization, URL admission or a decision
+ * that the caller may disclose the original text.
+ */
 export function escapeHtml(value: string): string {
-    return value.replace(/[&<>"']/g, function replaceCharacter(character) {return HTML_ENTITIES[character]!;});
+    return value.replace(/[&<>"']/g,
+
+        /**
+         * Return the fixed HTML entity for one character selected by escapeHtml's exact match expression.
+         * The caller's regex restricts character to the shared five-key map, so no arbitrary markup rule or
+         * fallback is inferred. This callback performs only character substitution and does not parse HTML,
+         * encode a URL or choose which input may enter a document.
+         */
+        function replaceCharacter(character) {return HTML_ENTITIES[character]!;});
 }
 
-// Generic currency helpers for invoice math
-export function toAmount(val: string | number | undefined | null): number {
-    if (val === undefined || val === null) return 0;
-    const num = Number(val);
-    return Number.isNaN(num) ? 0 : num;
-}
-
-export function formatAmount(amount: number): string {
-    return amount.toFixed(2);
-}
-
-// Preserve the participant's submitted amount while allowing an organizer-reviewed value to drive calculations.
-export function resolveInvoiceAmount(amount: string | number, correctedAmount?: string | number | null): number {
-    return toAmount(correctedAmount === null || correctedAmount === undefined || correctedAmount === ''
-        ? amount
-        : correctedAmount);
-}
-
-/** Select saved costs included in both pool materialization and allocation.
- * Returned rows retain identity, order and all feature-owned provenance. */
-export function acceptedInvoiceCosts<Value extends InvoiceCostInput>(invoices: readonly Value[]): Value[] {
-    return invoices.filter(invoice => invoice.status === 'APPROVED' || invoice.status === 'CLOSED');
-}
-
-/** Compute matching raw pool costs without rounding or reading persistence.
- * Callers retain their own database writes, allocation and precision boundary. */
-export function invoiceCostTotals(invoices: readonly InvoiceCostInput[],
-    adjustments: readonly InvoiceAdjustmentInput[]): InvoiceCostTotals {
-    const totals: InvoiceCostTotals = {invoiceTotal: 0, openAmount: 0, extraAmount: 0, subtractiveAmount: 0};
-
-    // Preserve input order and corrected-amount fallback for each accepted row.
-    for (const invoice of acceptedInvoiceCosts(invoices)) {
-        const amount = resolveInvoiceAmount(invoice.amount, invoice.correctedAmount);
-        totals.invoiceTotal += amount;
-        if (invoice.status === 'APPROVED') totals.openAmount += amount;
-    }
-
-    // Additional and redistributed adjustments have separate stored meanings.
-    for (const adjustment of adjustments) {
-        if (adjustment.subtractFromPool) totals.subtractiveAmount += toAmount(adjustment.amount);
-        else totals.extraAmount += toAmount(adjustment.amount);
-    }
-    return totals;
-}
-
-/** Count feature-selected list rows without deciding participation or visibility.
- * Null capacity is not open; old assignees retain the visible-name fallback. */
+/**
+ * Count caller-selected list items and their supplied assignment buckets without deciding visibility.
+ * Use UUID-keyed item buckets, distinguish Profile identities from legacy name fallback identities, and
+ * count empty/open items through the common capacity rule. Missing names retain their existing Set
+ * fallback behavior, and null capacity is not open. Features must first select applicable rows/assignees;
+ * this aggregate supplies neither participation admission nor a database registration count.
+ */
 export function countListItems(items: readonly ListCounterItem[],
     assignees: ReadonlyMap<string, readonly ListCounterAssignee[]>) {
     const participants = new Set<string | undefined>();
@@ -128,47 +97,12 @@ export function countListItems(items: readonly ListCounterItem[],
     return {participants: participants.size, open, empty};
 }
 
-/** Bind one independent process-local immediate job through the existing hourly job owner.
- * Its historical name remains shared; initialized settings now supply the cadence.
- * Repeated starts still await catch-up before the timer guard; overlap policy
- * belongs to the supplied task and startup failures prevent registration. */
-export function createHourlyJob(task: HourlyJobTask, reportFailure: HourlyJobFailureReporter,
-    interval: HourlyJobInterval): HourlyJobRun {
-    let timer: NodeJS.Timeout | undefined;
-    let closed = false;
-
-    /** Timer failure is reported independently from its next scheduled run. */
-    async function runScheduled(): Promise<void> {
-        try { await task(); }
-        catch (error) { reportFailure(error); }
-    }
-
-    /** Catch up before registering exactly one interval for this job owner. */
-    async function startHourlyJob(): Promise<void> {
-        if (closed) throw new Error('The background job is closed');
-        const milliseconds = interval();
-
-        // Node truncates unsupported intervals, so reject them before catch-up or registration.
-        if (!Number.isSafeInteger(milliseconds) || milliseconds < 1 || milliseconds > 2_147_483_647) {
-            throw new RangeError('Invalid background job interval');
-        }
-        await task();
-
-        // A second initialization retains catch-up without creating another timer.
-        if (timer || closed) return;
-        timer = setInterval(runScheduled, milliseconds);
-        timer.unref();
-    }
-    startHourlyJob.close = (): void => {
-        closed = true;
-        clearInterval(timer);
-        timer = undefined;
-    };
-    return startHourlyJob;
-}
-
-// Resolve a human-friendly label for the current actor, falling back to usernames where names are missing.
-// This keeps email/audit messages readable without duplicating lookup logic across controllers.
+/**
+ * Choose the existing readable actor label from supplied Session presentation relationships.
+ * Prefer Profile name, then its User username, then Guest username, otherwise use the established
+ * organizer fallback. This reads no current source control and performs no normalization or escaping;
+ * callers own admission and context-appropriate rendering before the label enters mail or diagnostics.
+ */
 export function resolveActorLabel(session: Request['session'] | undefined | null): string {
     if (session?.profile?.name) return session.profile.name;
     if (session?.profile?.user?.username) return session.profile.user.username;
@@ -176,208 +110,46 @@ export function resolveActorLabel(session: Request['session'] | undefined | null
     return 'an organizer';
 }
 
-// Sanitize text for use in email content to prevent injection attacks
+/**
+ * Remove characters in U+0000–U+001F and U+007F–U+009F, then trim outer whitespace.
+ * Return the remaining spelling without HTML escaping, address validation or broad injection guarantees.
+ * Email templates and recipient/header owners must still apply their own contextual handling; this
+ * helper supplies a narrow text cleanup rather than authority to send or disclose a message.
+ */
 export function sanitizeForEmail(text: string): string {
 
-    // Remove control characters and limit to printable characters
+    // Strip only these enumerated control ranges; contextual mail/HTML handling remains with the caller.
     return text.replace(/[\x00-\x1F\x7F-\x9F]/g, '').trim();
 }
 
-// Funktion zur Generierung eines einzigartigen Tokens
+/**
+ * Generate the existing opaque capability candidate from thirty-two cryptographic random bytes.
+ * Return lowercase hexadecimal text and propagate randomness failures. This helper stores no token,
+ * sets no expiry or use limit and proves no uniqueness against saved rows; feature issuance and
+ * database constraints retain those admission, lifetime and collision responsibilities.
+ */
 export function generateUniqueToken() {
     return crypto.randomBytes(32).toString('hex');
 }
 
-export function generateUniqueId() {
-    return uuidv4();
-}
-
-// This classifies the spelling for identity comparison; request admission owns
-// UUID validity. Do not impose version bits or reinterpret non-UUID/opaque text.
-// An explicit end guard has identical meaning in JavaScript and MariaDB PCRE;
-// PCRE's dollar anchor alone also accepts a position before a final newline.
-const UUID_IDENTITY_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\s\S])/iu;
-
-/** Share the existing UUID grammar with database candidate filtering without exposing a mutable RegExp. */
-export const UUID_IDENTITY_PATTERN = UUID_IDENTITY_SHAPE.source;
-
-/** Recognize application UUID identity spelling without coercing opaque text or imposing version bits. */
-export function isUuidIdentity(value: unknown): value is string {
-    return typeof value === 'string' && UUID_IDENTITY_SHAPE.test(value);
-}
-
-/** Key a stored/admitted UUID independently of ASCII letter case, without
- * trimming, coercion or changing another identifier/token's spelling. */
-export function uuidKey(id: string): string {
-    return isUuidIdentity(id) ? id.toLowerCase() : id;
-}
-
-/** Compare two present resource references. Absence is never identity evidence;
- * callers retain explicit nullable-field and omitted-input rules. */
-export function sameUuid(left: string | null | undefined, right: string | null | undefined): boolean {
-    return typeof left === 'string' && left.length > 0 && typeof right === 'string' && right.length > 0
-        && uuidKey(left) === uuidKey(right);
-}
-
-/** Index one loaded batch by UUID identity while retaining each original row.
- * Returned values keep their stored ID spelling for persistence and presentation. */
-export function indexByUuid<Value>(values: Iterable<Value>, id: UuidIdentitySelector<Value>): Map<string, Value> {
-    const index = new Map<string, Value>();
-    for (const value of values) index.set(uuidKey(id(value)), value);
-    return index;
-}
-
-/** Group one loaded batch by UUID identity, preserving row order and stored values. */
-export function groupByUuid<Value>(values: Iterable<Value>, id: UuidIdentitySelector<Value>): Map<string, Value[]> {
-    const groups = new Map<string, Value[]>();
-
-    // Bucket each row once; aliases share a bucket without copying or reordering rows.
-    for (const value of values) {
-        const key = uuidKey(id(value));
-        const rows = groups.get(key) ?? [];
-        rows.push(value);
-        groups.set(key, rows);
-    }
-    return groups;
-}
-
-/** Resolve submitted UUID references against one loaded batch. Partial sequences,
- * ordering and multiplicity are preserved; a missing reference rejects the sequence. */
-export function resolveUuidReferences<Value>(ids: readonly string[], values: Iterable<Value>,
-    id: UuidIdentitySelector<Value>): Value[] | undefined {
-    const index = indexByUuid(values, id);
-    const resolved: Value[] = [];
-
-    // Lookup once per submitted reference; no row is copied or queried again.
-    for (const reference of ids) {
-        const value = index.get(uuidKey(reference));
-        if (value === undefined) return undefined;
-        resolved.push(value);
-    }
-    return resolved;
-}
-
-/** Resolve a complete unique list order, rejecting even differently spelled
- * aliases of one UUID. Partial-order workflows use resolveUuidReferences instead. */
-export function resolveCompleteUuidOrder<Value extends UtilityIdentityRow>(ids: readonly string[],
-    values: readonly Value[]): Value[] | undefined {
-    if (ids.length !== values.length) return undefined;
-    const resolved = resolveUuidReferences(ids, values, value => value.id);
-    if (!resolved || new Set(resolved.map(value => uuidKey(value.id))).size !== values.length) return undefined;
-    return resolved;
-}
-
-// Returns 'YYYY-MM-DD' in the server's local time zone
-export function toLocalISODate(dateObj: Date) {
-    const y = dateObj.getUTCFullYear();
-    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-}
-
-export function toLocalISOTime(dateObj: Date) {
-    const y = dateObj.getUTCFullYear();
-    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getUTCDate()).padStart(2, '0');
-    const h = String(dateObj.getUTCHours()).padStart(2, '0');
-    const min = String(dateObj.getUTCMinutes()).padStart(2, '0');
-    const sec = String(dateObj.getUTCSeconds()).padStart(2, '0');
-    return `${y}-${m}-${d}T${h}:${min}:${sec}`;
-}
-
 /**
- * Rewrite an ISO string into a given IANA timezone WITHOUT changing the wall-clock
- * date/time fields. Example: "2025-06-01T12:23:00Z" -> Europe/Berlin => "2025-06-01T12:23:00+02:00"
- *
- * @param {string} isoString - Any ISO 8601 datetime (with or without offset).
- * @param {string} timeZone  - IANA timezone, e.g. "Europe/Berlin".
- * @returns {string} ISO-like string with the same Y-M-D and time, but with the correct tz offset.
+ * Convert n through Number and clamp a finite result between one and the supplied max.
+ * Nonfinite conversion returns def unchanged. Preserve fractional values and the caller's configured
+ * bounds rather than rounding or independently validating def/max. This helper supplies the existing
+ * query-input fallback; feature owners still decide acceptable limits and authorized source selection.
  */
-export function rewriteISOToZone(isoString: string, timeZone: string): string {
-
-    // 1) Parse *fields only* (ignore original offset when rebuilding)
-    const m = new RegExp(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:Z|[+-]\d{2}:?\d{2})?$/).exec(isoString.trim());
-    if (!m) throw new Error("Invalid ISO datetime");
-
-    const [, y, mo, d, h, mi, s = "00", ms = "0"] = m;
-    const Y = +y, M = +mo, D = +d, H = +h, Min = +mi, S = +s, Ms = +ms.padEnd(3, "0");
-
-    // 2) Helper: get offset in minutes for a given UTC epoch in the target zone
-
-    /** Interpret this zone's offset at the supplied instant using supported GMT
-     * forms. Unmatched representations retain the existing zero-minute fallback. */
-    function getOffsetMinutes(epochMs: number) {
-        const p = new Intl.DateTimeFormat('en-US', {
-            timeZone,
-            timeZoneName: 'shortOffset'
-        }).formatToParts(new Date(epochMs)).find(x => x.type === 'timeZoneName');
-
-        // p.value examples: "GMT", "GMT+2", "GMT-05:30"
-        const m = p?.value.match(/^GMT(?:(?<sign>[+-])(?<hh>\d{1,2})(?::?(?<mm>\d{2}))?)?$/);
-        if (!m) return 0;
-        const sign = (m.groups?.sign === '-') ? -1 : 1;
-        const hh = m.groups?.hh ? Number.parseInt(m.groups.hh, 10) : 0;
-        const mm = m.groups?.mm ? Number.parseInt(m.groups.mm, 10) : 0;
-        return sign * (hh * 60 + mm);
-    }
-
-    // 3) Solve for the UTC instant whose *local time in the zone* equals the parsed fields
-    //    L = U + offset(U). Start with a guess and iterate (offset only changes at DST edges).
-    let guess = Date.UTC(Y, M - 1, D, H, Min, S, Ms);
-    let lastOffset = getOffsetMinutes(guess);
-    let utc = guess - lastOffset * 60_000;
-    for (let i = 0; i < 3; i++) {
-        const off = getOffsetMinutes(utc);
-        if (off === lastOffset) break;
-        lastOffset = off;
-        utc = guess - off * 60_000;
-    }
-
-    // 5) Build the offset label ±HH:MM
-    const offMin = getOffsetMinutes(utc);
-    const sign = offMin < 0 ? '-' : '+';
-    const abs = Math.abs(offMin);
-    const offHH = String(Math.floor(abs / 60)).padStart(2, '0');
-    const offMM = String(abs % 60).padStart(2, '0');
-    const offsetStr = `${sign}${offHH}:${offMM}`;
-
-    // 6) Return the *original* wall-clock fields with the computed offset
-    const pad = (n: any, len = 2) => String(n).padStart(len, '0');
-    const hasSeconds = m[6] !== undefined;
-    const hasMillis = m[7] !== undefined;
-
-    const timeCore =
-        `${pad(H)}:${pad(Min)}` +
-        (hasSeconds ? `:${pad(S)}` : '') +
-        (hasMillis ? `.${pad(Ms, 3)}` : '');
-
-    return `${pad(Y, 4)}-${pad(M, 2)}-${pad(D, 2)}T${timeCore}${offsetStr}`;
-}
-
-/** Rebuild the existing timezone-free wall-clock fields as a UTC Date, ignoring suffixes. */
-export function fromISOtoLocal(isoDateStr: string) {
-
-    // This legacy conversion intentionally preserves fields rather than parsing an instant.
-    const isoDate = isoDateStr.slice(0, 19);
-    const [y, m, d] = isoDate.split('-');
-    const [day, time] = d.split('T');
-    let h = 0, min = 0, sec = 0;
-    if (time) {
-        [h, min, sec] = time.split(':').map(Number);
-    }
-    return new Date(Date.UTC(Number(y), Number(m) - 1, Number(day), h, min, sec || 0));
-}
-
-export function now() {
-    return new Date();
-}
-
 export function coerceLimit(n: any, def = 10, max = 25) {
     const v = Number(n);
     if (!Number.isFinite(v)) return def;
     return Math.min(Math.max(v, 1), max);
 }
 
+/**
+ * Project an email-like string into the existing partially masked diagnostic/display spelling.
+ * Absent input returns empty text; without a domain, keep the existing final-character pattern, otherwise
+ * retain limited local/domain prefix and suffix pieces. This performs no email validation or irreversible
+ * anonymization, so callers still own whether any recipient information may be disclosed.
+ */
 export function maskEmail(email?: string | null) {
     if (!email) return '';
     const [user, domain] = email.split('@');
@@ -389,76 +161,22 @@ export function maskEmail(email?: string | null) {
     return `${u}@${d}`;
 }
 
+/**
+ * Read the named existing resource slot from the supplied Express request.
+ * Return undefined when the request has no resource bag, otherwise preserve that slot's original value.
+ * This accessor loads nothing and performs no type, identity or authorization check; parameter loaders
+ * and feature admission remain responsible for the resource context already attached to the request.
+ */
 export function getResource(req: Request, entityName: string) {
     return req.resource ? req.resource[entityName] : undefined;
 }
 
-export function isWithinWindow(start: string | Date, end: string | Date, a: string | Date, d: string | Date) {
-    return a <= d && a >= start && d <= end;
-}
-
 /**
- * Utility: compare YYYY-MM-DD strings (lexicographic works for ISO dates).
+ * Await the supplied best-effort operation and preserve its warning-only failure contract.
+ * Return the operation's success value; on failure log the original error and resolve undefined instead
+ * of retrying or rethrowing. The caller must deliberately choose this boundary and own recovery/authority;
+ * it supplies no confirmed completion when the ignored side effect failed.
  */
-function minDate(a: string, b: string) {
-    return a < b ? a : b;
-}
-
-function maxDate(a: string, b: string) {
-    return a > b ? a : b;
-}
-
-/**
- * Pure helper that builds date totals from an event window and registrations.
- * Each registration contributes 1 to every day between arrival and departure (inclusive).
- * Endpoint processing retains shared stepping errors without enumerating a later year.
- */
-export function buildDateTotals(
-    eventStart: string,
-    eventEnd: string,
-    regs: Array<AttendanceDateRange>
-): Record<string, number> {
-
-    // Initialize all days in the event window to 0
-    const totals: Record<string, number> = {};
-    let cur = eventStart;
-    while (cur <= eventEnd) {
-        totals[cur] = 0;
-
-        // Validate the same final step as before, but do not compare its extended
-        // year with a four-digit endpoint after the last event day is included.
-        const nextDay = addCivilDays(cur, 1);
-        if (cur === eventEnd) break;
-        cur = nextDay;
-    }
-
-    // Tally each registration
-    for (const r of regs) {
-        const arr = r.arrivalDate ?? eventStart;
-        const dep = r.departureDate ?? eventEnd;
-
-        // Clamp to event window
-        let start = maxDate(arr, eventStart);
-        let end = minDate(dep, eventEnd);
-        if (start > end) continue; // outside window or invalid
-
-        // Increment each covered day
-        let d = start;
-        while (d <= end) {
-            totals[d] = (totals[d] ?? 0) + 1;
-
-            // Attendance has its own clamped endpoint. Keep its final step's error
-            // behavior while preventing a second traversal beyond that endpoint.
-            const nextDay = addCivilDays(d, 1);
-            if (d === end) break;
-            d = nextDay;
-        }
-    }
-
-    return totals;
-}
-
-/** Await a best-effort operation and retain its established warning-only failure handling. */
 export async function ignoreException(fct: IgnoredOperation) {
 
     // Recovery belongs to the caller; this boundary neither retries nor rethrows.
@@ -469,18 +187,29 @@ export async function ignoreException(fct: IgnoredOperation) {
     }
 }
 
+/**
+ * Project Map values into the existing tagged dataType/value JSON serialization shape.
+ * For a Map return its entries array, preserving their encounter order; every other value passes through
+ * unchanged. key is retained for JSON.stringify's callback signature. This helper neither revives that
+ * shape on decode nor admits private values for disclosure or handles arbitrary circular object graphs.
+ */
 export function jsonReplacer(key: any, value: any) {
     if (value instanceof Map) {
         return {
             dataType: 'Map',
-            value: Array.from(value.entries()), // or with spread: value: [...value]
+            value: Array.from(value.entries()),
         };
     } else {
         return value;
     }
 }
 
-// Builds the guest edit link for emails and redirects using Node.js URL API
+/**
+ * Build the existing absolute Guest recovery/login capability URL from guestId and token.
+ * Encode each path segment independently and resolve it against the initialized rootUrl with its
+ * existing trailing-slash handling. Return presentation text without validating the capability or storing
+ * it; callers own issuance, disclosure, redirect admission and when a prepared link may be delivered.
+ */
 export function buildGuestLink(guestId: string, token: string) {
 
     // Construct the path segments and ensure proper encoding
@@ -494,30 +223,19 @@ export function buildGuestLink(guestId: string, token: string) {
     return new URL(pathSegments, base).toString();
 }
 
-export const ENTITIES: Record<string, EntityType> = {
-    ACTIVITY: 'activity',
-    DRIVERS: 'drivers',
-    EVENT: 'event',
-    PACKING: 'packing',
-    SURVEY: 'survey',
-}
-
-/** Application root identity has one runtime owner, independent of any feature's adopted operations. */
-export function isEntityType(value: unknown): value is EntityType {
-    return typeof value === 'string' && Object.values(ENTITIES).includes(value as EntityType);
-}
-
-export const ENTITY_ITEMS: Record<string, EntityItemType> = {
-    ACTIVITY: 'activitySlot',
-    DRIVERS: 'driversItem',
-    EVENT: 'eventRegistration',
-    PACKING: 'packingItem',
-    SURVEY: 'surveyItem',
-}
-
-// simple allowlist to keep LIKE fast and avoid expensive patterns
+/**
+ * Retain the existing ASCII search-pattern filter used before caller-owned queries.
+ * The expression requires its declared three-character minimum and keeps ordinary JavaScript anchor
+ * behavior. It supplies neither SQL parameter binding, query authorization nor a runtime cost guarantee.
+ */
 export const SQL_ALLOW_LIST = /^[a-z0-9._+\-@ ]{3,}$/i;
 
+/**
+ * Return a copy of a with values from b appended only when no current result satisfies predicate.
+ * Invoke predicate with the candidate from b first and an existing result second, defaulting to strict
+ * equality. Preserve existing duplicates/order in a and original element references; this is a collection
+ * merge, not deep cloning, sorting or authority to reconcile conflicting persisted records.
+ */
 export function merge<A>(a: A[], b: A[], predicate = (a: A, b: A) => a === b) {
     const c = [...a]; // copy to avoid side effects
 
@@ -526,62 +244,12 @@ export function merge<A>(a: A[], b: A[], predicate = (a: A, b: A) => a === b) {
     return c;
 }
 
-/** Flatten the supplied feature collections into overview cards in their existing order. */
-export function convertToSingleList(entities: Partial<DashboardEntities>) {
-
-    // Feature-specific records enter the same card projector with an explicit root type.
-    const list: Entity[] = [];
-    for (const survey of entities.surveys ?? []) {
-        list.push(convertEntity(survey, ENTITIES.SURVEY));
-    }
-    for (const activity of entities.activityPlans ?? []) {
-        list.push(convertEntity(activity, ENTITIES.ACTIVITY));
-    }
-    for (const packing of entities.packingLists ?? []) {
-        list.push(convertEntity(packing, ENTITIES.PACKING));
-    }
-    for (const driver of entities.driversLists ?? []) {
-        list.push(convertEntity(driver, ENTITIES.DRIVERS));
-    }
-    for (const event of entities.events ?? []) {
-        list.push(convertEntity(event, ENTITIES.EVENT));
-    }
-    return list;
-}
-
-/** Stable opaque image identity, shared by card and detail projections without disclosing storage paths. */
-export function getHeaderImageVersion(storagePath?: string | null): string | null {
-    return storagePath ? crypto.createHash('sha256').update(storagePath).digest('base64url') : null;
-}
-
-/** Keep actual versioned collection addresses shared by card and ordinary detail header presentation. */
-export function entityApiCollection(type: EntityType): string {
-    return type === 'event' ? 'events' : type === 'drivers' ? 'drivers-lists'
-        : type === 'survey' ? 'surveys' : type === 'activity' ? 'activity-plans' : 'packing-lists';
-}
-
-/** Project an admitted root's header address and opaque image version without exposing its storage reference. */
-export function projectEntityHeader(type: EntityType, root: Pick<EntityBase, 'id' | 'headerImg'>) {
-    return {headerUrl: root.headerImg ? `/api/v1/${entityApiCollection(type)}/${encodeURIComponent(root.id)}/header` : null,
-        headerVersion: getHeaderImageVersion(root.headerImg)};
-}
-
-export function convertEntity(entity: EntityBase, entityType: EntityType) {
-    const entityUrl = `/${entityType}/${entity.id}`
-    return {
-        id: entity.id,
-        title: entity.title,
-        description: entity.description,
-        imageUrl: entity.headerImg ? `${entityUrl}/header` : undefined,
-        imageVersion: getHeaderImageVersion(entity.headerImg),
-        type: entityType,
-        ownerId: entity.ownerId,
-        url: entityUrl,
-        eventId: entity.eventId,
-    } as Entity;
-}
-
-/** Preserve arrays, wrap one truthy value, or return the caller's existing fallback. */
+/**
+ * Preserve an array input, wrap one truthy scalar or return the caller's supplied fallback array.
+ * Keep original array/fallback references and the legacy false/zero/empty/null absence behavior.
+ * This does not clone members, filter element shapes or validate request multiplicity; callers own
+ * whether a truthy singleton or the existing fallback is appropriate for their decoded input contract.
+ */
 export function normalizeToArray<A>(thing: A | A[], fallback: A[] = []) {
 
     // Preserve the original reference and false/zero absence semantics for legacy callers.

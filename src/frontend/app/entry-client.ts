@@ -1,17 +1,31 @@
+/**
+ * Owns browser document startup, pre-hydration draft protection and deliberate failure recovery.
+ * The shared stylesheet is loaded once, complete bootstrap decoding precedes private app construction,
+ * and original editable controls remain protected until mounted draft owners successfully take over.
+ * A failed route/codec/mount keeps existing DOM and exposes the shell's guarded reload capability,
+ * with localized discard consent rather than serializing values or replaying actions. Successful startup
+ * aligns document language/direction, retains the app through bfcache and moves focus only after real
+ * path commitment; feature reads/commands retain their existing scoped admission and recovery owners.
+ */
+
 import {nextTick, watch} from 'vue';
 import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
-import {decodeBootstrap} from './serializeBootstrap';
+import {decodeBootstrap} from './hydration/serializeBootstrap';
 import {createFrontendApp, initializeFrontendApp} from './createApp';
-import {hasHydrationDrafts} from './mountPreservingDrafts';
+import {hasHydrationDrafts} from './hydration/mountPreservingDrafts';
 import {createTranslator, localeManifest} from '../../common/localization/translator';
-import type {Locale} from '../../types/LocalizationTypes';
-import type {FrontendContext, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {Locale} from '../../types/shared/LocalizationTypes';
+import type {FrontendContext, FrontendVoidCallback} from '../../types/browser/FrontendUiTypes';
 
 // Client loading and SSR links consume one frontend-owned cascade composition.
 import '../styles/application.sass';
 
-/** Keep the browser document's language and reading direction aligned with the
- * application locale, including the first hydrated render and later switches. */
+/**
+ * Set the actual document language and reading direction from the current generated locale declaration.
+ * The watcher supplies Locale at initial render and later confirmed changes; use the shared manifest
+ * and existing ltr fallback rather than another direction registry. This updates accessibility/
+ * presentation attributes only and performs no preference write, actor transition or feature refetch.
+ */
 function updateDocumentLanguage(locale: Locale): void {
 
     // Assistive technology reads the selected interface language from the document;
@@ -20,9 +34,12 @@ function updateDocumentLanguage(locale: Locale): void {
     document.documentElement.dir = localeManifest.find(entry => entry.locale === locale)?.direction ?? 'ltr';
 }
 
-/** Enable the shell's existing recovery control without replacing hydrated DOM.
- * The entry owns deliberate reload consent; independent startup attributes own
- * visibility, and the shell alone owns SSR/client markup and localized wording. */
+/**
+ * Attach the supplied deliberate reload callback to the shell's existing recovery button and expose readiness.
+ * Find that actual node within container, return if absent, and attach its listener before setting
+ * the root recovery-ready attribute. Keep all current/partially hydrated controls and markup mounted;
+ * entry owns one startup attempt and this helper creates no replacement DOM, form submission or reload itself.
+ */
 function showStartupRecovery(container: Element, recover: FrontendVoidCallback): void {
 
     // Static Help inputs and any partially mounted owners keep their original
@@ -33,9 +50,13 @@ function showStartupRecovery(container: Element, recover: FrontendVoidCallback):
     container.setAttribute('data-frontend-startup-recovery-ready', 'true');
 }
 
-/** Protect initial DOM drafts before Router starts loading, validate bootstrap,
- * and restore the same controls before handing protection to mounted owners.
- * Initial route/decoder failure retains those nodes and offers localized recovery. */
+/**
+ * Start this browser document once by locating its container, protecting native drafts and decoding complete bootstrap.
+ * Construct the app with a live reload guard, settle routing/language and initialize restored controls
+ * before transferring protection to mounted owners. Install bfcache-aware disposal/resume and committed
+ * path focus handling on success; failure retains initial/partial DOM guards, exposes deliberate
+ * recovery and marks startup failed without treating unavailable initialization as a successful app.
+ */
 async function start(): Promise<void> {
     const container = document.getElementById('surveyor-frontend');
     if (!container) {
@@ -45,13 +66,22 @@ async function start(): Promise<void> {
     let context: FrontendContext | undefined;
     let discardApproved = false;
 
-    /** Reuse hydration's exact editable-field rules without keeping a second draft. */
+    /**
+     * Read whether a deliberately approved departure or absence of current native hydration drafts permits initial reload.
+     * Use the same live editable-field rules as mountPreservingDrafts, retaining no copied value or
+     * secret/File serialization. The update owner may still refuse because of independently mounted
+     * drafts or admitted commands; this predicate grants only this temporary document guard's consent.
+     */
     function mayReloadInitialDocument(): boolean {
         return discardApproved || !hasHydrationDrafts(container!);
     }
 
-    /** Browser refresh/leave also precedes mounted beforeunload protection.
-     * Only a deliberately confirmed recovery may release these initial edits. */
+    /**
+     * Handle native beforeunload while initial controls have not handed protection to mounted owners.
+     * Consume a one-use discard approval at actual departure, otherwise prevent unloading only when
+     * current editable controls contain a genuine draft. A cancelled departure retains no approval
+     * lease, and this listener neither clears fields nor automatically submits or acknowledges a command.
+     */
     function protectInitialDrafts(event: BeforeUnloadEvent): void {
 
         // Consume explicit consent at the actual browser departure, which can
@@ -62,8 +92,13 @@ async function start(): Promise<void> {
         event.returnValue = '';
     }
 
-    /** A deliberate recovery can retry a failed automatic attempt. Initial draft
-     * consent releases only this guard; other mounted/command guards still apply. */
+    /**
+     * Request deliberate recovery reload after consulting live initial controls and localized discard consent.
+     * Use the existing context coordinator when available, otherwise native reload before context creation;
+     * release consent immediately if dispatch was blocked and let beforeunload consume dispatched consent.
+     * Other mounted/command guards remain independent, and no form value, credential or File is serialized
+     * or replayed while repairing codec, lazy-route or initialization delivery.
+     */
     function recoverStartup(): void {
 
         // Read live controls, including files and autofill, at the decision boundary.
@@ -122,8 +157,12 @@ async function start(): Promise<void> {
             if (event.persisted) window.dispatchEvent(new Event('focus'));
         });
 
-        /** Move focus only after actual destination commitment, preserving the
-         * current draft/focus during canceled, obsolete or failed lazy navigation. */
+        /**
+         * Move focus to the main region only after a successful path-changing navigation actually commits.
+         * Ignore failed/same-path visits, wait for Vue's render and verify the exact destination still matches
+         * before focusing without scroll. Query/preview owners keep their own interaction, and cancelled,
+         * obsolete or superseded lazy delivery cannot steal focus from the retained draft or newer destination.
+         */
         async function focusDestination(to: RouteLocationNormalized, from: RouteLocationNormalized,
             failure?: NavigationFailure | void): Promise<void> {
 

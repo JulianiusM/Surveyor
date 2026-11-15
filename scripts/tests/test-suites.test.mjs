@@ -1,5 +1,13 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
+/**
+ * Exercises public test discovery/selection and orchestration with detached source inventories and observed Node children.
+ * Native command argv, scoped environments, worker-lane overlap, drain ordering and actual report paths remain under the
+ * real runner; only explicit framework/build delivery is replaced by inert executables. Cases protect complete scope,
+ * focused preparation, advisory separation and private target/cache ownership without connecting to real databases.
+ * Cleanup preserves any fixture whose possibly live descendant processes have not been confirmed drained.
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,9 +21,18 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const temporaryRoot = fs.realpathSync(os.tmpdir());
 const unconfirmedFixtureWriters = new Set();
 
-/** Build a detached inventory; execution contracts explicitly replace its framework delivery. */
+/**
+ * Create a named OS-temporary copy of the real runner/suite policy with every supported discovery root represented.
+ * Seed known historical/compiler filenames plus similarly named new files to test exact selection boundaries, not application behavior.
+ * Register cleanup that verifies ownership and retains fixtures whose failed outer invocation leaves drain unconfirmed.
+ */
 function selectionFixture(t) {
     const directory = fs.mkdtempSync(path.join(temporaryRoot, 'surveyor-test-suites-'));
+
+    /**
+     * Retire this named temporary-root child after all outer fixture invocations have confirmed process completion.
+     * If descendants may remain, preserve the root with a diagnostic for managed cleanup instead of deleting live inputs.
+     */
     t.after(function removeFixture() {
         const resolved = path.resolve(directory);
         assert.equal(path.dirname(resolved), temporaryRoot);
@@ -32,8 +49,8 @@ function selectionFixture(t) {
     writeFixture(directory, 'scripts/run-tests.mjs', fs.readFileSync(path.join(repository, 'scripts/run-tests.mjs')));
     writeFixture(directory, 'tests/suites.json', JSON.stringify(suitePolicy));
 
-    // Include every discovery root, one exact reviewed exclusion and new files
-    // whose names resemble excluded coverage without being that existing file.
+    // Include every discovery root and historical/compiler/E2E names beside
+    // similar new or nested files; the current policy admits these names to CI.
     for (const file of [
         'tests/unit/new-contract.spec.ts',
         'tests/unit/frontend-generation.spec.ts',
@@ -52,14 +69,21 @@ function selectionFixture(t) {
     return directory;
 }
 
-/** Write only the fixture's explicitly named files, never application or maintained test inputs. */
+/**
+ * Write one explicitly named synthetic fixture executable/inventory file beneath the selected directory.
+ * Call sites supply fixed fixture-relative paths and content; create its parent without changing maintained test sources.
+ */
 function writeFixture(directory, filename, content) {
     const target = path.join(directory, filename);
     fs.mkdirSync(path.dirname(target), {recursive: true});
     fs.writeFileSync(target, content);
 }
 
-/** Invoke public orchestration with real Node argument/environment handling and no shell. */
+/**
+ * Run the actual copied orchestrator through Node argv/environment with selected caller overrides and no shell.
+ * Remove inherited Node test-worker markers so selected fixture tooling files execute as external work. Return
+ * native results for each oracle and retain fixture ownership when timeout/signal/launch failure leaves drain uncertain.
+ */
 function invoke(directory, arguments_, environment = {}) {
 
     // This is a fresh external CLI. Node's test driver otherwise treats its
@@ -74,14 +98,22 @@ function invoke(directory, arguments_, environment = {}) {
     return result;
 }
 
-/** Read the public listing rather than importing a test-only selection implementation. */
+/**
+ * Invoke public list mode with selected arguments/environment and parse its actual sorted inventory.
+ * Require successful native completion before JSON decoding, preserving the production selection implementation as
+ * the tested owner rather than creating a parallel fixture-only selector.
+ */
 function listing(directory, arguments_ = [], environment = {}) {
     const result = invoke(directory, ['list', ...arguments_], environment);
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return JSON.parse(result.stdout);
 }
 
-/** Observe the real process boundary while substituting only build/test executable delivery. */
+/**
+ * Install explicit inert npm/Vitest/Playwright delivery executables that log native arguments and selected tier.
+ * Vitest writes the requested blob so actual report-replay orchestration can proceed without running application tests.
+ * Return the private log and environment bindings; the real runner still selects files, schedules children and reports results.
+ */
 function observeRunnerCommands(directory) {
     const log = path.join(directory, 'commands.jsonl');
     const observation = "import fs from 'node:fs';\n"
@@ -95,6 +127,10 @@ function observeRunnerCommands(directory) {
     return {log, environment: {npm_execpath: npm, SUITE_FIXTURE_LOG: log}};
 }
 
+/**
+ * Inspect actual maintained inventories and selections for exact file uniqueness, feature grouping and complete advisory inclusion.
+ * Require every reviewed routine exclusion to remain discoverable in full scope instead of becoming a stale forgotten policy entry.
+ */
 test('routine and complete selections retain every discovered case in disjoint feature bundles', () => {
     const full = testInventory();
     const paths = full.map(entry => entry.path);
@@ -110,7 +146,7 @@ test('routine and complete selections retain every discovered case in disjoint f
         assert.ok(complete.some(entry => entry.layer === layer), layer);
     }
 
-    // Every current test belongs to one concern, and the three CI jobs together
+    // Every current test belongs to one concern, and the configured CI groups together
     // cover exactly the complete CI selection without duplicated file execution.
     const bundled = Object.keys(suitePolicy.groups).flatMap(group => selectTests({tier: 'ci', group}).map(entry => entry.path));
     assert.equal(new Set(bundled).size, bundled.length);
@@ -120,8 +156,8 @@ test('routine and complete selections retain every discovered case in disjoint f
             || suitePolicy.sharedFeatureFiles?.[entry.path]?.includes(feature)));
     }
 
-    // An exclusion cannot become a forgotten/stale inventory entry. Full runs
-    // retain every reviewed historical/compiler/E2E file outside ordinary CI.
+    // Any configured exclusion must still name a discovered file retained by full
+    // selection. The current policy has no nightly application exclusions.
     const ci = new Set(selectTests({tier: 'ci'}).map(entry => entry.path));
     for (const filename of Object.keys(suitePolicy.nightlyVitest)) {
         assert.ok(paths.includes(filename), filename);
@@ -134,6 +170,10 @@ test('routine and complete selections retain every discovered case in disjoint f
     }
 });
 
+/**
+ * List a detached mixed inventory through the public CLI, adding similarly named and nested source witnesses.
+ * Require explicit layer/feature/shared-file ownership, exact exclusions and rejected invalid selectors without an empty successful listing.
+ */
 test('public listing defaults new files to CI and keeps browser layers distinct', t => {
     const directory = selectionFixture(t);
     const ci = listing(directory, ['--tier', 'ci']);
@@ -178,6 +218,10 @@ test('public listing defaults new files to CI and keeps browser layers distinct'
     }
 });
 
+/**
+ * Observe the actual runner argv with an explicit MySQL environment and one retained engine-sensitive source witness.
+ * Reject a MariaDB-labeled attempt before another child launches, keeping second-driver evidence distinct from ordinary integration work.
+ */
 test('MySQL compatibility uses the actual driver and retained engine witnesses in one native invocation', t => {
     const directory = selectionFixture(t);
     const observed = observeRunnerCommands(directory);
@@ -199,6 +243,10 @@ test('MySQL compatibility uses the actual driver and retained engine witnesses i
     assert.equal(fs.readFileSync(observed.log, 'utf8').trim().split('\n').length, 1);
 });
 
+/**
+ * Exercise pure, browser-inclusive and explicitly projected feature selections through observed native children.
+ * Require full-tier override plus exactly the appropriate generate/build preparation and selected framework boundaries.
+ */
 test('complete execution overrides inherited CI selection and generates once for a pure feature', t => {
     const directory = selectionFixture(t);
     const observed = observeRunnerCommands(directory);
@@ -231,6 +279,10 @@ test('complete execution overrides inherited CI selection and generates once for
     assert.deepEqual(pureCommands[0].args, ['run', 'generate']);
 });
 
+/**
+ * Add an installed-renderer integration witness and compare its selected project with an explicitly pure project.
+ * Require one build for the former and generation only for the latter, preserving file/project admission rather than broadening the run.
+ */
 test('installed-SSR integration builds once before the selected runner without changing project admission', t => {
     const directory = selectionFixture(t);
     writeFixture(directory, 'tests/integration/frontend-profile-administration.spec.ts', '// Inert SSR inventory fixture.\n');
@@ -255,6 +307,10 @@ test('installed-SSR integration builds once before the selected runner without c
     assert.deepEqual(pureCommands[1].args.slice(-2), ['--project', 'database-free']);
 });
 
+/**
+ * Run complete orchestration with actual fixture verdict summaries, including a failing advisory wrapper.
+ * Require full selected scope, native lane/report evidence and separate advisory-review-needed status while resetter ordering remains intact.
+ */
 test('whole execution includes every runner and records advisory failure without making it an application failure', t => {
     const directory = selectionFixture(t);
     const observed = observeRunnerCommands(directory);
@@ -269,7 +325,8 @@ fs.writeFileSync(path.join(output, 'summary-' + mode + '.json'), JSON.stringify(
     checks: [{name: mode + '-tests', status: failed ? 'failed' : 'clean', childExitCode: failed ? 1 : 0}]}));
 process.exitCode = failed ? 17 : 0;
 `);
-    const result = invoke(directory, ['all', '--tier', 'ci'], {...observed.environment, SURVEYOR_TEST_TIER: 'ci'});
+    const environment = {...observed.environment, SURVEYOR_TEST_TIER: 'ci', SURVEYOR_DATABASE_FREE_WORKERS: undefined};
+    const result = invoke(directory, ['all', '--tier', 'ci'], environment);
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     const reports = fs.readdirSync(path.join(directory, 'artifacts/test-runs')).filter(file => file.endsWith('.json'))
         .map(file => JSON.parse(fs.readFileSync(path.join(directory, 'artifacts/test-runs', file), 'utf8')))
@@ -280,6 +337,9 @@ process.exitCode = failed ? 17 : 0;
     assert.equal(execution.status, 'advisory-review-needed');
     assert.equal(execution.applicationStatus, 'passed');
     assert.equal(execution.advisoryStatus, 'review-needed');
+    assert.equal(execution.maximumFrameworkWorkers, 4);
+    assert.equal(execution.lanes.find(lane => lane.label === 'database-free').workers, 1);
+    assert.equal(execution.lanes.find(lane => lane.label === 'database-free-generation').workers, 1);
     assert.equal(execution.selectedFiles.length, 13);
     assert.deepEqual(new Set(execution.selectedFiles.map(entry => entry.layer)), new Set([
         'database-free', 'integration', 'client-browser', 'source-browser', 'e2e',
@@ -296,14 +356,42 @@ process.exitCode = failed ? 17 : 0;
     assert.equal(JSON.parse(fs.readFileSync(tooling.report, 'utf8')).checks[0].status, 'failed');
     assert.deepEqual(new Set(execution.advisoryChecks.flatMap(result => result.checks.map(check => check.name))),
         new Set(['tooling-tests', 'content-tests', 'browser-tests']));
-    assert.equal(execution.frameworkReports.filter(report => report.role === 'shard').length, 2);
+    const shards = execution.frameworkReports.filter(report => report.role === 'shard');
+    assert.equal(shards.length, 3);
+    assert.deepEqual(shards.flatMap(report => report.expectedFiles).sort(), execution.selectedFiles
+        .filter(entry => ['database-free', 'integration'].includes(entry.layer)).map(entry => entry.path).sort());
     assert.equal(execution.frameworkReports.filter(report => report.role === 'merged').length, 1);
     const integration = execution.stages.find(stage => stage.label === 'Vitest integration-0');
     const browser = execution.stages.find(stage => stage.label === 'e2e');
     assert.ok(Date.parse(browser.startedAt) >= Date.parse(integration.finishedAt),
         'Without declared private schemas, browser resetters wait for integration completion');
+
+    // An inventory without the exact generator owner still runs its similarly
+    // named neighbor ordinarily and creates no empty trailing shard.
+    fs.rmSync(path.join(directory, 'tests/unit/frontend-generation.spec.ts'));
+    const withoutGenerator = invoke(directory, ['all', '--prepared', '--tier', 'ci'], environment);
+    assert.equal(withoutGenerator.status, 0, withoutGenerator.stderr || withoutGenerator.error?.message);
+    const absent = fs.readdirSync(path.join(directory, 'artifacts/test-runs')).filter(file => file.endsWith('.json'))
+        .map(file => JSON.parse(fs.readFileSync(path.join(directory, 'artifacts/test-runs', file), 'utf8')))
+        .find(report => report.mode === 'all'
+            && !report.selectedFiles.some(entry => entry.path === 'tests/unit/frontend-generation.spec.ts'));
+    assert.ok(absent);
+    assert.equal(absent.selectedFiles.length, 12);
+    assert.equal(absent.maximumFrameworkWorkers, 4);
+    assert.equal(absent.lanes.find(lane => lane.label === 'database-free').workers, 1);
+    assert.ok(absent.selectedFiles.some(entry => entry.path === 'tests/unit/frontend-generation-added.spec.ts'));
+    assert.ok(!absent.lanes.some(lane => lane.label === 'database-free-generation'));
+    assert.ok(!absent.vitestAssignments.some(assignment => assignment.label === 'database-free-generation'));
+    const absentShards = absent.frameworkReports.filter(report => report.role === 'shard');
+    assert.equal(absentShards.length, 2);
+    assert.deepEqual(absentShards.flatMap(report => report.expectedFiles).sort(), absent.selectedFiles
+        .filter(entry => ['database-free', 'integration'].includes(entry.layer)).map(entry => entry.path).sort());
 });
 
+/**
+ * Observe ordinary and disabled-authentication browser invocations selected by the public E2E path.
+ * Require exact forwarded controls, explicit tier and nonoverlapping output/JUnit/HTML lifetimes for both configurations.
+ */
 test('opposite-authentication execution preserves forwarded flags and both report lifetimes', t => {
     const directory = selectionFixture(t);
     writeFixture(directory, 'tests/e2e/frontend-authentication-disabled.spec.ts', '// Inert opposite-login inventory fixture.\n');
@@ -337,6 +425,10 @@ test('opposite-authentication execution preserves forwarded flags and both repor
     assert.equal(commands[1].html, html + '-authentication-disabled');
 });
 
+/**
+ * Select a browser layer whose requested feature owns no file in the detached inventory.
+ * Require explicit nonzero no-tests admission failure before an empty invocation could be described as verification.
+ */
 test('an explicitly empty browser selection cannot report successful verification', t => {
     const directory = selectionFixture(t);
     const result = invoke(directory, ['e2e', '--prepared', '--tier', 'ci', '--feature', 'migrations']);
@@ -344,6 +436,10 @@ test('an explicitly empty browser selection cannot report successful verificatio
     assert.match(result.stderr, /No .*selected/iu);
 });
 
+/**
+ * Run the complete prepared inventory through inert explicit framework delivery boundaries.
+ * Require distinct browser configurations/reports/output roots and one report-only Vitest replay without rerunning native cases.
+ */
 test('complete orchestration preserves each browser layer and opposite-login reports', t => {
     const directory = selectionFixture(t);
     writeFixture(directory, 'tests/e2e/frontend-authentication-disabled.spec.ts', '// Inert opposite-login inventory fixture.\n');
@@ -357,16 +453,27 @@ test('complete orchestration preserves each browser layer and opposite-login rep
         writeFixture(directory, file, "import {test} from 'node:test';\ntest('inert tooling delivery', () => {});\n");
     }
     const result = invoke(directory, ['all', '--prepared', '--tier', 'full'], {
-        ...observed.environment, SURVEYOR_TEST_TIER: 'ci',
+        ...observed.environment, SURVEYOR_TEST_TIER: 'ci', SURVEYOR_DATABASE_FREE_WORKERS: undefined,
         PLAYWRIGHT_JUNIT_OUTPUT: '', PLAYWRIGHT_HTML_OUTPUT_DIR: '',
     });
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     const commands = fs.readFileSync(observed.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const vitestCommands = commands.filter(command => command.phase === 'vitest');
     const native = vitestCommands.filter(command => !command.args.some(argument => argument.startsWith('--merge-reports=')));
-    assert.equal(native.length, 2);
+    assert.equal(native.length, 3);
     assert.deepEqual(new Set(native.map(command => command.args[command.args.indexOf('--project') + 1])),
         new Set(['database-free', 'integration']));
+    assert.ok(native.filter(command => command.args[command.args.indexOf('--project') + 1] === 'database-free')
+        .every(command => command.args.includes('--maxWorkers=1')));
+    const generation = native.filter(command => command.args.includes('tests/unit/frontend-generation.spec.ts'));
+    assert.equal(generation.length, 1);
+    assert.deepEqual(generation[0].args.filter(argument => argument.endsWith('.spec.ts')),
+        ['tests/unit/frontend-generation.spec.ts']);
+    const ordinary = native.find(command => command.args.includes('tests/unit/frontend-generation-added.spec.ts'));
+    assert.ok(ordinary && ordinary !== generation[0]);
+    assert.deepEqual(native.flatMap(command => command.args.filter(argument => argument.endsWith('.spec.ts'))).sort(),
+        ['tests/unit/frontend-generation.spec.ts', 'tests/unit/frontend-generation-added.spec.ts',
+            'tests/unit/new-contract.spec.ts', 'tests/integration/new-persistence.spec.ts'].sort());
     assert.equal(vitestCommands.filter(command => command.args.some(argument => argument.startsWith('--merge-reports='))).length, 1);
     const browser = commands.filter(command => command.phase === 'browser');
     assert.equal(browser.length, 4);
@@ -393,6 +500,11 @@ test('complete orchestration preserves each browser layer and opposite-login rep
     assert.ok(commands.every(command => command.tier === 'full'));
 });
 
+/**
+ * Coordinate real spawned fixture children at explicit barriers while one private schema lane fails.
+ * Require bounded overlap, complete file assignment, target/cache isolation, persisted ownership, child drain and no replayed tests;
+ * then reject invalid target/worker admission before another framework starts or synthetic credentials enter diagnostic evidence.
+ */
 test('complete execution partitions private database lanes and drains every runner after one lane fails', t => {
     const directory = selectionFixture(t);
     writeFixture(directory, 'tests/e2e/frontend-authentication-disabled.spec.ts', '// Inert opposite-login file.\n');
@@ -418,7 +530,7 @@ const record = (label, event, details = {}) => fs.appendFileSync(process.env.PAR
     JSON.stringify({label, event, ...details}) + '\\n');
 const flag = name => fs.writeFileSync(path.join(markers, name), 'ready');
 async function initialBarrier() {
-    const required = ['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_1', 'surveyor_lane_test_2', 'tooling', 'client-browser'];
+    const required = ['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_1'];
     const began = Date.now();
     while (!required.every(name => fs.existsSync(path.join(markers, name)))) {
         if (Date.now() - began > 5000) throw new Error('The actual runner did not overlap its initial admitted lanes');
@@ -456,10 +568,13 @@ if (replay) {
     record('replay', 'finish');
 } else {
     const project = args[args.indexOf('--project') + 1];
-    const label = project === 'database-free' ? project : process.env.TEST_DB_NAME;
+    const files = args.filter(value => value.endsWith('.spec.ts'));
+    const label = project === 'database-free'
+        ? (files.length === 1 && files[0] === 'tests/unit/frontend-generation.spec.ts' ? 'database-free-generation' : project)
+        : process.env.TEST_DB_NAME;
     const runtime = path.dirname(process.env.SETTINGS_FILE);
     const aggregate = await aggregateSnapshot();
-    record(label, 'start', {project, files: args.filter(value => value.endsWith('.spec.ts')),
+    record(label, 'start', {project, files,
         database: process.env.DB_NAME, testDatabase: process.env.TEST_DB_NAME, e2eDatabase: process.env.E2E_DB_NAME,
         user: process.env.DB_USER, allTargetsLeaked: process.env.SURVEYOR_TEST_DATABASES_JSON !== undefined,
         privateSettings: process.env.SETTINGS_FILE, workers: args.find(value => value.startsWith('--maxWorkers=')),
@@ -524,8 +639,33 @@ record(mode, 'finish');
     const events = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const firstFinish = events.findIndex(event => event.event === 'finish');
     assert.deepEqual(new Set(events.slice(0, firstFinish).map(event => event.label)),
-        new Set(['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_1', 'surveyor_lane_test_2', 'tooling',
-            'playwright.frontend.config.ts']));
+        new Set(['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_1']));
+    assert.equal(events[firstFinish].label, 'surveyor_lane_test_1');
+    assert.ok(events.findIndex(event => event.event === 'start' && event.label === 'surveyor_lane_test_2') > firstFinish,
+        'The queued schema lane starts after the failed initial owner releases its reservation');
+
+    // Observe actual child delivery rather than trusting only the reported cap.
+    // The explicit two-worker shard fills the initial four-worker prefix with two schema owners.
+    const active = new Map();
+    let used = 0;
+    let maximum = 0;
+    for (const event of events) {
+        if (event.event === 'start') {
+            assert.ok(!active.has(event.label));
+            const workers = event.project ? Number(event.workers.slice('--maxWorkers='.length)) : 1;
+            active.set(event.label, workers);
+            used += workers;
+            maximum = Math.max(maximum, used);
+            assert.ok(used <= 4, 'Observed native framework workers exceed the shared capacity');
+        } else {
+            assert.ok(active.has(event.label));
+            used -= active.get(event.label);
+            active.delete(event.label);
+        }
+    }
+    assert.equal(maximum, 4);
+    assert.equal(used, 0);
+    assert.equal(active.size, 0);
     const integration = events.filter(event => event.event === 'start' && event.project === 'integration');
     assert.equal(integration.length, 3);
     const assigned = integration.flatMap(event => event.files);
@@ -550,8 +690,20 @@ record(mode, 'finish');
     assert.equal(free.e2eDatabase, 'surveyor_unconnected_test');
     assert.equal(free.workers, '--maxWorkers=2');
     assert.equal(free.ownershipPersisted, true);
-    assert.deepEqual(free.files.sort(), ['tests/unit/frontend-generation-added.spec.ts',
-        'tests/unit/frontend-generation.spec.ts', 'tests/unit/new-contract.spec.ts']);
+    assert.deepEqual(free.files.sort(), ['tests/unit/frontend-generation-added.spec.ts', 'tests/unit/new-contract.spec.ts']);
+    const generation = events.find(event => event.event === 'start' && event.label === 'database-free-generation');
+    assert.deepEqual(generation.files, ['tests/unit/frontend-generation.spec.ts']);
+    assert.equal(generation.project, 'database-free');
+    assert.equal(generation.database, 'surveyor_unconnected_test');
+    assert.equal(generation.testDatabase, 'surveyor_unconnected_test');
+    assert.equal(generation.e2eDatabase, 'surveyor_unconnected_test');
+    assert.equal(generation.workers, '--maxWorkers=2');
+    assert.equal(generation.ownershipPersisted, true);
+    const generationStart = events.indexOf(generation);
+    for (const label of ['database-free', ...targets.map(target => target.database), 'tooling', '--tool-tests', '--content']) {
+        assert.ok(generationStart > events.findIndex(event => event.label === label && event.event === 'finish'),
+            'The generator must wait for the naturally completed dependency: ' + label);
+    }
     assert.ok(events.every(event => event.allTargetsLeaked !== true));
     const browserStarts = events.filter(event => event.event === 'start' && event.label.startsWith('playwright'));
     assert.deepEqual(browserStarts.map(event => event.label), ['playwright.frontend.config.ts', 'playwright.config.ts',
@@ -561,39 +713,55 @@ record(mode, 'finish');
     assert.ok(sourceStart > events.findIndex(event => event.label === 'replay' && event.event === 'finish'));
     assert.ok(sourceStart > events.findIndex(event => event.label === '--browser' && event.event === 'finish'));
     assert.ok(sourceStart > events.findIndex(event => event.label === '--content' && event.event === 'finish'));
+    const generationFinish = events.findIndex(event => event.label === 'database-free-generation' && event.event === 'finish');
+    assert.ok(sourceStart > generationFinish);
+    assert.ok(events.findIndex(event => event.label === 'replay' && event.event === 'start') > generationFinish);
     assert.equal(events.filter(event => event.label === 'replay' && event.event === 'start').length, 1);
     assert.deepEqual(events.find(event => event.label === 'replay' && event.event === 'start').files, []);
     const cacheOwners = events.filter(event => event.event === 'start' && (event.project || event.label === 'replay'));
-    assert.equal(cacheOwners.length, 5);
-    assert.equal(new Set(cacheOwners.map(event => event.viteCache)).size, 5);
-    assert.equal(new Set(cacheOwners.map(event => event.moduleCache)).size, 5);
+    assert.equal(cacheOwners.length, 6);
+    assert.equal(new Set(cacheOwners.map(event => event.viteCache)).size, 6);
+    assert.equal(new Set(cacheOwners.map(event => event.moduleCache)).size, 6);
     assert.ok(cacheOwners.every(event => typeof event.moduleCache === 'string'
         && event.moduleCache.startsWith('--fsModuleCachePath=') && event.moduleCache.includes('vitest-cache')));
     for (const event of cacheOwners) {
         assert.equal(event.moduleCacheMode, event.project && process.platform === 'win32' ? '--fsModuleCache=false' : null);
     }
     assert.ok(cacheOwners.every(event => event.viteCache.includes(path.join('vitest-cache', event.label === 'replay'
-        ? 'replay' : event.project === 'database-free' ? 'database-free' : 'integration-'))));
-    for (const name of ['database-free', ...targets.map(target => target.database), 'tooling', '--tool-tests', '--content', '--browser']) {
+        ? 'replay' : event.project === 'database-free' ? event.label : 'integration-'))));
+    for (const name of ['database-free', 'database-free-generation', ...targets.map(target => target.database),
+        'tooling', '--tool-tests', '--content', '--browser']) {
         assert.equal(events.filter(event => event.label === name && event.event === 'finish').length, 1, name);
     }
     for (const label of ['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_2', 'tooling']) {
         assert.equal(events.find(event => event.label === label && event.event === 'finish').failureRecorded, true,
             'A sibling must remain active until the actual failing child is recorded');
     }
+    assert.equal(events[generationFinish].failureRecorded, true,
+        'The trailing selected owner still runs after the earlier failure has been recorded');
     const reports = fs.readdirSync(path.join(directory, 'artifacts/test-runs')).filter(file => file.endsWith('.json'));
     assert.equal(reports.length, 1);
     const reportText = fs.readFileSync(path.join(directory, 'artifacts/test-runs', reports[0]), 'utf8');
     const report = JSON.parse(reportText);
     assert.equal(report.applicationStatus, 'failed');
     assert.equal(report.advisoryStatus, 'clean');
-    assert.equal(report.maximumFrameworkWorkers, 7);
+    assert.equal(report.maximumFrameworkWorkers, 4);
+    assert.deepEqual(report.lanes.map(lane => lane.label).filter(label => label === 'database-free'
+        || label.startsWith('integration-') || label === 'tooling and advisory content' || label === 'browsers'),
+        ['database-free', 'integration-0', 'integration-1', 'integration-2', 'tooling and advisory content', 'browsers']);
     assert.ok(report.stages.find(stage => stage.label === 'application tooling').command.includes('--test-concurrency=1'));
     assert.equal(report.lanes.every(lane => lane.finishedAt && lane.status !== 'running'), true);
     assert.equal(report.ownedRuntimeDirectories.length, 4);
     assert.ok(report.ownedRuntimeDirectories.every(owner => fs.existsSync(owner)));
     assert.ok(targets.every(target => !reportText.includes(target.password)));
-    assert.equal(report.frameworkReports.filter(item => item.role === 'shard').length, 4);
+    const shards = report.frameworkReports.filter(item => item.role === 'shard');
+    assert.equal(shards.length, 5);
+    assert.deepEqual(shards.flatMap(shard => shard.expectedFiles).sort(), report.selectedFiles
+        .filter(entry => ['database-free', 'integration'].includes(entry.layer)).map(entry => entry.path).sort());
+    assert.deepEqual(report.vitestAssignments.find(assignment => assignment.label === 'database-free-generation'), {
+        label: 'database-free-generation', files: ['tests/unit/frontend-generation.spec.ts'],
+        after: ['database-free', 'integration-0', 'integration-1', 'integration-2', 'tooling and advisory content'],
+    });
     assert.equal(report.frameworkReports.filter(item => item.role === 'merged').length, 1);
     const completedLog = fs.readFileSync(log, 'utf8');
     for (const invalid of [

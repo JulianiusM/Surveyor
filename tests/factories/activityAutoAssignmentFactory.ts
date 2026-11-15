@@ -1,11 +1,27 @@
-import type {FairAssignmentContext, FairAssignmentSlot} from '../../src/types/ActivityTypes';
+/**
+ * Builds pure Activity allocation scenes with explicit slots, participants and saved requirement inputs.
+ * Defaults provide a small two-day plan and independent candidate identities; caller overrides isolate constraints
+ * without running the recommendation engine.
+ * The factory reuses scalar role/stay fixtures and never creates ORM instances, registrations or saved
+ * recommendations.
+ * Expected allocation/coverage results must be stated by cases rather than calculated here from the implementation
+ * under test.
+ */
 
-import type {ParticipantAttendance} from '../../src/types/ActivityRequirementTypes';
+import type {FairAssignmentContext, FairAssignmentSlot} from '../../src/types/server/ActivityTypes';
+
+import type {ParticipantAttendance} from '../../src/types/shared/ActivityRequirementTypes';
 import {
     createRoleRequirement,
     createStayRequirement,
 } from './unitEntityFactory';
 
+/**
+ * Build scalar allocation-slot input for the supplied identity and civil day.
+ * Default time bounds, capacity and assigned count can be replaced through explicit overrides without admitting or
+ * saving an actual slot.
+ * No feasibility or expected assignment is computed by this fixture.
+ */
 export function createAutoAssignmentSlot(
     id: string,
     day: string,
@@ -22,6 +38,12 @@ export function createAutoAssignmentSlot(
     };
 }
 
+/**
+ * Build a stable participant projection using the supplied textual suffix in the fixture Profile key.
+ * The suffix is padded to at least twelve characters, not validated as a UUID; overrides can replace identity,
+ * attendance or role inputs.
+ * This creates no Profile, Event registration or authority evidence.
+ */
 export function createAutoAssignmentParticipant(
     suffix: string,
     overrides: Partial<ParticipantAttendance> = {},
@@ -32,6 +54,14 @@ export function createAutoAssignmentParticipant(
     };
 }
 
+/**
+ * Build a small pure allocation scene containing plan settings, two dated slots, two candidate participants and saved
+ * requirement inputs.
+ * Explicit overrides replace whole selected collections/settings; the production allocator is never invoked to
+ * manufacture expected output.
+ * The returned context has no persisted lifetime and makes no promise that all participant requirements fit the
+ * offered capacity.
+ */
 export function createAutoAssignmentContext(
     overrides: Partial<FairAssignmentContext> = {},
 ): FairAssignmentContext {

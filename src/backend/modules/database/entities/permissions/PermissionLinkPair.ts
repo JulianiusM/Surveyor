@@ -1,9 +1,19 @@
+/**
+ * Maps the immutable capability/responsibility selection carried by a generic permission offer.
+ * The shared strict byte codec preserves exact symbolic identities and existing code-point limits.
+ * Application writes ordinary personal decisions through its guarded owner; this table is no grant overlay.
+ */
+
 import {Entity, JoinColumn, ManyToOne, PrimaryColumn} from 'typeorm';
 import {PERMISSION_IDENTIFIER_BYTE_LIMITS, permissionIdentifierTransformer} from '../../utils/permissionPolicyEncoding';
 import {PermissionLink} from './PermissionLink';
-import {TrackedBase} from '../abstract/TrackedBase';
+import {TrackedBase} from '../abstract/tracking';
 
-/** Fixed definition pairs; applying the link writes ordinary independent personal Allows. */
+/**
+ * Stores a tracked composite link/capability/responsibility key referencing the actual link definition.
+ * The link foreign key cascades changes and deletion, independently of issuer Profile lifetime.
+ * No recipient identity, claim history or effective permission result belongs in this row.
+ */
 @Entity('permission_link_pairs')
 export class PermissionLinkPair extends TrackedBase {
     @PrimaryColumn('uuid', {name: 'link_id'})

@@ -1,24 +1,43 @@
-import type {HelpUriIssue} from '../../types/HelpTypes';
+/**
+ * Owns the dependency-free trust classification shared by the Help renderer and advisory reader.
+ * It recognizes reviewed raster extensions and external URI schemes, then exposes structured
+ * issues for control characters, protocol-relative destinations and unsupported schemes after
+ * character-reference decoding. Callers still confine relative paths to their fixed Help source
+ * and decide how to present an issue; this module does not read files or render HTML.
+ */
 
-// This erasable, dependency-free source is shared by compiled runtime code and
-// the Node-only advisory reader. It never imports the app, a parser or filesystem.
+import type {HelpUriIssue} from '../../types/shared/HelpTypes';
+
 const SAFE_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 const RASTER_EXTENSIONS = new Set(['.gif', '.jpeg', '.jpg', '.png', '.webp']);
 
-/** Classify the DEC-004 raster suffix; callers retain their filename/path policy. */
+/**
+ * Recognize the reviewed Help raster suffixes using a case-insensitive extension comparison.
+ * The supplied extension includes its leading dot. A match does not validate a filename, inspect
+ * content or confine its path; those responsibilities stay with the renderer/advisory caller.
+ */
 export function isHelpRasterExtension(extension: string): boolean {
     return RASTER_EXTENSIONS.has(extension.toLowerCase());
 }
 
-/** Recognize the same explicitly allowed external prefixes when rewriting links. */
+/**
+ * Recognize an explicitly allowed external-scheme prefix on the supplied href.
+ * Comparison ignores case and accepts only the shared http, https, mailto and tel prefixes.
+ * Callers use this fact when rewriting already-admitted links; decoding and full URI issue
+ * classification remain separate, so this prefix check alone is not trusted-source admission.
+ */
 export function hasSafeHelpScheme(href: string): boolean {
     const lower = href.toLowerCase();
     for (const scheme of SAFE_SCHEMES) if (lower.startsWith(`${scheme}:`)) return true;
     return false;
 }
 
-/** Decode supported character references before evaluating a destination.
- * Invalid numeric codepoints retain their existing RangeError behavior. */
+/**
+ * Decode supported numeric and named character references before Help URI classification.
+ * The supplied destination may conceal a scheme separator or control character through HTML
+ * references. Hexadecimal/decimal code points and the listed colon/tab/newline/amp names are
+ * expanded in order; invalid numeric code points retain String.fromCodePoint's RangeError.
+ */
 function decodeReferences(value: string): string {
 
     // Encodings must not conceal a forbidden scheme or separator.
@@ -31,8 +50,13 @@ function decodeReferences(value: string): string {
         .replace(/&amp;/giu, '&');
 }
 
-/** Evaluate only the shared trusted-Help URI policy, without throwing UI errors.
- * Relative/empty destinations remain eligible for each caller's own path checks. */
+/**
+ * Classify a Help destination after trimming and decoding its supported character references.
+ * Returns a structured issue for controls, protocol-relative prefixes or a disallowed scheme,
+ * otherwise null. Whitespace is removed for the scheme probe so it cannot hide a forbidden
+ * prefix. Empty/relative paths remain eligible for the caller's confinement checks, and invalid
+ * numeric references may still throw during decoding rather than becoming a UI error here.
+ */
 export function classifyHelpUri(href: string): HelpUriIssue | null {
     const decoded = decodeReferences(href.trim());
     if (/[\u0000-\u001f\u007f]/u.test(decoded)) return {kind: 'control'};

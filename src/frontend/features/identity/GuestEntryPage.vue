@@ -1,24 +1,39 @@
 <script setup lang="ts">
+
+/**
+ * Owns the shared resource Guest-entry form, account alternatives and advisory existing-email choice.
+ * The feature injects resource/query identity, admitted entry, destination and actual guest operation;
+ * only the explicit Event presentation selects registration-specific guidance/confirmation. Local
+ * name/email input stays mounted independently of public title reads. Email discovery may offer
+ * recovery but does not block new Guest creation after an ordinary lookup failure. Shared command
+ * and confirmed-navigation owners retain identity finality, unknown delivery and read-only recovery
+ * without replaying registration/mail. Server owners retain actual Guest admission, email identity,
+ * Session transitions and persistence; this component creates no second identity or saved resource projection.
+ */
+
+
+
+import type {GuestEntryContract, IdentityResultContract, MutationResultContract} from '../../../types/shared/ApiSchemas';
 import {fieldAttributes as guestFields} from '../../../../.generated/api/v1/browser/validateGuestRegistrationInput.mjs';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute, useRouter, RouterLink} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/FrontendUiTypes';
-import type {FrontendGuestEntryProps} from '../../../types/FrontendComponentTypes';
+
+import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/browser/FrontendUiTypes';
+import type {FrontendGuestEntryProps} from '../../../types/browser/FrontendComponentTypes';
 import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend} from '../../app/context';
-import {useCommand} from '../../composables/command';
-import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
-import {useQueryAdmission} from '../../app/queryCache';
-import {usePageTitle} from '../../composables/pageTitle';
-import {completeIdentityEntry, completePageEntry, useConfirmedNavigation} from '../../composables/pageEntry';
-import FormField from '../../components/FormField.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import AppDialog from '../../components/AppDialog.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import {isReadDenial} from '../../app/transport';
+import {useCommand} from '../../composables/commands/command';
+import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
+import {useQueryAdmission} from '../../app/queries/queryCache';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {completeIdentityEntry, completePageEntry, useConfirmedNavigation} from '../../composables/navigation/pageEntry';
+import FormField from '../../components/forms/FormField.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import AppDialog from '../../components/navigation/AppDialog.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import {isReadDenial} from '../../app/transport/transport';
 
 const props = withDefaults(defineProps<FrontendGuestEntryProps>(), {presentation: 'generic'});
 const context = useFrontend();
@@ -46,6 +61,13 @@ const readAdmission = useQueryAdmission(context, entryKey,
 const entry = useQuery({
     queryKey: entryKey,
     ...readAdmission,
+
+    /**
+     * Read this Guest form's injected entry/title through the supplied query abort signal and captured current scope.
+     * The feature chooses the actual resource API, while shared Query admission/transport own
+     * current delivery and failure state. This public entry read neither creates a Guest nor
+     * sends recovery mail, and it cannot resolve an earlier unknown identity command.
+     */
     queryFn: ({signal}) => props.readEntry(context.capture(), signal),
     initialData: initialGuestEntry,
 });
@@ -61,19 +83,33 @@ const command = useCommand(context.refreshSession, true, {
 });
 const reconciling = command.recovering;
 
-/** Evaluate seed eligibility at use time; a warm visit cannot replay an old
- * document's title after its actor or resource admission has retired. */
-function initialGuestEntry(): components['schemas']['GuestEntry'] | undefined {
+/**
+ * Seed entry presentation from explicit feature input or this current document's matching Guest resource.
+ * Evaluate document eligibility when Query requests it so a warm/retired visit cannot
+ * reuse another actor/resource title. Return undefined for a mismatched resource; seed
+ * data grants no Guest creation authority and performs no command or lookup.
+ */
+function initialGuestEntry(): GuestEntryContract | undefined {
     const initial = context.initialDocumentFor(route.fullPath)?.guestEntry;
     return props.entry ?? (initial?.id === resourceId.value ? initial : undefined);
 }
 
-/** Name-only and email-only drafts receive the same protection as every other identity form. */
+/**
+ * Report unfinished Guest identity input when either local name or email has a value.
+ * Name-only and email-only drafts receive the same shared departure protection. This
+ * predicate changes no normalization, saved Guest or command outcome; it describes the
+ * visible local form only and performs no email discovery.
+ */
 function isDirty(): boolean {
     return !!fields.name || !!fields.email;
 }
 
-/** The advisory lookup is still in flight and must finish before a form departure is accepted. */
+/**
+ * Report whether this form's advisory email lookup is still in flight.
+ * The shared command/departure owner uses the flag to protect that ongoing interaction.
+ * It does not prove a matching Guest exists or that registration is pending, and reading
+ * the flag changes no request, input or identity state.
+ */
 function isCheckingEmail(): boolean {
     return checkingEmail.value;
 }
@@ -94,24 +130,43 @@ const blocked = computed(() => checkingEmail.value || command.action.disabled.va
 const submittingGuest = computed(() => checkingEmail.value || command.pending.value && registeringGuest.value);
 const titleRetryAction = useActionState({eligible: mayRetryTitle, pending: () => entry.isFetching.value});
 
+/**
+ * Permit a deliberate title retry only without injected entry data and with current read/cooldown admission.
+ * The shared action owner adds pending presentation for the actual entry query. This
+ * predicate is independent of Guest registration/mail outcome, changes no field value
+ * and does not authorize another identity command.
+ */
 function mayRetryTitle(): boolean {
     return !props.entry && context.mayRead() && titleRetryAvailable.value;
 }
 
-/** Reconcile identity without assuming a successful title read proves guest creation failed. */
+/**
+ * Recover current Guest-form authority through the shared protected identity-read operation.
+ * The recovery owner spans Session refresh and any still-current entry read while retaining
+ * the command's unknown outcome. A title response alone cannot prove registration failed
+ * and this handler never repeats Guest creation or recovery mail.
+ */
 async function refreshIdentityState(): Promise<void> {
     await command.recover(readGuestAuthority);
 }
 
-/** The public title read is independent of guest identity commands. Recover only
- * that current query, preserving the mounted name/email and any command receipt. */
+/**
+ * Refetch only this form's current entry/title after its dedicated read action admits the gesture.
+ * Preserve mounted name/email values and every independent command receipt. Query owns
+ * result/error presentation; retrying a title performs no identity transition, recovery
+ * mail or automatic registration replay.
+ */
 async function retryGuestTitle(): Promise<void> {
     if (!titleRetryAction.isAvailable()) return;
     await entry.refetch();
 }
 
-/** The shared recovery owner protects the full read. Its actor/document/mount predicate
- * prevents a retired guest form from restarting a query after a held bootstrap completes. */
+/**
+ * Refresh Session authority, then refetch this form's entry only if the supplied recovery-current predicate still holds.
+ * The shared read lease owns actor/document/mount fencing across both asynchronous steps.
+ * An unchanged Session/title cannot identify a lost registration outcome, so this callback
+ * acknowledges no unknown write or speculative Guest absence.
+ */
 async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: FrontendValueGetter<boolean>): Promise<void> {
     await context.refreshSession();
     if (isCurrent()) await entry.refetch({throwOnError: true});
@@ -120,7 +175,13 @@ async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: Front
     // The command remains unknown until an actor transition or acknowledged departure.
 }
 
-/** Submit once and release the draft only after the server confirms the guest identity. */
+/**
+ * Dispatch one deliberate Guest registration after shared blocking and any explicit Event confirmation.
+ * Capture origin/destination and initiating-button lifetime, then let the injected operation
+ * run under shared scope. Confirmed identity releases input and uses retained identity/
+ * navigation completion; rejection or uncertainty preserves input and never replays registration
+ * when later bootstrap or destination delivery fails.
+ */
 async function register(): Promise<void> {
     if (blocked.value) return;
     choiceOpen.value = false;
@@ -144,14 +205,24 @@ async function register(): Promise<void> {
     } finally { registeringGuest.value = false; }
 }
 
-/** Guest names are saved exactly as submitted. Email normalization remains the
- * existing identity rule; command attribution and the list are captured before the request. */
-function registerIdentity(scope: FrontendRequestScope): Promise<components['schemas']['IdentityResult']> {
+/**
+ * Send the current displayed Guest name and existing trim/lowercase-or-null email normalization to the injected operation.
+ * Use only the shared command-provided scope; feature binding owns actual resource identity
+ * and server admission. The name is not trimmed here, and this adapter invents no Guest,
+ * Session or recovery result and performs no automatic retry.
+ */
+function registerIdentity(scope: FrontendRequestScope): Promise<IdentityResultContract> {
     return props.registerGuest({username: fields.name,
         email: fields.email.trim().toLowerCase() || null}, scope);
 }
 
-/** Preserve the advisory email choice; a failed lookup does not block a new guest. */
+/**
+ * Handle Guest form submission with optional advisory discovery of the normalized email.
+ * Fence lookup adoption by captured current actor scope, open the existing-email choice
+ * when found and release the lookup marker in finally. Ordinary discovery failure still
+ * allows deliberate new registration; obsolete identity stops the flow without sending
+ * a former draft under a replacement actor.
+ */
 async function submit(): Promise<void> {
     if (blocked.value) return;
     if (fields.email.trim()) {
@@ -176,8 +247,12 @@ async function submit(): Promise<void> {
     await register();
 }
 
-/** Confirmed recovery has the same complete message outcome as the form. Pending or
- * unknown mail delivery stays on this form with its entered values and explicit recovery. */
+/**
+ * Request recovery mail from the existing-email choice only while shared form actions are unblocked.
+ * Capture scope/origin, close the choice and send one shared command. Confirmed delivery
+ * releases fields and completes the existing recovery message destination; rejection or
+ * unknown delivery keeps input and explicit recovery rather than automatically sending mail again.
+ */
 async function recover(): Promise<void> {
     if (blocked.value) return;
     choiceOpen.value = false;
@@ -190,7 +265,13 @@ async function recover(): Promise<void> {
     }
 }
 
-function requestRecovery(scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
+/**
+ * Dispatch the displayed normalized email and current injected destination under shared command scope.
+ * Return the actual Guest recovery API acknowledgement, retaining server identity lookup
+ * and mail policy. This callback clears no fields, guesses no recipient identity and
+ * performs no navigation or automatic replay on uncertain delivery.
+ */
+function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultContract> {
     return context.api.recoverGuest({email: fields.email.trim().toLowerCase(), next: next.value}, scope);
 }
 </script>

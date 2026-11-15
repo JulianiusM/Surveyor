@@ -1,11 +1,16 @@
+/**
+ * Owns process-local identity route budgets using the installed limiter's stores and deadlines.
+ * Client admission precedes private identity lookup; opaque account/recipient keys and window-bound
+ * reservations prevent delayed credential work from spending a successor window's allowance.
+ * These counters provide no account-existence, authentication or resource-permission evidence.
+ */
+
 import {createHmac, randomBytes} from 'node:crypto';
 import rateLimit, {ipKeyGenerator, MemoryStore} from 'express-rate-limit';
 import type {Request, Response} from 'express';
 import type {AugmentedRequest} from 'express-rate-limit';
-import type {
-    IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission, AdmissionRule, FailureReservation,
-} from '../../types/IdentityTypes';
-import {ApiProblem} from '../modules/api/problem';
+import type {IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission, AdmissionRule, FailureReservation} from '../../types/server/IdentityTypes';
+import {ApiProblem} from '../modules/api/errors';
 import settings from '../modules/settings';
 
 let sharedAdmission: IdentityAdmission | undefined;
@@ -33,6 +38,8 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
 
     /** Match the established proxy-derived address and the installed IPv6 subnet policy. */
     function clientKey(request: Request): string { return ipKeyGenerator(request.ip ?? request.socket.remoteAddress ?? 'unknown'); }
+
+    /** Derive a process-secret counter key without retaining the submitted identifier as the store key. */
     function opaque(value: string): string { return createHmac('sha256', secret).update(value).digest('hex'); }
 
     /** Admit client work before lookup; all identifier/password spellings share failures. */
@@ -80,12 +87,17 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         return {account, verified, succeeded, finish};
     }
 
+    /** Spend this client's signup budget before registration work; exhausted admission rejects through the shared Problem owner. */
     async function signup(request: Request, response: Response): Promise<void> {
         await admit(rules.signup, request, response, clientKey(request));
     }
+
+    /** Spend the client's guest-creation budget without looking up a target or creating Session authority. */
     async function guestCreation(request: Request, response: Response): Promise<void> {
         await admit(rules.guest, request, response, clientKey(request));
     }
+
+    /** Bound guest recovery lookup by client before private recipient matches are considered. */
     async function guestLookup(request: Request, response: Response): Promise<void> {
         await admit(rules.lookup, request, response, clientKey(request));
     }

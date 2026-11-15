@@ -1,9 +1,19 @@
+/**
+ * Owns the full build's cleanup of this checkout's generated dist tree.
+ * Removing that fixed output before assembly prevents retired routes, views and browser assets from
+ * surviving into a release. Partial build commands retain their own output ownership; this entry point
+ * accepts no caller-selected deletion path and touches neither authored source nor application data.
+ */
+
 import {rm} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {dirname, relative, resolve} from 'node:path';
 
-/** Remove only this checkout's generated build tree before assembling a release.
- * A full rebuild must not ship stale routes, views or browser assets retired from source. */
+/**
+ * Derive the repository dist directory from this script and remove that generated tree.
+ * The lexical containment assertion precedes recursive removal; filesystem failures propagate to the build.
+ * There are no command-line target arguments, and no replacement output is published by this operation.
+ */
 async function cleanBuild() {
 
     // Derive the fixed output from this script, never the caller's working directory or input.

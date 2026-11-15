@@ -14,21 +14,36 @@
  * limitations under the License.
  */
 
-/** Replace the Activity role-capacity insert trigger for the historical slot-to-item column rename.
- * Up and down deliberately reference their respective schema generation; SQL text and trigger identity remain frozen. */
+/**
+ * Updates the historical Activity assignment-role insert trigger from slot_id to item_id relationships.
+ * Both directions keep the same named capacity check and SQLSTATE diagnostic, using the physical column
+ * spelling appropriate to that schema generation. The migration changes trigger definitions only and
+ * performs no assignment backfill or current entity inspection. TypeORM invokes it through its registry;
+ * callers must run the definition against its matching predecessor/successor schema.
+ */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 
+/**
+ * Owns the historical renamed-column variant of the Activity role-capacity insert trigger.
+ * The supplied runner removes the previous named definition and installs its replacement in either
+ * direction. Saved role links and maxima remain untouched; later runtime metadata cannot silently change
+ * this migration's lookup/count query or the older definition restored by reversal.
+ */
 export class UpdateCheckSlotRoleTrigger1785689525000 implements MigrationInterface {
 
-    /** Replace the trigger with item-column lookups while preserving its capacity rejection. */
+    /**
+     * Replace the named trigger with the item_id-based capacity definition using the supplied runner.
+     * Remove the predecessor first, then install a BEFORE INSERT check that resolves the assignment item,
+     * counts existing links for that role and signals when a nonnull maximum is full. Null maxima remain
+     * unlimited; statements do not rewrite saved links and DDL failure is visible to the migration caller.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
-        // Install the renamed-column trigger only after removing the previous definition.
-
-        // Drop trigger if exists to make migration idempotent
+        // Replace the one named predecessor without retaining two competing capacity definitions.
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
 
+        // The lookup and count now follow item_id; the insert rejection and null-as-unlimited meaning stay historical.
         await queryRunner.query(`
       CREATE TRIGGER trg_check_slot_role_limit
       BEFORE INSERT ON activity_assignment_roles
@@ -62,14 +77,18 @@ export class UpdateCheckSlotRoleTrigger1785689525000 implements MigrationInterfa
     `);
     }
 
-    /** Restore the preceding slot-column trigger for the older Activity schema. */
+    /**
+     * Restore the preceding slot_id-based trigger through the supplied connected migration runner.
+     * Drop the current named definition before creating the original slot lookup/count check with its same
+     * capacity diagnostic. The surrounding schema must support those historical columns; this method changes
+     * no columns or assignment rows, and it does not reconstruct a definition from current entity metadata.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
-        // Restore the preceding physical-column contract without interpreting current live entity metadata.
-
-        // Drop trigger if exists to make migration idempotent
+        // Remove the renamed-column definition before restoring the preceding physical-column contract.
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
 
+        // Read slot_id in both the limit lookup and existing-link count, matching this reversal's predecessor schema.
         await queryRunner.query(`
       CREATE TRIGGER trg_check_slot_role_limit
       BEFORE INSERT ON activity_assignment_roles

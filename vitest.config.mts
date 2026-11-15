@@ -1,3 +1,11 @@
+/**
+ * Configures application unit/frontend and server integration execution through Vitest.
+ * Database-free files retain isolated concurrent workers; persistence files share one serialized owner
+ * of the guarded test schema. Source-browser and built-browser workflows use their own Playwright runners.
+ * Shared environment loading precedes application imports, while timezone, generated-validator loading,
+ * native worker transport and coverage settings preserve the same production boundaries on each platform.
+ */
+
 import {defineConfig} from 'vitest/config';
 import {ForksPoolWorker} from 'vitest/node';
 import type {PoolOptions, PoolRunnerInitializer} from 'vitest/node';
@@ -14,9 +22,12 @@ const compiledBrowserDirectory = fileURLToPath(new URL('./.generated/api/v1/brow
 const compiledBrowserModule = new RegExp('^(?:/@fs/)?' + compiledBrowserDirectory.split('/')
     .map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[\\\\/]') + '[^\\\\/]+\\.mjs(?:\\?.*)?$');
 
-/** Reuse Vitest's fork execution and isolation, delivering transformed source
- * through its existing IPC instead of optional temporary module-file copies.
- * The exported worker extension is experimental; review it on Vitest upgrades. */
+/**
+ * Adapts Vitest's existing fork worker to deliver transformed modules through its ordinary IPC channel.
+ * Process isolation, inherited entry points and lifecycle remain framework-owned; only optional filesystem
+ * transport is disabled for the measured Windows configuration. The experimental worker extension needs
+ * review when Vitest changes, rather than becoming an alternative test runner or a reduced isolation mode.
+ */
 class IpcForksWorker extends ForksPoolWorker {
 
     // Match the public factory identity so explicit non-isolated runs can reuse
@@ -32,6 +43,11 @@ class IpcForksWorker extends ForksPoolWorker {
 // the inherited fork entrypoint, serialization and process lifecycle stay intact.
 const ipcForks: PoolRunnerInitializer = {
     name: ipcForksName,
+
+    /**
+     * Construct one IPC-configured native fork worker from Vitest's supplied pool options.
+     * Returning the existing framework subclass preserves ordinary worker acquisition, isolation and cleanup.
+     */
     createPoolWorker(options: PoolOptions): ForksPoolWorker {
         return new IpcForksWorker(options);
     },
@@ -88,7 +104,7 @@ export default defineConfig({
         pool: process.platform === 'win32' ? ipcForks : 'threads',
         maxWorkers: 2,
         hookTimeout: 30_000,
-        setupFiles: ['tests/support/env.ts'],
+        setupFiles: ['tests/env.load.ts'],
         projects: [
             {
                 extends: true,

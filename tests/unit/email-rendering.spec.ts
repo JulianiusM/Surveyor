@@ -1,3 +1,14 @@
+/**
+ * Exercises the actual structured and legacy transactional email renderer, named-recipient admission and mail-option
+ * preparation.
+ * Independent HTML/text expectations protect escaping, safe action URLs, signed formulas, visible/disclosed section
+ * ordering, one personal greeting and preserved authored content.
+ * Local Nodemailer stream transports expose real MIME/header construction without network delivery, including
+ * display-name sender/recipient quoting and header-injection refusal.
+ * Guest-link preparation and delivery receipts retain their separate redacted logging behavior, while the native
+ * sender keeps its existing contract; each local transport/spy and mutable sender override is restored.
+ */
+
 import {describe, expect, it, vi} from 'vitest';
 import nodemailer from 'nodemailer';
 import type {Transporter} from 'nodemailer';
@@ -9,11 +20,20 @@ import {createStructuredEmailContent} from '../factories/emailFactory';
 
 const recipient = {name: 'Taylor', address: 'taylor@example.com'};
 
+/**
+ * Check actual HTML/text and local MIME construction, keeping controlled delivery receipts separate from remote
+ * inbox acceptance.
+ */
 describe('transactional email rendering', () => {
+
+    /**
+     * Render one structured fixture and compare the shared greeting, action, Event detail and responsive-shell
+     * markers in both alternatives.
+     */
     it('renders a responsive branded email and an equivalent plain-text fallback', () => {
         const rendered = renderEmail('Event details', createStructuredEmailContent(), recipient);
 
-        // Canary: recipients get usable content in modern HTML clients and text-only clients.
+        // Both MIME representations retain the same named greeting, event details and primary action.
         expect(rendered.html).toContain('<!doctype html>');
         expect(rendered.html).toContain('@media only screen and (max-width: 620px)');
         expect(rendered.html).toContain('role="presentation"');
@@ -28,6 +48,10 @@ describe('transactional email rendering', () => {
         expect(rendered.text.match(/Hello Taylor,/g)).toHaveLength(1);
     });
 
+    /**
+     * Preserve submitted markup as escaped HTML text and omit the explicit javascript action from both
+     * representations.
+     */
     it('escapes untrusted content and never turns unsafe protocols into HTML links', () => {
         const rendered = renderEmail('Security update', createStructuredEmailContent({
             heading: '<img src=x onerror=alert(1)>',
@@ -36,7 +60,7 @@ describe('transactional email rendering', () => {
             action: {label: 'Open <account>', url: 'javascript:alert(1)'},
         }), {name: '<Taylor & Casey>', address: recipient.address});
 
-        // Canary: participant and organizer text cannot inject markup or clickable script URLs.
+        // Submitted markup stays escaped text and the unsafe action URL is absent from both representations.
         expect(rendered.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
         expect(rendered.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
         expect(rendered.html).toContain('Casey &amp; Morgan');
@@ -46,6 +70,10 @@ describe('transactional email rendering', () => {
         expect(rendered.html).toContain('Hello &lt;Taylor &amp; Casey&gt;,');
     });
 
+    /**
+     * Keep literal negative operands/results and a leading subtraction sign while escaping the supplied labels,
+     * metrics and note in HTML.
+     */
     it('renders escaped section metrics and signed formula terms equivalently in HTML and text', () => {
         const note = 'Saved <img src=x onerror=alert(1)> & credit';
         const rendered = renderEmail('Signed formula', createStructuredEmailContent({
@@ -76,6 +104,10 @@ describe('transactional email rendering', () => {
         expect(rendered.html).toContain('-13.00');
     });
 
+    /**
+     * Compare primary-action order with the section boundary for default and explicit early placement,
+     * retaining one text action.
+     */
     it.each([undefined, 'beforeSections'] as const)('places the main action using the optional %s position', (actionPosition) => {
         const rendered = renderEmail('Event details', createStructuredEmailContent({actionPosition}), recipient);
         const buttonHtml = rendered.html.indexOf('>View event</a>');
@@ -94,6 +126,10 @@ describe('transactional email rendering', () => {
         expect(rendered.text.match(/View event:/gu)).toHaveLength(1);
     });
 
+    /**
+     * Inspect escaped disclosure contents and forbidden hiding markup alongside complete text output, without
+     * asserting behavior in a mail client.
+     */
     it('keeps a native disclosure complete and escaped without author-level hiding', () => {
         const rendered = renderEmail('Calculation', createStructuredEmailContent({
             sections: [{title: 'Saved facts', items: ['Actual <payer> & saved fact']}],
@@ -120,6 +156,10 @@ describe('transactional email rendering', () => {
         expect(rendered.text).toContain('Saved <rounding> & explanation');
     });
 
+    /**
+     * Emit an ordinary visible group with complete text when disclosure is omitted, retaining the absence of
+     * native details markup.
+     */
     it('renders an opted-in section group visibly when disclosure is disabled', () => {
         const rendered = renderEmail('Details', createStructuredEmailContent({
             sectionGroups: [{title: 'Grouped facts', sections: [{title: 'Actual result', items: ['Saved amount']}]}],
@@ -130,10 +170,14 @@ describe('transactional email rendering', () => {
         expect(rendered.text).toContain('Grouped facts\n\nActual result\n- Saved amount');
     });
 
+    /**
+     * Wrap legacy paragraphs in the real branded shell while retaining their literal paragraph break in the
+     * text alternative.
+     */
     it('wraps legacy text notifications in the same polished email shell', () => {
         const rendered = renderEmail('Simple notification', 'The first paragraph.\n\nThe second paragraph.', recipient);
 
-        // Canary: any future plain-string call still receives consistent branding and a text alternative.
+        // Legacy string content enters the shared branded shell while its separate paragraphs remain in plain text.
         expect(rendered.html).toContain('<h1');
         expect(rendered.html).toContain('Simple notification');
         expect(rendered.html).toContain('The first paragraph.');
@@ -141,7 +185,11 @@ describe('transactional email rendering', () => {
         expect(rendered.text).toContain('The first paragraph.\n\nThe second paragraph.');
     });
 
-it('preserves a configured display-name mailbox as the SMTP sender', () => {
+    /**
+     * Preserve the operator's complete display-name mailbox string in options and restore the mutable sender
+     * setting on every exit.
+     */
+    it('preserves a configured display-name mailbox as the SMTP sender', () => {
         const previousSender = settings.value.smtpEmail;
         settings.value.smtpEmail = 'Surveyor notifications <notifications@example.com>';
 
@@ -159,6 +207,10 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
         }
     });
 
+    /**
+     * Replace the supplied legacy salutation with exactly one named greeting while preserving the remaining
+     * personal-link message.
+     */
     it('replaces legacy greetings with exactly one named salutation before the message', () => {
         const rendered = renderEmail('Personal link', 'Hello!\n\nUse your private editing link.', recipient);
         expect(rendered.text.startsWith('Hello Taylor,\n\nPersonal link\n\nUse your private editing link.')).toBe(true);
@@ -166,6 +218,10 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
         expect(rendered.html).not.toContain('Hello!');
     });
 
+    /**
+     * Build local multipart MIME with a quoted comma-containing recipient name, then close the stream transport
+     * without contacting SMTP.
+     */
     it('produces a To header with the recipient display name, including names requiring quoting', async () => {
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});
         try {
@@ -175,6 +231,8 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
                 from: expect.objectContaining({name: expect.any(String), address: expect.any(String)})});
             expect(options.html).toContain('<!doctype html>');
             expect(options.text).toContain('Your event details are ready');
+
+            // Inspect Nodemailer's serialized MIME as well as options; only the local stream transport handles this message.
             const result = await transport.sendMail(options);
             expect(result.message.toString()).toContain('multipart/alternative');
             expect(result.message.toString()).toContain('To: "Taylor, Casey" <taylor@example.com>');
@@ -184,12 +242,18 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
         }
     });
 
+    /**
+     * Normalize the explicit whitespace/header-shaped display names and verify local MIME contains no injected
+     * Bcc header, closing its transport.
+     */
     it('normalizes whitespace in legacy names without creating a second mail header', async () => {
         const options = createMailOptions({name: '  Taylor\r\n  Example\t ', address: recipient.address}, 'Event details', 'Details');
         expect(options.to).toEqual({name: 'Taylor Example', address: recipient.address});
         expect(options.text).toMatch(/^Hello Taylor Example,/);
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});
         try {
+
+            // A header-shaped name must remain one normalized display name in the actual serialized message.
             const injected = createMailOptions({name: 'Taylor\r\nBcc: another@example.com', address: recipient.address}, 'Details', 'Details');
             const result = await transport.sendMail(injected);
             expect(result.message.toString()).not.toMatch(/^Bcc:/m);
@@ -199,12 +263,20 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
         }
     });
 
+    /**
+     * Select the first nonblank supplied name after whitespace normalization and retain empty text when no
+     * actual candidate remains.
+     */
     it('uses the first nonblank actual name or username without inventing a name', () => {
         expect(resolveEmailRecipientName(' \r\n ', null, ' known-user ')).toBe('known-user');
         expect(resolveEmailRecipientName(' Morgan\t Example ', 'known-user')).toBe('Morgan Example');
         expect(resolveEmailRecipientName(undefined, ' ')).toBe('');
     });
 
+    /**
+     * Reject the three explicit missing-name, missing-address and line-break-address fixtures before
+     * constructing mail options.
+     */
     it.each([
         {name: '', address: 'taylor@example.com'},
         {name: 'Taylor', address: ''},
@@ -213,6 +285,10 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
         expect(() => createMailOptions(invalid, 'Event details', 'Details')).toThrow('recipients require a name');
     });
 
+    /**
+     * Prepare before transport creation, exercise successful/failed controlled delivery, and retain distinct
+     * redacted Guest and native error logging with finally restoration.
+     */
     it('prepares guest mail before SMTP and reports acceptance/failure without changing native send behavior', async () => {
 
         // Use Nodemailer's existing local stream transport and intercept only its
@@ -220,7 +296,17 @@ it('preserves a configured display-name mailbox as the SMTP sender', () => {
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});
         const create = vi.spyOn(nodemailer, 'createTransport').mockReturnValue(transport as unknown as Transporter);
         const send = vi.spyOn(transport, 'sendMail');
-        const log = vi.spyOn(console, 'error').mockImplementation(function quietDeliveryLog() {});
+        const log = vi.spyOn(console, 'error').mockImplementation(
+
+            /**
+             * Capture the production email logger through the enclosing Vitest spy without printing controlled private
+             * delivery diagnostics.
+             * The case inspects the spy's real arguments to distinguish redacted committed guest receipts from
+             * existing native send logging.
+             * This callback supplies no replacement delivery result and is restored with the transport spies in
+             * finally.
+             */
+            function quietDeliveryLog() {});
         const privateLink = 'https://surveyor.example/guest/example/login/private-token';
         try {
             const prepared = prepareGuestLinkEmail(recipient, privateLink);

@@ -1,19 +1,31 @@
 <script setup lang="ts">
+
+/**
+ * Owns the shared Vue shell's routed-content boundary, page notification host and startup/session feedback.
+ * Header/footer and routed features consume the same application context; initialization/static-outcome
+ * policy keeps SSR and first hydration aligned without mounting private interactive editors too early.
+ * The shell preserves current route/drafts during lazy navigation, coordinates one whole-page departure
+ * owner and exposes authoritative Session/update recovery without another timer or identity copy.
+ * Captured native event guards preserve readable links/explicit Help GET forms before readiness, while
+ * committed document changes and explicit dismissal retire only their matching notice/link receipts.
+ */
+
+
 import {computed, onBeforeUnmount, onMounted, provide, ref} from 'vue';
 import {RouterLink, RouterView, useRoute, useRouter} from 'vue-router';
 import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
 import {useActionState, useFrontend} from './context';
 import {isPlainMessageKey} from '../../common/localization/translator';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
-import StatusNotice from '../components/StatusNotice.vue';
-import ActionButton from '../components/ActionButton.vue';
-import AppHeader from '../components/AppHeader.vue';
-import AppFooter from '../components/AppFooter.vue';
-import LoadingSkeleton from '../components/LoadingSkeleton.vue';
+import StatusNotice from '../components/feedback/StatusNotice.vue';
+import ActionButton from '../components/feedback/ActionButton.vue';
+import AppHeader from '../components/shell/AppHeader.vue';
+import AppFooter from '../components/shell/AppFooter.vue';
+import LoadingSkeleton from '../components/feedback/LoadingSkeleton.vue';
 import CommonPage from '../features/common/CommonPage.vue';
-import {useDraftProtection} from '../composables/command';
-import {noticeTargetKey, useReadRetry, useReadRetryAt} from '../composables/feedback';
-import {observePageNavigation} from '../composables/pageNavigation';
+import {useDraftProtection} from '../composables/commands/command';
+import {noticeTargetKey, useReadRetry, useReadRetryAt} from '../composables/commands/feedback';
+import {observePageNavigation} from '../composables/navigation/pageNavigation';
 
 const context = useFrontend();
 const noticeTarget = ref<HTMLElement | null>(null);
@@ -58,6 +70,12 @@ const pageNoticeText = computed(() => {
 const personalLinkText = computed(() => context.personalLink.value
     ? messages.value.t('auth.personalLink', {link: context.personalLink.value}) : null);
 
+/**
+ * Report that the shell itself contributes no editable field values to whole-page draft protection.
+ * Return false while routed/header owners independently contribute their actual dirty, pending and
+ * unknown lifetimes through the shared protection owner. This does not approve departure from
+ * those forms or classify an unresolved identity/feature command as failed.
+ */
 function noShellDraft(): boolean { return false; }
 
 // Lazy route modules resolve before currentRoute commits. Keep that current view
@@ -76,16 +94,24 @@ onMounted(() => {
     document.addEventListener('submit', keepInitialNativeSubmission, true);
 });
 
-/** Preserve ordinary href navigation before initialization and after startup
- * failure. Do not prevent browser defaults or bypass its existing leave guards. */
+/**
+ * Preserve ordinary real href behavior while initialization is unavailable, including partial Vue mounting.
+ * For a click inside an actual anchor stop enhanced handlers at capture time without preventing
+ * browser default navigation or its leave guards. Hydrated documents and nonanchor targets keep
+ * their normal owners; this method does not navigate programmatically or infer link admission.
+ */
 function keepInitialNativeNavigation(event: MouseEvent): void {
     if (context.hydrated.value || !(event.target instanceof Element) || !event.target.closest('a[href]')) return;
     event.stopImmediatePropagation();
 }
 
-/** Only explicitly declared HTML GET forms are usable without initialized JS.
- * Client-only forms have no HTML submit contract; their omitted method must
- * never turn partially mounted credentials into a browser-default GET request. */
+/**
+ * Keep only explicitly declared native HTML GET forms usable before successful client initialization.
+ * Stop partially attached Vue submit handlers, allowing a case-insensitive explicit get method
+ * through while preventing all other/default submissions. This avoids credentials becoming a
+ * browser-default GET merely because a client-only form omitted method; no form is replayed or
+ * submitted programmatically and hydrated handlers retain their normal feature ownership.
+ */
 function keepInitialNativeSubmission(event: Event): void {
     if (context.hydrated.value || !(event.target instanceof HTMLFormElement)) return;
 
@@ -95,9 +121,13 @@ function keepInitialNativeSubmission(event: Event): void {
     if (event.target.getAttribute('method')?.toLowerCase() !== 'get') event.preventDefault();
 }
 
-/** Commit shell feedback only for an accepted path/query change. Fragment-only
- * movement keeps the current receipt, and an obsolete or canceled lazy navigation
- * cannot consume a command's destination-specific success message. */
+/**
+ * Retire shell feedback only after an accepted canonical path/query document change.
+ * Clear the previous visit's page notice/personal link and logout flash, preserving them through
+ * failed/cancelled or fragment-only movement. A destination-bound completion survives its own
+ * commitment and retires only on a later different accepted destination; the shared navigation
+ * observer still owns overlapping subscriptions and the feature retains its actual command receipt.
+ */
 function finishNavigation(to: RouteLocationNormalized, from?: RouteLocationNormalized,
     failure?: NavigationFailure | void): void {
 
@@ -118,6 +148,12 @@ function finishNavigation(to: RouteLocationNormalized, from?: RouteLocationNorma
     }
 }
 
+/**
+ * Request the existing authoritative Session recovery read only while its live retry action is available.
+ * Await context.refreshSession and let that owner retain any current failure rather than producing
+ * another bootstrap warning; successful retry does not clear independent locale failures. This
+ * issues no login/logout replay and never opens private content from an old cookie-context guess.
+ */
 async function retrySession(): Promise<void> {
     if (!sessionRetryAction.isAvailable()) return;
     try { await context.refreshSession(); }
@@ -127,9 +163,28 @@ async function retrySession(): Promise<void> {
     catch { /* The current bootstrap owner retains its single read failure. */ }
 }
 
+/**
+ * Clear only the current context-owned page notice after its presentation requests dismissal.
+ * No arguments or feature/identity mutation are needed; the notice renderer retains receipt expiry
+ * and the command owner retains its own outcome. Dismissal does not consume a destination-bound
+ * completion, change Session admission or trigger another read.
+ */
 function dismissPageNotice(): void { context.pageNotice.value = null; }
+
+/**
+ * Clear the shell's current ordinary context notice when its existing presentation dismisses it.
+ * This changes only that local feedback slot, leaving authoritative Session-read failure metadata,
+ * locale errors and command receipts with their actual owners. It creates no identity transition,
+ * read retry or inferred confirmation merely because warning text is no longer shown.
+ */
 function dismissNotice(): void { notice.value = null; }
 
+/**
+ * Release the current one-visit private guest-link presentation when its shared notice expires or dismisses.
+ * Clear only context.personalLink, retaining the actual guest identity and command/navigation outcome
+ * elsewhere. No URL is followed, stored or replayed by dismissal, and the link cannot be reconstructed
+ * from later route text or a translated message after this presentation lifetime ends.
+ */
 function dismissPersonalLink(): void {
     context.personalLink.value = null;
 }

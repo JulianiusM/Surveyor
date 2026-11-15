@@ -1,5 +1,11 @@
 
-import {eventMethodPermission} from '../modules/permissionEngine';
+/** Compose Event documents, private proof links and saved participant/Finance downloads.
+ * Shared guest/header routing owns page entry; export parameters load their Event and permission middleware
+ * admits each independent method. Controllers supply selected data and feature exporters render it. Proof
+ * and participant-PDF delivery set private/no-store; share downloads set no-store. Output reads issue no
+ * attendance or financial mutations. */
+
+import {eventMethodPermission} from '../modules/permissions/legacy/declarations';
 import type {Request} from 'express';
 import * as eventController from '../controller/eventController';
 
@@ -8,10 +14,11 @@ import * as invoiceController from '../controller/eventPoolController';
 import {paramHandler} from '../middleware/paramHandler';
 import {isLoggedIn, requirePermission} from '../middleware/permissionMiddleware';
 import * as eventService from '../modules/database/services/EventService';
-import {createInvoiceSharesPdf} from '../modules/invoice/exports';
+import {createInvoiceSharesPdf} from '../modules/invoice/reading/exports';
+import {createParticipantsPdf} from '../modules/event/reading/exports';
 import {getResource} from '../modules/lib/util';
-import type {EntityDescriptor} from '../../types/PermissionTypes';
-import {asyncHandler} from '../modules/lib/asyncHandler';
+import type {EntityDescriptor} from '../../types/server/PermissionTypes';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {captureApiActor} from '../modules/api/session';
 import {handleApiProblem} from '../modules/api/problem';
 import {createGuestFlowHeaderRouter, createGuestFlowRouter} from '../middleware/guestFlowFactory';
@@ -36,7 +43,7 @@ router.get('/:eventId/invoice-pools/:poolId/invoices/:invoiceId/proof',
         res.set('Cache-Control', 'private, no-store').sendFile(file);
     }), handleApiProblem);
 
-// Event outputs retain document guest admission before their method grants.
+/** Require an existing Profile before document-output method checks, redirecting guests to this Event's entry flow. */
 router.use('/:id/export', asyncHandler(async function admitEventOutput(req, res, next) {
 
     // Use the same hydrated actor as the independent output grant middleware.
@@ -51,14 +58,16 @@ function eventPermission(req: Request): EntityDescriptor {
     return {entityType: 'event', entityId: resource.id, ownerId: resource.ownerId, eventId: resource.id};
 }
 
+/** Render the complete admitted participant export through the Event reading owner; this GET changes no attendance. */
 router.get('/:id/export/participants', requirePermission(eventPermission, eventMethodPermission('exportParticipants')),
     asyncHandler(async function exportParticipants(req, res) {
 
         // Read the existing projection; exporting never changes registrations.
         const data = await eventController.getParticipantsExtended(getResource(req, 'event'));
-        res.contentType('application/pdf').send(await eventController.createParticipantsPdf(data).getBuffer());
+        res.set('Cache-Control', 'private, no-store').contentType('application/pdf').send(await createParticipantsPdf(data).getBuffer());
     }));
 
+/** Deliver this Event's closed saved share ledger after its separate management grant, retaining export layout options. */
 router.get('/:id/export/invoice-pools/:poolId/shares', isLoggedIn,
     requirePermission(eventPermission, eventMethodPermission('manageAssignments')),
     asyncHandler(async function exportInvoiceShares(req, res) {

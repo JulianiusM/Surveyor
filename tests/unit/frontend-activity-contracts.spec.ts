@@ -1,13 +1,26 @@
+/**
+ * Exercises Activity generated wire admission and browser requirement/recommendation draft transformations through
+ * their real shared owners.
+ * Independent string/numeric identity examples protect the single numeric engine boundary, zero overrides and unsaved
+ * hypothetical coverage without changing the saved input.
+ * Reciprocal recommendation scenes retain intentional pairing through refreshed server identities, reject ambiguous
+ * replacement legs and preserve manual/generated rejection provenance.
+ * Additional calendar/name/input-diagnostic cases use actual presentation/validators and controlled HTTP delivery; no
+ * assignment, requirement or recommendation is persisted.
+ */
+
+
+import type {ActivityCreateInputContract, ActivityRequirementsContract} from '../../src/types/shared/ApiSchemas';
 import {workspace, reciprocalWorkspace} from '../factories/frontendActivityFactory';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
-import type {ActivityRecommendationDraftRow} from '../../src/types/FrontendActivityTypes';
-import type {components} from '../../src/types/api/v1';
+import type {ActivityRecommendationDraftRow} from '../../src/types/browser/FrontendActivityTypes';
+
 import {
     analyzeRequirementDraft, createRequirementDraft, requirementInput, requirementAnalysisInput,
-} from '../../src/frontend/features/activity/requirements';
+} from '../../src/frontend/features/activity/requirements/requirements';
 import {ActivityApi} from '../../src/frontend/features/activity/api';
-import {FrontendApi} from '../../src/frontend/app/api';
-import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
+import {FrontendApi} from '../../src/frontend/app/transport/api';
+import {InvalidInputError} from '../../src/frontend/app/transport/errors';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {activityCreationWeeks, activityParticipantName} from '../../src/frontend/features/activity/presentation';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -15,10 +28,19 @@ import {
     manualRecommendationRows, pairRecommendationRows, reconcileRecommendationRows, recommendationIdentity,
     recommendationPartners, recommendationRelationship, recommendationReview, revalidateRecommendationGroups,
     rolelessRecommendationAssignments,
-} from '../../src/frontend/features/activity/recommendationDraft';
+} from '../../src/frontend/features/activity/recommendations/recommendationDraft';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 
+/**
+ * Admit current canonical string handles through generated Activity schemas while keeping the numeric engine
+ * representation internal.
+ */
 describe('Activity legacy identity wire contracts', () => {
+
+    /**
+     * Accept string role/catalogue/attendance handles and reject numeric or noncanonical role spellings at the
+     * generated boundary.
+     */
     it('uses canonical strings for role catalogs, slot edits and attendance membership', () => {
         const role = contractValidator('ActivityRole');
         expect(role({id: '7', title: 'Kitchen lead', description: null})).toBe(true);
@@ -34,6 +56,10 @@ describe('Activity legacy identity wire contracts', () => {
         expect(attendance({...person, roleIds: [7]})).toBe(false);
     });
 
+    /**
+     * Preserve explicit zero requirement counts while rejecting numeric role and saved-override identities in
+     * the same otherwise valid wire body.
+     */
     it('retains zero requirement counts while rejecting numeric role and override identities', () => {
         const validate = contractValidator('ActivityRequirementsInput');
         const input = {assignmentMode: 'REQUIRED', generalRequiredShifts: 0, roundingMode: 'CEIL', bindingDeadline: null,
@@ -49,7 +75,14 @@ describe('Activity legacy identity wire contracts', () => {
 const planId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 
-function configuration(): components['schemas']['ActivityRequirements'] {
+/**
+ * Build one generated saved requirement response with explicit role, stay, participant, capacity and
+ * calculation-context evidence.
+ * The fixed string identifiers and independently stated counts let cases vary one draft/engine boundary without
+ * invoking production analysis in the fixture.
+ * Return fresh nested values for each case; no plan, attendance or Rules state is loaded or persisted.
+ */
+function configuration(): ActivityRequirementsContract {
     return {
         plan: {id: planId, assignmentMode: 'REQUIRED', generalRequiredShifts: 2, roundingMode: 'CEIL', bindingDeadline: null,
             startDate: '2030-06-01', endDate: '2030-06-02', allowOverfillAfterFull: false, allowExternalAssignees: false,
@@ -65,9 +98,22 @@ function configuration(): components['schemas']['ActivityRequirements'] {
     };
 }
 
+/**
+ * Load actual generated requirement-update and creation input modules before the real browser adapters validate
+ * controlled requests.
+ */
 beforeAll(() => prepareFrontendInputContracts(['updateActivityRequirements', 'createActivityPlan']));
 
+/**
+ * Recompute unsaved requirement drafts through the shared engine while preserving saved input and the
+ * string-handle wire contract.
+ */
 describe('Activity requirement draft and wire boundaries', () => {
+
+    /**
+     * Retain explicit zero at stay, role and personal-override precedence levels and serialize the zero
+     * personal value with a null role.
+     */
     it('keeps zero duration, role and personal overrides in precedence order', () => {
         const config = configuration();
         config.stayRequirements[1].requiredShifts = 0;
@@ -82,6 +128,10 @@ describe('Activity requirement draft and wire boundaries', () => {
         expect(requirementInput(draft).overrides).toEqual([{profileId, roleId: null, requiredShifts: 0}]);
     });
 
+    /**
+     * Keep saved/wire IDs as strings, convert them once for analysis and return string-shaped participant
+     * output without mutating the saved configuration.
+     */
     it('keeps wire and draft identities as strings while sharing one numeric engine boundary', () => {
         const config = configuration();
         config.overrides = [{id: '8', profileId, roleId: '7', requiredShifts: 0, profileName: 'Alex'}];
@@ -90,9 +140,12 @@ describe('Activity requirement draft and wire boundaries', () => {
         const draft = createRequirementDraft(config);
         draft.roles[0].value = '1';
 
+        // Saved/wire handles remain strings; conversion belongs only to the shared analysis adapter.
         const wire = requirementInput(draft);
         expect(wire.roleRequirements[0].roleId).toBe('7');
         expect(wire.overrides[0]).toMatchObject({id: '8', roleId: '7'});
+
+        // All role and saved-override handles enter the numeric engine together, then participant output returns to the wire shape.
         const engine = requirementAnalysisInput(config, draft);
         expect(engine.roleRequirements[0].roleId).toBe(7);
         expect(engine.overrides[0]).toMatchObject({id: 8, roleId: 7});
@@ -102,6 +155,10 @@ describe('Activity requirement draft and wire boundaries', () => {
         expect(JSON.stringify(config)).toBe(original);
     });
 
+    /**
+     * Change unsaved role/stay values and require updated hypothetical coverage and zero-role demand while
+     * preserving the participant's general requirement.
+     */
     it('recalculates hypothetical open-role coverage from unsaved role settings', () => {
         const config = configuration();
         config.calculationContext.participants[0].roleIds = [];
@@ -117,6 +174,10 @@ describe('Activity requirement draft and wire boundaries', () => {
         expect(analyzeRequirementDraft(config, draft).capacitySummary.requiredSlots).toBe(0);
     });
 
+    /**
+     * Reject negative baseline and fractional role counts through actual generated admission, identifying the
+     * precise field/rule before controlled fetch delivery.
+     */
     it('rejects invalid baseline and role counts with their actual typed field before delivery', async () => {
         const request = vi.fn(async () => new Response('{}'));
         const api = new ActivityApi(new FrontendApi(() => true, vi.fn(), request));
@@ -143,13 +204,28 @@ const recommendationId = '55555555-5555-4555-8555-555555555555';
 const jobId = '66666666-6666-4666-8666-666666666666';
 const nextId = '77777777-7777-4777-8777-777777777777';
 
+/**
+ * Reconcile explicit recommendation pairing/provenance locally and retain admitted identity/name/calendar
+ * presentation without saving an assignment.
+ */
 describe('Activity recommendation draft identities and civil presentation', () => {
+
+    /**
+     * Preserve known pairs and local keys through refreshed names/server IDs, then refuse replacement-leg
+     * inference and retain explicit single/ambiguous states.
+     */
     it('preserves explicit single moves and known pairs through fresh operation identities', () => {
         const saved = reciprocalWorkspace();
         const previous: ActivityRecommendationDraftRow[] = saved.recommendations.map((value, index) => ({key: String(index), value}));
         pairRecommendationRows(previous[0]!, previous[1]!);
         pairRecommendationRows(previous[2]!, previous[3]!);
         let key = 10;
+
+        /**
+         * Allocate the next string key from the enclosing reconciliation case's local monotonic counter.
+         * Existing rows should retain their prior keys; only newly introduced rows consume this callback.
+         * The key has no server recommendation identity, persisted pairing meaning or global lifetime.
+         */
         function nextKey(): string { return String(++key); }
         const renamed = saved.recommendations.map(value => ({...value, profile: {...value.profile, name: 'Renamed'}}));
         const refreshed = reconcileRecommendationRows(renamed, previous, nextKey);
@@ -184,6 +260,10 @@ describe('Activity recommendation draft identities and civil presentation', () =
         expect(recommendationRelationship(ambiguous, ambiguous[0]!).kind).toBe('ambiguous');
     });
 
+    /**
+     * Create the two roleless reciprocal moves, omit rejected manual intents, retain generated rejection memory
+     * and refuse a named-role source.
+     */
     it('constructs reciprocal roleless swaps and preserves manual/generated rejection provenance', () => {
         const saved = workspace();
         saved.recommendations = [];
@@ -197,14 +277,22 @@ describe('Activity recommendation draft identities and civil presentation', () =
         expect(recommendationPartners(rows, rows[0])).toHaveLength(2);
         for (const row of recommendationPartners(rows, rows[0])) row.value.status = 'REJECTED';
         expect(recommendationReview(rows).recommendations).toHaveLength(0);
+
+        // Generated rejection memory survives submission; rejected manual draft legs are intentionally omitted instead.
         rows[0].value.manual = false;
         expect(recommendationReview(rows).recommendations).toMatchObject([{operation: 'REASSIGN', status: 'REJECTED', manual: false}]);
+
+        // A named-role source is outside roleless automatic reassignment even when the same Profile previously formed a swap.
         saved.existingAssignments[0].roles = ['Kitchen lead'];
         expect(rolelessRecommendationAssignments(saved, profileId)).toHaveLength(0);
         expect(() => manualRecommendationRows(saved, [], {targetSlotId: saved.slots[1].id, operation: 'REASSIGN', profileId,
             sourceItemId: saved.slots[0].id, swapProfileId: ''})).toThrow();
     });
 
+    /**
+     * Translate only explicitly marked fallback names, preserving raw, blank and Profile-shaped authored text
+     * when no fallback marker is supplied.
+     */
     it('keeps raw names and caller-specific fallback identities separate from translated presentation', () => {
         const {t} = createTranslator('de');
         expect(activityParticipantName('Participant', t, false)).toBe('Participant');
@@ -215,6 +303,10 @@ describe('Activity recommendation draft identities and civil presentation', () =
         expect(activityParticipantName('Profile #' + otherId, t, true, otherId)).toBe('Profil #' + otherId);
     });
 
+    /**
+     * Compare partial, leap-day and reversed civil windows with literal Monday grouping rather than generating
+     * expectations through the production helper.
+     */
     it('groups partial weeks and leap-day dates without changing stored civil days', () => {
         expect(activityCreationWeeks('2030-06-03', '2030-06-04')).toEqual([['2030-06-03', '2030-06-04']]);
         expect(activityCreationWeeks('2032-02-28', '2032-03-02')).toEqual([['2032-02-28', '2032-02-29'], ['2032-03-01', '2032-03-02']]);
@@ -222,13 +314,24 @@ describe('Activity recommendation draft identities and civil presentation', () =
     });
 });
 
+/**
+ * Identify generated root and per-day slot input failures through the real creation adapter while controlling
+ * only final HTTP delivery.
+ */
 describe('Activity creation generated field diagnostics', () => {
+
+    /**
+     * Change one root/second-day slot field at a time and require exact label, row/day, rule and limit before
+     * the fetch spy runs.
+     */
     it('identifies root and second-day slot field limits before delivering creation', async () => {
         const request = vi.fn(async () => new Response('{}'));
         const api = new ActivityApi(new FrontendApi(() => true, vi.fn(), request));
         const scope = {context: null, csrfToken: null, epoch: 0, locale: 'en'};
+
+        // Each fresh valid scene isolates one invalid root field or the second day's first slot, retaining exact generated diagnostic addressing.
         for (const field of ['title', 'description', 'slot-title', 'slot-description', 'slot-capacity'] as const) {
-            const input: components['schemas']['ActivityCreateInput'] = {
+            const input: ActivityCreateInputContract = {
                 title: 'Weekend duties', description: '', startDate: '2030-06-01', endDate: '2030-06-02', eventId: null,
                 defaultPermissions: {participant: 1, guest: 0, authenticated: 0, public: 0},
                 slots: [{id: slotId, day: '2030-06-01', position: 0, title: 'Breakfast', description: '', startTime: null, endTime: null, maxAssignees: 1},

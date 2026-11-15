@@ -14,15 +14,25 @@
  * limitations under the License.
  */
 
-/** Persist a dated Activity slot with ordering, optional times/capacity and assignment/role relations.
- * Saved item ownership comes from the shared base; allocation and authority are evaluated by Activity features. */
+/**
+ * Maps the dated Activity slots rendered by the schedule and consumed by allocation and assignment flows.
+ * Saved order, optional time bounds/capacity and attendance-boundary markers describe the offered work.
+ * Offered roles and committed participants remain separate relation collections; feature operations
+ * retain containment, permission, overlap and capacity decisions.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {UuidDefaultEntityItem} from '../abstract/UuidDefaultEntityItem';
+import {UuidDefaultEntityItem} from '../abstract/resources';
 import {ActivityAssignment} from './ActivityAssignment';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivitySlotRole} from './ActivitySlotRole';
 
+/**
+ * Stores a Profile-owned UUID item under an actual plan, including its civil day and display position.
+ * Optional times are database time strings; arrival/departure markers support slots without times.
+ * The plan foreign key cascades deletion, while assignments and role offers reference this slot
+ * through their own mappings. No collection is an implicit grant or allocation command.
+ */
 @Entity("activity_slots", {schema: "surveyor"})
 export class ActivitySlot extends UuidDefaultEntityItem {
     @Column("date", {name: "day"})

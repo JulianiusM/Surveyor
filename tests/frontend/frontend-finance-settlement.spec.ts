@@ -1,11 +1,23 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises signed saved-share settlement and shared ledger presentation through actual finance components and command
+ * guards.
+ * Controlled delivery and parent-owned reads expose captured review intent, pending locks, rejected versus uncertain
+ * outcomes and explicit read-only inspection without command replay.
+ * Ledger cases retain rows/filter order/page state until deliberate refresh and omit unauthorized, zero-balance or
+ * recovery-only settlement controls. No saved financial state or server is modified by these mounted fixtures.
+ */
+
+
+import type {FinanceShareContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
+
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import FinanceSettlement from '../../src/frontend/features/finance/FinanceSettlement.vue';
-import FinanceShares from '../../src/frontend/features/finance/FinanceShares.vue';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import FinanceSettlement from '../../src/frontend/features/finance/settlement/FinanceSettlement.vue';
+import FinanceShares from '../../src/frontend/features/finance/settlement/FinanceShares.vue';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {
@@ -13,7 +25,7 @@ import {
 } from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
-const saved: components['schemas']['FinanceShare'] = {id: '2', poolId, poolName: '<Saved pool>', payerName: '<Alice>',
+const saved: FinanceShareContract = {id: '2', poolId, poolName: '<Saved pool>', payerName: '<Alice>',
     notes: [], needsRecalculation: true, amount: '30.00', status: 'due', statusLabel: 'Payment due', isPaid: false,
     caption: 'Amount to collect', settledShareNotice: null, coveredNames: [], coverageKnown: true};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
@@ -23,10 +35,19 @@ afterEach(async () => {
     vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '';
 });
 
-/** Exercise the real dialog, command guard and generated settlement transport.
- * Only the external HTTP delivery and parent-owned saved read are supplied. */
+/**
+ * Mount the actual settlement dialog with the selected saved share, admitted Event context and controlled HTTP
+ * handler.
+ * Keep production review capture, command admission and generated transport active while the caller supplies parent
+ * refresh behavior.
+ * Register disposal and return the real dialog wrapper; no settlement result is calculated or persisted by the
+ * fixture.
+ */
 async function mountSettlement(share = saved, handler = async (_request: Request) => json({changed: true}),
     refresh = vi.fn(async () => {})) {
+
+    // Capture the actual mounted dialog after the shared Event fixture supplies
+    // context and delivery; the component still owns review and pending state.
     const mounted = await mountFrontendEvent(FinanceSettlement, handler,
         {eventId, share, currentShare: share, open: true, active: true, refresh});
     cleanups.push(mounted.dispose);
@@ -34,9 +55,15 @@ async function mountSettlement(share = saved, handler = async (_request: Request
     return {...mounted, dialog, refresh};
 }
 
-/** Mount the shared organizer/personal ledger without replacing its display
- * selection, rendered controls, common footer or admitted application context. */
+/**
+ * Mount the actual shared saved-share ledger with supplied rows and explicit organizer/settlement inputs.
+ * Apply additional controlled props last so cases can choose personal, recovery-only or pending presentation.
+ * Register disposal and retain production sorting, filtering, pagination and common notice behavior.
+ */
 async function mountLedger(shares = [saved], extra: Record<string, unknown> = {}) {
+
+    // Pass saved rows directly to the real organizer/personal display rather
+    // than reproducing its filter, sort or pagination rules in the fixture.
     const mounted = await mountFrontendEvent(FinanceShares, async () => json({changed: true}),
         {shares, admin: true, settlement: true, ...extra});
     cleanups.push(mounted.dispose);

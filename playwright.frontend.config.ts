@@ -1,3 +1,11 @@
+/**
+ * Configures isolated real-browser tests of the built frontend without an application or database process.
+ * Each client fixture owns its documents, assets and response substitutions, so this runner exercises
+ * browser rendering/interaction rather than backend authorization or complete system workflows.
+ * Browser concurrency, retained failure diagnostics and explicit report destinations belong to this runner;
+ * genuine built-server journeys stay in the separate E2E configuration.
+ */
+
 import type {ReporterDescription} from '@playwright/test';
 import {defineConfig, devices} from '@playwright/test';
 

@@ -1,8 +1,18 @@
+/**
+ * Exercises built standalone Surveys with real monthly choices, saved ballots and account/guest actors.
+ * Journeys separate unsaved radio choices from submitted answers, shared owner settings from participant controls,
+ * and copied metadata/choices from excluded ballots/image bytes. Selected geometry, sticky columns and keyboard actions
+ * complement saved API reads. Document markers detect replacement; separately owned guest contexts close in finally.
+ * No response or document is substituted.
+ */
+
 import {expect, test, type Locator} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {expectEmbeddedFrontendRefresh, loginForE2E, readControlContracts} from '../keywords/e2eCoreKeywords';
+import {expectEmbeddedFrontendRefresh} from '../keywords/presentation/layout';
+import {loginForE2E} from '../keywords/identity/commands';
+import {readControlContracts} from '../keywords/presentation/inspection';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {
@@ -50,6 +60,9 @@ async function expectOccurrenceControl(surface: Locator, creation: boolean): Pro
 }
 
 for (const width of [390]) {
+
+    /** Compare empty and answered real Survey surfaces, recurring-choice controls and owner settings keyboard behavior.
+     * A partial saved ballot supplies independently expected Yes/default-No states rather than client-authored results. */
     test(`renders Survey creation, ballots, named results and collaborative choices at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
         const errors: string[] = [];
@@ -176,6 +189,8 @@ for (const width of [390]) {
         expect(errors).toEqual([]);
     });
 
+    /** Scroll the same saved wide ballot/results in mobile, desktop and German views, retaining containment/sticky-participant evidence.
+     * A keyboard-only draft edit must leave the saved answer and browser-observed ballot command count unchanged. */
     test(`scrolls Survey ballots and results with sticky participants at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
         const survey = await createFrontendSurveyFixture(page.request, '', {wide: true});
@@ -265,6 +280,8 @@ for (const width of [390]) {
 
 }
 
+/** Create two real recurring choices with image bytes, answer the source and duplicate it through shared settings.
+ * Saved comparisons retain choices/metadata while excluding answers/image; the document marker protects enhanced navigation. */
 test('creates and duplicates a standalone Survey with image and monthly choices in one document', async ({page}) => {
     await loginForE2E(page.request, createE2ELogin());
     const title = `P4 SPA survey ${randomUUID().slice(0, 8)}`;
@@ -356,6 +373,8 @@ test('creates and duplicates a standalone Survey with image and monthly choices 
     expect(navigations).toEqual([]);
 });
 
+/** Save a separate guest's new choice and distinct ballot on an archived Survey, then refresh the owner's dirty draft.
+ * Saved reads verify separate answers, the merged column and retained archive state without document replacement. */
 test('keeps archived guest ballots isolated, preserves dirty choices during refresh and admits collaborative combinations', async ({page, browser, baseURL}, info) => {
     const description = 'Choose our monthly meeting\nBring <strong>your own</strong> lunch.';
     const survey = await createFrontendSurveyFixture(page.request, description);
@@ -438,6 +457,8 @@ test('keeps archived guest ballots isolated, preserves dirty choices during refr
     }
 });
 
+/** Save owner metadata/image through real adapters, archive/restore the same root and finally delete it.
+ * API data/byte comparisons and a missing-detail response verify effects while the original document survives each transition. */
 test('saves Survey owner properties, image and archive controls before permanent deletion in the same document', async ({page}) => {
     page.on('dialog', dialog => dialog.accept());
     const survey = await createFrontendSurveyFixture(page.request);
@@ -457,6 +478,8 @@ test('saves Survey owner properties, image and archive controls before permanent
         () => settings.getByRole('button', {name: 'Save properties', exact: true}).click());
     expect(await readSurveyForE2E(page.request, survey.id)).toMatchObject({title, description: 'Owner instructions'});
 
+    // The browser supplies real multipart bytes; compare the admitted image read
+    // before deliberately removing that same saved header through its own command.
     const imageSection = settings.locator('[data-entity-section="image"]');
     await imageSection.locator('summary').click();
     await imageSection.locator('input[type="file"]').setInputFiles('src/public/img/logo.png');
@@ -469,6 +492,8 @@ test('saves Survey owner properties, image and archive controls before permanent
         () => imageSection.getByRole('button', {name: 'Remove image', exact: true}).click());
     expect((await readSurveyForE2E(page.request, survey.id)).headerUrl).toBeNull();
 
+    // Archive changes visibility state without ending this root. Restore it before
+    // the distinct permanent deletion and verify each saved lifecycle outcome.
     await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
     await observeSurveyCommand(page, survey.id, '/archive', 'POST',
         () => settings.getByRole('button', {name: 'Archive for everyone', exact: true}).click());

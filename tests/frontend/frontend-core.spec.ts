@@ -1,30 +1,39 @@
-import type {TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+/** Exercise bootstrap, draft reconciliation, generated transport and real query/context lifetimes.
+ * Controlled HTTP/body delivery, clocks and cache observers distinguish actor/locale retirement,
+ * confirmed rejection and unknown outcomes; no fixture response proves server-side authorization. */
+
 import type {
-    FrontendCoreResultTitle, FrontendCoreMetadata as Metadata, FrontendCoreValues as Values,
-    FrontendCoreSnapshot as Snapshot,
-} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendMetadataFieldPolicy, FrontendRequestScope} from '../../src/types/FrontendUiTypes';
+    EventPickerOptionContract,
+    HelpPageDataContract,
+    IdentityResultContract,
+    PackingMetadataContract,
+    ProblemContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+import type {FrontendCoreResultTitle, FrontendCoreMetadata as Metadata, FrontendCoreValues as Values, FrontendCoreSnapshot as Snapshot} from '../../src/types/tests/TestFrontendTypes';
+
+import type {FrontendMetadataFieldPolicy, FrontendRequestScope} from '../../src/types/browser/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {MetadataDraft} from '../../src/frontend/composables/metadataDraft';
+import {MetadataDraft} from '../../src/frontend/composables/entity/metadataDraft';
 import {readPacked, writePacked} from '../../src/frontend/features/packing/packed';
-import {FrontendApi} from '../../src/frontend/app/api';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
-import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
-import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
-import {UnconfirmedResponseError} from '../../src/frontend/app/unconfirmedResponseError';
+import {FrontendApi} from '../../src/frontend/app/transport/api';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
+import {InvalidInputError} from '../../src/frontend/app/transport/errors';
+import {ObsoleteRequestError} from '../../src/frontend/app/transport/errors';
+import {UnconfirmedResponseError} from '../../src/frontend/app/transport/errors';
 import {PackingApi} from '../../src/frontend/features/packing/api';
 import {useHelpApi} from '../../src/frontend/features/help/api';
 import {canRetryRead, createFrontendContext, refreshInterval} from '../../src/frontend/app/context';
-import {decodeBootstrap, serializeBootstrap} from '../../src/frontend/app/serializeBootstrap';
+import {decodeBootstrap, serializeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {QueryClient, QueryObserver} from '@tanstack/vue-query';
-import {evictQueryFamilies, refetchFreshQueries} from '../../src/frontend/app/queryCache';
-import {eventKeys, helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
+import {evictQueryFamilies, refetchFreshQueries} from '../../src/frontend/app/queries/queryCache';
+import {eventKeys, helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queries/queryKeys';
 
-import type {FrontendFinanceReadSnapshotSignal} from '../../src/types/TestInvoiceTypes';
+import type {FrontendFinanceReadSnapshotSignal} from '../../src/types/tests/TestInvoiceTypes';
 import {createFrontendEventSession, frontendEventId as financeEventId} from '../factories/frontendEventFactory';
 
 const listId = '11111111-1111-4111-8111-111111111111';
@@ -32,15 +41,19 @@ const itemId = '22222222-2222-4222-8222-222222222222';
 const scope = {context: 'test-context-1234567890', csrfToken: 'csrf-token-1234567890', epoch: 0, locale: 'en'} satisfies FrontendRequestScope;
 const packingFieldPolicy: FrontendMetadataFieldPolicy<Metadata['values']> = {description: normalizeNullableText};
 
+/** Apply the fixture field owner's explicit empty-text-to-null policy without normalizing other values. */
 function normalizeNullableText(value: string | null | undefined): string | null | undefined {
     return value === '' ? null : value;
 }
 
-function metadata(values: components['schemas']['PackingMetadata']['values'] = {title: 'Original', description: 'Old note'}): components['schemas']['PackingMetadata'] {
+/** Build one admitted-shaped metadata read; callers vary values and grants separately from its ETag. */
+function metadata(values: PackingMetadataContract['values'] = {title: 'Original', description: 'Old note'}): PackingMetadataContract {
     return {entityType: 'packing', id: listId, values, editableFields: ['title', 'description'],
         currentEventId: null, archived: false, inheritedArchived: false};
 }
-function session(context = scope.context, locale = 'en'): components['schemas']['SessionView'] & TestSessionProof {
+
+/** Build complete stored-session evidence for the selected actor token and locale, without authenticating it. */
+function session(context = scope.context, locale = 'en'): SessionViewContract & TestSessionProof {
     return {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context, csrfToken: scope.csrfToken, locale,
         activeProfile: {id: itemId, name: 'A profile'}, profiles: [{id: itemId, name: 'A profile'}],
         loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
@@ -48,14 +61,18 @@ function session(context = scope.context, locale = 'en'): components['schemas'][
 }
 
 /** Public bootstrap retains the complete shell without a stored visitor identifier. */
-function sessionless(): components['schemas']['SessionView'] {
+function sessionless(): SessionViewContract {
     return {...session(), kind: 'anonymous', context: null, csrfToken: null,
         activeProfile: null, profiles: [], logoutUrl: null};
 }
+
+/** Encode controlled JSON with the default actor header; explicit headers can replace admission or ETag evidence. */
 function response(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
     return new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json',
             'X-Surveyor-Context': scope.context, ...headers}});
 }
+
+/** Hold one external delivery until the case releases it, leaving production cancellation/classification active. */
 function deferred<T>() {
     let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(finish => { resolve = finish; });
@@ -109,7 +126,7 @@ describe('sessionless initial frontend scope', () => {
     });
 
     it('reads public Help without fabricated headers while retaining locale and response validation', async () => {
-        const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Public Help', content: '<p>A task</p>',
+        const help: HelpPageDataContract = {locale: 'en', title: 'Public Help', content: '<p>A task</p>',
             currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
         const send = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify(help), {headers: {'Content-Type': 'application/json'}}));
         const context = createFrontendContext({session: sessionless()}, false, send);
@@ -124,7 +141,7 @@ describe('sessionless initial frontend scope', () => {
 
     it('admits a first deliberate login only from its confirmed resulting server context', async () => {
         const current = session('first-login-context');
-        const result: components['schemas']['IdentityResult'] = {session: current, personalLink: null, redirect: null};
+        const result: IdentityResultContract = {session: current, personalLink: null, redirect: null};
         const send = vi.fn(async (_input: RequestInfo | URL) => response(result, 200, {'X-Surveyor-Context': current.context!}));
         const api = new FrontendApi(() => true, vi.fn(), send);
         const anonymousScope: FrontendRequestScope = {context: null, csrfToken: null, epoch: 0, locale: 'en'};
@@ -185,7 +202,7 @@ describe('complete frontend bootstrap boundary', () => {
     });
 
     it('preserves an admitted initial event through the real bootstrap codec and rejects malformed selection data', async () => {
-        const selectedEvent: components['schemas']['EventPickerOption'] = {id: listId, title: 'Admitted contextual event',
+        const selectedEvent: EventPickerOptionContract = {id: listId, title: 'Admitted contextual event',
             description: null, startDate: '2026-10-07', endDate: '2026-10-08', archived: false, deadlinePassed: false};
         for (const packingSelectedEvent of [selectedEvent, null]) {
             const bootstrap = {session: session(), packingSelectedEvent};
@@ -265,7 +282,7 @@ describe('packing draft reconciliation', () => {
 
 describe('generic metadata draft reconciliation', () => {
     it('preserves numeric/boolean edits, caller-owned nullable text and field revocation across review', () => {
-                        const policy: FrontendMetadataFieldPolicy<Values> = {note: normalizeNullableText};
+        const policy: FrontendMetadataFieldPolicy<Values> = {note: normalizeNullableText};
         const initial: Snapshot = {entityType: 'fixture', values: {capacity: 5, enabled: true, note: null},
             editableFields: ['capacity', 'enabled', 'note']};
         const draft = new MetadataDraft<Values, Snapshot>(initial, '"a"', policy);
@@ -295,7 +312,7 @@ describe('generic metadata draft reconciliation', () => {
 });
 
 describe('typed frontend transport', () => {
-    const rejection: components['schemas']['Problem'] = {type: 'about:blank', title: 'Rejected', status: 400,
+    const rejection: ProblemContract = {type: 'about:blank', title: 'Rejected', status: 400,
         detail: 'The request was rejected.', requestId: 'classification-request', code: 'VALIDATION_FAILED',
         messageKey: 'api:errors.VALIDATION_FAILED', params: {}};
 
@@ -338,7 +355,7 @@ describe('typed frontend transport', () => {
 
     it('admits an identity transition only when the response confirms its new context', async () => {
         const current = session('new-context-1234567890');
-        const result: components['schemas']['IdentityResult'] = {session: current, personalLink: null, redirect: null};
+        const result: IdentityResultContract = {session: current, personalLink: null, redirect: null};
         const invalidate = vi.fn();
         const send = vi.fn(async (_input: RequestInfo | URL) => response(result, 200, {'X-Surveyor-Context': current.context}));
         const api = new FrontendApi(() => true, invalidate, send);
@@ -355,7 +372,7 @@ describe('typed frontend transport', () => {
     });
 
     it('keeps the admitted identity after a confirmed invalid-credentials rejection', async () => {
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Unauthorized', status: 401,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Unauthorized', status: 401,
             detail: 'The credentials are invalid.', requestId: 'login-request', code: 'INVALID_CREDENTIALS',
             messageKey: 'api:errors.INVALID_CREDENTIALS', params: {}};
         const invalidate = vi.fn();
@@ -453,6 +470,9 @@ describe('typed frontend transport', () => {
                     'X-Surveyor-Context': scope.context, ...headers}});
             const decode = vi.spyOn(initial, 'text');
             const invalidate = vi.fn();
+
+            /** Deliver only the first response/body on the held schedule; the next real request receives
+             * current metadata so an obsolete response cannot establish a cooldown lease. */
             const request = vi.fn(async function readFixture(_input: RequestInfo | URL): Promise<Response> {
                 if (request.mock.calls.length > 1) return response(metadata(), 200, {ETag: '"current"'});
                 return deferredBody ? initial : held.promise;
@@ -690,7 +710,7 @@ describe('identity, refresh and local state boundaries', () => {
 
     it('does not suppress an authoritative locale after a rejected language command', async () => {
         const olderSession = deferred<Response>();
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Forbidden', status: 403,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Forbidden', status: 403,
             detail: 'This operation is not permitted.', requestId: 'locale-request', code: 'FORBIDDEN',
             messageKey: 'api:errors.FORBIDDEN', params: {}};
         const send = vi.fn<typeof fetch>().mockReturnValueOnce(olderSession.promise)
@@ -731,6 +751,9 @@ describe('identity, refresh and local state boundaries', () => {
         const result = deferred<FrontendCoreResultTitle>();
         const key = overviewKeys.region(scope.context, 'en', {collection: 'owner', region: 'main'});
         let signal!: AbortSignal;
+
+        // Capture Query's actual cancellation signal while the external delivery
+        // ignores it; eviction must prevent the later result from restoring data.
         const pending = context.queryClient.fetchQuery({queryKey: key, queryFn: (query) => {
                 signal = query.signal;
                 return result.promise;
@@ -859,7 +882,7 @@ describe('identity, refresh and local state boundaries', () => {
         expect(refreshInterval(null, 0, 2000)).toBe(32_000);
         expect(refreshInterval(new Error('Temporary read failure'), 0, 2000)).toBe(30_000);
         expect(refreshInterval(new ObsoleteRequestError(), 0, 1000)).toBe(false);
-        const denial: components['schemas']['Problem'] = {type: 'urn:surveyor:problem:forbidden', title: 'Forbidden', status: 403,
+        const denial: ProblemContract = {type: 'urn:surveyor:problem:forbidden', title: 'Forbidden', status: 403,
             detail: 'Read access changed.', requestId: 'polling-denial', code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}};
         expect(refreshInterval(new ApiFailure(403, denial), 0, 1000)).toBe(false);
         expect(refreshInterval(new ApiFailure(403, null), 0, 1000)).toBe(30_000);
@@ -1027,6 +1050,9 @@ function holdLocaleRead(context: ReturnType<typeof createFrontendContext>, query
 describe('translated Finance query ownership', () => {
     it('cancels both audiences across Events while retaining machine and foreign-actor reads on one real preference command', async () => {
         const admitted = createFrontendEventSession();
+
+        /** Accept only the real preference PUT and return the same actor in German; pending cache
+         * reads are held separately so the context's translated-family cancellation remains observable. */
         const request = vi.fn(async (input: RequestInfo | URL) => {
             const captured = input as Request;
             expect(captured.method).toBe('PUT');

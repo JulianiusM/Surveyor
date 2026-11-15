@@ -1,3 +1,11 @@
+/**
+ * Selects the Node-only maintained-Help advisory tests at the repository root.
+ * Keep explicit imports, serial file execution and disabled coverage; a complete-run parent may supply an isolated
+ * writable cache directory.
+ * The documentation reporter owns advisory findings and separation from application delivery gates. This configuration
+ * opens no server or database.
+ */
+
 /*
  * Copyright 2026 Julian Malovanij
  *

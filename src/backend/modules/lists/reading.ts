@@ -1,32 +1,52 @@
-/** Prepare ordinary Packing and Drivers content after normalized Read, with source-owned participant privacy.
- * These staged readers serve the future coherent cutover; active legacy page callers retain their current owner. */
+/**
+ * Prepares source-owned Packing and Drivers content for the dormant normalized permission read path.
+ * Shared resource admission supplies the same held manager and recipient context before these readers
+ * load actual rows. Preserve complete capacity/count evidence while projecting only independently
+ * permitted participant identities, including Packing Everyone and Drivers counterpart exceptions.
+ * Generated list views reuse the shared presenter without manufacturing action context or exposing
+ * private parent state. Live legacy page/API readers keep their existing owners until the separately
+ * authorized coherent cutover; these functions neither activate that path nor mutate list membership.
+ */
 
-import type {ListType, ListContentPresentation, ListViewFor} from '../../../types/ListTypes';
+import type {ListType, ListContentPresentation, ListViewFor} from '../../../types/server/ListTypes';
 import type {EntityManager} from 'typeorm';
 
-import type {
-    PermissionListContent, PermissionListItemContent, PermissionLocalParticipant, PermissionParticipantSource,
-    PermissionReadContext, SessionLike,
-} from '../../../types/PermissionTypes';
+import type {PermissionListContent, PermissionListItemContent, PermissionLocalParticipant, PermissionParticipantSource, PermissionReadContext, SessionLike} from '../../../types/server/PermissionTypes';
 
 import type {Profile} from '../database/entities/user/Profile';
-import {APIError} from '../lib/apiError';
-import {countListItems, groupByUuid, isUuidIdentity, projectEntityHeader, sameUuid, uuidKey} from '../lib/util';
+import {APIError} from '../lib/errors';
+import {countListItems} from '../lib/util';
+import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../lib/identity/uuid';
+import {projectEntityHeader} from '../lib/presentation/entityCards';
 import * as packing from '../database/services/PackingService';
 import * as drivers from '../database/services/DriverService';
-import {permissionReadAllows, withPermissionResourceRead} from '../permissions/reading';
-import {projectPermissionDescription, projectPermissionParticipants} from '../permissions/information';
+import {permissionReadAllows, withPermissionResourceRead} from '../permissions/reading/reading';
+import {projectPermissionDescription, projectPermissionParticipants} from '../permissions/delivery/information';
 import {presentListView} from './presentation';
 
-/** Copy only a source-verified local relationship's minimal identity; contacts and ORM data stay internal. */
+/**
+ * Project the supplied loaded Profile into one source-verified local list relationship.
+ * Require an actual string name, a valid stored Profile UUID and identity equality between the relation
+ * and its stored FK; missing or inconsistent evidence raises the existing 503 rather than becoming an
+ * anonymous row. Return only Profile ID, name and the caller-selected assignee/driver/passenger role.
+ * Contact fields, ORM relations and permission decisions remain outside this minimal participant value.
+ */
 function participant(profile: Profile | null | undefined,
     role: PermissionLocalParticipant['role'], storedProfileId: string): PermissionParticipantSource<PermissionLocalParticipant> {
+
+    // Incomplete or mismatched relationship evidence is unavailable, never a nameless public participant.
     if (!profile || typeof profile.name !== 'string' || !isUuidIdentity(storedProfileId)
         || !sameUuid(profile.id, storedProfileId)) throw new APIError('Participant source unavailable', {}, 503);
     return {profileId: profile.id, value: {profileId: profile.id, name: profile.name, role}};
 }
 
-/** Read actual Packing contents on the already admitted snapshot, preserving Everyone-row presentation. */
+/**
+ * Read one already admitted Packing root and its complete item/assignment rows on manager's held snapshot.
+ * Missing root yields 404. Group actual memberships by UUID, preserve full occupancy/self-membership and
+ * apply independent participants.read disclosure per item. Everyone rows deliberately omit participant
+ * context and stay outside list-wide arithmetic. Return appearance plus source-projected content using
+ * the shared counter/header/description owners; hidden identities never reduce actual capacity counts.
+ */
 async function packingContent(manager: EntityManager, context: PermissionReadContext): Promise<ListContentPresentation> {
 
     // Load the already admitted physical root and complete saved items/assignments on the same held snapshot.
@@ -56,7 +76,14 @@ async function packingContent(manager: EntityManager, context: PermissionReadCon
         counters: {open: totals.open, empty: totals.empty, ...(mayReadAll ? {participants: totals.participants} : {})}}};
 }
 
-/** Read real offers/passengers; driver and passenger counterpart exceptions use actual saved relationships. */
+/**
+ * Read one already admitted Drivers root, offers and passenger memberships on the supplied held manager.
+ * Missing root yields 404. Verify each actual driver/passenger source before choosing local counterpart
+ * exceptions: an offer's driver can see its passengers, a passenger can see its driver, and peers gain
+ * no visibility merely through coassignment. Preserve complete occupancy and self-membership, protect
+ * the full-roster participant total independently and return shared appearance/description projection.
+ * This reader changes no ride, relationship or permission and reads no private parent content.
+ */
 async function driversContent(manager: EntityManager, context: PermissionReadContext): Promise<ListContentPresentation> {
 
     // Load complete saved offers/passengers from the already admitted root before deriving any counterpart exception.
@@ -91,25 +118,49 @@ async function driversContent(manager: EntityManager, context: PermissionReadCon
         counters: {open: totals.open, empty: totals.empty, ...(mayReadAll ? {participants: totals.participants} : {})}}};
 }
 
-/** Dormant normalized source adapter: ordinary Read precedes actual contents and information projection.
- * Live legacy routes retain their existing owners until the separately authorized coherent cutover. */
+/**
+ * Prepare protected ordinary content for the supplied Packing or Drivers identity and recipient session.
+ * Reject another runtime type before entering the shared normalized Read/snapshot owner, then read that
+ * actual feature's rows and return content without appearance. This dormant adapter starts no command
+ * and grants no independent participant visibility; current live routes do not adopt it before cutover.
+ */
 export function readPermissionListContent(type: ListType, id: string,
     session: SessionLike): Promise<PermissionListContent> {
 
     // This finite source adapter must never reinterpret another permitted root as a Drivers list.
     if (type !== 'packing' && type !== 'drivers') throw new TypeError('Unsupported list content source');
     return withPermissionResourceRead({resource: {resourceType: type, resourceId: id}, session},
+
+        /**
+         * Read the captured feature's actual content on the shared owner's admitted manager and recipient context.
+         * Return only its protected content while retaining full occupancy and relationship-qualified identity projection.
+         * This callback acquires no second snapshot and performs no membership or permission write.
+         */
         async (manager, context) => (await (type === 'packing' ? packingContent : driversContent)(manager, context)).content);
 }
 
-/** Prepare the actual generated list wire view without activating routes or manufacturing an action context. */
+/**
+ * Prepare the generated Packing or Drivers view for the supplied root and session on one normalized snapshot.
+ * Reject an unsupported runtime discriminator, obtain admitted source content and same-root appearance,
+ * then reuse presentListView for the exact generic wire result. Private parent fields and action context
+ * remain absent. This dormant adapter activates no route, copies no legacy authority and changes no row.
+ */
 export function readPermissionListView<Type extends ListType>(type: Type, id: string,
     session: SessionLike): Promise<ListViewFor<Type>> {
-    if (type !== 'packing' && type !== 'drivers') throw new TypeError('Unsupported list content source');
-    return withPermissionResourceRead({resource: {resourceType: type, resourceId: id}, session}, async (manager, context) => {
 
-        // Same-root appearance and protected content come from one source snapshot; private parent state stays absent.
-        const source = await (type === 'packing' ? packingContent : driversContent)(manager, context);
-        return presentListView<Type>(source.content, source.appearance);
-    });
+    // Keep the finite source selection explicit before acquiring normalized read context.
+    if (type !== 'packing' && type !== 'drivers') throw new TypeError('Unsupported list content source');
+    return withPermissionResourceRead({resource: {resourceType: type, resourceId: id}, session},
+
+        /**
+         * Read captured feature content and appearance on one admitted manager, then adapt the generated wire view.
+         * Reuse the existing presenter without loading a private parent or inventing action/comparison context.
+         * Failures retain the shared read owner's existing unavailable/absence handling; no route is activated.
+         */
+        async (manager, context) => {
+
+            // Same-root appearance and protected content come from one source snapshot; private parent state stays absent.
+            const source = await (type === 'packing' ? packingContent : driversContent)(manager, context);
+            return presentListView<Type>(source.content, source.appearance);
+        });
 }

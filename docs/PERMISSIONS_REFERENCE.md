@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-10-29
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: current five-feature actor, page, method, field and private-projection semantics reviewed; deliberate public powers and Survey exception retained without grant changes or exhaustive runtime certification
-source-anchors: src/types/EntityTypes.d.ts; tests/integration/entity-properties.spec.ts; tests/integration/activity-property-integrity.spec.ts; tests/e2e/frontend-core.spec.ts; src/backend/controller/entityAdminController.ts; src/backend/modules/database/services/UserService.ts; src/backend/modules/lib/permissions.ts; src/backend/modules/permissionEngine.ts; src/types/PermissionTypes.d.ts; src/backend/middleware/permissionMiddleware.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/frontend/components/EntityAccessEditor.vue; src/backend/routes/api/v1/
+source-anchors: src/types/server/EntityTypes.d.ts; tests/integration/entity-properties.spec.ts; tests/integration/activity-property-integrity.spec.ts; tests/e2e/frontend-core.spec.ts; src/backend/controller/entity/; src/backend/controller/lists/; src/backend/modules/database/services/UserService.ts; src/backend/modules/lib/permissions.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/defaults.ts; src/backend/modules/permissions/legacy/administrators.ts; src/backend/modules/permissions/legacy/declarations.ts; src/types/server/PermissionTypes.d.ts; src/backend/middleware/permissionMiddleware.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/frontend/components/entity/EntityAccessEditor.vue; src/backend/routes/api/v1/
 next-review: permission-semantics-or-generated-reference-change
 -->
 
@@ -98,7 +98,7 @@ Authoritative archival does not revoke existing access or create a read-only mod
 
 The UI calls these rows **Administrators**, but the row itself is only a profile-specific grant source. It does not imply `ACCESS_ADMIN`, `MANAGE_PERMISSIONS`, or any other capability. A zero-mask row still exists and can make the entity appear in **Administrable entities** because managed-entity discovery can query assignment presence with mask zero.
 
-The administrator picker uses `entityAdminController.searchEntityProfiles` and its shared `searchUsers` policy.
+The administrator picker uses `controller/entity/access.searchEntityProfiles` and its shared `searchUsers` policy.
 `UserService.queryUserProfiles` retains the `Profile.user` inner join, while the controller owns query admission,
 limits and masked display projection. The current picker selects full-account profiles; guest-only profiles remain
 outside that existing search.
@@ -208,7 +208,8 @@ not global inheritance rules.
 - A required mask can combine bits. `hasPerm(mask, required)` succeeds only when all bits in the combined required mask are present.
 - Versioned projections derive permitted actions from the shared permission owner; component visibility never authorizes a write.
 
-- `entityAdminController.permissionDefinitions` supplies the maintained permission/preset definitions to creation and settings consumers.
+- `permissions/legacy/declarations.permissionDefinitions` owns the maintained permission/preset definitions;
+  `controller/entity/access.ts` projects them for creation and settings consumers.
 - Authorized controller projections supply current/default masks and profile-specific administrator rows to the versioned adapters.
 - Group and administrator mutation APIs are guarded by `MANAGE_PERMISSIONS`.
 

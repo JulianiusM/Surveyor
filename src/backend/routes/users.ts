@@ -1,18 +1,25 @@
+/**
+ * Adapts identity/Profile/Overview document journeys to shared admission and controller completion.
+ * Routes retain established GET entry/token/capability behavior, safe application returns and OIDC
+ * redirect ordering. Identity business owners perform local transitions; only committed staging is
+ * adopted for delivery, while API commands and read-only warm navigation keep their separate paths.
+ */
+
 import {Router, type Request, type Response} from 'express';
-import {asyncHandler} from '../modules/lib/asyncHandler';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {addNextQuery} from '../middleware/referrerUpdater';
 import {captureApiActor} from '../modules/api/session';
 import {classifyApiError, validatedProblemBody} from '../modules/api/problem';
-import {requestLocale} from '../modules/lib/http';
+import {requestLocale} from '../modules/lib/transport/http';
 import {renderFrontend} from '../modules/frontendRenderer';
-import type {FrontendBootstrap, FrontendIdentityRedirect} from '../../types/FrontendTypes';
-import type {IdentityCompletionReceipt} from '../../types/IdentityTypes';
+import type {FrontendBootstrap, FrontendIdentityRedirect} from '../../types/shared/FrontendTypes';
+import type {IdentityCompletionReceipt} from '../../types/server/IdentityTypes';
 import * as userController from '../controller/userController';
 import {
     frontendIdentityPageEntry, frontendOverviewPageEntry, safeFrontendReturn,
 } from '../../common/lib/frontendIdentity';
-import {persistSession} from '../modules/lib/session';
-import {ExpectedError} from '../modules/lib/expectedError';
+import {persistSession} from '../modules/lib/identity/session';
+import {ExpectedError} from '../modules/lib/errors';
 import settings from '../modules/settings';
 import {
     bootstrap, applyPageEntry, applyPresentationLocale, documentErrorStatus, persistCompletedWorkflowFeedback,
@@ -20,8 +27,10 @@ import {
 
 const router = Router();
 
+/** Deliver the existing Users-root redirect without loading a private Overview region. */
 router.get('/', function redirectUserHome(_req, res) {res.redirect('/users/dashboard');});
 
+/** Apply personal-page admission, then render only the common shell; independently mounted authorized regions own their later reads. */
 router.get('/dashboard', asyncHandler(async function renderOverviewFrontend(req, res) {
     const state = await bootstrap(req);
 

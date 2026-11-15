@@ -1,22 +1,45 @@
-import type {TestVoidCallback} from '../../src/types/TestTypes';
-import type {AutoAssignmentContext, RecommendationJobView} from '../../src/types/ActivityTypes';
+/**
+ * Checks Activity recommendation coordination using controlled source, execution and persistence callbacks.
+ * Cases isolate exact generic keys versus UUID-normalized feature entry, same-plan coalescing, serialized work, result
+ * reuse, stale input and explicit invalidation.
+ * Manually settled promises expose replacement-job and lock-wait continuations without saving recommendations or
+ * claiming real database locking.
+ * The business-boundary case holds scheduled draining and restores its timers/spies; pure coordinator cases await
+ * their terminal or held persistence lifetime.
+ */
+
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {AutoAssignmentContext, RecommendationJobView} from '../../src/types/server/ActivityTypes';
 import {describe, expect, it, vi} from 'vitest';
 
-import {RecommendationJobCoordinator} from '../../src/backend/modules/activity/recommendationJobs';
-import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
-import {APIError} from '../../src/backend/modules/lib/apiError';
+import {RecommendationJobCoordinator} from '../../src/backend/modules/activity/recommendations/recommendationJobs';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendations/recommendationFingerprint';
+import {APIError} from '../../src/backend/modules/lib/errors';
 import {createAutoAssignmentContext} from '../factories/activityAutoAssignmentFactory';
 import {
     getAutoRecommendationJob, invalidateEventContext, queueAutoGenerateRecommendations,
-} from '../../src/backend/modules/activity/autoAssignment';
+} from '../../src/backend/modules/activity/allocation/autoAssignment';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 
+/**
+ * Build the existing small scalar allocation scene as coordinator input without loading plan relations or saving data.
+ * The consuming cases control callbacks and change selected fields to isolate fingerprints, stale state and job
+ * ownership.
+ * The type adaptation adds no admission, scheduler execution or persisted recommendation evidence.
+ */
 function createJobContext(): AutoAssignmentContext {
     return createAutoAssignmentContext() as unknown as AutoAssignmentContext;
 }
 
+/**
+ * Poll one coordinator-owned job until its actual status is COMPLETE, FAILED or STALE.
+ * The coordinator and exact job ID select the observed record; short yielded turns allow its existing scheduled
+ * continuation to run.
+ * A bounded missing-terminal result throws without changing status, cancelling work or replacing the framework's test
+ * timeout.
+ */
 async function waitForTerminalJob(
     coordinator: RecommendationJobCoordinator,
     jobId: string,
@@ -29,7 +52,16 @@ async function waitForTerminalJob(
     throw new Error('Recommendation job did not finish');
 }
 
+/**
+ * Exercise real coordinator scheduling/current-job guards with controlled source, execution and persistence
+ * callbacks; no SQL locking is claimed.
+ */
 describe('activity recommendation job coordination', () => {
+
+    /**
+     * Hold scheduled draining while real business entry coalesces UUID aliases, confines job lookup to its plan
+     * and marks invalidated work stale.
+     */
     it('canonicalizes plan and job references at the business boundary while the generic coordinator remains exact-keyed', async () => {
         const id = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const context = createJobContext();
@@ -59,6 +91,10 @@ describe('activity recommendation job coordination', () => {
         }
     });
 
+    /**
+     * Change only the supplied Event relationship and require a different fingerprint despite identical
+     * scheduling inputs.
+     */
     it('distinguishes event identity even when every scheduling input is otherwise unchanged', () => {
         const original = createJobContext();
         original.plan.eventId = 'event-a';
@@ -66,6 +102,10 @@ describe('activity recommendation job coordination', () => {
         expect(fingerprintRecommendationContext(original)).not.toBe(fingerprintRecommendationContext(moved));
     });
 
+    /**
+     * Observe one shared execution across coalesced/queued plans and cached reuse, while requiring actual
+     * ordered persistence callbacks for all three jobs.
+     */
     it('coalesces a plan, serializes different plans, and reuses a matching cached result', async () => {
 
         // Protects limited webspaces from duplicate CPU work during bursts of concurrent requests.
@@ -82,7 +122,22 @@ describe('activity recommendation job coordination', () => {
         let markCached!: TestVoidCallback;
         const cachedWrite = new Promise<void>(resolve => { markCached = resolve; });
         const coordinator = new RecommendationJobCoordinator({
+
+            /**
+             * Supply identical fresh scalar scheduling input for separately keyed plan jobs.
+             * The real coordinator owns key coalescing, fingerprint-based result reuse and serialization across those
+             * inputs.
+             * No ORM context load, assignment calculation or saved recommendation is performed here.
+             */
             loadContext: async () => createJobContext(),
+
+            /**
+             * Count the actual coordinator's execution handoff and record concurrent execution depth.
+             * Signal that calculation started, await the manually released execution gate, then return one explicit
+             * recommendation fixture.
+             * The real coordinator must prevent overlapping calculations and decide whether later jobs reuse the
+             * result.
+             */
             execute: async () => {
                 executionCount += 1;
                 activeExecutions += 1;
@@ -92,6 +147,13 @@ describe('activity recommendation job coordination', () => {
                 activeExecutions -= 1;
                 return [{itemId: 'slot-a', profileId: '00000000-0000-4000-8000-000000000001'}];
             },
+
+            /**
+             * Record each plan ID delivered to the controlled persistence boundary in actual call order.
+             * Release the first-batch and cached-write gates at their declared counts so the case can await those real
+             * continuations.
+             * This observer stores no recommendation and computes no coordinator completion or cache decision.
+             */
             persist: async (planId) => {
                 persistedPlans.push(planId);
                 if (persistedPlans.length === 2) markFirstBatch();
@@ -128,19 +190,41 @@ describe('activity recommendation job coordination', () => {
         expect(persistedPlans).toEqual(['plan-a', 'plan-b', 'plan-a']);
     });
 
+    /**
+     * Change the loaded overfill flag after initial capture, require STALE and prove the controlled persistence
+     * callback was never invoked.
+     */
     it('marks changed input stale and does not overwrite pending recommendations', async () => {
 
         // Protects administrator edits made while a worker is calculating recommendations.
         let loadCount = 0;
         let persisted = false;
         const coordinator = new RecommendationJobCoordinator({
+
+            /**
+             * Return fresh scalar input while changing the overfill flag on every load after the first.
+             * The actual coordinator must compare its captured calculation fingerprint with this later source state.
+             * This fixture introduces no SQL lock or persistence operation and does not set a job status directly.
+             */
             loadContext: async () => {
                 loadCount += 1;
                 const context = createJobContext();
                 if (loadCount > 1) context.plan.allowOverfillAfterFull = true;
                 return context;
             },
+
+            /**
+             * Return an empty controlled calculation result for the changing-input case.
+             * The actual coordinator must still revalidate source state before attempting persistence.
+             * No allocation algorithm or job-status transition is implemented by this boundary.
+             */
             execute: async () => [],
+
+            /**
+             * Mark whether the changing-input job improperly reaches persistence.
+             * The surrounding case requires this callback never to run after its fingerprint becomes stale.
+             * Even if invoked, it writes only the local observation flag and saves no recommendations.
+             */
             persist: async () => {
                 persisted = true;
             },
@@ -153,26 +237,68 @@ describe('activity recommendation job coordination', () => {
         expect(persisted).toBe(false);
     });
 
+    /**
+     * Hold a running calculation, invalidate it and enqueue a fresh job, then require one replacement
+     * persistence handoff after release.
+     */
     it('invalidates running work and lets its replacement complete without clearing the new job', async () => {
         let releaseCalculation!: TestVoidCallback;
         let startedCalculation!: TestVoidCallback;
-        const started = new Promise<void>(function captureStarted(resolve) { startedCalculation = resolve; });
-        const release = new Promise<void>(function captureRelease(resolve) { releaseCalculation = resolve; });
+        const started = new Promise<void>(
+
+            /**
+             * Capture the completion signal for this case's first controlled calculation starting.
+             * The execution callback invokes it before waiting so invalidation occurs at an observed running-job boundary.
+             * Promise construction itself schedules no job or allocation work.
+             */
+            function captureStarted(resolve) { startedCalculation = resolve; });
+        const release = new Promise<void>(
+
+            /**
+             * Capture the manual release callback for the first calculation's held promise.
+             * The case releases it only after invalidating that job and queuing its replacement.
+             * This gate changes neither coordinator ownership nor saved recommendation state on its own.
+             */
+            function captureRelease(resolve) { releaseCalculation = resolve; });
         let executions = 0;
         let writes = 0;
         const coordinator = new RecommendationJobCoordinator({
-            loadContext: async function loadContext() { return createJobContext(); },
-            execute: async function execute() {
-                executions += 1;
-                if (executions === 1) {
-                    startedCalculation();
-                    await release;
-                }
-                return [];
-            },
-            persist: async function persist() { writes += 1; },
+            loadContext:
+
+                /**
+                 * Supply the same fresh scalar input to the invalidated job and its replacement.
+                 * Keep source loading deterministic so the case isolates job-generation ownership rather than a
+                 * fingerprint change.
+                 * No database context or permission evidence is loaded by this callback.
+                 */
+                async function loadContext() { return createJobContext(); },
+            execute:
+
+                /**
+                 * Count actual calculation handoffs and hold only the first execution behind the explicit release gate.
+                 * Signal that first start before awaiting, then return an empty controlled result for either execution.
+                 * The real coordinator owns invalidation, replacement and whether the retired continuation may persist.
+                 */
+                async function execute() {
+                    executions += 1;
+                    if (executions === 1) {
+                        startedCalculation();
+                        await release;
+                    }
+                    return [];
+                },
+            persist:
+
+                /**
+                 * Count the replacement scenario's actual persistence handoffs.
+                 * The case requires exactly one handoff after invalidating the first running job.
+                 * This observer performs no write or status update and cannot make the replacement complete by itself.
+                 */
+                async function persist() { writes += 1; },
         });
         const first = coordinator.enqueue('moved-plan');
+
+        // Retire the first generation only after its controlled execution starts, then release its continuation into a queued replacement.
         await started;
         coordinator.invalidate('moved-plan');
         const replacement = coordinator.enqueue('moved-plan');
@@ -183,38 +309,108 @@ describe('activity recommendation job coordination', () => {
         expect(writes).toBe(1);
     });
 
+    /**
+     * Inspect captured Event/date/current-job evidence at controlled persistence and require the actual
+     * classified context-conflict error to produce STALE.
+     */
     it('sends the calculation relationship to persistence and reports a locked-context conflict as stale', async () => {
         const context = createJobContext();
         context.plan.eventId = 'old-event';
         const coordinator = new RecommendationJobCoordinator({
-            loadContext: async function loadContext() { return context; },
-            execute: async function execute() { return []; },
-            persist: async function persist(_planId, _recommendations, expected) {
-                expect(expected).toMatchObject({eventId: 'old-event', startDate: context.plan.startDate, endDate: context.plan.endDate});
-                expect(expected.isCurrent?.()).toBe(true);
-                throw new APIError('Activity plan context changed', {reason: 'activity-context-changed'}, 409);
-            },
+            loadContext:
+
+                /**
+                 * Return the controlled calculation context with its original Event relationship.
+                 * The real coordinator captures that relationship and date basis before invoking its persistence boundary.
+                 * This callback supplies no lock, transfer operation or alternative source state.
+                 */
+                async function loadContext() { return context; },
+            execute:
+
+                /**
+                 * Return an empty calculation result while preserving the original relationship-context scenario.
+                 * The coordinator must still forward its captured Event/date/current-job basis to persistence.
+                 * No relationship admission or job status is calculated in this stub.
+                 */
+                async function execute() { return []; },
+            persist:
+
+                /**
+                 * Inspect the actual Event/date/current-job basis passed to controlled persistence.
+                 * Require the captured relationship and a still-current guard, then throw the real classified Activity
+                 * context-conflict error.
+                 * The coordinator must map that refusal to stale; this fixture acquires no lock and writes no
+                 * recommendation.
+                 */
+                async function persist(_planId, _recommendations, expected) {
+                    expect(expected).toMatchObject({eventId: 'old-event', startDate: context.plan.startDate, endDate: context.plan.endDate});
+                    expect(expected.isCurrent?.()).toBe(true);
+                    throw new APIError('Activity plan context changed', {reason: 'activity-context-changed'}, 409);
+                },
         });
         const queued = coordinator.enqueue('concurrently-moved-plan');
         expect((await waitForTerminalJob(coordinator, queued.job.id)).status).toBe('STALE');
     });
 
+    /**
+     * Invalidate after observed persistence entry, then release its simulated wait and require the captured
+     * current-job guard to be false.
+     */
     it('revokes the persistence guard when a job is invalidated while waiting for its plan lock', async () => {
         let reportWaiting!: TestVoidCallback;
         let releaseWrite!: TestVoidCallback;
-        const waiting = new Promise<void>(function captureWaiting(resolve) { reportWaiting = resolve; });
-        const release = new Promise<void>(function captureRelease(resolve) { releaseWrite = resolve; });
+        const waiting = new Promise<void>(
+
+            /**
+             * Capture the signal for reaching this case's controlled persistence wait.
+             * The persistence callback invokes it before blocking so the case can invalidate an observed pending write.
+             * The promise supplies coordination only and proves no physical database lock.
+             */
+            function captureWaiting(resolve) { reportWaiting = resolve; });
+        const release = new Promise<void>(
+
+            /**
+             * Capture the manual release for the held persistence continuation.
+             * The case releases it after invalidation, allowing the actual captured current-job guard to be inspected
+             * afterward.
+             * The gate performs no write, status transition or automatic replay.
+             */
+            function captureRelease(resolve) { releaseWrite = resolve; });
         let checkedGuard = false;
         const coordinator = new RecommendationJobCoordinator({
-            loadContext: async function loadContext() { return createJobContext(); },
-            execute: async function execute() { return []; },
-            persist: async function persist(_planId, _recommendations, expected) {
-                reportWaiting();
-                await release;
-                expect(expected.isCurrent?.()).toBe(false);
-                checkedGuard = true;
-                throw new APIError('Activity plan context changed', {reason: 'activity-context-changed'}, 409);
-            },
+            loadContext:
+
+                /**
+                 * Provide fresh scalar scheduling input for the persistence-wait invalidation case.
+                 * Keep source data stable so only the job's current-generation guard changes during the controlled wait.
+                 * This callback opens no database connection or transaction.
+                 */
+                async function loadContext() { return createJobContext(); },
+            execute:
+
+                /**
+                 * Return an empty controlled allocation result before the persistence wait.
+                 * The actual coordinator still owns handoff, invalidation and terminal status classification.
+                 * No source locking or saved state is implemented here.
+                 */
+                async function execute() { return []; },
+            persist:
+
+                /**
+                 * Signal actual persistence entry, await the explicit release and then require its captured current-job
+                 * guard to be false.
+                 * Record that the post-wait guard was checked and throw the real classified Activity context-conflict
+                 * error.
+                 * The case separately awaits this continuation because stored stale status alone would not prove lock-wait
+                 * guard revocation.
+                 */
+                async function persist(_planId, _recommendations, expected) {
+                    reportWaiting();
+                    await release;
+                    expect(expected.isCurrent?.()).toBe(false);
+                    checkedGuard = true;
+                    throw new APIError('Activity plan context changed', {reason: 'activity-context-changed'}, 409);
+                },
         });
         const queued = coordinator.enqueue('waiting-plan');
         await waiting;

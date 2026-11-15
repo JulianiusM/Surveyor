@@ -1,15 +1,17 @@
-import type {
-    PermissionQuerySourceOrigin, PermissionCompiledSourceKind, PermissionExplicitValue, PermissionPolicyTarget,
-    PermissionQuerySelection, PermissionRecipient, PermissionResourceType, PermissionStoredPair,
-    PermissionQueryFrame, PermissionQueryIntegrity, PermissionQueryScope, PermissionQuerySemantics,
-    PermissionQuerySemanticsFactory, PermissionQueryVocabulary, PermissionQueryIntegrityRow,
-    PermissionDecisionAlgebra,
-} from '../../../../types/PermissionTypes';
+/**
+ * Composes prepared permission source-integrity and authorization relations through TypeORM builders.
+ * The feature supplies finite vocabulary, compiler frames and shared logical resolution; this DBAL
+ * binds private physical expressions and namespaced parameters to the same candidate snapshot.
+ * Complete source inspection precedes disclosure, and neither owner shortcuts nor selected words
+ * suppress corrupt source evidence. No route activation or separate permission engine lives here.
+ */
+
+import type {PermissionQuerySourceOrigin, PermissionCompiledSourceKind, PermissionExplicitValue, PermissionPolicyTarget, PermissionQuerySelection, PermissionRecipient, PermissionResourceType, PermissionStoredPair, PermissionQueryFrame, PermissionQueryIntegrity, PermissionQueryScope, PermissionQuerySemantics, PermissionQuerySemanticsFactory, PermissionQueryVocabulary, PermissionQueryIntegrityRow, PermissionDecisionAlgebra} from '../../../../types/server/PermissionTypes';
 
 import {deserialize, serialize} from 'node:v8';
 import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 
-import {UUID_IDENTITY_PATTERN} from '../../lib/util';
+import {UUID_IDENTITY_PATTERN} from '../../lib/identity/uuid';
 import {AppDataSource} from '../dataSource';
 import {Event} from '../entities/event/Event';
 import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
@@ -31,6 +33,8 @@ const sqlAlgebra: PermissionDecisionAlgebra<string> = {
     falseValue: '0',
     and: sqlAnd,
     or: sqlOr,
+
+    /** Complement one unsigned decision word, folding constants before emitting its physical XOR expression. */
     not: value => value === '0' ? MAX_PERMISSION_WORD : value === MAX_PERMISSION_WORD ? '0' : `(${MAX_PERMISSION_WORD} ^ ${value})`,
 };
 
@@ -593,7 +597,10 @@ function projectEventWinners(query: SelectQueryBuilder<ObjectLiteral>, semantics
         decisions: semantics.sources.map((_, position) => ({allow: `f.e${inputColumn(position, 'allow')}`,
             deny: `f.e${inputColumn(position, 'deny')}`})),
         owner: 'f.eventOwner', participant: 'f.eventParticipant', applicable: 'f.eventApplicable',
-    }, sqlAlgebra, (condition, position, otherwise) => {
+    }, sqlAlgebra,
+
+    /** Select this resolver position independently at each word bit, retaining each prior winner where its condition is false. */
+    (condition, position, otherwise) => {
 
         // Each winner is a word mask, rather than one scalar winner for the whole word.
         // The shared ordered resolver still selects a distinct class independently at every bit.

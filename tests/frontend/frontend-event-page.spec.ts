@@ -1,16 +1,27 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestVoidCallback} from '../../src/types/TestTypes';
-import type {FrontendEventPageDraftsControlValue} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise Event page read dependencies, independent private sections and shared registration recovery.
+ * Mounted production owners consume controlled HTTP and real Query observers; held dependent reads expose
+ * progress/draft lifetimes, while these fixtures establish no server admission or persisted attendance. */
+
+import type {
+    EventParticipantContract,
+    EventRegistrationLinkContract,
+    EventViewContract,
+    OverviewCardContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {FrontendEventPageDraftsControlValue} from '../../src/types/tests/TestFrontendTypes';
+
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {QueryObserver} from '@tanstack/vue-query';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
-import EventSummary from '../../src/frontend/features/event/EventSummary.vue';
-import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
-import {eventKeys, overviewKeys} from '../../src/frontend/app/queryKeys';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import EventSummary from '../../src/frontend/features/event/reading/EventSummary.vue';
+import EventThingsToDo from '../../src/frontend/features/event/reading/EventThingsToDo.vue';
+import {eventKeys, overviewKeys} from '../../src/frontend/app/queries/queryKeys';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 import {frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
@@ -54,7 +65,7 @@ async function submitRegistration(mounted: Awaited<ReturnType<typeof registratio
 
 describe('Event page read dependencies', () => {
     it('enters independently admitted participant and attachment reads without command context', async () => {
-        const ordinary: components['schemas']['EventView'] = {...createFrontendEventView(),
+        const ordinary: EventViewContract = {...createFrontendEventView(),
             information: {participants: true, attachments: true}};
         delete ordinary.capabilities;
         delete ordinary.hasInvoicePools;
@@ -75,7 +86,7 @@ describe('Event page read dependencies', () => {
     });
 
     it('keeps ordinary Event facts readable without action or finance context and makes no private subsection requests', async () => {
-        const view: components['schemas']['EventView'] = createFrontendEventView({registration: {
+        const view: EventViewContract = createFrontendEventView({registration: {
             id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: '',
         }});
         delete view.capabilities;
@@ -248,11 +259,11 @@ describe('Event page read dependencies', () => {
         const view = createFrontendEventView({registration: {id: '17', arrivalDate: '2027-06-01',
                 departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: ''},
             capabilities: {...createFrontendEventView().capabilities, participants: true, items: true, manageRegistrations: true}});
-        const person: components['schemas']['EventParticipant'] = {id: '17', profileId: childId, name: 'Guest',
+        const person: EventParticipantContract = {id: '17', profileId: childId, name: 'Guest',
             email: null, arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: []};
-        const link: components['schemas']['EventRegistrationLink'] = {id: childId, token: 'retained-token',
+        const link: EventRegistrationLinkContract = {id: childId, token: 'retained-token',
             createdAt: '2026-10-16T00:00:00Z', expiresAt: null, revokedAt: null, used: false, profileId: null, status: 'active'};
-        const child: components['schemas']['OverviewCard'] = {id: childId, type: 'packing', title: 'Child list',
+        const child: OverviewCardContract = {id: childId, type: 'packing', title: 'Child list',
             description: null, url: `/packing/${childId}`, headerUrl: null, headerVersion: null,
             eventContext: null, visibility: 'shown', overviewHidden: false, archived: false, inheritedArchived: false,
             capabilities: {archive: false, restore: false, duplicate: false, remove: false}, children: null,

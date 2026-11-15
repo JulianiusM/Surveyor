@@ -14,29 +14,63 @@
  * limitations under the License.
  */
 
-import {NextFunction, Request, Response, Router} from 'express';
-import {asyncParamHandler} from '../modules/lib/asyncHandler';
-import {ExpectedError} from '../modules/lib/expectedError';
-import {isUuidIdentity} from '../modules/lib/util';
-import type {ResourceLoader} from '../../types/UtilTypes';
+/**
+ * Registers document-resource parameter admission and optional existing root preloading for Express routers.
+ * Guest-flow document/header routers and retained Activity/Event exports share the exact UUID-shaped address check
+ * before strict persistence lookup. Features deliberately choose whether to supply their current loader or keep all
+ * existence/admission reads in the controller. A successful preload attaches that same row and any truthy loaded Event
+ * to the request's resource map; it grants no visibility or command permission. JSON operation decoding, transactions,
+ * parent disclosure and later document/output authorization retain their existing owners and failure order.
+ */
 
-/** Admit a document Root UUID before strict persistence reads. A supplied loader
- * retains existing preloading; other routes keep their controller-owned lookup. */
+import {NextFunction, Request, Response, Router} from 'express';
+import {asyncParamHandler} from '../modules/lib/transport/asyncHandler';
+import {ExpectedError} from '../modules/lib/errors';
+import {isUuidIdentity} from '../modules/lib/identity/uuid';
+import type {ResourceLoader} from '../../types/server/UtilTypes';
+
+/**
+ * Register param on router with this feature's optional getById loader and existing missing-root diagnostic.
+ * entityType supplies the stable resource-map key and the literal not-found wording; the registration creates one
+ * ExpectedError with severity error/status 404 for malformed addresses or absent loaded rows. Without a loader the
+ * parameter still receives syntax admission, while the feature controller retains lookup and current authorization.
+ * Registration performs no query itself and changes neither route order nor the loader's persistence scope.
+ */
 export function paramHandler(param: string, router: Router, getById: ResourceLoader | undefined, entityType: string) {
+
+    // Bind one diagnostic identity to this registered feature parameter before requests arrive.
     handleParam(param, router, getById, entityType, new ExpectedError(`${entityType} not found`, 'error', 404));
 }
 
-/** Register the lookup for an Express-matched path parameter. The async wrapper
- * forwards lookup and missing-resource errors before the route consumes the result. */
+/**
+ * Install the asynchronous Express callback for the matched parameter name on the supplied router.
+ * The callback forwards its actual request, response, next and id to handle with the captured optional loader, resource
+ * key and error identity. asyncParamHandler retains the existing promise-rejection handoff; fulfillment advances only
+ * when handle calls next. No second loader, response selection, actor capture or automatic retry is introduced here.
+ */
 function handleParam(param: string, router: Router, getById: ResourceLoader | undefined, entityName: string, error?: Error) {
-    router.param(param, asyncParamHandler(async (req: Request, res: Response, next: NextFunction, id: any) =>
-        await handle(id, getById, entityName, req, res, next, error)
+
+    // Express supplies the actual matched value; the shared wrapper retains rejection handoff.
+    router.param(param, asyncParamHandler(
+
+        /**
+         * Forward this parameter invocation to the captured syntax/preload owner with the exact Express arguments.
+         * Await handle so loader or missing-root rejection reaches asyncParamHandler's existing next(error) path.
+         * Successful advancement remains handle's decision; this callback adds no read, response or actor admission.
+         */
+        async (req: Request, res: Response, next: NextFunction, id: any) =>
+            await handle(id, getById, entityName, req, res, next, error)
     ));
 }
 
-/** Attach the loaded root and its linked Event for later page/output admission.
- * Loading does not grant access; downstream handlers retain their own permission
- * checks. Malformed addresses follow the same missing-root outcome before DBAL. */
+/**
+ * Admit this matched id and optionally preload its actual root into req.resource before advancing with next.
+ * Reject a value outside the shared exact UUID grammar before any getById call; with no supplied error that branch
+ * instead advances unchanged. A missing loader also advances without a read. Otherwise await the one loader and use
+ * the same error-or-next rule for an absent row. For a present row, preserve any resource map, assign entityName and
+ * overwrite its Event entry only when the row supplies a truthy event relation; this does not clear an earlier Event
+ * for an absent relation. Loader rejection propagates, and neither loading nor attachment grants downstream access.
+ */
 async function handle(
     id: any,
     getById: ResourceLoader | undefined,
@@ -58,6 +92,7 @@ async function handle(
     // whose feature controller already owns existence and current admission.
     if (!getById) return next();
 
+    // Only a configured loader owns existence here; its current row or failure is retained unchanged.
     let entity = undefined;
     if (id !== undefined) {
         entity = await getById(id);
@@ -65,9 +100,11 @@ async function handle(
     if (!entity) {
         if (error) throw error;
 
-        // No error --> Optional resource
+        // Without a configured missing-root failure, leave resource state unchanged and advance.
         return next();
     }
+
+    // Publish the same loaded row and truthy parent relation for later independently authorized handlers.
     req.resource = req.resource || {};
     req.resource[entityName] = entity;
     if (entity.event) {

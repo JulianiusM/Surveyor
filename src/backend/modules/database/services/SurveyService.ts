@@ -14,11 +14,19 @@
  * limitations under the License.
  */
 
-import type {SurveyLockAction, MonthlySurveyDate} from '../../../../types/SurveyServerTypes';
+/**
+ * Owns Survey root, recurring-choice and response persistence for the standalone ballot feature.
+ * Callers supply admitted identities and interpret missing rows; this DBAL returns raw ORM/grouped sources,
+ * owns the existing root/child creation transaction and exposes the current-row lock for property updates.
+ * Response replacement deliberately remains separate delete/save calls. No administrator policy, HTTP error,
+ * output disclosure or disk-file lifecycle is decided here, and historical Survey participation is response-based.
+ */
+
+import type {BasePicked, GroupedResponses, SurveyLockAction, MonthlySurveyDate} from '../../../../types/server/SurveyServerTypes';
 import type {EntityManager} from 'typeorm';
-import type {BasicEntityPropertyPatch} from '../../../../types/EntityTypes';
-import type {BasePicked, GroupedResponses, SurveyAnswer, WeekDay, WeekInMonth} from '../../../../types/SurveyTypes';
-import {generateUniqueId, uuidKey} from '../../lib/util';
+import type {BasicEntityPropertyPatch} from '../../../../types/server/EntityTypes';
+import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../../../types/shared/SurveyTypes';
+import {generateUniqueId, uuidKey} from '../../lib/identity/uuid';
 import {sqlUuidEqual} from '../utils/textComparison';
 
 import {AppDataSource} from '../dataSource';
@@ -27,13 +35,20 @@ import {SurveyCombination} from '../entities/surveys/SurveyCombination';
 import {SurveyResponse} from '../entities/surveys/SurveyResponse';
 import {preparedRootReference} from './EntityLifecycleService';
 
-// Surveys
-
+/**
+ * Read the selected Survey root using the supplied manager or default datasource manager.
+ * Resolve its key through the shared prepared-root reference and return the ORM row or null.
+ * No Profile, ballot or owner admission is performed here; lookup failures propagate to the calling feature.
+ */
 export async function getSurveyById(id: string, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(Survey).findOne({where: {id: preparedRootReference(id)}});
 }
 
-/** Reuse ordered structural choices on an admitted caller's snapshot, without reading response/Profile records. */
+/**
+ * Read the selected Survey's structural recurring combinations on the caller's manager.
+ * Return ORM rows in the database's weekday/occurrence order without loading respondents or Profile records.
+ * The caller owns source admission and interpretation of an empty result; this read changes no choices or ballot.
+ */
 export async function getCombinationsBySurveyId(surveyId: string, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(SurveyCombination).find({
         where: {entity: {id: surveyId}},
@@ -41,7 +56,11 @@ export async function getCombinationsBySurveyId(surveyId: string, manager: Entit
     });
 }
 
-/** Persist one generated Survey root and its selected combination rows in the same transaction. */
+/**
+ * Insert one generated standalone Survey and its supplied recurring combinations in one owned transaction.
+ * Use the supplied owner/title/description/header values, create root before child rows and return its generated UUID.
+ * Native insertion failure rolls back that transaction; this DBAL operation neither admits the actor nor copies response rows.
+ */
 export async function createSurveyTx(ownerId: string, title: string, desc: string, combinations: MonthlySurveyDate[], headerImg?: string | null,): Promise<string> {
     return await AppDataSource.transaction(
 
@@ -80,6 +99,11 @@ export async function createSurveyTx(ownerId: string, title: string, desc: strin
         });
 }
 
+/**
+ * Insert one recurring weekday/occurrence for the selected Survey using the existing generated item title.
+ * Return its saved numeric combination ID and let native uniqueness/FK failures propagate.
+ * The feature owns selection admission and translates an existing-choice rejection; this operation performs no racy precheck.
+ */
 export async function addCombination(surveyId: string, weekday: WeekDay, nthWeek: WeekInMonth) {
     const combo = AppDataSource.getRepository(SurveyCombination).create({
         entity: {id: surveyId},
@@ -91,12 +115,22 @@ export async function addCombination(surveyId: string, weekday: WeekDay, nthWeek
     return combo.id;
 }
 
+/**
+ * Read Survey roots whose stored owner relation matches the supplied Profile ID.
+ * Return the ORM collection without loading ballots, deriving general administrator grants or filtering a presentation.
+ * This discovery query is separate from response-based participation and performs no mutation.
+ */
 export async function getSurveysByProfileId(profileId: string) {
     return await AppDataSource.getRepository(Survey).find({
         where: {owner: {id: profileId}},
     });
 }
 
+/**
+ * Execute the shared response-based participation query for the supplied Profile.
+ * Return its matching Survey roots; an answer of any value can establish the relation.
+ * This read selects no active actor or output fields, and the owning caller still admits disclosure.
+ */
 export async function getSurveysByParticipant(profileId: string) {
     return getSurveyParticipationQuery(profileId).getMany();
 }
@@ -121,13 +155,22 @@ export function getSurveyParticipationQuery(profileId: string, manager: EntityMa
         );
 }
 
-/** Delete the selected Survey on the feature operation's manager. */
+/**
+ * Delete the selected Survey root through the supplied manager or default manager.
+ * Retain native FK/cascade behavior and propagate persistence failure.
+ * The feature owns current-owner admission, permission-state composition and later header-file cleanup.
+ */
 export async function deleteSurvey(id: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
     await manager.getRepository(Survey).delete({id});
 }
 
 // Responses
 
+/**
+ * Save one answer for the supplied Survey, Profile and numeric combination through the existing repository.
+ * A falsy answer retains the established No fallback; return only after that individual save completes.
+ * The feature validates the full ballot first and owns delete/save ordering; this call adds no whole-ballot transaction.
+ */
 export async function saveResponse(surveyId: string, profileId: string, combinationId: number, answer: SurveyAnswer) {
     const response = AppDataSource.getRepository(SurveyResponse).create({
         entity: {id: surveyId},
@@ -138,6 +181,11 @@ export async function saveResponse(surveyId: string, profileId: string, combinat
     await AppDataSource.getRepository(SurveyResponse).save(response);
 }
 
+/**
+ * Delete only the supplied Profile's response rows within the selected Survey.
+ * Keep that scoped repository operation separate from later replacement saves, preserving native failure behavior.
+ * This mechanical deletion does not authorize ballot changes or remove other Profiles' answers.
+ */
 export async function deleteResponsesByProfileId(profileId: string, surveyId: string) {
     await AppDataSource.getRepository(SurveyResponse).delete({
         profile: {id: profileId},
@@ -145,6 +193,11 @@ export async function deleteResponsesByProfileId(profileId: string, surveyId: st
     });
 }
 
+/**
+ * Read the supplied Profile's saved responses ordered by combination ID.
+ * Return raw response rows without grouping names, restricting to one Survey or admitting respondent disclosure.
+ * The caller supplies the appropriate discovery/presentation scope and handles query failure.
+ */
 export async function getResponsesByProfileId(profileId: string) {
     return await AppDataSource.getRepository(SurveyResponse).find({
         where: {profile: {id: profileId}},
@@ -152,7 +205,11 @@ export async function getResponsesByProfileId(profileId: string) {
     });
 }
 
-/** Read this Survey's response/profile/combination rows and group the existing response projection by profile ID. */
+/**
+ * Read one Survey's response/Profile/combination relations and project saved answer identities and names.
+ * Group projected rows by Profile ID in repository encounter order; no additional sort is imposed on those buckets.
+ * Return the private grouped source for an admitted caller, without selecting current-user answers or deciding output permission.
+ */
 export async function getResponsesSorted(surveyId: string): Promise<GroupedResponses> {
     const repo = AppDataSource.getRepository(SurveyResponse);
 
@@ -186,12 +243,23 @@ export async function getResponsesSorted(surveyId: string): Promise<GroupedRespo
     }, {});
 }
 
+/**
+ * Persist the selected Survey's supplied image reference through its existing repository update.
+ * Null/undefined keep their native update semantics; this operation neither validates bytes nor removes disk files.
+ * The image-swap and feature owners retain admission, prior-reference selection and best-effort cleanup.
+ */
 export async function updateHeaderImage(surveyId: string, headerImg?: string | null) {
     await AppDataSource.getRepository(Survey).update(surveyId, {headerImg});
 }
 
-/** Lock the survey for a controller-owned property operation; absence is returned without UI policy. */
+/**
+ * Own one READ COMMITTED transaction and retain the selected Survey row's write lock when it exists.
+ * Invoke action on that same manager with its nullable current row and return the callback result after transaction completion.
+ * The feature decides absence/ownership and may reject; DBAL performs no HTTP/UI policy or response preparation itself.
+ */
 export async function withSurveyLock<T>(id: string, action: SurveyLockAction<T>): Promise<T> {
+
+    /** Read the nullable current row under this transaction's lock before invoking feature-owned decisions on the same manager. */
     async function readLocked(manager: EntityManager): Promise<T> {
         const current = await manager.getRepository(Survey).findOne({where: {id: preparedRootReference(id)}, lock: {mode: 'pessimistic_write'}});
         return action(manager, current);
@@ -199,7 +267,11 @@ export async function withSurveyLock<T>(id: string, action: SurveyLockAction<T>)
     return AppDataSource.transaction('READ COMMITTED', readLocked);
 }
 
-/** One statement persists the controller-approved patch inside its existing transaction. */
+/**
+ * Persist the feature-admitted sparse root-property patch on its supplied transaction manager.
+ * Execute one update for the selected Survey and propagate the native result failure.
+ * Field admission, current ownership and missing-root decisions remain with the feature under its existing lock.
+ */
 export async function updateSurveyProperties(id: string, patch: BasicEntityPropertyPatch, manager: EntityManager): Promise<void> {
     await manager.getRepository(Survey).update(id, patch);
 }

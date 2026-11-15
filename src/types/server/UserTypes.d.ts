@@ -1,0 +1,380 @@
+
+/**
+ * Owns private identity-workflow, Overview-query and entity-card preparation contracts for server callers.
+ * Wire card/region fields reuse canonical API definitions; raw ORM/query rows and retained document cards remain
+ * separate from delivered projections. Identity callbacks carry staged Session or locked Profile evidence on the
+ * existing transaction, while response/mail preparation and current-actor decisions stay with their feature owners.
+ * These declarations add neither authority, a second Session store nor a public account/ORM representation.
+ */
+
+import type {EntityCardContract, OverviewRegionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
+import type {UtilityIdentityRow, EntityType} from '../shared/UtilityTypes';
+
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {SelectQueryBuilder, ObjectLiteral, QueryRunner, EntityManager} from 'typeorm';
+
+import type {RegistrationEmailDelivery} from './IdentityTypes';
+import type {PreparedIdentityEmail} from './EmailTypes';
+import type {PersonalVisibility, ArchivePresentation, ArchiveSnapshotEntry} from './ArchiveTypes';
+import type {Request} from 'express';
+
+import type {Survey} from '../../backend/modules/database/entities/surveys/Survey';
+import type {PackingList} from '../../backend/modules/database/entities/packing/PackingList';
+import type {ActivityPlan} from '../../backend/modules/database/entities/activity/ActivityPlan';
+import type {DriversList} from '../../backend/modules/database/entities/drivers/DriversList';
+import type {Event} from '../../backend/modules/database/entities/event/Event';
+import type {Guest} from '../../backend/modules/database/entities/user/Guest';
+import type {Session} from '../../backend/modules/database/entities/session/Session';
+import type {Profile} from '../../backend/modules/database/entities/user/Profile';
+
+/** Card appearance cannot infer private parent archival or lifecycle authority. */
+export type EntityCardAppearance = Partial<Pick<EntityCardContract, 'archived' | 'inheritedArchived' | 'automation'>>;
+
+/** Canonical admitted card capabilities supplied by its existing producer, without copying the wire action shape. */
+export interface EntityCardActions {
+    capabilities: NonNullable<EntityCardContract['capabilities']>;
+}
+
+/** The existing live card producer supplies complete archive and command context. */
+export type EntityCardWithActions = EntityCardContract
+    & Required<Pick<EntityCardContract, 'archived' | 'inheritedArchived' | 'capabilities'>>;
+
+/** Actual wire card selection belongs to the source/admission owner. */
+export type OverviewWirePresentation = Pick<OverviewRegionContract, 'parent' | 'items'>;
+
+/** Preserve the actual supplied card context without intersecting two array method signatures. */
+export type OverviewRegionWithCards<Cards extends OverviewWirePresentation> =
+    Omit<OverviewRegionContract, 'parent' | 'items'> & Cards;
+
+/**
+ * Flat Overview CTE definitions and captured parameters assembled by the database query owner.
+ * Each named expression is either an ORM query or its generated fragment; consumers attach the same expressions
+ * to their result builder because TypeORM does not support a builder containing nested CTEs. This is private query syntax, not a wire payload.
+ */
+export interface OverviewSource {
+    expressions: {
+        alias: string;
+        query: SelectQueryBuilder<ObjectLiteral> | string;
+    }[];
+    parameters: ObjectLiteral;
+}
+
+/** Persisted overrides exclude the absence/default state returned by overview reads. */
+export type StoredPersonalVisibility = 'HIDDEN' | 'SHOWN';
+
+/**
+ * Minimal selected root identity, optional parent and persisted personal override used during bounded Overview loading.
+ * A null visibility means no stored override; it is not an instruction to hide the root or proof of read authority.
+ * The owning query/mapper combines these facts with the page's lifecycle snapshot before choosing card placement.
+ */
+export interface OverviewRootRow {
+    id: string;
+    type: EntityType;
+    eventId: string | null;
+    visibility: StoredPersonalVisibility | null;
+}
+
+/** Saved display fields loaded for selected Overview roots before private card construction and permitted output projection. */
+export interface OverviewDisplayRow {
+    id: string;
+    title: string;
+    description: string | null;
+    headerImg: string | null;
+    ownerId: string;
+}
+
+/** Per-kind Overview counts from the current query source; SQL driver numeric strings remain unnormalized here. */
+export interface OverviewTypeCount {
+    type: EntityType;
+    overviewHidden: number | string;
+    total: number | string;
+}
+
+/** Eligible linked-root counts grouped by Event for this collection/search, preserving the driver's string-or-number totals. */
+export interface OverviewChildCount {
+    eventId: string;
+    total: number | string;
+    matching: number | string;
+}
+
+/** Representative/search page totals read on the same Overview source, before the owning reader converts driver counts. */
+export type OverviewPageCounts = {
+    matchingTotal: number | string;
+    cardTotal: number | string;
+};
+
+/**
+ * Process-local evidence for the exact Profile-reference scope held on one transaction runner.
+ * facts retains current minimal Profile/owner identities; the runner ties those facts to their live lock lifetime.
+ * The DBAL registry validates this scope and removes it on callback exit; this shape is neither saved state nor authorization.
+ */
+export type ProfileReferenceLockState = {
+    runner: QueryRunner;
+    facts: ReadonlyMap<string, ProfileReferenceFact>;
+};
+
+/** One validated Overview query plus its current document expansion state, retained by the controller's navigation owner. */
+export type OverviewNavigation = OverviewQuery & {
+    open: boolean;
+};
+
+/** Controller-keyed navigation entries, keeping each region's validated query and expansion state together. */
+export type OverviewNavigationState = Record<string, OverviewNavigation>;
+
+/**
+ * Precommit registration preparation containing a result for each possible later email-delivery outcome.
+ * emailReceipt holds already prepared external delivery work, or null when none was requested; the controller
+ * settles delivery after commit and selects the corresponding result. Neither this response choice nor SMTP work belongs to DBAL policy.
+ */
+export interface PreparedRegistration<Result> {
+    results: Record<RegistrationEmailDelivery, Result>;
+    emailReceipt: PreparedIdentityEmail | null;
+}
+
+/** Submitted personal visibility choice interpreted by the existing feature; it changes placement rather than shared archival state. */
+export type OverviewVisibilityPatch = {
+    visibility: PersonalVisibility;
+};
+
+/**
+ * Prepare registration persistence, staged Session changes and every response/mail variant on the supplied transaction manager.
+ * Return PreparedRegistration before commit; rejection rejects the business operation, while actual mail delivery
+ * remains a later external boundary and must not reject or replay a completed registration.
+ */
+export type RegistrationPreparation<Result> = (manager: EntityManager, session: Request['session']) => Promise<PreparedRegistration<Result>>;
+
+/**
+ * Prepare one admitted identity operation using the locked transaction manager and isolated staged Session.
+ * Return its completion result before any required staged Session write and final commit; rejection preserves
+ * the original request state instead of allowing Express autosave to publish rolled-back identity changes.
+ */
+export type IdentityCompletionPreparation<Result> = (manager: EntityManager, session: Request['session']) => Promise<Result>;
+
+/** Synchronous no-write completion used to omit superseded document feedback, without adopting another request's actor. */
+export type IdentityCompletionFallback<Result> = () => Result;
+
+/** Prepare/consume document feedback on its originating staged Session; the completion owner persists any admitted change. */
+export type DocumentFeedbackPreparation<Result> = (session: Request['session']) => Result;
+
+/**
+ * Prepare the transport result from an issued migration token on its existing precommit workflow.
+ * The callback may return synchronously or await preparation; its failure propagates through the issuance owner,
+ * and an uncertain outcome must not trigger automatic reissuance of this one-use capability.
+ */
+export type ProfileMigrationTokenPreparation<Result> = (result: ProfileMigrationTokenContract) => Result | Promise<Result>;
+
+/** Existing Profile workflow notice families used to select complete localized completion messages. */
+export type ProfileWorkflowNoticeKind = 'migration' | 'deactivation';
+
+/**
+ * Provider claim subset accepted by the private OIDC provisioning/linking feature after provider transport validation.
+ * Exact subject identifies the issuer binding; optional account/display/email fields feed its existing fallback
+ * policy. Declaring optional email verification or groups does not itself enable trusted email linking or grant roles.
+ */
+export type OidcClaims = {
+    sub: string;
+    email?: string;
+    email_verified?: boolean;
+    preferred_username?: string;
+    name?: string;
+
+    /** Retained optional provider claim; the current provisioning owner does not derive grants from it. */
+    groups?: string[];
+};
+
+/** Bounded legacy administrator-search candidate: Profile identity/name, username fallback and a masked email or '-' sentinel. */
+export type UserInfo = {
+    id: string;
+    username: string;
+    email: string;
+    name: string;
+}
+
+/** Retained ORM-root collection shape for a dashboard; current bounded Overview reads use their separate query projections. */
+export type DashboardEntities = {
+    surveys: Survey[];
+    packingLists: PackingList[];
+    activityPlans: ActivityPlan[];
+    driversLists: DriversList[];
+    events: Event[];
+}
+
+/**
+ * Private common root facts used by direct controllers, guest admission and card construction.
+ * Keep owner and optional parent/image/content scalars without importing a full ORM entity into these consumers;
+ * possession of these facts does not admit disclosure or a mutation, and API adapters use their canonical output contracts.
+ */
+export type EntityBase = {
+    id: string;
+    title: string;
+    ownerId: string;
+    eventId?: string | null;
+    description?: string | null;
+    headerImg?: string | null;
+}
+
+/**
+ * Server document-card representation combining saved root facts, its route and optional admitted presentation context.
+ * Lifecycle, personal placement and parent/collection details are supplied by their owning read paths rather than
+ * inferred by card rendering. Canonical wire cards are projected separately, so this private representation is not a second API definition.
+ */
+export type Entity = EntityBase & {
+    url: string;
+    type: EntityType;
+    imageUrl?: string | null;
+
+    /** Opaque image identity for clients that refresh an unchanged image URL. */
+    imageVersion?: string | null;
+
+    /**
+     * Shared server-derived lifecycle and permitted actions for an entity card.
+     * Optional because the card contract is also used on pages without archival controls;
+     * those callers do not need to load feature state merely to render a normal link.
+     */
+    archive?: ArchivePresentation;
+
+    /**
+     * Present only in the acting profile's overview, never in shared event cards.
+     * The controller reads one preference for all appearances of this type/ID pair.
+     */
+    visibility?: PersonalVisibility;
+
+    /**
+     * Final overview placement computed from authoritative archival and the private preference.
+     * Overview projections consume this result rather than reproducing visibility rules. An omitted value
+     * leaves ordinary card collections unpartitioned instead of inferring user preferences.
+     */
+    overviewHidden?: boolean;
+
+    /** Eligible linked-card counts belong to this collection/region, never all event attachments. */
+    overview?: {total: number; matching: number; url?: string};
+
+    /** Optional parent context is supplied only after checking the event's ACCESS_VIEW permission. */
+    eventContext?: {title: string; url: string};
+}
+
+/** Canonical Overview collection vocabulary shared by query normalization, versioned delivery and document navigation. */
+export type OverviewCollection = OverviewRegionContract['collection'];
+
+/** Canonical Overview region vocabulary, kept identical across server query and browser region contracts. */
+export type OverviewRegion = OverviewRegionContract['region'];
+
+/** Personal placement remains distinct from the target's shared lifecycle and capabilities. */
+export interface PersonalVisibilityResult {
+    archive: ArchivePresentation | undefined;
+    visibility: PersonalVisibility;
+    overviewHidden: boolean;
+}
+
+/** Prepare an adapter's receipt on the visibility write's connection before its final commit. */
+export interface PersonalVisibilityCompletion<Result> {
+    prepare(manager: EntityManager, result: PersonalVisibilityResult): Result | Promise<Result>;
+}
+
+/** Validated navigation input. Page size and the acting profile are always server-owned. */
+export interface OverviewQuery {
+    collection: OverviewCollection;
+    region: OverviewRegion;
+    q: string;
+    type: EntityType | 'all';
+    page: number;
+    childPage: number;
+    eventId?: string;
+}
+
+/**
+ * Bounded database read projection. Lifecycle and placement share the page's read snapshot;
+ * parent context still requires controller authorization before any title/link is rendered.
+ * Maps contain only returned roots and their necessary parent events, never the full overview.
+ */
+export interface OverviewReadResult {
+    query: OverviewQuery;
+    items: Entity[];
+    event?: Entity;
+    collectionTotal: number;
+    hiddenTotal: number;
+    regionTotal: number;
+    matchingTotal: number;
+    cardTotal: number;
+    childTotal: number;
+    types: EntityType[];
+    pageSize: number;
+    archiveSnapshot: Map<string, ArchiveSnapshotEntry>;
+    visibility: Map<string, PersonalVisibility>;
+    contextEvents: Entity[];
+}
+
+/**
+ * Shared controller projection for one bounded Overview region. The versioned adapter
+ * selects its permitted cards, counts and paging availability from this existing result.
+ */
+export interface OverviewRegionView extends OverviewQuery {
+    id: string;
+    title: string;
+    queryPrefix: string;
+    items: Entity[];
+    parent?: Entity;
+    totalEntities: number;
+    hiddenEntities: number;
+    regionEntities: number;
+    matchingEntities: number;
+    totalCards: number;
+    totalChildren: number;
+    availableTypes: EntityType[];
+    pageSize: number;
+    canonicalUrl: string;
+    backUrl: string;
+    clearUrl: string;
+    previousUrl?: string;
+    nextUrl?: string;
+    loaded: boolean;
+    searchFields: Array<{name: string; value: string}>;
+}
+
+/** Private Guest ORM record with its prepared recovery/entry link for existing mail rendering, never a public identity payload. */
+export type GuestLinkData = Guest & { link: string }
+
+/** Shared document admission; attached roots are checked before standalone guest entry. */
+export type EntityViewAdmission = 'render' | 'guest' | 'event-registration-required';
+
+/** Minimal current identity references retained by an operation before its resource/FK locks. */
+export interface ProfileReferenceFact {
+    readonly id: string;
+    readonly userId: number | null;
+    readonly guestId: string | null;
+}
+
+/** Mechanical reference-scope failures are interpreted by the owning feature, not by DBAL. */
+export type ProfileReferenceScopeFailure = 'missing-profile' | 'unplanned-owner' | 'unplanned-profile' | 'ambiguous-profile' | 'ambiguous-owner';
+
+/**
+ * Identity operation invoked after the DBAL locks the selected persisted Session row on its existing transaction.
+ * Reuse manager for dependent work and interpret a missing row in the feature/store owner; the ORM row is distinct
+ * from an Express staged Session. Fulfillment/rejection remains part of the enclosing transaction.
+ */
+export type IdentitySessionAction<Result> = (manager: EntityManager, session: Session | null) => Promise<Result>;
+
+/** Feature operation under the existing migration-Profile transaction; the nullable locked row still needs current ownership/token admission. */
+export type MigrationProfileAction<Result> = (manager: EntityManager, profile: Profile | null) => Promise<Result>;
+
+/**
+ * Command body receiving the current minimal Profile facts after complete owner/Profile reference locking.
+ * The caller retains the same transaction/manager and must not commit, restart, nest or mutate Profiles through
+ * this reference scope; the existing identity owner remains responsible for Profile edits and transaction completion.
+ */
+export type ProfileReferenceAction<Result> = (facts: readonly ProfileReferenceFact[]) => Promise<Result>;

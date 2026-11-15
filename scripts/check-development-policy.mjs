@@ -8,10 +8,13 @@
  */
 
 /**
- * Read-only engineering checks for agents and maintainers. Policy/configuration owns
- * the boundaries; this tool checks syntax evidence without claiming to judge intent,
- * authorization provenance, comment quality or complete business-layer separation.
- * It is deliberately separate from advisory documentation reports and delivery jobs.
+ * Owns read-only engineering source checks and explicit agent admission/preflight diagnostics.
+ * Source review inventories declaration, DBAL, Session, class-family and touched readability boundaries,
+ * including separately staged snapshots; emitted-sibling mode reports shadowing output collisions.
+ * Distinct metadata modes validate relative broad-verification plans, focused-test attempt manifests and
+ * proposed approval-request structure. They launch or supervise no command and authenticate no caller authority.
+ * Policy/configuration owns these boundaries; bounded syntax cannot prove intent, explanation quality,
+ * complete business separation or authorization provenance, and advisory documentation has a separate owner.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +28,11 @@ let ts;
 let parseComponent;
 const requireSourceParser = createRequire(import.meta.url);
 
-/** Accept only explicit read-only modes. Unknown options fail rather than reduce scope. */
+/**
+ * Parse only the declared read-only source, approval, verification, focused-repair or emitted-sibling modes.
+ * Resolve supplied paths and retain exact readability file selections; incompatible modes or incomplete/unknown flags throw.
+ * Narrow readability scope never suppresses repository-wide declaration, DBAL or Session ownership inspection.
+ */
 function parseOptions(args) {
     const options = {root: process.cwd(), all: false, json: false, files: [], approvalRequest: undefined,
         verificationPlan: undefined, focusedTestPlan: undefined, emittedSiblings: false};
@@ -66,7 +73,11 @@ function parseOptions(args) {
     return options;
 }
 
-/** Validate observed timestamps as evidence only; no wall-clock deadline is derived from them. */
+/**
+ * Validate one recorded UTC start as a canonical actual observation no later than the current time.
+ * Invalid syntax, impossible/noncanonical dates and future timestamps throw; return the original admitted spelling.
+ * This establishes metadata shape only and derives no command deadline or proof of the caller's actual execution.
+ */
 function observedVerificationStart(value) {
     const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
     if (!Number.isFinite(parsed) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value)
@@ -75,7 +86,11 @@ function observedVerificationStart(value) {
     return value;
 }
 
-/** Reject superseded agent deadlines instead of accidentally treating them as operative bounds. */
+/**
+ * Recursively reject retired absolute-deadline/timeout fields anywhere in supplied verification metadata.
+ * Primitive values need no inspection; a prohibited key throws before admission can treat it as operative policy.
+ * The traversal changes no plan and never supervises or cancels an already running command.
+ */
 function rejectVerificationDeadlines(value) {
     if (!value || typeof value !== 'object') return;
     const retired = ['deadlineAt', 'interactiveDeadlineAt', 'commandDeadlineAt', 'executionStop', 'cleanupStop',
@@ -86,12 +101,32 @@ function rejectVerificationDeadlines(value) {
     }
 }
 
-/** Admit new broad work from relative execution history; an admitted running batch always finishes. */
+/**
+ * Read and validate one declared broad-suite manifest against relative allowance and prior-batch requirements.
+ * Check frozen scope, investigated command estimates, observed phase state and any exact maintainer extension payload.
+ * Return a hash-bound metadata receipt or throw; declarations do not authenticate authority/history, start commands,
+ * reset consumed allowance or authorize interruption of active children when estimates or allowance are exceeded.
+ */
 function checkVerificationPlan(options) {
     const bytes = fs.readFileSync(options.verificationPlan);
     const plan = JSON.parse(bytes.toString('utf8'));
+
+    /**
+     * Check whether one required manifest identity/evidence value is nonblank text.
+     * This structural predicate does not establish the truth, sufficiency or maintainer provenance of that text.
+     */
     const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+
+    /**
+     * Check whether an estimate/allowance value is a positive safe integer in milliseconds/count units.
+     * This rejects unrepresentable metadata without claiming the estimate predicts a real command lifetime.
+     */
     const positive = value => Number.isSafeInteger(value) && value > 0;
+
+    /**
+     * Check whether a recorded count or elapsed/consumed value is a nonnegative safe integer.
+     * Zero is admitted where the surrounding phase rule permits it; actual history remains caller-owned evidence.
+     */
     const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
     if (plan.schemaVersion !== 3 || plan.scope !== 'broad-suite'
         || !['runId', 'rootTask', 'batch'].every(key => nonempty(plan[key]))) {
@@ -165,10 +200,19 @@ function checkVerificationPlan(options) {
         ]};
 }
 
-/** Check one focused repair invocation against its task-wide per-test ledger, without a broad-phase clock. */
+/**
+ * Read one focused-repair manifest and validate exact test/command identity plus its task-wide attempt sequence.
+ * Require attempt = priorAttempts + 1 with at most three attempts, rejecting retired deadline fields.
+ * Return a hash-bound read-only receipt without launching a test, authenticating the ledger or consuming broad allowance.
+ */
 function checkFocusedTestPlan(options) {
     const bytes = fs.readFileSync(options.focusedTestPlan);
     const plan = JSON.parse(bytes.toString('utf8'));
+
+    /**
+     * Check that a required focused-plan identity or command is nonblank text.
+     * The outer admission owns attempt arithmetic; this predicate cannot prove that a command selects exactly one test.
+     */
     const nonempty = value => typeof value === 'string' && value.trim().length > 0;
     if (plan.schemaVersion !== 1 || !['runId', 'rootTask', 'testId', 'command'].every(key => nonempty(plan[key]))
         || !Number.isSafeInteger(plan.priorAttempts) || plan.priorAttempts < 0
@@ -186,14 +230,26 @@ function checkFocusedTestPlan(options) {
         ]};
 }
 
-/** Repository-relative paths are compared uniformly on Windows and Linux. */
+/**
+ * Normalize supplied path separators to forward slashes for stable repository-key comparison.
+ * This spelling conversion does not resolve traversal, check physical containment or grant ownership of a path.
+ */
 function toPosix(value) {
     return value.replaceAll('\\', '/');
 }
 
-/** Missing or empty inventories must fail instead of silently disabling a policy rule. */
+/**
+ * Validate every policy-owned boundary, inventory and exact exception before source inspection begins.
+ * Require supported schema/extensions, nonempty review criteria and contained declaration/DBAL/Session/class-family owners.
+ * Throw on missing or malformed configuration so a disabled rule cannot silently produce a clean source report.
+ */
 function validateConfig(config) {
     if (config.schemaVersion !== 1) throw new Error('Unsupported development policy configuration');
+
+    /**
+     * Check one configured owner for canonical nonempty src-relative segments and forward-slash spelling.
+     * Reject dot/ancestor/empty segments before later filesystem reads; this lexical test does not replace realpath checks.
+     */
     function isSourcePath(value) {
         return typeof value === 'string' && value.startsWith('src/') && !value.includes('\\')
             && value.split('/').every(segment => segment && segment !== '.' && segment !== '..');
@@ -208,6 +264,14 @@ function validateConfig(config) {
         if (!Array.isArray(config[name]) || !config[name].length || !config[name].every(isSourcePath)) {
             throw new Error(`Missing or invalid policy inventory: ${name}`);
         }
+    }
+
+    // Dedicated-family exceptions require explicit source owners and a known declaration category.
+    const families = config.classFamilyOwners;
+    if (!families || typeof families !== 'object' || Array.isArray(families) || !Object.keys(families).length
+        || Object.entries(families).some(([file, kind]) => !isSourcePath(file) || !file.endsWith('.ts')
+            || !['metadata', 'errors'].includes(kind))) {
+        throw new Error('Missing or invalid dedicated class-family inventory');
     }
     const database = config.runtimeDatabaseAccess;
     if (!database || Object.keys(database).sort().join(',') !== 'dataSourceFile,directory,migrationDirectories,migrationHelperFiles'
@@ -236,13 +300,21 @@ function validateConfig(config) {
     }
 }
 
-/** Read authored source only; generated/ignored output is excluded by Git's inventory. */
+/**
+ * Run the internally selected Git argv read operation against root and return decoded stdout.
+ * Use direct execution with bounded output and no shell/source evaluation; command failures propagate for tool-error reporting.
+ * Callers choose inventory/diff/blob operations, so this helper never stages, resets or rewrites the checkout.
+ */
 function git(root, args) {
     return execFileSync('git', ['-C', root, '-c', 'core.quotepath=false', ...args], {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'pipe']});
 }
 
-/** Inventory fixtures may have no commit; any other Git failure remains a tool error. */
+/**
+ * Probe whether root has an initial HEAD baseline for separate worktree/index evidence.
+ * Return false only for Git's expected missing-reference status; every other Git failure propagates instead of hiding scope.
+ * Inventory fixtures may use the no-HEAD path, while real repositories retain staged-delta checks.
+ */
 function hasGitHead(root) {
     try {
         git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
@@ -253,14 +325,21 @@ function hasGitHead(root) {
     }
 }
 
-/** Collect the working tree including staged and untracked files, without mutations. */
+/**
+ * Collect unique tracked/staged and untracked nonignored src paths from Git, normalized for cross-platform use.
+ * Ignored/generated outputs remain outside this authored inventory. The returned names are not read or executed here,
+ * and later existence/extension checks determine which current source snapshots can be inspected.
+ */
 function sourceInventory(root) {
     return [...new Set(git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
         .split('\0').filter(Boolean))].map(toPosix).filter(file => file.startsWith('src/'));
 }
 
-/** Inspect authored TypeScript contracts in application code, tests and tooling alike.
- * Git owns generated-file exclusions; declaration files are the permitted contract owners. */
+/**
+ * Inspect authored application, test and tooling source for declaration-only contracts outside the configured owner.
+ * Check current files and separately changed index blobs, preserving their snapshot identity in findings.
+ * Parse each actual TS/Vue script block; unsupported syntax fails visibly rather than shrinking the contract inventory.
+ */
 function checkDeclarationPlacement(root, config, errors) {
     const inventory = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
     const files = [...new Set(inventory.split('\0').filter(Boolean))].map(toPosix);
@@ -278,7 +357,11 @@ function checkDeclarationPlacement(root, config, errors) {
         inspect(file, git(root, ['show', ':' + file]), true);
     }
 
-    /** TypeScript AST nodes distinguish type-only shapes from executable classes and object values. */
+    /**
+     * Inspect one supplied worktree/index text snapshot and its actual declaration owner.
+     * Declaration files must stay under the configured directory; executable sources are parsed for outermost type-only shapes.
+     * staged marks findings as index evidence, preventing later worktree restoration from concealing a staged violation.
+     */
     function inspect(file, text, staged) {
         if (file.endsWith('.d.ts')) {
             if (!file.startsWith(config.declarationDirectory + '/')) {
@@ -294,7 +377,11 @@ function checkDeclarationPlacement(root, config, errors) {
             if (source.parseDiagnostics.length) throw new Error(`Cannot parse declaration inventory: ${file}`);
             visit(source);
 
-            /** Report the outermost contract once; its nested shapes move with its declaration owner. */
+            /**
+             * Visit parsed declarations and report each outermost misplaced structural/callable/finite-vocabulary contract once.
+             * Do not descend into an already reported shape, whose nested members move with that declaration owner.
+             * Other nodes recurse normally, preserving source locations for the exact script block.
+             */
             function visit(node) {
                 if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)
                     || ts.isTypeLiteralNode(node) || ts.isMappedTypeNode(node)
@@ -310,7 +397,11 @@ function checkDeclarationPlacement(root, config, errors) {
         }
     }
 
-    /** Nullability and primitive boolean choices compose existing types; other literal choices define a contract. */
+    /**
+     * Determine whether a union authors a literal vocabulary rather than composing existing nullable/boolean types.
+     * Flatten parentheses/nested unions and permit only an actual utility selector over a referenced contract as the narrow exception.
+     * Generic container names alone do not hide newly declared choices or exempt a new structural vocabulary.
+     */
     function isInlineFiniteVocabulary(node, file) {
         if (!ts.isUnionTypeNode(node)) return false;
         const members = unionMembers(node);
@@ -330,7 +421,11 @@ function checkDeclarationPlacement(root, config, errors) {
             && parent.typeArguments?.[1] === argument && isContractReference(parent.typeArguments[0]));
     }
 
-    /** Recognize the standard selectors and the existing shared required-key selector, including import aliases. */
+    /**
+     * Recognize unshadowed standard selectors or the exact imported shared WithRequired owner, including import aliases.
+     * Local type bindings and competing imports take precedence over familiar names. Return false for unrelated selectors,
+     * so a same-named implementation cannot acquire declaration-placement exemption by spelling alone.
+     */
     function isUtilitySelector(reference, file) {
         if (!ts.isIdentifier(reference.typeName)) return false;
         const name = reference.typeName.text;
@@ -346,13 +441,17 @@ function checkDeclarationPlacement(root, config, errors) {
                     ? bindings.elements.find(element => element.name.text === name) : undefined;
                 if (!imported) continue;
                 const owner = path.posix.normalize(path.posix.join(path.posix.dirname(file), statement.moduleSpecifier.text));
-                return (imported.propertyName ?? imported.name).text === 'WithRequired' && owner === 'src/types/UtilTypes';
+                return (imported.propertyName ?? imported.name).text === 'WithRequired' && owner === 'src/types/shared/UtilityTypes';
             }
         }
         return ['Pick', 'Omit', 'Extract', 'Exclude'].includes(name);
     }
 
-    /** A local type parameter or declaration takes precedence over a global utility with the same name. */
+    /**
+     * Walk lexical type scopes to detect a type parameter or declaration shadowing the queried utility name.
+     * Class names and enclosing statement declarations count; this bounded syntax check does not infer arbitrary type aliases.
+     * The caller uses a true result to withhold a global-utility exemption.
+     */
     function hasLocalTypeBinding(reference, name) {
         for (let scope = reference.parent; scope; scope = scope.parent) {
             if (scope.typeParameters?.some(parameter => parameter.name.text === name)) return true;
@@ -364,13 +463,20 @@ function checkDeclarationPlacement(root, config, errors) {
         return false;
     }
 
-    /** Parentheses and nested unions cannot hide a literal sentinel among referenced or primitive members. */
+    /**
+     * Flatten parenthesized and nested union syntax into its actual member-node list.
+     * Other nodes remain single members; no type resolution or runtime value interpretation changes their authored identity.
+     */
     function unionMembers(node) {
         if (ts.isParenthesizedTypeNode(node)) return unionMembers(node.type);
         return ts.isUnionTypeNode(node) ? node.types.flatMap(unionMembers) : [node];
     }
 
-    /** Syntactic reference composition supports selectors without exempting a newly defined primitive vocabulary. */
+    /**
+     * Recognize type references, indexed/query selections and transparent compositions of existing contracts.
+     * Permit nullable/undefined wrappers while rejecting newly authored primitive/literal/structural definitions.
+     * This bounded syntax predicate supplies selector admission without claiming whole-program type equivalence.
+     */
     function isContractReference(node) {
         if (!node) return false;
         if (ts.isParenthesizedTypeNode(node)) return isContractReference(node.type);
@@ -383,9 +489,9 @@ function checkDeclarationPlacement(root, config, errors) {
 }
 
 /**
- * Changed line ranges include the index and worktree against HEAD. New untracked
- * files have no diff hunk, so their whole source is checked. Deletions have no current
- * methods to inspect. No source or Git baseline is rewritten to obtain a clean result.
+ * Read source line ranges changed against HEAD for either the current worktree or separately staged snapshot.
+ * Keep zero-added-line deletion hunks visible to their surviving operation; include all untracked current source lines.
+ * Return range metadata without changing a baseline, checking out blobs or claiming deleted methods still exist.
  */
 function changedRanges(root, staged = false) {
     const ranges = new Map();
@@ -417,7 +523,11 @@ function changedRanges(root, staged = false) {
     return ranges;
 }
 
-/** Validate configured paths before reading; symlinks cannot extend the source scope. */
+/**
+ * Read one root-relative UTF-8 source only after its physical realpath remains beneath the real repository root.
+ * Missing, unreadable or escaping files throw; this prevents configured/symlink paths from silently extending inspection.
+ * The original relative identity remains available for diagnostics without printing complete source or runtime values.
+ */
 function readSource(root, relative) {
     const absolute = path.resolve(root, relative);
     const realRoot = fs.realpathSync(root);
@@ -426,12 +536,20 @@ function readSource(root, relative) {
     return fs.readFileSync(realFile, 'utf8');
 }
 
-/** Report locations, not complete source text or potentially private runtime values. */
+/**
+ * Build a location/rule/message finding for node in its parsed source plus the owning script-block line offset.
+ * Return repository navigation evidence only, leaving collection and snapshot tagging with the caller.
+ * Source text and potentially private application values are not copied into the report.
+ */
 function finding(file, source, node, lineOffset, rule, message) {
     return {file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 + lineOffset, rule, message};
 }
 
-/** Property names are syntax evidence only; computed runtime names remain a human-review boundary. */
+/**
+ * Read a statically visible property/member name from ordinary access or literal computed syntax.
+ * Return undefined for runtime-computed names rather than evaluating source or guessing receiver meaning.
+ * Callers combine this limited syntax evidence with explicit binding/owner checks where required.
+ */
 function propertyName(node) {
     if (ts.isPropertyAccessExpression(node)) return node.name.text;
     if (ts.isElementAccessExpression(node) && node.argumentExpression
@@ -443,7 +561,11 @@ function propertyName(node) {
     return undefined;
 }
 
-/** Recognize the explicit Express session contract without confusing the database Session entity with it. */
+/**
+ * Recognize the imported Express Session contract or Request['session'] through supported type wrappers.
+ * Use sessionImports to distinguish package types from the application's unrelated Session entity.
+ * Return a bounded syntax result without pretending to resolve arbitrary interprocedural aliases or request types.
+ */
 function isSessionType(node, sessionImports) {
     if (!node) return false;
     if (ts.isIndexedAccessTypeNode(node) && ts.isLiteralTypeNode(node.indexType)
@@ -457,14 +579,22 @@ function isSessionType(node, sessionImports) {
     return false;
 }
 
-/** Collect obvious typed/assigned Session aliases, without claiming interprocedural or arbitrary alias analysis. */
+/**
+ * Collect explicit express-session imports, typed declarations and local aliases for Session ownership inspection.
+ * Seed typed parameters/helper results, then grow local variable aliases to a fixed point without evaluating initializers.
+ * Return import identities and an expression predicate; dynamic/cross-module provenance remains human-review work.
+ */
 function sessionBindings(source) {
     const imports = new Set();
     const bindings = new Set();
     const factories = new Set();
     const declarations = [];
 
-    /** Inventory explicit imports and local declaration nodes before following their aliases. */
+    /**
+     * Index explicit Session/SessionData package imports and local variable/parameter/function declarations.
+     * Recurse through syntax before following aliases, so forward declarations are available without importing application code.
+     * An unrelated runtime/database class named Session does not become Express ownership evidence.
+     */
     function collect(node) {
 
         // An application entity named Session is unrelated to the Express class.
@@ -489,7 +619,11 @@ function sessionBindings(source) {
         else bindings.add(node.name.text);
     }
 
-    /** Follow local aliases until the finite set stops growing; no source is executed. */
+    /**
+     * Recognize an expression carrying a known local Session binding, session property or typed/helper wrapper.
+     * Transparent assertions/parentheses are followed without execution; unknown expressions return false.
+     * The bounded result supports lifecycle findings and is not complete whole-program identity provenance.
+     */
     function isSession(node) {
         if (!node) return false;
         if (ts.isIdentifier(node)) return bindings.has(node.text);
@@ -510,7 +644,11 @@ function sessionBindings(source) {
     return {imports, isSession};
 }
 
-/** Only the named existing top-level identity staging operation owns isolated construction/save deferral. */
+/**
+ * Check whether a node belongs to the exact configured top-level Session staging operation in its actual file.
+ * Matching nested helper names or another file do not inherit the exception. This records existing ownership only;
+ * it grants no authority to introduce additional staging callers or a second request lifecycle.
+ */
 function isSessionStagingOwner(file, node, config) {
     if (file !== config.sessionStagingOwner.file) return false;
 
@@ -522,7 +660,11 @@ function isSessionStagingOwner(file, node, config) {
     return false;
 }
 
-/** A mutable Session on another Express request member introduces a second request lifecycle. */
+/**
+ * Recognize a property signature on Request inside the established Express augmentation namespaces.
+ * Other interfaces or similarly named application records return false, keeping Session lifecycle inspection scoped.
+ * The caller separately decides whether the property's type creates an additional mutable Session owner.
+ */
 function isExpressRequestMember(node) {
     if (!ts.isPropertySignature(node) || !ts.isInterfaceDeclaration(node.parent) || node.parent.name.text !== 'Request') return false;
 
@@ -533,7 +675,11 @@ function isExpressRequestMember(node) {
     return false;
 }
 
-/** Recognize a literal save descriptor without treating unrelated model properties as Session hooks. */
+/**
+ * Detect a statically named save property in a supplied literal descriptor object.
+ * Nonobjects and unsupported computed names supply no match; no getter/value expression is executed.
+ * The caller first establishes Session receiver provenance before interpreting this descriptor as lifecycle interception.
+ */
 function hasSaveProperty(node) {
     if (!ts.isObjectLiteralExpression(node)) return false;
 
@@ -545,14 +691,18 @@ function hasSaveProperty(node) {
 }
 
 /**
- * Check recognizable session ownership globally, including separately changed index blobs.
- * The exact existing transaction exception records ownership, never approval for new callers.
- * Ordinary saves, immutable actors and unrelated model methods remain outside this rule.
+ * Report recognizable extra mutable request Sessions, explicit construction and save interception outside the exact owner.
+ * Inspect the whole supplied source snapshot with its line offset; normal saves and immutable actor projections remain separate.
+ * Bounded receiver/name evidence still requires semantic review and never certifies authorization provenance.
  */
 function checkSessionOwnership(file, source, lineOffset, config, errors) {
     const bindings = sessionBindings(source);
 
-    /** Inspect construction/interception syntax separately from ordinary Session method calls. */
+    /**
+     * Inspect one syntax node for Express augmentation, Session construction or literal/direct save-hook replacement.
+     * Apply the exact staging-owner exception only after source/binding context is known, append located findings and recurse.
+     * Conservative construction-name matches remain explicitly subject to human receiver-type review.
+     */
     function visit(node) {
 
         // Declaration ownership is global, even if no executable line was edited.
@@ -592,7 +742,11 @@ function checkSessionOwnership(file, source, lineOffset, config, errors) {
     visit(source);
 }
 
-/** Read the six labels from their authoritative policy instead of maintaining a second wording inventory. */
+/**
+ * Read the six ordered explanation labels from their exact authoritative Development Policy section.
+ * Bound the section at the next peer/ancestor heading and reject missing/competing label structure.
+ * This avoids a second volatile wording registry while proving neither explanation clarity nor actual informed approval.
+ */
 function approvalLabels(root) {
     const policy = readSource(root, 'docs/policies/DEVELOPMENT_POLICY.md');
     const invalidLabels = 'Cannot identify the six authoritative approval labels';
@@ -611,12 +765,19 @@ function approvalLabels(root) {
     return labels;
 }
 
-/** Literal policy labels and request identifiers cannot become regular-expression instructions. */
+/**
+ * Escape a supplied literal label/request identifier for use inside a generated regular expression.
+ * Return text matching its own characters rather than letting punctuation alter the structural preflight pattern.
+ */
 function escapePattern(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-/** Recognize ordinary bold/plain Markdown request headings without judging their substantive decision. */
+/**
+ * Read the nearest preceding visible line as an optional plain/bold Markdown request identifier heading.
+ * Return its identity/location or undefined without borrowing an identifier from another request or judging its decision.
+ * Blank lines are skipped; the first unrelated visible line ends the search.
+ */
 function approvalHeading(lines, reasonLine) {
 
     // Use only the preceding visible heading, never an identifier borrowed from another question.
@@ -629,9 +790,9 @@ function approvalHeading(lines, reasonLine) {
 }
 
 /**
- * Preflight only the observable format of proposed conversation text. No application source is
- * loaded, no receipt is written, and syntax never establishes informed approval.
- * Independent and root reviewers still inspect the exact explanation and decision.
+ * Preflight one proposed conversation text for ordered nonempty policy fields, direct questions and governing links.
+ * Separate simultaneous requests and require distinct visible identifiers repeated in their own questions.
+ * Return format findings only: no source/receipt/approval is written, and independent/root semantic review remains necessary.
  */
 function checkApprovalRequest(options) {
 
@@ -647,6 +808,11 @@ function checkApprovalRequest(options) {
         if (field) fields.push({label: field[1], value: field[2], line});
     }
     const errors = [];
+
+    /**
+     * Append one one-based approval-format finding at the supplied zero-based source line.
+     * The message explains observable structure only; collecting it does not send a question or decide maintainer approval.
+     */
     function reject(line, message) {
         errors.push({line: line + 1, rule: 'approval-request-format', message});
     }
@@ -707,9 +873,9 @@ function checkApprovalRequest(options) {
 }
 
 /**
- * DBAL cannot import request-owned modules or contextual errors, including aliases,
- * namespace imports, re-exports, type imports and literal require/import calls.
- * Type-only DBAL contracts belong in src/types; aliases do not hide the module owner.
+ * Resolve a literal relative service dependency and compare its actual owner with request/controller error boundaries.
+ * Normalize supported emitted-js spelling and report a DBAL import violation with source location when matched.
+ * External modules and unrelated owners pass through; declaration contracts and callbacks retain their separate policy role.
  */
 function checkServiceDependency(root, file, source, node, specifier, config, errors) {
     if (!specifier.startsWith('.')) return;
@@ -721,11 +887,21 @@ function checkServiceDependency(root, file, source, node, specifier, config, err
         `Database service imports request-owned module ${specifier}; use a declaration contract or controller callback.`));
 }
 
-/** Inspect dependency syntax without evaluating or importing application code. */
+/**
+ * Inspect imports, reexports, type imports and literal require/import calls in one database-service source snapshot.
+ * Delegate each actual module specifier to owner validation without evaluating application code or import side effects.
+ * Aliased local names cannot change dependency ownership, while dynamic specifiers remain outside this bounded recognition.
+ */
 function checkService(root, file, source, config, errors) {
 
     // Inspect the import node's module, not the local identifier: named aliases,
     // namespaces and import-equals bindings all retain the same request owner.
+
+    /**
+     * Visit dependency syntax and pass only literal module identities to the shared service-owner check.
+     * Support named/namespace/equal/type imports and literal loading calls, then recurse through nested syntax.
+     * No application module is resolved for execution and no request-specific error policy moves into the DBAL.
+     */
     function visit(node) {
         if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
             checkServiceDependency(root, file, source, node, node.moduleSpecifier.text, config, errors);
@@ -744,8 +920,11 @@ function checkService(root, file, source, config, errors) {
     visit(source);
 }
 
-/** Runtime persistence is service-owned. Migrations and their exact shared helper
- * retain separately declared schema responsibilities, rather than a name-based exception. */
+/**
+ * Select backend sources subject to runtime ORM ownership after applying exact service/migration helper exceptions.
+ * Declaration files and configured DBAL services are excluded; migration scopes retain their declared schema responsibility.
+ * This is inventory classification, not a name-based exemption for arbitrary persistence code.
+ */
 function isRuntimeDatabaseSource(file, config) {
     const database = config.runtimeDatabaseAccess;
     return file.startsWith(database.directory + '/') && !file.endsWith('.d.ts')
@@ -754,16 +933,74 @@ function isRuntimeDatabaseSource(file, config) {
         && !database.migrationHelperFiles.includes(file);
 }
 
-/** Trace finite local ORM aliases through lexical symbols, never receiver names.
- * The in-memory program binds this file only: no application module, DB or library
- * implementation is loaded, and arbitrary dynamic/interprocedural data flow is unproved. */
+/**
+ * Build a noResolve/noLib single-file symbol model for explicit TypeORM and canonical datasource acquisition chains.
+ * Trace finite typed/local aliases, destructuring and ActiveRecord inheritance to a fixed point without loading libraries,
+ * application modules or database connections. Return bounded call/constructor provenance; dynamic cross-module data flow
+ * remains unproved and still requires human source review.
+ */
 function runtimeOrmBindings(file, source, config) {
     const program = ts.createProgram([source.fileName], {noResolve: true, noLib: true}, {
+
+        /**
+         * Supply only the requested in-memory source node when TypeScript asks for this file's syntax.
+         * Other names remain unavailable, preventing module/library discovery from broadening the inspection graph.
+         */
         getSourceFile: name => name === source.fileName ? source : undefined,
-        getDefaultLibFileName: () => '', writeFile() {}, getCurrentDirectory: () => '',
-        getDirectories: () => [], fileExists: name => name === source.fileName,
+
+        /**
+         * Return no default-library filename for this noLib symbol model.
+         * The checker needs local binding identity rather than installed ambient/runtime implementation declarations.
+         */
+        getDefaultLibFileName: () => '',
+
+        /**
+         * Discard any compiler output request in this read-only inspection host.
+         * No emitted application source, declarations or sibling JavaScript can be published through this adapter.
+         */
+        writeFile() {},
+
+        /**
+         * Supply an empty logical working directory for the isolated in-memory file model.
+         * noResolve prevents this host coordinate from selecting additional repository or dependency source owners.
+         */
+        getCurrentDirectory: () => '',
+
+        /**
+         * Expose no child directories to the single-file compiler host.
+         * Local syntax symbols suffice; directory traversal and external implementation discovery remain unavailable.
+         */
+        getDirectories: () => [],
+
+        /**
+         * Report existence only for this exact supplied source filename.
+         * The model never accepts a similarly named disk file or imports a runtime module to infer receiver provenance.
+         */
+        fileExists: name => name === source.fileName,
+
+        /**
+         * Return this exact source snapshot's text when requested, otherwise no file content.
+         * Both current and index inspection therefore bind their own supplied bytes without filesystem substitution.
+         */
         readFile: name => name === source.fileName ? source.text : undefined,
-        getCanonicalFileName: name => name, useCaseSensitiveFileNames: () => true, getNewLine: () => '\n',
+
+        /**
+         * Retain a requested filename's spelling as its identity within the single-file compiler model.
+         * No host filesystem case folding or realpath alias is inferred by this in-memory adapter.
+         */
+        getCanonicalFileName: name => name,
+
+        /**
+         * Treat logical compiler filenames as case-sensitive for stable exact snapshot binding.
+         * Physical repository containment is checked by source reading before this isolated model is created.
+         */
+        useCaseSensitiveFileNames: () => true,
+
+        /**
+         * Supply a fixed LF newline convention for any compiler-generated diagnostic/source formatting.
+         * The host writes no output and retains the original source bytes for actual locations and lexical symbols.
+         */
+        getNewLine: () => '\n',
     });
     const checker = program.getTypeChecker();
     const roles = new Map();
@@ -788,14 +1025,27 @@ function runtimeOrmBindings(file, source, config) {
     const globalCalls = new Set(['getRepository', 'getTreeRepository', 'getMongoRepository', 'getManager',
         'getConnection', 'createConnection', 'createQueryBuilder', 'getConnectionManager']);
 
+    /**
+     * Ask the isolated TypeScript checker for one supplied node's lexical symbol, or return undefined for absence.
+     * Symbols distinguish shadowed bindings without importing the runtime implementation or guessing by receiver spelling.
+     */
     function symbol(node) { return node && checker.getSymbolAtLocation(node); }
+
+    /**
+     * Strip supported transparent assertions, parentheses, nonnull and await wrappers from an expression.
+     * Return its underlying syntax or absence without invoking it; acquisition/call provenance is decided separately.
+     */
     function unwrap(node) {
         while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)
             || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node))) node = node.expression;
         return node;
     }
 
-    /** Resolve only explicit package/canonical-datasource imports, including literal require/import. */
+    /**
+     * Recognize a known namespace or literal unshadowed require/import of TypeORM or the canonical datasource.
+     * Use actual symbol bindings and admitted module identities; unsupported/dynamic expressions return undefined.
+     * No imported implementation executes while the checker classifies these source references.
+     */
     function moduleKind(node) {
         node = unwrap(node);
         if (!node) return undefined;
@@ -807,6 +1057,12 @@ function runtimeOrmBindings(file, source, config) {
         }
         return undefined;
     }
+
+    /**
+     * Classify one literal module identity as TypeORM or the exact configured datasource relative to the current file.
+     * Normalize supported relative js-to-ts spelling; unrelated package/path names return undefined.
+     * This owner comparison does not resolve arbitrary reexports or load another source module.
+     */
     function importedModule(specifier) {
         if (specifier === 'typeorm') return 'typeorm';
         if (!specifier.startsWith('.')) return undefined;
@@ -814,6 +1070,12 @@ function runtimeOrmBindings(file, source, config) {
         const expected = config.runtimeDatabaseAccess.dataSourceFile;
         return resolved === expected || resolved + '.ts' === expected ? 'source' : undefined;
     }
+
+    /**
+     * Record the actual imported binding's ORM type, datasource role or known TypeORM global-call acquisition.
+     * Use lexical symbols so local aliases retain owner provenance and same-named unrelated values gain no exemption.
+     * Only the declared package/canonical-source members seed the finite alias model.
+     */
     function bindImport(binding, imported, module) {
         const key = symbol(binding);
         if (module === 'typeorm' && ormTypes.has(imported)) types.set(key, ormTypes.get(imported));
@@ -822,7 +1084,11 @@ function runtimeOrmBindings(file, source, config) {
         if (module === 'typeorm' && globalCalls.has(imported)) calls.set(key, {owner: 'source', method: imported});
     }
 
-    /** Collect declarations before fixed-point alias tracing; symbols distinguish shadowed names. */
+    /**
+     * Collect supported imports and declaration nodes before fixed-point ORM provenance tracing.
+     * Retain explicit namespace/named/equal bindings and variable/type/property/class declarations without evaluating initializers.
+     * Forward local references can then participate in a finite symbol-based pass.
+     */
     function collect(node) {
         if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
             const module = importedModule(node.moduleSpecifier.text);
@@ -843,7 +1109,11 @@ function runtimeOrmBindings(file, source, config) {
         ts.forEachChild(node, collect);
     }
 
-    /** Only explicit ORM types and transparent local wrappers establish receiver provenance. */
+    /**
+     * Infer a bounded ORM receiver role from explicit imported types and transparent local wrappers.
+     * Respect lexical shadowing, namespace imports and actual declarations before treating standard utility wrappers as transparent.
+     * Unsupported type syntax returns undefined rather than inventing whole-program return-type or callback provenance.
+     */
     function typeRole(node) {
         if (!node) return undefined;
         if (ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node)) return node.types.map(typeRole).find(Boolean);
@@ -860,12 +1130,23 @@ function runtimeOrmBindings(file, source, config) {
             ?? (!binding?.declarations?.length && ['Readonly', 'Pick', 'Omit', 'Partial', 'Required', 'NonNullable'].includes(node.typeName.text)
                 ? typeRole(node.typeArguments?.[0]) : undefined);
     }
+
+    /**
+     * Map only known ORM owner members such as manager, queryRunner and dataSource to their resulting receiver role.
+     * Other properties return undefined, preventing arbitrary application member names from becoming persistence evidence.
+     */
     function memberRole(owner, member) {
         if (member === 'manager' && ['source', 'runner', 'repository'].includes(owner)) return 'manager';
         if (member === 'queryRunner' && owner === 'manager') return 'runner';
         if (member === 'dataSource' && ['manager', 'runner', 'repository', 'builder'].includes(owner)) return 'source';
         return undefined;
     }
+
+    /**
+     * Infer the receiver role produced by a recognized repository/manager/source/builder acquisition operation.
+     * Terminal builder reads/execution are not treated as further builders; unsupported operations return undefined.
+     * The result describes provenance for continued syntax tracing, not a query's runtime result or authorization.
+     */
     function resultRole(operation) {
         if (!operation) return undefined;
         if (['getRepository', 'getTreeRepository', 'getMongoRepository', 'getCustomRepository'].includes(operation.method)) return 'repository';
@@ -877,7 +1158,11 @@ function runtimeOrmBindings(file, source, config) {
         return undefined;
     }
 
-    /** Recognize typed receivers and local acquisition chains, without guessing unknown properties. */
+    /**
+     * Resolve known lexical bindings, constructors, calls and explicit ORM members to a receiver ownership role.
+     * Combine imported module identity with acquisition/member rules; unknown dynamic properties remain unclassified.
+     * This bounded recursion never evaluates the source expression or imports another implementation.
+     */
     function role(node) {
         node = unwrap(node);
         if (!node) return undefined;
@@ -894,11 +1179,23 @@ function runtimeOrmBindings(file, source, config) {
         }
         return undefined;
     }
+
+    /**
+     * Recognize a constructor's explicit imported/aliased ORM type or TypeORM namespace member.
+     * Return its provenance role or undefined for unrelated/unsupported expressions, without instantiating a class.
+     * The caller uses datasource construction identity separately from runtime CRUD operations.
+     */
     function constructorRole(node) {
         node = unwrap(node);
         if (ts.isIdentifier(node)) return types.get(symbol(node));
         return node && ts.isPropertyAccessExpression(node) && moduleKind(node.expression) === 'typeorm' ? ormTypes.get(node.name.text) : undefined;
     }
+
+    /**
+     * Classify a call or TypeORM sql tag using its actual bound callee/receiver provenance and known operation vocabulary.
+     * Allow fluent builder operations while limiting tagged templates to sql; template contents are not interpreted as SQL policy.
+     * Return owner/method evidence or undefined, with dynamic/interprocedural calls left for semantic inspection.
+     */
     function call(node) {
         const tagged = ts.isTaggedTemplateExpression(node);
         const expression = unwrap(tagged ? node.tag : node.expression);
@@ -956,13 +1253,20 @@ function runtimeOrmBindings(file, source, config) {
     return {call, constructorRole};
 }
 
-/** Flag recognizable runtime ORM operations outside Services in every source snapshot.
- * Bootstrap construction/initialization is distinct from CRUD; migrations retain their exact exceptions. */
+/**
+ * Report recognized runtime ORM operations outside configured database-service owners for this source snapshot.
+ * Use symbol-based bounded provenance, distinguish bootstrap datasource construction and apply only exact migration exceptions.
+ * One fluent chain produces one location; separate callback operations remain independently visible for review.
+ */
 function checkRuntimeDatabaseAccess(file, source, lineOffset, config, errors) {
     if (!isRuntimeDatabaseSource(file, config)) return;
     const bindings = runtimeOrmBindings(file, source, config);
 
-    /** A fluent chain is one location; separate callback operations keep their own findings. */
+    /**
+     * Inspect recognized calls/tags and datasource construction, avoiding duplicate findings on the same fluent chain.
+     * Append located runtime-owner violations and recurse so separate nested operations remain visible.
+     * The traversal executes neither SQL nor application callbacks and makes no SQL-text formatting claim.
+     */
     function visit(node) {
         let violation = (ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node)) && bindings.call(node);
         if (violation && (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent))
@@ -976,14 +1280,20 @@ function checkRuntimeDatabaseAccess(file, source, lineOffset, config, errors) {
     visit(source);
 }
 
-/** Only executable functions have bodies; function types are not anonymous operations. */
+/**
+ * Recognize executable function, method, constructor and accessor nodes that actually have bodies.
+ * Declaration-only callable types return false, keeping runtime readability coverage distinct from contract ownership.
+ */
 function isOperation(node) {
     return (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)
         || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)
         || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) && node.body !== undefined;
 }
 
-/** Assigned callbacks retain descriptive names; ordinary expression selectors stay simple. */
+/**
+ * Select an executable operation's declared name, constructor identity or owning variable/property name.
+ * Return null for an unnamed expression callback; this is readable source identity rather than runtime function-name inference.
+ */
 function operationName(node, source) {
     if (node.name) return node.name.getText(source);
     if (ts.isConstructorDeclaration(node)) return 'constructor';
@@ -993,14 +1303,18 @@ function operationName(node, source) {
 }
 
 /**
- * This is a coverage heuristic for the existing nontrivial-code comment requirement,
- * not a complexity score or a new formatting limit. Control-flow blocks, iteration,
- * exception handling and nested operations need an explicit maintainer explanation.
- * Nested functions are reviewed separately instead of inflating their parent's flow.
+ * Detect the existing bounded readability trigger from control-flow blocks, loops, exception handling and nested operations.
+ * Inspect a block body while leaving nested operation flow to its own review; expression-only selectors remain simple.
+ * This is a coverage heuristic, not a complexity score, formatting limit or replacement for every-method human documentation review.
  */
 function isNontrivial(node) {
     if (!ts.isBlock(node.body)) return false;
     let nontrivial = false;
+
+    /**
+     * Walk the current operation's control flow until loops/blocks/try/switch or a nested operation establish the trigger.
+     * Do not descend into nested function bodies, which receive their own readability coverage rather than inflating this owner.
+     */
     function visit(child) {
 
         // Nested operations get their own coverage; their body must not be
@@ -1021,10 +1335,20 @@ function isNontrivial(node) {
     return nontrivial;
 }
 
-/** Recognize actual comments, not comment-like text inside a string or template. */
+/**
+ * Detect parser-owned leading/trailing comment trivia physically inside one executable body.
+ * Walk actual token boundaries so template/string text cannot masquerade as explanatory code comments.
+ * Return presence only; usefulness, accuracy and logical-block completeness still require human semantic inspection.
+ */
 function hasBodyComment(body, source) {
     let commented = false;
     const start = body.getStart(source);
+
+    /**
+     * Inspect this syntax/token boundary's real comment ranges and recurse through punctuation children.
+     * Only ranges inside the enclosing body count, including comments just after an opening brace or before an empty close.
+     * No context-free scan mistakes literal template text for documentation.
+     */
     function visit(node) {
 
         // Parser-owned token boundaries correctly handle template substitutions.
@@ -1043,32 +1367,51 @@ function hasBodyComment(body, source) {
     return commented;
 }
 
-/** Function contracts may sit on a declaration or its owning named variable/property. */
+/**
+ * Check leading comment-trivia presence on an operation's actual declaration or owning variable/property.
+ * The result establishes a measurable location only, without judging depth, parameters, usefulness or semantic accuracy.
+ */
 function hasContractComment(node, source) {
     const owner = contractOwner(node);
     return (ts.getLeadingCommentRanges(source.text, owner.getFullStart()) ?? []).length > 0;
 }
 
-/** A named arrow's contract belongs to its variable/property, before the arrow itself. */
+/**
+ * Locate the declaration statement/property that owns a named arrow's leading contract comment.
+ * Ordinary function/method nodes remain their own owner; this keeps comment-only changes within the same source responsibility.
+ */
 function contractOwner(node) {
     if (ts.isVariableDeclaration(node.parent)) return node.parent.parent.parent;
     if (ts.isPropertyAssignment(node.parent) || ts.isPropertyDeclaration(node.parent)) return node.parent;
     return node;
 }
 
-/** A touched operation includes its leading contract, so comment edits get reviewed too. */
+/**
+ * Compare one operation's leading contract through body-end source lines with supplied changed ranges and block offset.
+ * Return true on any overlap, so edits to an explanation cannot escape review merely by leaving executable lines unchanged.
+ */
 function isTouched(node, source, lineOffset, ranges) {
     const start = source.getLineAndCharacterOfPosition(contractOwner(node).getFullStart()).line + 1 + lineOffset;
     const end = source.getLineAndCharacterOfPosition(node.end).line + 1 + lineOffset;
     return ranges.some(range => range.start <= end && range.end >= start);
 }
 
-/** Check nontrivial touched methods while preserving established short callback patterns. */
+/**
+ * Check touched executable operations meeting the bounded nontrivial heuristic for comment presence and anonymous nesting.
+ * Count reviewed operations and append located findings while preserving ordinary short callback patterns.
+ * The printed human criteria still require substantive every-method contracts and meaningful implementation-block explanations.
+ */
 function checkOperations(file, source, lineOffset, ranges, errors) {
     let reviewedOperations = 0;
 
     // Presence is the measurable minimum. The separately printed human criteria
     // still require accurate contracts and purposeful internal step explanations.
+
+    /**
+     * Apply touched/nontrivial coverage to each operation, then check its comment location and enclosing operation names.
+     * Flag nested complex anonymous ownership rather than treating named helpers as prohibited nesting.
+     * Recurse so each actual operation receives independent coverage; syntax presence alone is never semantic acceptance.
+     */
     function visit(node) {
         if (isOperation(node) && isTouched(node, source, lineOffset, ranges) && isNontrivial(node)) {
             reviewedOperations += 1;
@@ -1091,7 +1434,11 @@ function checkOperations(file, source, lineOffset, ranges, errors) {
     return reviewedOperations;
 }
 
-/** Parse Vue through its public compiler; both script blocks retain original line numbers. */
+/**
+ * Return source text blocks with original line offsets, parsing Vue through its public SFC compiler only when needed.
+ * Ordinary files remain one block; Vue script/scriptSetup are inspected independently and external script owners throw.
+ * Template/style content stays outside this engineering parser's claims and needs its own source review.
+ */
 function sourceBlocks(file, text) {
     if (!file.endsWith('.vue')) return [{text, lineOffset: 0}];
 
@@ -1112,11 +1459,20 @@ function sourceBlocks(file, text) {
     return blocks;
 }
 
-/** Collect parser-owned comments without reading comment-like bytes in strings or template text. */
+/**
+ * Collect unique parser-owned comment ranges throughout a source file and return them in source order.
+ * Traverse token punctuation as well as statements, preserving comments around otherwise empty braces.
+ * Literal comment-like bytes in strings/templates never become layout evidence.
+ */
 function codeComments(source) {
     const comments = new Map();
 
     // Token boundaries include comments after braces and before an otherwise empty block closes.
+
+    /**
+     * Read leading/trailing trivia ranges at this parser node, deduplicate by source offset and visit its token children.
+     * The enclosing collector retains actual comment identity without scanning raw string/template contents as prose.
+     */
     function visit(node) {
         const ranges = [...ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? [],
             ...ts.getTrailingCommentRanges(source.text, node.end) ?? []];
@@ -1127,21 +1483,167 @@ function codeComments(source) {
     return [...comments.values()].sort((left, right) => left.pos - right.pos);
 }
 
-/** Check observable layout and class ownership; meaningful explanations and cohesive owners still need review. */
-function checkSourceLayout(file, source, lineOffset, ranges, errors) {
+/**
+ * Determine whether a built-in value name is shadowed in the source or an optional constructor scope.
+ * Family inspection recognizes native Error inheritance and two diagnostic calls only when an import,
+ * variable, function, class or parameter cannot replace that global. Type-only declarations introduce no value.
+ */
+function shadowsFamilyGlobal(source, name, constructor) {
+
+    /**
+     * Match identifiers recursively inside an actual binding pattern.
+     * Destructured aliases can shadow native Error/Date just as ordinary local names can.
+     */
+    function bindsName(binding) {
+        if (ts.isIdentifier(binding)) return binding.text === name;
+        return binding.elements.some(element => ts.isBindingElement(element) && bindsName(element.name));
+    }
+
+    /**
+     * Inspect one top-level runtime declaration without interpreting imported implementations.
+     * Type-only imports and declarations have no runtime binding, while actual imports and named values do.
+     */
+    function shadowsBinding(statement) {
+        if (ts.isImportDeclaration(statement)) {
+            const clause = statement.importClause;
+            if (!clause || clause.isTypeOnly) return false;
+            if (clause.name?.text === name) return true;
+            const bindings = clause.namedBindings;
+            return bindings && (ts.isNamespaceImport(bindings) ? bindings.name.text === name
+                : bindings.elements.some(binding => !binding.isTypeOnly && binding.name.text === name));
+        }
+        if (ts.isVariableStatement(statement)) {
+            return statement.declarationList.declarations.some(declaration => bindsName(declaration.name));
+        }
+        return !ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement) && statement.name?.text === name;
+    }
+    if (source.statements.some(shadowsBinding)) return true;
+    if (!constructor) return false;
+    let local = false;
+
+    /**
+     * Inspect constructor parameters and local declarations for the same binding identity.
+     * A parameter or local Error/Date must not gain the native diagnostic-call exception.
+     */
+    function inspectLocal(node) {
+        if ((ts.isParameter(node) || ts.isVariableDeclaration(node)) && bindsName(node.name)) local = true;
+        if (!local) ts.forEachChild(node, inspectLocal);
+    }
+    inspectLocal(constructor);
+    return local;
+}
+
+/**
+ * Recognize simple error construction without admitting arbitrary work merely because it is in a constructor.
+ * Inspect parameters as well as the body: assignments may retain this error's fields, and native super,
+ * stack capture and retry-time measurement may run. Loops, recovery, callbacks and other effects require
+ * a distinct implementation owner. This syntax boundary supplements, rather than proves, semantic cohesion.
+ */
+function isMundaneErrorConstructor(constructor, source) {
+    let allowed = true;
+
+    // Inspect nested nodes too: an initializer or argument must not conceal a second operation.
+
+    /**
+     * Inspect every constructor node for forbidden control flow, nested implementations, effects and nonlocal assignments.
+     * Permit only actual unshadowed diagnostic intrinsics, native super and this-field retention; a disallowed node stops admission.
+     * This syntax pass supplements family semantic review rather than proving arbitrary parameter/decorator purity.
+     */
+    function inspect(node) {
+        if (!allowed) return;
+        if (node !== constructor && (ts.isFunctionLike(node) || ts.isClassLike(node))
+            || ts.isIterationStatement(node, false) || ts.isSwitchStatement(node) || ts.isTryStatement(node)
+            || ts.isThrowStatement(node) || ts.isAwaitExpression(node) || ts.isYieldExpression(node)
+            || ts.isNewExpression(node) || ts.isDeleteExpression(node)) allowed = false;
+        if (ts.isCallExpression(node)) {
+            const call = node.expression;
+            const native = call.kind === ts.SyntaxKind.SuperKeyword
+                || ts.isPropertyAccessExpression(call) && ts.isIdentifier(call.expression)
+                    && ((call.expression.text === 'Error' && call.name.text === 'captureStackTrace')
+                        || (call.expression.text === 'Date' && call.name.text === 'now'))
+                    && !shadowsFamilyGlobal(source, call.expression.text, constructor);
+            if (!native) allowed = false;
+        }
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+            && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+            && !(ts.isPropertyAccessExpression(node.left) && node.left.expression.kind === ts.SyntaxKind.ThisKeyword)) {
+            allowed = false;
+        }
+        if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+            && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)) allowed = false;
+        ts.forEachChild(node, inspect);
+    }
+    inspect(constructor);
+    return allowed;
+}
+
+/**
+ * Permit only configured dedicated families with the corresponding native declaration shape.
+ * Metadata families contain property-only inheritance/embeddings. Error families follow an unshadowed
+ * built-in or same-file Error chain and contain only fields and mundane constructors. Mixed top-level
+ * operations, nested classes, extra methods and inheritance cycles retain the ordinary ownership finding.
+ */
+function isDedicatedClassFamily(file, source, classes, config) {
+    const kind = config.classFamilyOwners[file];
+    if (!kind || source.statements.some(statement => !ts.isImportDeclaration(statement)
+        && !ts.isClassDeclaration(statement) && !ts.isEmptyStatement(statement))) return false;
+    if (classes.some(node => !ts.isClassDeclaration(node) || node.parent !== source || !node.name)) return false;
+    if (classes.some(node => node.heritageClauses?.some(clause => clause.types.some(parent => !ts.isIdentifier(parent.expression))))) return false;
+    const named = new Map(classes.map(node => [node.name.text, node]));
+    const nativeErrors = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError', 'AggregateError']);
+
+    // Resolve inheritance inside this actual source; a class named Error cannot certify itself.
+
+    /**
+     * Follow this dedicated family's local superclass chain to an actual unshadowed native Error subtype.
+     * Reject cycles, missing/multiple/unsupported parents and competing global bindings rather than trusting a class's name.
+     * The per-chain seen set terminates recursion without changing any runtime inheritance or constructor behavior.
+     */
+    function inheritsError(node, seen = new Set()) {
+        if (seen.has(node)) return false;
+        seen.add(node);
+        const parent = node.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types;
+        if (parent?.length !== 1 || !ts.isIdentifier(parent[0].expression)) return false;
+        const name = parent[0].expression.text;
+        const local = named.get(name);
+        return local ? inheritsError(local, seen) : nativeErrors.has(name) && !shadowsFamilyGlobal(source, name);
+    }
+
+    /**
+     * Admit declaration-only fields and, for error families, the bounded constructor form above.
+     * Field initializers and all other methods retain their own implementation responsibility.
+     */
+    function allowedMember(member) {
+        if (ts.isPropertyDeclaration(member)) return !member.initializer && !ts.isComputedPropertyName(member.name);
+        return kind === 'errors' && ts.isConstructorDeclaration(member) && isMundaneErrorConstructor(member, source);
+    }
+    return classes.every(node => (kind === 'metadata' || inheritsError(node)) && node.members.every(allowedMember));
+}
+
+/**
+ * Inspect one supplied source snapshot for runtime class ownership and touched full-line comment layout.
+ * Allow only exact configured mundane families after declaration-shape admission, preserve comment-block separation and
+ * flag opaque requirement codes in prose. Cohesive subdomains, explanation depth and duplicate semantics remain human work.
+ */
+function checkSourceLayout(file, source, lineOffset, ranges, config, errors) {
     const lines = source.text.split(/\r\n?|\n/u);
     const classes = [];
 
     // Runtime class declarations and expressions both introduce implementation ownership.
+
+    /**
+     * Collect actual runtime class declarations/expressions recursively while excluding ambient declare-only classes.
+     * The resulting inventory feeds ownership admission; nesting does not hide an additional implementation behind another class.
+     */
     function collectClasses(node) {
         if ((ts.isClassDeclaration(node) || ts.isClassExpression(node))
             && !node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword)) classes.push(node);
         ts.forEachChild(node, collectClasses);
     }
     collectClasses(source);
-    if (!file.endsWith('.d.ts') && classes.length > 1) {
+    if (!file.endsWith('.d.ts') && classes.length > 1 && !isDedicatedClassFamily(file, source, classes, config)) {
         errors.push(finding(file, source, classes[1], lineOffset, 'implementation-owner',
-            'Multiple executable classes need distinct implementation files and direct caller adoption.'));
+            'Multiple executable classes need distinct owners unless they form a configured mundane abstract/metadata or error family.'));
     }
 
     // Consecutive full-line // lines are one prose block; only its opener needs separation.
@@ -1172,8 +1674,12 @@ function checkSourceLayout(file, source, lineOffset, ranges, errors) {
     }
 }
 
-/** Inspect authored application, test and tooling layout without executing any source or fixture text. */
-function checkAuthoredLayout(options, errors) {
+/**
+ * Inspect touched or explicitly all authored application/test/tooling script owners from Git without executing fixture text.
+ * Honor exact readability file selection, isolate actual Vue scripts and reject parse failures visibly.
+ * Pass current line ranges and configured class-family ownership to layout checks without changing source or baselines.
+ */
+function checkAuthoredLayout(options, config, errors) {
     const files = git(options.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
         .split('\0').filter(Boolean).map(toPosix);
     const changed = options.all ? undefined : changedRanges(options.root);
@@ -1187,15 +1693,15 @@ function checkAuthoredLayout(options, errors) {
         for (const block of sourceBlocks(file, readSource(options.root, file))) {
             const source = ts.createSourceFile(file + '.ts', block.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
             if (source.parseDiagnostics.length) throw new Error(`Cannot parse source layout: ${file}`);
-            checkSourceLayout(file, source, block.lineOffset, ranges, errors);
+            checkSourceLayout(file, source, block.lineOffset, ranges, config, errors);
         }
     }
 }
 
 /**
- * Inspect separately changed index contents. A staged violation must remain visible
- * when a later worktree edit restores HEAD. Unchanged legacy index sources are not
- * another task delta; the complete working-source boundary inventory is checked above.
+ * Inspect separately changed index blobs against HEAD without checkout, reset or staging mutations.
+ * Apply declaration-file, Session, runtime ORM and DBAL boundaries independently of current worktree restoration;
+ * scope only readability/layout to selected files and tag all new findings as index evidence before returning coverage counts.
  */
 function checkStagedSources(options, config, errors) {
     const changed = changedRanges(options.root, true);
@@ -1220,7 +1726,7 @@ function checkStagedSources(options, config, errors) {
             checkRuntimeDatabaseAccess(file, source, block.lineOffset, config, errors);
             if (file.startsWith(config.databaseServiceDirectory + '/')) checkService(options.root, file, source, config, errors);
             if (!options.files.length || options.files.includes(file)) {
-                checkSourceLayout(file, source, block.lineOffset, ranges, errors);
+                checkSourceLayout(file, source, block.lineOffset, ranges, config, errors);
                 reviewedOperations += checkOperations(file, source, block.lineOffset, ranges, errors);
             }
         }
@@ -1229,9 +1735,11 @@ function checkStagedSources(options, config, errors) {
     return {checkedSources: checked, reviewedOperations};
 }
 
-/** Detect stale emitted siblings at the existing static-review boundary.
- * Inspect every authored consumer root, but only the root-level configurations
- * in '.', so build/dependency directories never become another source tree. */
+/**
+ * Inventory exact TS-to-JS/MTS-to-MJS/CTS-to-CJS sibling collisions beneath authored source/test/tooling roots.
+ * Inspect only root-level configs in the repository root, excluding declaration files and avoiding dependency/build-tree recursion.
+ * Append shadowing findings without removing generated files or claiming which external process emitted them.
+ */
 function checkEmittedJavascriptSiblings(root, errors) {
     for (const directory of ['src', 'tests', 'scripts', '.']) {
         const absolute = path.join(root, directory);
@@ -1250,15 +1758,19 @@ function checkEmittedJavascriptSiblings(root, errors) {
     }
 }
 
-/** Declaration/DBAL/session boundaries apply to the entire authored inventory.
- * Readability applies to touched operations, avoiding an unrelated formatting sweep. */
+/**
+ * Build the current engineering report from validated policy config, complete ownership inventories and touched readability scope.
+ * Check emitted siblings, declaration placement, layout, Session/runtime ORM/DBAL boundaries and separate staged changes.
+ * Return measured coverage/findings plus explicit human-review limits; a clean syntax report never proves business correctness,
+ * authorization provenance, comment quality or whole-program duplicate freedom.
+ */
 function buildReport(options) {
     const config = JSON.parse(readSource(options.root, 'docs/policies/development-check.json'));
     validateConfig(config);
     const errors = [];
     checkEmittedJavascriptSiblings(options.root, errors);
     checkDeclarationPlacement(options.root, config, errors);
-    checkAuthoredLayout(options, errors);
+    checkAuthoredLayout(options, config, errors);
     const files = sourceInventory(options.root);
     for (const file of options.files) {
         if (!files.includes(file) || !fs.existsSync(path.join(options.root, file))
@@ -1296,7 +1808,7 @@ function buildReport(options) {
     }
 
     // A fixture with no initial commit can use --all for its untracked sources.
-    // Normal agent checks require HEAD and also certify the separately staged delta.
+    // Normal agent checks require HEAD and also inspect the separately staged delta.
     const staged = !hasGitHead(options.root) ? {checkedSources: 0, reviewedOperations: 0, inspected: false}
         : {...checkStagedSources(options, config, errors), inspected: true};
     return {checkedSources, checkedServiceSources, checkedRuntimeDatabaseSources, reviewedOperations, readabilityFiles, staged,
@@ -1308,7 +1820,12 @@ function buildReport(options) {
         ]};
 }
 
-/** Fail on observable violations or unavailable prerequisites, without hiding failures. */
+/**
+ * Run the requested read-only admission/source mode and print JSON or human-readable findings with its actual status.
+ * Load TypeScript lazily only for source review; verification/approval/emitted-sibling metadata modes avoid application parsing.
+ * Observable findings and unavailable prerequisites exit unsuccessfully rather than manufacturing a clean result.
+ * No mode launches application/test commands, edits source or cancels an active verification workload.
+ */
 async function main() {
     try {
         const options = parseOptions(process.argv.slice(2));

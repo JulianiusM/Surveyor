@@ -1,3 +1,7 @@
+# Owns the Drivers list API for offered rides, passenger assignments, list metadata and feature settings.
+# Responses carry the source-admitted ride/assignee projections; commands retain their actual comparison/admission inputs.
+# Neutral list creation and metadata shapes reference common.yaml, while Drivers-specific collections remain here.
+# Both runtimes generate the same contract; capacity, ownership and write authorization remain server decisions.
 schemas:
   DriversCreateEntry:
     $ref: ./common.yaml#/schemas/EntityCreationEntry
@@ -250,27 +254,7 @@ schemas:
         minimum: 1
         maximum: 2147483647
   DriversCreateInput:
-    type: object
-    additionalProperties: false
-    required:
-      - title
-      - description
-      - eventId
-      - defaultPermissions
-    properties:
-      title:
-        type: string
-        minLength: 1
-        maxLength: 255
-      description:
-        type:
-          - string
-          - "null"
-        maxLength: 65535
-      eventId:
-        $ref: ./common.yaml#/schemas/NullableUuid
-      defaultPermissions:
-        $ref: "#/schemas/PermissionDefaults"
+    $ref: ./common.yaml#/schemas/ListCreationInput
   DriversCreated:
     $ref: ./common.yaml#/schemas/EntityCreationResult
   MutationResult:
@@ -375,37 +359,8 @@ schemas:
         type: string
         format: binary
   DriversDuplicate:
-    type: object
-    additionalProperties: false
-    required:
-      - title
-      - description
-      - eventId
-      - defaultPermissions
-      - formContext
-    properties:
-      title:
-        type: string
-        maxLength: 255
-      description:
-        type:
-          - string
-          - "null"
-        maxLength: 65535
-      eventId:
-        $ref: ./common.yaml#/schemas/NullableUuid
-      defaultPermissions:
-        $ref: "#/schemas/PermissionDefaults"
-      formContext:
-        $ref: "#/schemas/DriversCreateContext"
-      selectedEvent:
-        description: Present only when eventId context was requested. Authorized initial URL selection, independently of the duplicated source's
-          parent event.
-        anyOf:
-          - $ref: ./events.yaml#/schemas/EventPickerOption
-          - type: "null"
-    description: Drivers duplication copies root metadata and audience defaults, without offered rides, assignments, image,
-      administrators, archive state or source event membership.
+    $ref: ./common.yaml#/schemas/ListDuplicateFields
+    description: Drivers duplication copies root metadata and audience defaults, without offered rides, assignments, image, administrators, archive state or source event membership.
   DriversEventOption:
     $ref: ./events.yaml#/schemas/EventPickerOption
   DriversEventOptions:

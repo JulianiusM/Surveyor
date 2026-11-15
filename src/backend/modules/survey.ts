@@ -14,14 +14,27 @@
  * limitations under the License.
  */
 
-import type {Survey} from './database/entities/surveys/Survey';
-import type {SessionLike} from '../../types/PermissionTypes';
-import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../types/SurveyTypes';
-import * as surveyService from './database/services/SurveyService';
-import {ExpectedError} from './lib/expectedError';
-import type {SurveyAnswerRecord} from '../../types/SurveyServerTypes';
+/**
+ * Owns the existing standalone Survey choice-addition and personal ballot-replacement decisions.
+ * Adapters admit the Survey/Profile first; this feature validates choice presence and every submitted answer
+ * against the actual Survey choices before delegating persistence. Replacement retains the established separate
+ * delete/save sequence, including its failure/concurrency limits, rather than creating an additional transaction.
+ * These operations load no named-results projection and do not apply general entity administrator permissions.
+ */
 
-/** Add one admitted recurring choice through its existing unique persistence constraint. */
+import type {Survey} from './database/entities/surveys/Survey';
+import type {SessionLike} from '../../types/server/PermissionTypes';
+import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../types/shared/SurveyTypes';
+import * as surveyService from './database/services/SurveyService';
+import {ExpectedError} from './lib/errors';
+import type {SurveyAnswerRecord} from '../../types/server/SurveyServerTypes';
+import {surveyAnswers} from '../../common/generated/domainChoices';
+
+/**
+ * Add the supplied weekday/occurrence to an already admitted Survey through its existing uniqueness constraint.
+ * Reject a missing selection locally, then let the DBAL insert the choice and propagate native failure.
+ * Canonical vocabulary decoding remains with the adapter; this feature adds no duplicate precheck or ballot write.
+ */
 export async function addCombination(survey: Survey, weekday: WeekDay, nth: WeekInMonth) {
     if (!weekday || !nth) throw new ExpectedError('Invalid selection', 'error', 400);
     await surveyService.addCombination(survey.id, weekday, nth);
@@ -43,7 +56,7 @@ export async function submitResponses(survey: Survey, session: SessionLike, body
             const parsedId = Number(combId);
             return !Number.isInteger(parsedId)
                 || !allowedCombinationIds.has(parsedId)
-                || !['yes', 'maybe', 'no', ''].includes(answer ?? '');
+                || (answer ?? '') !== '' && !surveyAnswers.includes(answer as NonNullable<SurveyAnswer>);
         });
         if (hasInvalidEntry) {
             throw new ExpectedError('Invalid survey response', 'error', 400, {}, {cause: 'SURVEY_RESPONSE_INVALID'});

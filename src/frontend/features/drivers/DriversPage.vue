@@ -1,32 +1,43 @@
 <script setup lang="ts">
+
+/**
+ * Owns the mounted Drivers list page and adapts its passenger/offer interactions to shared list owners.
+ * The route selects list identity; shared detail/command owners retain saved projection, read recovery,
+ * departure protection and confirmed/unknown outcomes. Drivers keeps only its lexical Quick Add
+ * description/capacity, settings selection and initiating-control identity. Inline description/capacity
+ * edits retain the supplied comparison token and raw SQL-bound capacity value; offering Profile names
+ * remain read-only. Shared reorder/capacity/assignee controls preserve ordinary saved order and
+ * privacy. Server owners retain authority, creator attribution, membership/capacity and persistence;
+ * refresh never replaces another editor's unfinished draft or implies assignment permission from a badge.
+ */
+
+
 import {listCapacityState} from '../../../common/lib/listCapacity';
-import type {
-    DriversApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, DriversInlineField,
-} from '../../../types/FrontendListTypes';
+import type {DriversApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, DriversInlineField} from '../../../types/browser/FrontendListTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useDriversApi} from './api';
 import {useFrontend} from '../../app/context';
-import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
-import {overviewKeys, driversKeys} from '../../app/queryKeys';
-import {usePageTitle} from '../../composables/pageTitle';
-import {listProblemKey, useListCommands, useListDetail} from '../../composables/listDetail';
-import {useListReorder} from '../../composables/listReorder';
-import {useListActions} from '../../composables/listActions';
-import ActionButton from '../../components/ActionButton.vue';
-import InlineCell from '../../components/InlineCell.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import EntityDetailReadState from '../../components/EntityDetailReadState.vue';
+import {evictQueryFamilies, retireQueryFamily} from '../../app/queries/queryCache';
+import {overviewKeys, driversKeys} from '../../app/queries/queryKeys';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {listProblemKey, useListCommands, useListDetail} from '../../composables/entity/listDetail';
+import {useListReorder} from '../../composables/entity/listReorder';
+import {useListActions} from '../../composables/entity/listActions';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import InlineCell from '../../components/forms/InlineCell.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import EntityDetailReadState from '../../components/entity/EntityDetailReadState.vue';
 import DriversSettings from './DriversSettings.vue';
-import EntityHeader from '../../components/EntityHeader.vue';
-import EntityDescription from '../../components/EntityDescription.vue';
-import EntityAssignees from '../../components/EntityAssignees.vue';
-import EntityAssignmentActions from '../../components/EntityAssignmentActions.vue';
-import EntityQuickAdd from '../../components/EntityQuickAdd.vue';
-import EntityListCounters from '../../components/EntityListCounters.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import FormField from '../../components/FormField.vue';
+import EntityHeader from '../../components/entity/EntityHeader.vue';
+import EntityDescription from '../../components/entity/EntityDescription.vue';
+import EntityAssignees from '../../components/entity/EntityAssignees.vue';
+import EntityAssignmentActions from '../../components/entity/EntityAssignmentActions.vue';
+import EntityQuickAdd from '../../components/entity/EntityQuickAdd.vue';
+import EntityListCounters from '../../components/entity/EntityListCounters.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import FormField from '../../components/forms/FormField.vue';
 
 const route = useRoute();
 const context = useFrontend();
@@ -81,6 +92,13 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
     assign: (itemId, assigned, scope) => api.assign(listId.value, itemId, assigned, scope),
     removeItem: (itemId, scope) => api.deleteItem(listId.value, itemId, scope),
     removeAssignment: (assignmentId, scope) => api.removeAssignment(listId.value, assignmentId, scope),
+
+    /**
+     * Collect current Drivers Quick Add values when the shared list-action owner dispatches this scoped operation.
+     * Use the active Profile's name as the read-only offering title, retain description and
+     * apply the existing numeric/blank-capacity fallback. Return the actual API result without
+     * inventing offer identity or optimistic membership; server attribution/authority remain mandatory.
+     */
     addItem(scope) {
 
         // The offering profile supplies its readonly title. Keep the raw
@@ -88,6 +106,13 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
         return api.addItem(listId.value, {title: context.session.value?.activeProfile?.name ?? '',
             description: freshItem.description, maxAssignees: Number(freshItem.maxAssignees) || 1}, scope);
     },
+
+    /**
+     * Release only this page's Quick Add description/capacity to their empty/default values.
+     * The shared action owner chooses when confirmed creation or explicit review permits
+     * release. This callback changes no saved offer, passenger assignment or settings draft
+     * and does not infer nonpersistence from a missing response.
+     */
     resetItem() { Object.assign(freshItem, {description: '', maxAssignees: 1}); },
     messages: {assigned: 'drivers.itemAssigned', unassigned: 'drivers.itemUnassigned',
         confirmDelete: 'drivers.confirmDeleteItem', deleted: 'drivers.itemDeleted'},
@@ -102,6 +127,13 @@ watch(listId, () => {
     reorder.reset();
     Object.assign(freshItem, {description: '', maxAssignees: 1});
 });
+
+/**
+ * Close local settings and retire this actor/list's private resource projections after the supplied denial.
+ * Preserve observed error-only queries for same-route explicit recovery and evict related
+ * Event/Overview discovery through shared owners. Current command receipts retain their
+ * independent lifetime; this callback sends no write or automatic retry.
+ */
 function revokeAccess(failure: Error): void {
     editorOpen.value = false;
 
@@ -115,9 +147,12 @@ function revokeAccess(failure: Error): void {
     void evictQueryFamilies(context.queryClient, [driversKeys.events(actor), overviewKeys.all(actor)]);
 }
 
-/** Retire settings authority independently of detail admission. A fresh list read
- * decides which page/self-membership actions remain available; cancellation and
- * route/actor checks prevent this retired editor from refreshing another list. */
+/**
+ * Close Drivers settings and retire only its private editor family before safe detail recovery.
+ * Pass current list identity so route/actor replacement cannot redirect recovery into a
+ * different list. Settings withdrawal alone does not deny independently admitted detail
+ * or self-membership, and it changes no persisted permission or feature field.
+ */
 async function settingsAccessLost(): Promise<void> {
     editorOpen.value = false;
     const actor = context.session.value?.context;
@@ -127,9 +162,12 @@ async function settingsAccessLost(): Promise<void> {
 
 
 
-/** Adapt one reviewed inline field without replacing unrelated item values.
- * The editor supplies its captured token; raw capacity input is deliberately
- * left to the shared server/SQL boundary instead of coerced by this component. */
+/**
+ * Save exactly the supplied InlineCell field/value/token for its admitted saved Drivers offer.
+ * Description retains the existing empty-to-null normalization; capacity remains the raw
+ * lexical string for the server/SQL boundary. Return shared command confirmed success
+ * to the inline draft owner without collecting unrelated values or editing the driver name.
+ */
 async function patch(
     item: Item,
     field: DriversInlineField,
@@ -153,6 +191,13 @@ async function patch(
 const reorder = useListReorder({
     available: () => !!data.value?.capabilities?.reorder && !!data.value.orderToken && !blocked.value && !editing.value,
     ids: () => items.value.map(item => item.id), token: () => data.value?.orderToken,
+
+    /**
+     * Dispatch the shared reorder owner's captured complete offer ID order and comparison token for this list.
+     * Reuse the page command's validation/refresh/uncertainty lifetime and existing success
+     * wording. The gesture owner protects active editors and admission; this adapter changes
+     * no DOM/saved order optimistically and does not retry unknown order delivery.
+     */
     submit: (ids, token) => command.run(scope => api.reorder(listId.value, ids, token, scope), true, false,
         {success: 'common.orderSaved'}),
 });

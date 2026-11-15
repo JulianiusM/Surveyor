@@ -1,7 +1,17 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises real route classification, SSR/bootstrap retirement and document-replacement recovery.
+ * Controlled lazy failures and HTTP projections distinguish unavailable release chunks from ordinary bugs,
+ * static denial from admitted dynamic content, and a new route/actor from an obsolete visit's outcome.
+ * Mounted cases retain real initialization, query observers and update guards while replacing only delivery
+ * and final reload. These client/SSR witnesses establish no server authorization or persisted Session behavior.
+ */
+
+import type {SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {createMemoryHistory, createRouter} from 'vue-router';
@@ -10,7 +20,7 @@ import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/c
 import {render} from '../../src/frontend/app/entry-server';
 import {frontendRoutes} from '../../src/frontend/routes';
 
-const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous',
+const session: SessionViewContract & TestSessionProof = {kind: 'anonymous',
     deployment: {buildId: 'route-fixture', apiCompatibility},
     context: 'route-fixture-context', csrfToken: 'route-fixture-csrf', locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -47,14 +57,22 @@ const firstList = '22222222-2222-4222-8222-222222222222';
 const secondList = '33333333-3333-4333-8333-333333333333';
 const firstPacking = `/packing/${firstList}`;
 
-/** Keep the real SSR tree, initialization, router, admission, validation and
- * update coordinator. Only HTTP and the final document reload are substituted;
- * mounting is essential because denial retires bootstrap during component setup. */
+/**
+ * Mount the real SSR tree, initialization, router, admission, validation and update coordinator.
+ * initial selects direct denied bootstrap versus navigation from the landing page. Only HTTP and final reload
+ * are substituted; component setup must actually retire the denial bootstrap. Return the mounted host, mutable
+ * remote projection and real context/router, with asynchronous teardown registered before later case assertions.
+ */
 async function mountedDenial(initial: boolean) {
     const state = {denied: true, session};
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
     const request = vi.fn(readProjection);
 
+    /**
+     * Supply only Session, Packing entry and ordinary detail responses selected by the actual Request URL.
+     * The first resource can change from denial to render while another stays admitted, and all replies carry
+     * the controlled current actor header. Unexpected reads reject instead of silently receiving unrelated data.
+     */
     async function readProjection(input: RequestInfo | URL): Promise<Response> {
         const path = new URL((input as Request).url).pathname;
         let value: unknown;
@@ -84,6 +102,12 @@ async function mountedDenial(initial: boolean) {
     const application = createFrontendApp(JSON.parse(rendered.state), true);
     await application.router.isReady();
     const stop = await initializeFrontendApp(application, host);
+
+    /**
+     * Unmount the real component tree, stop initialization ownership and release the router history listeners.
+     * Await cancellation of this context's remaining queries before the next fixture reuses the DOM;
+     * no command is retried and no remote Session or resource state is restored here.
+     */
     cleanups.push(async function disposeMountedDenial(): Promise<void> {
         application.app.unmount();
         stop();

@@ -5,22 +5,33 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+
+/**
+ * Exposes the existing Survey flow through generated versioned JSON operations and shared root adapters.
+ * Capture the admitted actor, validate each operation's declared input and delegate to its shared controller;
+ * property/header/archive factories preserve their existing owner-only behavior. Ballot/choice acknowledgements
+ * are prepared before their existing side effects, without adding atomic replacement, automatic retry or a new
+ * permission model. The common guest flow owns creation, duplication, ordinary detail and explicit identity entry.
+ */
+
+import type {MutationResultContract} from '../../../../types/shared/ApiSchemas';
 import {Router} from 'express';
 import * as surveyApi from '../../../controller/surveyController';
 import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../middleware/guestFlowFactory';
 import {surveyFlow} from '../../surveyFlow';
-import type {components} from '../../../../types/api/v1';
+
 import {requireApiContext} from '../../../modules/api/session';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
-import {asyncHandler} from '../../../modules/lib/asyncHandler';
+import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import {createEntityArchiveApiRouter, createEntityPropertyApiRouter} from '../../../middleware/adminApiFactory';
 
 const router = Router();
 router.use(createGuestFlowApiRouter(surveyFlow));
 
+/** Read owner-admitted settings for the requested Survey under the current Profile context, then deliver its generated projection. */
 router.get('/:surveyId/settings', asyncHandler(async function getSurveySettings(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getSurveySettings');
@@ -43,7 +54,7 @@ router.put('/:surveyId/ballot', asyncHandler(async function submitSurveyBallot(r
 
     // Preparation precedes the existing delete/save sequence; no replay is added.
     const {prepared} = await executePreparedJson(
-        (result: components['schemas']['MutationResult']) => prepareValidatedJson(req, 'submitSurveyBallot', 200, result),
+        (result: MutationResultContract) => prepareValidatedJson(req, 'submitSurveyBallot', 200, result),
         prepare => surveyApi.submitSurveyBallot(String(req.params.surveyId), req.body, actor, prepare));
     sendPreparedJson(req, res, prepared!);
 }));
@@ -55,7 +66,7 @@ router.post('/:surveyId/combinations', asyncHandler(async function addSurveyComb
 
     // Generated weekday/occurrence decoding precedes the shared insertion.
     const {prepared} = await executePreparedJson(
-        (result: components['schemas']['MutationResult']) => prepareValidatedJson(req, 'addSurveyCombination', 200, result),
+        (result: MutationResultContract) => prepareValidatedJson(req, 'addSurveyCombination', 200, result),
         prepare => surveyApi.addSurveyCombination(String(req.params.surveyId), req.body, actor, prepare));
     sendPreparedJson(req, res, prepared!);
 }));

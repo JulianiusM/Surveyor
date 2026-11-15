@@ -1,9 +1,15 @@
+/**
+ * Exercises real heterogeneous overview membership, bounded Event-card grouping, private visibility and controller
+ * projections over persisted fixtures. SQL candidate placement and canonical navigation are compared with
+ * independent IDs/counts and the shared archive policy; direct controller views do not claim browser rendering or
+ * authorization of unrelated commands.
+ */
 import type {Request} from 'express';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import * as userController from '../../src/backend/controller/userController';
 import * as activityController from '../../src/backend/controller/activityController';
 import * as driversController from '../../src/backend/controller/driversController';
-import * as entityAdminController from '../../src/backend/controller/entityAdminController';
+import * as entityAdminController from '../../src/backend/controller/entity/access';
 import * as eventController from '../../src/backend/controller/eventController';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 import * as packingController from '../../src/backend/controller/packingController';
@@ -24,8 +30,8 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import type {PersonalVisibility} from '../../src/types/ArchiveTypes';
-import type {OverviewQuery} from '../../src/types/UserTypes';
+import type {PersonalVisibility} from '../../src/types/server/ArchiveTypes';
+import type {OverviewQuery} from '../../src/types/server/UserTypes';
 import {
     createActivitySlotEntity, createDriversItemEntity, createPackingItemEntity, createProfileEntity,
 } from '../factories/integrationEntityFactory';
@@ -39,20 +45,26 @@ import {
     withIntegrationDatabaseFixture,
 } from '../support/database';
 
-/** Every test uses separate profiles, so exact counts cannot depend on another test's fixtures. */
+/** Build one bounded overview query; each exact-count case supplies its own persisted Profile scope. */
 function overviewQuery(overrides: Partial<OverviewQuery> = {}): OverviewQuery {
     return {collection: 'owner', region: 'main', q: '', type: 'all', page: 1, childPage: 1, ...overrides};
 }
 
+/** Read one bounded page through the real multi-region overview query owner for this Profile. */
 async function readOverview(profile: Profile, overrides: Partial<OverviewQuery> = {}) {
     const [result] = await userService.getOverviewPages(profile.id, [overviewQuery(overrides)]);
     return result;
 }
 
+/** Create a real UTC-dated Event with independent identity and ownership for the current case. */
 async function createEvent(owner: Profile, title: string): Promise<string> {
     return eventService.createEventTx(owner.id, {title, startDate: '2027-06-01', endDate: '2027-06-03', timezone: 'UTC'});
 }
 
+/**
+ * Create a real Packing root/item and optionally establish participant membership through the existing assignment
+ * operation.
+ */
 async function createPacking(owner: Profile, title: string, eventId?: string, participant?: Profile): Promise<string> {
     const item = createPackingItemEntity();
     const id = await packingService.createPackingListTx(owner.id, title, '', [item], eventId);
@@ -60,21 +72,35 @@ async function createPacking(owner: Profile, title: string, eventId?: string, pa
     return id;
 }
 
+/**
+ * Establish the actual Event registration used by participant membership rather than fabricating overview cards.
+ */
 async function registerParticipant(eventId: string, profile: Profile): Promise<void> {
     await registerEventAttendance(eventId, profile, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
 }
 
+/** Initialize only through the guarded tracked database fixture owner. */
 beforeAll(async () => {
     await withIntegrationDatabaseFixture(initializeIntegrationDatabase)();
 }, 120_000);
 
 afterEach(drainIntegrationDatabaseFixtures);
+
+/** Drain tracked fixture work before releasing the database owner. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
+/**
+ * Inspect real paged membership/grouping, placement, disclosure and canonical navigation without loading whole
+ * collections into fixtures.
+ */
 describe('bounded event-card overview', () => {
+
+    /**
+     * Give owner/participant distinct child memberships and verify registration alone adds only the parent card.
+     */
     it('keeps participation and administration children distinct without importing every event attachment', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
@@ -110,6 +136,10 @@ describe('bounded event-card overview', () => {
         expect(registered.collectionTotal).toBe(1);
     }));
 
+    /**
+     * Retain each feature’s actual participation predicate and distinguish zero-mask administrator membership from
+     * Survey ownership.
+     */
     it('retains the feature-specific assignment, response, and zero-mask administration predicates', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
@@ -143,6 +173,10 @@ describe('bounded event-card overview', () => {
         expect(ownerChildren.items.filter(item => item.id === packing)).toHaveLength(1);
     }));
 
+    /**
+     * Deduplicate offered/passenger memberships and require current target membership before saving a private
+     * visibility choice.
+     */
     it('discovers driver-only and passenger-only lists once and scopes personal visibility to the actual target', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
@@ -175,6 +209,9 @@ describe('bounded event-card overview', () => {
             .rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Compare independent card/child pagination and clamp subsequent reads after the final card page is deleted.
+     */
     it('pages one mixed card set and independently bounds the selected event children', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'A event with later child pages');
@@ -215,6 +252,10 @@ describe('bounded event-card overview', () => {
         expect(clamped.cardTotal).toBe(24);
     }));
 
+    /**
+     * Find unloaded matching children through their parent card while retaining literal wildcard and exact type-name
+     * search semantics.
+     */
     it('finds unloaded children through event cards and treats SQL wildcard input literally', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'Parent title does not match children');
@@ -244,6 +285,10 @@ describe('bounded event-card overview', () => {
         expect(accentedType.items).toEqual([]);
     }));
 
+    /**
+     * Hide/revoke a parent and verify still-owned children fall back to ordinary cards, then regroup from the
+     * current saved relationship.
+     */
     it('releases children into ordinary cards when their parent is hidden or its membership is revoked', withIntegrationDatabaseFixture(async () => {
         const parentOwner = await persistIntegrationProfile();
         const childOwner = await persistIntegrationProfile();
@@ -268,6 +313,10 @@ describe('bounded event-card overview', () => {
         expect((await readOverview(childOwner, {eventId: replacement})).items.map(item => item.id)).toEqual([child]);
     }));
 
+    /**
+     * Compare each physical direct/inherited archive and private visibility combination with the shared pure
+     * placement policy.
+     */
     it('keeps SQL placement equivalent to the lifecycle policy for every archive and visibility combination', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const timestamp = new Date('2027-01-01T00:00:00Z');
@@ -301,6 +350,9 @@ describe('bounded event-card overview', () => {
         }
     }));
 
+    /**
+     * Keep Profile/Guest scopes and typed resource identities distinct even when two resource tables share one UUID.
+     */
     it('isolates active profiles and guests and does not merge different entity types sharing a UUID', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const secondProfile = await AppDataSource.getRepository(Profile).save(createProfileEntity(owner.user!));
@@ -322,6 +374,10 @@ describe('bounded event-card overview', () => {
         expect((await readOverview(guest.profile)).collectionTotal).toBe(0);
     }));
 
+    /**
+     * Disclose fallback parent context only after its own view grant, without inventing parent or sibling
+     * membership.
+     */
     it('redacts fallback parent context until the existing permission evaluator permits access', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
@@ -342,6 +398,10 @@ describe('bounded event-card overview', () => {
         expect(permitted.items.map(item => item.id)).toEqual([child]);
     }));
 
+    /**
+     * Refuse forged/unbounded navigation and normalize selected Event/page state while preserving other independent
+     * region queries.
+     */
     it('validates authenticated navigation and preserves bounded, independent URL state', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'Navigation event');
@@ -374,6 +434,7 @@ describe('bounded event-card overview', () => {
     }));
 });
 
+/** Exercise remaining native controller projections against real persisted domain membership and content. */
 describe('remaining high-value controller workflows', () => {
     let owner: Profile;
     let participant: Profile;
@@ -385,9 +446,13 @@ describe('remaining high-value controller workflows', () => {
         participant = await persistIntegrationProfile();
         secondParticipant = await persistIntegrationProfile();
     }
+
+    /** Prepare independent actors for this controller cohort through the existing tracked fixture boundary. */
     beforeAll(async () => {
         await withIntegrationDatabaseFixture(prepareControllerActors)();
     });
+
+    /** Create owned roots in every collaborative domain and inspect the native owner-region projection. */
     it('builds an owner dashboard across all collaborative modules', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Dashboard event');
         const planId = await createActivityPlanWithSlot(owner.id);
@@ -408,6 +473,9 @@ describe('remaining high-value controller workflows', () => {
         ]));
     }));
 
+    /**
+     * Establish actual domain participation and verify each collaborative root appears in the participant region.
+     */
     it('builds a participant dashboard from controller-driven assignments', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Participant dashboard event');
         const planId = await createActivityPlanWithSlot(owner.id);
@@ -437,6 +505,7 @@ describe('remaining high-value controller workflows', () => {
         ]));
     }));
 
+    /** Read an Activity view after real assignment and inspect its selected slot and capacity counters. */
     it('returns an activity view model with assignments and capacity counters', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const plan = await activityService.getActivityPlanById(planId);
@@ -449,6 +518,7 @@ describe('remaining high-value controller workflows', () => {
         expect(view.counters).toMatchObject({participants: 1, empty: 0});
     }));
 
+    /** Build the real Activity schedule export and inspect days, slot count and week grouping. */
     it('exports a complete activity schedule through the controller', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const plan = await activityService.getActivityPlanById(planId);
@@ -460,6 +530,9 @@ describe('remaining high-value controller workflows', () => {
         expect(schedule.weeks.length).toBeGreaterThan(0);
     }));
 
+    /**
+     * Read Drivers coordination after real assignment and inspect the current participant and empty-place counters.
+     */
     it('returns driver coordination counters and the current volunteer assignment', withIntegrationDatabaseFixture(async () => {
         const [listId, item] = await createDriversListWithItem(owner.id);
         const list = await driverService.getDriversListById(listId);
@@ -471,6 +544,10 @@ describe('remaining high-value controller workflows', () => {
         expect(view.counters).toMatchObject({participants: 1, empty: 0});
     }));
 
+    /**
+     * Verify Packing idempotency/capacity and current view counters, then remove membership without reverting an
+     * edited item.
+     */
     it('returns packing counters and the current participant assignment', withIntegrationDatabaseFixture(async () => {
         const [listId, item] = await createPackingListWithItem(owner.id);
         const list = await packingService.getPackingListById(listId);
@@ -493,6 +570,7 @@ describe('remaining high-value controller workflows', () => {
         expect(await packingService.getPackingItemById(item.id)).toMatchObject({title: 'Updated tent'});
     }));
 
+    /** Persist a Survey response and inspect native combinations and grouped participant answers. */
     it('returns survey choices and grouped participant responses', withIntegrationDatabaseFixture(async () => {
         const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
         const survey = await surveyService.getSurveyById(surveyId);
@@ -504,6 +582,7 @@ describe('remaining high-value controller workflows', () => {
         expect(view.responses[participant.id]).toMatchObject([{answer: 'yes'}]);
     }));
 
+    /** Register real attendance/diet data and inspect organizer export rows and inclusive daily totals. */
     it('returns event participants and dietary totals for organizer exports', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Participant export event');
         await registerEventAttendance(eventId, participant, {
@@ -518,6 +597,9 @@ describe('remaining high-value controller workflows', () => {
         expect(exportData.dateTotals).toMatchObject({'2027-06-01': 1, '2027-06-03': 1});
     }));
 
+    /**
+     * Create/update an invoice pool through actual controller validation and inspect saved distribution/settings.
+     */
     it('creates and updates an invoice pool through controller validation', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Shared costs event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -537,6 +619,10 @@ describe('remaining high-value controller workflows', () => {
         });
     }));
 
+    /**
+     * Search a real account through the administrator controller and inspect narrowed Profile data with obscured
+     * email.
+     */
     it('finds users through the secure administrator search controller', withIntegrationDatabaseFixture(async () => {
         const profile = await persistIntegrationProfile();
         const account = (await userService.getUserById(profile.user!.id))!;

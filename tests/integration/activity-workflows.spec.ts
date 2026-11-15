@@ -1,20 +1,29 @@
+/**
+ * Exercises native Activity creation/editing, participant identity/counts and linked requirement/recommendation workflows.
+ * Real ORM fixtures and shared feature owners retain assignments, role/text lifetimes, attendance, saved provenance and
+ * review/application effects. Queued-generation stories observe the real coordinator/executor, using its compiled worker
+ * or source fallback; seeded review stories use the generated writer without claiming calculation coverage.
+ * Direct sessions/grants do not establish HTTP or login behavior.
+ */
+
 import {
     quickAddSlot, updateSlotAttr, addActivityRole, authorizeSelfAssignment, assignActivityAssignmentRole,
-} from '../../src/backend/modules/activity/slots';
-import {getAssignmentWarnings} from '../../src/backend/modules/activity/recommendations';
+} from '../../src/backend/modules/activity/participation/slots';
+import {getAssignmentWarnings} from '../../src/backend/modules/activity/recommendations/recommendations';
 import {
     getRecommendations, getRecommendationWarningPreview, updateRecommendations, applyRecommendations,
-} from '../../src/backend/modules/activity/recommendations';
+} from '../../src/backend/modules/activity/recommendations/recommendations';
 import {randomUUID} from 'node:crypto';
 import {
-    saveGeneratedRecommendations, projectActivityAssignees, calculateBaselineRequirement,
-} from '../../src/backend/modules/activity/autoAssignment';
+    saveGeneratedRecommendations, projectActivityAssignees,
+} from '../../src/backend/modules/activity/allocation/autoAssignment';
+import {calculateBaselineRequirement} from '../../src/backend/modules/activity/participation/requirements';
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {Request} from 'express';
 import * as activityController from '../../src/backend/controller/activityController';
 
-import * as entityAdminController from '../../src/backend/controller/entityAdminController';
+import * as entityAdminController from '../../src/backend/controller/entity/access';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -23,7 +32,7 @@ import {ActivityAssignment} from '../../src/backend/modules/database/entities/ac
 import {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import {buildPermBundle} from '../../src/backend/modules/permissionEngine';
+import {buildPermBundle} from '../../src/backend/modules/permissions/legacy/evaluation';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
@@ -37,12 +46,14 @@ import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
 } from '../support/database';
+import {createTextField, updateTextField, deleteTextField} from '../../src/backend/modules/activity/participation/text';
 
 let owner: Profile;
 let participant: Profile;
 let secondParticipant: Profile;
 
-/** Exercise production admission and await its real queued job before asserting saved recommendations. */
+/** Exercise production admission and await its real queued job before asserting saved recommendations.
+ * Executor selection may be the compiled worker or source fallback; terminal job observation does not prove thread selection. */
 async function generateQueuedRecommendations(planId: string): Promise<void> {
     const session = {profile: owner, auth: {user: owner.user!}};
     const queued = await activityController.generateActivityRecommendations(planId, session);
@@ -61,36 +72,50 @@ async function generateQueuedRecommendations(planId: string): Promise<void> {
 
 /** Seed review/application inputs through the actual generated-recommendation writer.
  * These cases inspect saved provenance and review effects, not the calculation
- * worker. Separate generation cases still observe the real queued COMPLETE job. */
+ * executor. Separate generation cases still observe the real queued COMPLETE job. */
 async function prepareGeneratedReview(planId: string, profileId: string): Promise<void> {
     const slot = (await activityService.getActivitySlotsFlat(planId)).find(candidate => candidate.title === 'Dinner cleanup');
     expect(slot).toBeDefined();
     await saveGeneratedRecommendations(planId, [{itemId: slot!.id, profileId, operation: 'ASSIGN'}]);
 }
 
+/** Prepare the guarded schema and three saved account/Profile actors; individual stories own their resource graphs. */
 beforeAll(async function prepareWorkflowActors() {
     ({owner, participant, secondParticipant} = await prepareIntegrationProfileFixture());
 });
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 
+/** Drain registered fixture work, including owned cleanup, before closing this file's datasource. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
+/** Register native schedule and dependent-row lifecycles through actual controller, feature and DBAL entry points. */
 describe('activity plan user stories', () => {
+
+    /** Create a native plan and exercise append/time/day ordering, granted sparse edits, reorder identity and slot deletion.
+     * Each phase restores only this story's starting schedule so its next assertion has an explicit persisted baseline. */
     it('retains transactional native creation, schedule ordering, delegated times and slot deletion', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const [initialSlot] = await activityService.getActivitySlotsFlat(planId);
+
+        /** Delete this story's added slots and restore its original slot fields without replacing the actual plan identity. */
         async function restoreInitialSchedule(): Promise<void> {
+
+            // Keep the initial identity while removing only additions owned by this scenario.
             for (const slot of await activityService.getActivitySlotsFlat(planId)) {
                 if (slot.id !== initialSlot.id) await activityController.deleteSlot(slot.id);
             }
+
+            // Restore mutable values instead of rebuilding a substitute schedule graph.
             await activityService.updateActivitySlot(initialSlot.id, {title: initialSlot.title,
                 maxAssignees: initialSlot.maxAssignees, startTime: initialSlot.startTime,
                 endTime: initialSlot.endTime, pos: initialSlot.pos});
         }
+
+        // Native creation returns persisted owner, date and initial-slot values.
         {
 
             expect(await activityService.getActivityPlanById(planId)).toMatchObject({title: 'Camp activity plan', ownerId: owner.id});
@@ -102,6 +127,8 @@ describe('activity plan user stories', () => {
             await restoreInitialSchedule();
 
             const plan = await activityService.getActivityPlanById(planId);
+
+            // Untimed additions retain creation order within their civil day.
             await quickAddSlot(plan!, {date: '2027-06-01', title: 'Lunch'}, {profile: owner} as never);
             await quickAddSlot(plan!, {date: '2027-06-01', title: 'Dinner'}, {profile: owner} as never);
             expect((await activityService.getActivitySlotsFlat(planId)).map((slot) => slot.title)).toEqual(['Morning activity', 'Lunch', 'Dinner']);
@@ -110,6 +137,8 @@ describe('activity plan user stories', () => {
             await restoreInitialSchedule();
 
             const plan = await activityService.getActivityPlanById(planId);
+
+            // Timed additions sort by their saved start time rather than insertion order.
             await quickAddSlot(plan!, {date: '2027-06-01', title: 'Late', startTime: '18:00'}, {profile: owner} as never);
             await quickAddSlot(plan!, {date: '2027-06-01', title: 'Middle', startTime: '12:00'}, {profile: owner} as never);
             expect((await activityService.getActivitySlotsFlat(planId)).map((slot) => slot.title)).toEqual(['Morning activity', 'Middle', 'Late']);
@@ -118,6 +147,8 @@ describe('activity plan user stories', () => {
             await restoreInitialSchedule();
 
             const plan = await activityService.getActivityPlanById(planId);
+
+            // Another civil date creates another grouped schedule key.
             await quickAddSlot(plan!, {date: '2027-06-02', title: 'Second day'}, {profile: owner} as never);
             expect(Object.keys(await activityService.getActivitySlots(planId))).toEqual(['2027-06-01', '2027-06-02']);
         }
@@ -125,6 +156,8 @@ describe('activity plan user stories', () => {
             await restoreInitialSchedule();
 
             const [slot] = await activityService.getActivitySlotsFlat(planId);
+
+            // This phase supplies item admission directly; it checks sparse persistence rather than permission evaluation.
             const permissions = {itemAllow: () => true} as never;
             await updateSlotAttr(slot.id, {field: 'title', value: 'Updated activity'}, permissions);
             await updateSlotAttr(slot.id, {field: 'maxAssignees', value: 8}, permissions);
@@ -134,6 +167,8 @@ describe('activity plan user stories', () => {
             await restoreInitialSchedule();
             const plan = await activityService.getActivityPlanById(planId);
             const [slot] = await activityService.getActivitySlotsFlat(planId);
+
+            // Saved delegated grants now exercise the actual legacy evaluator before editing normalized times.
             await entityAdminController.addAdmin('activity', planId, {
                 profileId: participant.id,
                 mask: PERM.ITEM_EDIT_META,
@@ -168,6 +203,8 @@ describe('activity plan user stories', () => {
             }, {profile: owner} as never);
             const slots = await activityService.getActivitySlotsFlat(planId);
             await assignActivitySlot(slots[0].id, participant.id);
+
+            // Reordering changes positions without replacing the existing assignment identity.
             const assignmentId = (await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slots[0].id][0].id;
             await updateSlotAttr(slots[0].id, {field: 'title', value: 'Updated activity'}, {itemAllow: () => true} as never);
             await activityController.reorderSlots(planId, [{slotId: slots[0].id, pos: 2}, {slotId: slots[1].id, pos: 1}]);
@@ -181,17 +218,23 @@ describe('activity plan user stories', () => {
             await restoreInitialSchedule();
 
             const [slot] = await activityService.getActivitySlotsFlat(planId);
+
+            // Native deletion removes the final saved slot from this unchanged plan.
             await activityController.deleteSlot(slot.id);
             expect(await activityService.getActivitySlotsFlat(planId)).toEqual([]);
         }
     }));
 
+    /** Follow one native plan through idempotent signup, participant discovery, named roles, assignment/text removal and deletion.
+     * Dependent identities are reloaded from real persistence; the header-only reference owns no bytes and is cleared before deletion. */
     it('retains native assignment identity, role and information lifecycles before actual plan deletion', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         {
 
             const [slot] = await activityService.getActivitySlotsFlat(planId);
             await assignActivitySlot(slot.id, participant.id);
+
+            // Repeated signup must preserve the first real membership row, not merely its visible count.
             const firstAssignmentId = (await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slot.id][0].id;
             await assignActivitySlot(slot.id, participant.id);
             expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toHaveLength(1);
@@ -202,6 +245,8 @@ describe('activity plan user stories', () => {
             const [slot] = await activityService.getActivitySlotsFlat(planId);
             await assignActivitySlot(slot.id, participant.id);
             expect((await activityService.getActivitySlotsFlat(planId))[0].assignedCount).toBe(1);
+
+            // Discovery follows actual membership, independently of the participant's ownership list.
             expect((await activityService.getActivityPlansByParticipant(participant.id)).map((plan) => plan.id)).toContain(planId);
         }
         {
@@ -209,6 +254,8 @@ describe('activity plan user stories', () => {
             const [slot] = await activityService.getActivitySlotsFlat(planId);
             await assignActivitySlot(slot.id, participant.id);
             const plan = await activityService.getActivityPlanById(planId);
+
+            // Requirement rows and named assignment roles share the actual numeric role identity.
             const [role] = await addActivityRole(plan!, {name: 'Coordinator'});
             await requirementService.replaceRoleRequirements(planId, [{roleId: role.id, requiredShifts: 2}]);
             const requirement = await AppDataSource.getRepository(ActivityPlanRequirement).findOneByOrFail({entity: {id: planId}});
@@ -231,15 +278,19 @@ describe('activity plan user stories', () => {
             const [slot] = await activityService.getActivitySlotsFlat(planId);
             await assignActivitySlot(slot.id, participant.id);
             const assignmentId = (await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slot.id][0].id;
+
+            // Deleting the saved assignment clears membership without deleting its owning schedule.
             await activityController.deleteAssignment(assignmentId);
             expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([]);
         }
         {
 
-            const field = await activityController.createTextField(planId, {title: 'Meeting point', text: 'Main entrance'});
-            await activityController.updateTextField(planId, field.id, {text: 'Side entrance', title: 'Updated point'}, {entity: new Set(['MANAGE_REQUIREMENTS'])} as never);
+
+            // Shared information uses the adopted text feature, including the independent title-management grant.
+            const field = await createTextField(planId, {title: 'Meeting point', text: 'Main entrance'});
+            await updateTextField(planId, field.id, {text: 'Side entrance', title: 'Updated point'}, {entity: new Set(['MANAGE_REQUIREMENTS'])} as never);
             expect(await activityService.getActivityPlanTextFieldById(field.id)).toMatchObject({title: 'Updated point', text: 'Side entrance'});
-            await activityController.deleteTextField(planId, field.id);
+            await deleteTextField(planId, field.id);
             expect(await activityService.getActivityPlanTextFields(planId)).toEqual([]);
         }
         {
@@ -261,7 +312,11 @@ describe('activity plan user stories', () => {
 
 });
 
+/** Register UUID-based print/detail aggregation stories, preserving registration and actual-assignment membership scopes. */
 describe('activity schedule participant counts', () => {
+
+    /** Assign the same saved Profile across slots, then another Profile with the identical name.
+     * Standalone print/detail counts must deduplicate by UUID, exclude unrelated registration and retain both distinct people. */
     it('counts different same-name profiles separately in standalone print and detail views', withIntegrationDatabaseFixture(async () => {
 
         // Display names are not identities: both persisted profiles must survive
@@ -297,6 +352,8 @@ describe('activity schedule participant counts', () => {
         expect(detail.participantList.map(person => person.name)).toEqual(['Alex', 'Alex']);
     }));
 
+    /** Combine Event registration and Activity assignments for two same-name Profiles plus one external assignee.
+     * Print/detail must unify one person's two sources while retaining the unassigned registrant and actual external member. */
     it('unifies registered and assigned UUIDs while retaining an unassigned registration with the same name', withIntegrationDatabaseFixture(async () => {
         const assignedAlex = await persistIntegrationProfile({name: 'Alex'});
         const unassignedAlex = await persistIntegrationProfile({name: 'Alex'});
@@ -327,7 +384,11 @@ describe('activity schedule participant counts', () => {
 
 });
 
+/** Register linked eligibility, requirements, real generation and saved review/application stories with independent fixture graphs. */
 describe('automatic activity assignment user stories', () => {
+
+    /** Read a genuinely assigned external owner's name from its Profile when no Event registration can supply a label.
+     * Requirement membership comes from that assignment, without inventing registration or self-signup eligibility. */
     it('uses the profile name for an assignee who is not registered for the linked event', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'External provider activity event');
         const planId = await createEventActivityPlan(owner.id, eventId);
@@ -345,6 +406,8 @@ describe('automatic activity assignment user stories', () => {
         ]);
     }));
 
+    /** Check the default linked-plan self-signup rule for a real external Profile before any assignment write.
+     * Owning the Activity alone must not replace required Event registration. */
     it('blocks self-assignment by profiles who are not registered for the linked event', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Participant-only activity event');
         const planId = await createEventActivityPlan(owner.id, eventId);
@@ -358,6 +421,8 @@ describe('automatic activity assignment user stories', () => {
         )).rejects.toMatchObject({status: 403});
     }));
 
+    /** Save the explicit external-assignee opt-in through the native requirements operation and recheck admission.
+     * The actual saved flag must permit the otherwise external Profile without registering it. */
     it('allows explicitly enabled external profiles to take linked-plan slots', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'External provider opt-in event');
         const planId = await createEventActivityPlan(owner.id, eventId);
@@ -378,6 +443,8 @@ describe('automatic activity assignment user stories', () => {
         expect(Boolean((await activityController.getRequirements(planId)).plan.allowExternalAssignees)).toBe(true);
     }));
 
+    /** Submit a foreign plan's slot and an unconfigured role to actual self-assignment admission.
+     * Scope failure and invalid role are distinct rejections before either request creates membership. */
     it('rejects slots from another activity plan and unconfigured role names', withIntegrationDatabaseFixture(async () => {
         const firstPlanId = await createActivityPlanWithSlot(owner.id);
         const secondPlanId = await createActivityPlanWithSlot(owner.id);
@@ -399,6 +466,8 @@ describe('automatic activity assignment user stories', () => {
         )).rejects.toMatchObject({status: 400});
     }));
 
+    /** Submit real foreign-slot and unregistered-target references to the native recommendation writer.
+     * Shared target validation must reject both rather than trusting the review's selected identifiers. */
     it('rejects tampered recommendations that target another plan or a non-participant', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Scoped recommendation event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -417,6 +486,8 @@ describe('automatic activity assignment user stories', () => {
             }]})).rejects.toMatchObject({status: 400});
     }));
 
+    /** Fill a real one-person slot and attempt a second Profile through both admission and the assignment keyword.
+     * With overfill disabled, neither boundary may admit the additional membership. */
     it('enforces a full activity slot as a hard cap when overfill is disabled', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
@@ -432,6 +503,8 @@ describe('automatic activity assignment user stories', () => {
         await expect(assignActivitySlot(slot.id, secondParticipant.id)).rejects.toMatchObject({status: 409});
     }));
 
+    /** Enable warned overfill on a full linked slot with two registered participants.
+     * The warning projection must report capacity while actual admission/write permit the explicit exception. */
     it('warns before allowing a participant to overfill an activity slot', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Overfill warning event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -462,6 +535,8 @@ describe('automatic activity assignment user stories', () => {
         expect((await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slot.id]).toHaveLength(2);
     }));
 
+    /** Save a complete required-mode schedule and read an unassigned registrant's native detail projection.
+     * Progress must expose its literal required/remaining count before any assignment exists. */
     it('shows required progress before a participant takes their first slot', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Required progress event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -488,6 +563,8 @@ describe('automatic activity assignment user stories', () => {
         });
     }));
 
+    /** Submit only the longest stay row for a multi-day required plan and require validation failure.
+     * Missing durations must not become an implicit rounded requirement at calculation time. */
     it('rejects incomplete stay-duration tables in required mode', withIntegrationDatabaseFixture(async () => {
 
         // Protects runtime calculations from silently rounding a missing attendance duration.
@@ -502,6 +579,8 @@ describe('automatic activity assignment user stories', () => {
         })).rejects.toMatchObject({status: 400});
     }));
 
+    /** Request actual generation on an unchanged FREE plan and require admission conflict before a worker result.
+     * This protects the explicit no-optimization mode rather than a simulated recommendation writer. */
     it('rejects automatic recommendations in free mode', withIntegrationDatabaseFixture(async () => {
 
         // Protects FREE mode as a no-optimization path in controller workflows.
@@ -511,6 +590,8 @@ describe('automatic activity assignment user stories', () => {
         await expect(generateQueuedRecommendations(planId)).rejects.toMatchObject({status: 409});
     }));
 
+    /** Calculate a baseline from two real full-stay registrations and saved required settings/capacity.
+     * Independent literal totals and stay rows check the returned suggestion, without persisting that calculated schedule. */
     it('calculates a realistic baseline requirement for registered participants', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Automatic duties event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -533,6 +614,8 @@ describe('automatic activity assignment user stories', () => {
         ]);
     }));
 
+    /** Save custom stay rows and compare organizer coverage, participant progress and actual queued generation.
+     * Restore this graph's assignments/history and attendance to check a separate interior-day generation result without assuming executor mode. */
     it('persists an adjusted stay-duration requirement and uses it for recommendations', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Adjusted duties event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-02'});
@@ -551,6 +634,8 @@ describe('automatic activity assignment user stories', () => {
             roleRequirements: [], overrides: [],
         });
 
+
+        // Saved custom rows, rather than the general fallback, determine this participant's two-day requirement.
         const requirements = await activityController.getRequirements(planId);
         expect(requirements.stayRequirements.map(({stayDays, requiredShifts}) => ({stayDays, requiredShifts}))).toEqual([
             {stayDays: 1, requiredShifts: 1},
@@ -589,8 +674,8 @@ describe('automatic activity assignment user stories', () => {
             }),
         ]);
 
-        // The same custom-stay generation now proves both participant IDs and
-        // the public COMPLETE job, replacing a second ordinary worker fixture.
+        // Observe the public COMPLETE job and saved participant IDs from the
+        // actual coordinator/executor under these custom stay inputs.
         await registerEventAttendance(eventId, secondParticipant, {arrivalDate: '2027-06-01', departureDate: '2027-06-02'});
         await generateQueuedRecommendations(planId);
         const generated = await getRecommendations(planId);
@@ -623,8 +708,8 @@ describe('automatic activity assignment user stories', () => {
             remainingShifts: 0,
         });
 
-        // Preserve the former independent interior-day worker oracle on this
-        // same owned graph after the custom-stay/progress assertions completed.
+        // Clear this graph's assignment/history and restore full stays to check
+        // interior-day recommendations independently of the earlier arrival inputs.
         const assignment = await AppDataSource.getRepository(ActivityAssignment).findOneByOrFail({
             entity: {id: planId}, item: {id: slot.id}, profile: {id: participant.id},
         });
@@ -646,6 +731,8 @@ describe('automatic activity assignment user stories', () => {
         expect(interior.warnings.every(entry => entry.warnings.length === 0)).toBe(true);
     }));
 
+    /** Seed one recommendation through the actual generated writer, approve it and apply through the native feature.
+     * Assert the resulting real membership and application feedback, without claiming calculation-worker coverage. */
     it('applies approved recommendations as participant assignments', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Approved duties event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -655,10 +742,14 @@ describe('automatic activity assignment user stories', () => {
             stayRequirements: createStayRequirementSchedule(3, 1),
             roleRequirements: [], overrides: [],
         });
+
+        // Seed through the real generated writer without dispatching a calculation worker in this application story.
         await prepareGeneratedReview(planId, participant.id);
         const generated = await getRecommendations(planId);
         const recommendation = generated.recommendations[0];
 
+
+        // Application persists the submitted approval through the existing feature transaction.
         const result = await applyRecommendations(planId, {recommendations: [{
                 itemId: recommendation.item.id,
                 profileId: recommendation.profileId,
@@ -669,6 +760,8 @@ describe('automatic activity assignment user stories', () => {
         expect(result.message).toContain('Applied 1 recommendation');
     }));
 
+    /** Reject a saved generated row and require hidden automatic rejection memory with no assignment.
+     * A later simulated in-flight generated write must encounter that memory rather than erase the organizer's decision. */
     it('keeps rejected recommendations out of participant schedules', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Rejected duties event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -707,6 +800,8 @@ describe('automatic activity assignment user stories', () => {
         ]);
     }));
 
+    /** Reject a genuinely saved manual proposal while submitting a contradictory manual flag.
+     * Persisted provenance must cause removal, not automatic rejection memory or a participant assignment. */
     it('discards a persisted manual operation when it is submitted as rejected', withIntegrationDatabaseFixture(async () => {
 
         // Protects manual work from becoming automatic rejection memory when an organizer declines it.
@@ -725,6 +820,7 @@ describe('automatic activity assignment user stories', () => {
         const [manualRecommendation] = (await getRecommendations(planId)).recommendations;
         expect(manualRecommendation).toMatchObject({manual: true, status: 'PENDING'});
 
+        // The saved row's manual origin wins over the contradictory submitted flag during rejection.
         await applyRecommendations(planId, {recommendations: [{
                 id: manualRecommendation.id,
                 itemId: dinner.id,
@@ -738,6 +834,7 @@ describe('automatic activity assignment user stories', () => {
         expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([]);
     }));
 
+    /** Run identical provenance vectors through both live review writers, retaining foreign saved evidence per writer cohort. */
     describe.each([
         {name: 'review update', write: updateRecommendations},
         {name: 'review application', write: applyRecommendations},
@@ -748,6 +845,8 @@ describe('automatic activity assignment user stories', () => {
         let foreignSlot: Awaited<ReturnType<typeof activityService.getActivitySlotsFlat>>[number];
         let foreign: Awaited<ReturnType<typeof recommendationService.getRecommendations>>[number];
 
+
+        /** Persist local and foreign roots/slots plus one foreign manual row; no client-supplied ID owns that foreign history. */
         async function prepareProvenanceFixture(): Promise<void> {
             planId = await createActivityPlanWithSlot(owner.id);
             [slot] = await activityService.getActivitySlotsFlat(planId);
@@ -757,9 +856,15 @@ describe('automatic activity assignment user stories', () => {
                 profileId: secondParticipant.id, status: 'PENDING', manual: true}]);
             [foreign] = await recommendationService.getRecommendations(foreignPlanId);
         }
+
+        /** Track this writer cohort's real two-root setup before its parameterized vectors. */
         beforeAll(async () => { await withIntegrationDatabaseFixture(prepareProvenanceFixture)(); });
+
+        /** Drain prior work and reset only local recommendations/assignments, retaining the independent foreign row. */
         beforeEach(async () => {
             await drainIntegrationDatabaseFixtures();
+
+            /** Clear only this cohort's mutable local review/membership rows within the tracked fixture lifetime. */
             await withIntegrationDatabaseFixture(async function restoreLocalProvenanceRows() {
 
                 // Only this writer cohort's mutable rows are reset. The foreign
@@ -769,6 +874,8 @@ describe('automatic activity assignment user stories', () => {
             })();
         });
 
+        /** Resolve absent, unknown or case-aliased supplied IDs against the saved manual assignment details.
+         * Preview stays read-only; rejection through either writer discards the owned manual row without assigning anyone. */
         it.each(['absent', 'stale', 'uppercase'] as const)(
             'retains manual provenance with an %s supplied row identity', withIntegrationDatabaseFixture(async (identity) => {
                 await updateRecommendations(planId, {recommendations: [{itemId: slot.id, profileId: participant.id,
@@ -790,6 +897,8 @@ describe('automatic activity assignment user stories', () => {
             }),
         );
 
+        /** Resolve the same identity variants against generated provenance despite the submitted manual flag.
+         * Rejection must retain automatic memory across a later generated write and never create membership. */
         it.each(['absent', 'stale', 'uppercase'] as const)(
             'retains generated rejection memory with an %s supplied row identity', withIntegrationDatabaseFixture(async (identity) => {
                 await recommendationService.saveRecommendations(planId, [{itemId: slot.id, profileId: participant.id,
@@ -799,6 +908,7 @@ describe('automatic activity assignment user stories', () => {
                 const review = {id, itemId: slot.id.toUpperCase(), profileId: participant.id.toUpperCase(),
                     status: 'PENDING', operation: 'ASSIGN', manual: true};
 
+                // Preview and the selected writer resolve the same saved generated identity despite the submitted origin flag.
                 const preview = await getRecommendationWarningPreview(planId, {recommendations: [review]});
                 expect(preview.warnings).toMatchObject([{recommendation: {id: saved.id, manual: false,
                         itemId: review.itemId, profileId: review.profileId}}]);
@@ -818,6 +928,8 @@ describe('automatic activity assignment user stories', () => {
             }),
         );
 
+        /** Edit a known manual ID so its details collide with a generated row, then reject it through each writer.
+         * Owned ID-first provenance must win over detail matching and discard the manual operation without assigning either Profile. */
         it('preserves known owned identity priority when its edited details match another row', withIntegrationDatabaseFixture(async () => {
             await recommendationService.saveRecommendations(planId, [
                 {itemId: slot.id, profileId: participant.id, manual: true, status: 'PENDING'},
@@ -834,10 +946,13 @@ describe('automatic activity assignment user stories', () => {
             expect(await activityService.getActivitySlotAssignments(planId, secondParticipant.id)).toEqual([]);
         }));
 
+        /** Submit fresh or foreign unknown IDs for a new local manual proposal and require a newly owned saved identity.
+         * Update/application retain their own status/membership effects while the actual foreign row remains unchanged. */
         it.each(['fresh', 'foreign'] as const)('retains a genuinely new manual proposal with a %s unknown ID safely', withIntegrationDatabaseFixture(async (identity) => {
             const id = identity === 'fresh' ? randomUUID() : foreign.id.toUpperCase();
             const applies = write === applyRecommendations;
 
+            // Unknown client IDs may describe a new proposal but may not select another plan's existing row.
             await write(planId, {recommendations: [{id, itemId: slot.id.toUpperCase(),
                     profileId: participant.id.toUpperCase(), status: applies ? 'APPROVED' : 'PENDING', manual: true}]});
 
@@ -854,6 +969,8 @@ describe('automatic activity assignment user stories', () => {
         }));
     });
 
+    /** Save a paired manual reassignment between full slots, then reject only one submitted leg.
+     * Provenance/pairing must discard both operations and retain each participant's original real assignment. */
     it('discards both manual swap legs when either leg is submitted as rejected', withIntegrationDatabaseFixture(async () => {
 
         // Protects the server from applying a half-swap submitted by a stale or tampered client.
@@ -893,6 +1010,7 @@ describe('automatic activity assignment user stories', () => {
             ]});
         const staged = (await getRecommendations(planId)).recommendations;
 
+        // Reject one leg after resolving the actual saved swap pair; neither participant may be moved alone.
         await applyRecommendations(planId, {recommendations: staged.map((recommendation, index) => ({
                 id: recommendation.id,
                 itemId: recommendation.item.id,
@@ -908,6 +1026,8 @@ describe('automatic activity assignment user stories', () => {
         expect(await recommendationService.getRecommendations(planId)).toEqual([]);
     }));
 
+    /** Apply a manual approval on a required plan whose binding deadline remains in the future.
+     * Keep applied history while returning no surprise generated review work during the still-open manual period. */
     it('does not regenerate after a manual approval before the binding deadline', withIntegrationDatabaseFixture(async () => {
 
         // Protects organizers from receiving surprise automatic work while manual review is still open.
@@ -941,6 +1061,8 @@ describe('automatic activity assignment user stories', () => {
         ]);
     }));
 
+    /** Stage a real manual unassignment, then submit an empty reviewed batch to cancel it.
+     * Both visible and stored review rows disappear while the existing participant membership survives. */
     it('persists cancellation of a staged unassignment without removing the assignment', withIntegrationDatabaseFixture(async () => {
 
         // Protects the review GUI's remove-then-save workflow for manual unassignments.
@@ -959,6 +1081,7 @@ describe('automatic activity assignment user stories', () => {
 
         expect((await getRecommendations(planId)).recommendations).toHaveLength(1);
 
+        // An explicit empty review cancels staged work; it does not mean unassign every current participant.
         await applyRecommendations(planId, {recommendations: []});
 
         expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([dinner.id]);
@@ -966,6 +1089,8 @@ describe('automatic activity assignment user stories', () => {
         expect(await recommendationService.getRecommendations(planId)).toEqual([]);
     }));
 
+    /** Apply an approved paired swap between two occupied one-person slots, then unassign one moved participant.
+     * Reload exact final memberships to check coordinated capacity ordering and isolation of the other participant's assignment. */
     it('applies staged swaps and unassignments atomically', withIntegrationDatabaseFixture(async () => {
 
         // Protects recommendation-GUI operations from capacity ordering failures or partial participant moves.
@@ -984,6 +1109,7 @@ describe('automatic activity assignment user stories', () => {
         await assignActivitySlot(dinner.id, participant.id);
         await assignActivitySlot(lunch.id, secondParticipant.id);
 
+        // Coordinated reassignment vacates both full slots before their reviewed destinations are filled.
         await applyRecommendations(planId, {recommendations: [
                 {
                     itemId: lunch.id,
@@ -1006,6 +1132,7 @@ describe('automatic activity assignment user stories', () => {
         expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([lunch.id]);
         expect(await activityService.getActivitySlotAssignments(planId, secondParticipant.id)).toEqual([dinner.id]);
 
+        // A later approved removal affects only the selected participant's new destination.
         await applyRecommendations(planId, {recommendations: [{
                 itemId: lunch.id,
                 profileId: participant.id,
@@ -1017,6 +1144,8 @@ describe('automatic activity assignment user stories', () => {
         expect(await activityService.getActivitySlotAssignments(planId, secondParticipant.id)).toEqual([dinner.id]);
     }));
 
+    /** Submit a new assignment proposal for an already saved participant/slot membership through the native review writer.
+     * Shared validation must reject that duplicate instead of creating stale/manual work for the existing assignment. */
     it('rejects an assignment recommendation for an already assigned slot', withIntegrationDatabaseFixture(async () => {
 
         // Protects both manual and stale automatic payloads from duplicating an existing assignment.

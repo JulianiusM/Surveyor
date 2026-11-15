@@ -14,14 +14,23 @@
  * limitations under the License.
  */
 
-/** Persist one Profile's Event attendance and its saved dietary choices.
- * Finance references the numeric registration identity; service transactions own registration capacity, dates and admission. */
+/**
+ * Maps saved Event attendance used by participant views, Activity calculations and financial attribution.
+ * A Profile's arrival/departure dates and dietary rows are persisted facts. Event feature operations
+ * apply registration capacity and deadline rules inside DBAL-managed transactions; the row itself
+ * supplies no admission decision.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId} from 'typeorm';
-import {NumericProfileBase} from '../abstract/NumericProfileBase';
+import {NumericProfileBase} from '../abstract/profiles';
 import {Event} from './Event';
 import {EventRegistrationDietary} from './EventRegistrationDietary';
 
+/**
+ * Stores a numeric Profile-attributed registration linked to its actual Event.
+ * The Event foreign key cascades deletion and updates; dietary choices are separate children
+ * whose saves may cascade through this relation. Finance references this numeric registration identity.
+ */
 @Entity("event_registrations", {schema: "surveyor"})
 export class EventRegistration extends NumericProfileBase {
     @Column("date", {name: "arrival_date"})

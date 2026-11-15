@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestFrontendIdentityAdministrationStatus, TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise profile administration admission, editing and identity/display completion through real UI owners.
+ * Controlled Session/profile reads distinguish acknowledged writes, actor replacement and delivery recovery,
+ * preserving dirty controls without proving account ownership or persisted profile changes. */
+
+import type {PageEntryOutcomeContract, ProfileSettingsContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestFrontendIdentityAdministrationStatus, TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -14,7 +20,7 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import ProfileAdministrationPage from '../../src/frontend/features/identity/ProfileAdministrationPage.vue';
 import App from '../../src/frontend/app/App.vue';
-import {identityAdministrationKeys} from '../../src/frontend/app/queryKeys';
+import {identityAdministrationKeys} from '../../src/frontend/app/queries/queryKeys';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getProfileAdministrationEntry',
@@ -27,14 +33,14 @@ beforeAll(() => prepareFrontendInputContracts([
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const otherId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'profile-administration-context-1234567890', csrfToken: 'profile-administration-csrf-1234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: {id: profileId, name: 'Original profile'}, profiles: [{id: profileId, name: 'Original profile'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
-const profile: components['schemas']['ProfileSettings'] = {id: profileId, name: 'Original profile', isDefault: true};
+const profile: ProfileSettingsContract = {id: profileId, name: 'Original profile', isDefault: true};
 const cleanups: (TestValueFactory<Promise<void>>)[] = [];
 
 afterEach(async () => {
@@ -45,11 +51,13 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Encode the selected controlled JSON/status under explicit response-actor evidence. */
 function json(value: unknown, status = 200, responseContext = session.context): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': responseContext}});
 }
 
+/** Supply a validated input/access rejection so the actual transport owns rejection and retirement behavior. */
 function rejected(status: TestFrontendIdentityAdministrationStatus): Response {
     return new Response(JSON.stringify({type: 'about:blank', title: 'Request rejected', status,
         code: status === 400 ? 'VALIDATION_FAILED' : 'FORBIDDEN',
@@ -58,9 +66,11 @@ function rejected(status: TestFrontendIdentityAdministrationStatus): Response {
         {status, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
 }
 
-/** Actual mounted reads, generated validators and identity completion; only HTTP is substituted. */
+/** Mount actual profile routes, generated validators and identity completion under the selected initial actor.
+ * The fixture supplies entry admission separately from the caller's profile/Session responses; an optional
+ * App shell owns delivery receipts. Registered teardown retires the epoch/document before canceling queries. */
 async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
-    entry: components['schemas']['PageEntryOutcome'] = {kind: 'render'}, initialSession = session,
+    entry: PageEntryOutcomeContract = {kind: 'render'}, initialSession = session,
     withShell = false) {
     const request = vi.fn(function deliverRequest(input: RequestInfo | URL): Promise<Response> {
         const received = input as Request;
@@ -305,6 +315,9 @@ describe('profile administration consumers', () => {
         let current = {...profile};
         const updated = {...session, activeProfile: {id: profileId, name: 'After confirmed save'},
             profiles: [{id: profileId, name: 'After confirmed save'}]};
+
+        /** Hold the old Session read and PATCH acknowledgement independently; only the subsequent Session
+         * request returns updated display data, exposing whether completion drains the earlier read first. */
         const {wrapper, context} = await mounted('/users/profile', async function serveBootstrapRace(input) {
             if (input.method === 'PATCH') return write;
             if (new URL(input.url).pathname === '/api/v1/session') {

@@ -1,28 +1,42 @@
 <script setup lang="ts">
+
+/**
+ * Composes Event detail and organizer page intents over one bounded admitted Event projection.
+ * The route selects Event/intent identity; the Event section owner retains its query/read recovery.
+ * Registration, participants, related content, Event-specific bypass links, Finance and settings remain
+ * separate feature owners with independent grants and drafts. Explicit information/finance withdrawal
+ * retires the corresponding private families, while omitted hints may preserve an already mounted
+ * same-source child without admitting a new one. This page coordinates narrow command follow-ups
+ * and deliberate whole-page refresh without turning delivery failure into business rejection.
+ * Server owners retain authority, attendance, links, exports and persistence; child admission never
+ * comes solely from a page heading, disclosure toggle or successful sibling read.
+ */
+
+
 import {computed, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
-import {belongsToQueryFamily, eventKeys, overviewKeys} from '../../app/queryKeys';
-import {evictQueryFamilies, refetchFreshQueries} from '../../app/queryCache';
-import {isReadDenial} from '../../app/transport';
-import {useSettingsAccessRetirement} from '../../composables/listDetail';
-import {usePageTitle} from '../../composables/pageTitle';
-import {useMountedSource} from '../../composables/mountedSource';
-import {resourceRouteIntent} from '../../composables/pageEntry';
+import {belongsToQueryFamily, eventKeys, overviewKeys} from '../../app/queries/queryKeys';
+import {evictQueryFamilies, refetchFreshQueries} from '../../app/queries/queryCache';
+import {isReadDenial} from '../../app/transport/transport';
+import {useSettingsAccessRetirement} from '../../composables/entity/listDetail';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {useMountedSource} from '../../composables/commands/mountedSource';
+import {resourceRouteIntent} from '../../composables/navigation/pageEntry';
 import {useEventApi} from './api';
-import {eventDeniedQueries, useEventSection} from './useEventSection';
-import EventSummary from './EventSummary.vue';
-import EventSettings from './EventSettings.vue';
-import EventRegistration from './EventRegistration.vue';
-import EventParticipants from './EventParticipants.vue';
-import EventBypassLinks from './EventBypassLinks.vue';
-import EventThingsToDo from './EventThingsToDo.vue';
+import {eventDeniedQueries, useEventSection} from './reading/useEventSection';
+import EventSummary from './reading/EventSummary.vue';
+import EventSettings from './settings/EventSettings.vue';
+import EventRegistration from './registration/EventRegistration.vue';
+import EventParticipants from './participants/EventParticipants.vue';
+import EventBypassLinks from './registration/EventBypassLinks.vue';
+import EventThingsToDo from './reading/EventThingsToDo.vue';
 import FinanceSection from '../finance/FinanceSection.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import EntityHeader from '../../components/EntityHeader.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import type {EventPageRefreshMode} from '../../../types/FrontendEventTypes';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import EntityHeader from '../../components/entity/EntityHeader.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import type {EventPageRefreshMode} from '../../../types/browser/FrontendEventTypes';
 
 const context = useFrontend();
 const {messages} = context;
@@ -71,8 +85,12 @@ watch(section.query.error, retireDeniedProjections, {flush: 'sync'});
 watch(financeEnabled, retireUnavailableFinance, {flush: 'sync'});
 watch(() => event.value?.information, retireUnavailableInformation, {flush: 'sync'});
 
-/** Explicit Read-source withdrawal releases only the corresponding private
- * subsection family. Missing entry hints preserve an already mounted owner. */
+/**
+ * Retire participant or related-content private query families only when the current Event explicitly withdraws them.
+ * Build keys from this actor/Event/intent and use shared eviction; missing information
+ * hints preserve existing owners rather than becoming denial. This callback changes no
+ * saved attendance, attachment or grant and leaves unrelated independent sections intact.
+ */
 function retireUnavailableInformation(): void {
     const information = event.value?.information;
     const actor = context.session.value?.context;
@@ -83,17 +101,24 @@ function retireUnavailableInformation(): void {
 }
 
 
-/** A fresh Event projection can release financial admission without denying the
- * whole page. Retire that intent's private finance snapshots and lazy details;
- * ordinary disclosure changes keep their admitted data and invoice draft. */
+/**
+ * Release this actor/Event/intent's private Finance query family when its supplied enabled state becomes false.
+ * True leaves admitted Finance data and its independent draft owners in place. Shared
+ * eviction also retires descendants such as lazy details; this admission withdrawal does
+ * not delete pools/invoices, alter payments or perform any financial recalculation.
+ */
 function retireUnavailableFinance(enabled: boolean): void {
     if (enabled) return;
     const actor = context.session.value?.context;
     void evictQueryFamilies(context.queryClient, [eventKeys.finance(actor, eventId.value, admin.value)], 'all');
 }
 
-/** Detail failures use the same Event-specific boundaries as page admission.
- * Preserve this observer's error/recovery while releasing affected sibling caches. */
+/**
+ * Handle a validated Event detail read denial using the shared Event-specific family selection.
+ * Evict affected siblings and selected inactive discovery while retaining the producing
+ * query/entry observer needed for visible explicit recovery. Ordinary transport failures
+ * do not enter this path and no command is replayed or inferred rolled back.
+ */
 function retireDeniedProjections(failure: Error | null): void {
     if (!isReadDenial(failure)) return;
     const actor = context.session.value?.context;
@@ -108,6 +133,12 @@ function retireDeniedProjections(failure: Error | null): void {
         void evictQueryFamilies(context.queryClient, selection.inactiveFamilies, 'inactive', eventKeys.entry(actor, resource, intent));
 }
 
+/**
+ * Choose the document title from the current admitted Event and detail/organizer intent.
+ * Use the existing creation-title fallback while no Event value is available; otherwise
+ * localize the intent-specific title with saved Event title. The shared title owner tracks
+ * locale/branding independently of visible dashboard heading and performs no admission read.
+ */
 function pageTitle(): string {
 
     // Document branding differs from the visible dashboard heading. Keep both
@@ -115,15 +146,33 @@ function pageTitle(): string {
     if (!event.value) return messages.value.t('event.createDocumentTitle');
     return messages.value.t(admin.value ? 'event.adminDocumentTitle' : 'event.documentTitle', {title: event.value.title});
 }
+
+/**
+ * Read the current route's Event projection for its detail/organizer intent with supplied section scope/signal.
+ * Delegate to the same feature API so section/transport owners retain admission, cancellation
+ * and validated delivery. This adapter creates no second saved projection, performs no
+ * registration/management write and does not fetch child Finance/participant data itself.
+ */
 function readEvent(scope: Parameters<typeof api.event>[1], signal: AbortSignal) {
     return api.event(eventId.value, scope, signal, admin.value);
 }
+
+/**
+ * Close only the local settings dialog when the supplied Event section denial flag becomes true.
+ * A false value leaves its existing open state unchanged. The section/query owners retain
+ * actual data retirement and recovery; this presentation callback neither changes settings
+ * authority nor treats an ordinary failed read as a saved command rejection.
+ */
 function closeDeniedSettings(denied: boolean): void {
     if (denied) editorOpen.value = false;
 }
 
-/** Release Settings separately from independently granted Event projections.
- * The shared retirement owner cancels private editor reads before safe detail recovery. */
+/**
+ * Close Event settings and retire its private editor query family through the shared settings-access owner.
+ * Provide current resource identity for safe following detail recovery. Independently granted
+ * roster/related-content/Finance owners remain separate; this callback does not revoke their
+ * grants, clear saved domain data or replay the settings command.
+ */
 function settingsAccessLost(): void {
 
     // Close this dialog immediately; its loss does not revoke roster/child grants.
@@ -133,8 +182,12 @@ function settingsAccessLost(): void {
         families: [eventKeys.editors(actor, eventId.value)]});
 }
 
-/** UI events leave failed-read presentation with its query. Causal command
- * follow-ups still call the rejecting refresh below to preserve saved/stale outcomes. */
+/**
+ * Run the requested narrow or whole-page refresh for a deliberate UI event without rejecting an earlier saved command.
+ * Page mode requires its shared read action and retains a whole-gesture pending marker.
+ * Read failure remains with the affected query's recovery UI; finally releases only that
+ * page marker. Causal command follow-ups use the separate rejecting refresh operation.
+ */
 async function refreshPresentation(mode: EventPageRefreshMode = 'dependencies'): Promise<void> {
     if (mode === 'page') {
         if (!pageReadAction.isAvailable()) return;
@@ -153,10 +206,16 @@ async function refreshPresentation(mode: EventPageRefreshMode = 'dependencies'):
     }
 }
 
-/** The own Event GET is required authority before dependent reads. Explicit page
- * Refresh includes every admitted subsection; command callbacks retain only
- * their existing participant/Overview dependencies and rejection semantics. */
+/**
+ * Refresh this Event first, then freshly refetch selected active dependency families under captured actor/Event/intent.
+ * Ordinary callbacks include participants/Overview; explicit page mode additionally includes
+ * links, related content and role-scoped Finance. Fresh-read admission prevents late completion
+ * from dispatching for a replacement Event/intent; children keep their own data/drafts and
+ * actual failures propagate to the calling command's saved/stale handling.
+ */
 async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<void> {
+
+    // Freeze the dependency scope before the parent GET can change current reactive route or admission data.
     const scope = context.capture();
     const resource = eventId.value;
     const intent = admin.value;

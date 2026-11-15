@@ -6,14 +6,32 @@
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import {MigrationInterface, QueryRunner} from 'typeorm';
-import {tableExists} from '../modules/database/utils/migration-helper';
+/**
+ * Adds ORGANIZER_ONLY as an independent invoice-pool state while retaining OPEN/CLOSED history.
+ * The migration changes existing enum vocabulary without opening participant submissions or calculating
+ * a pool; finance operations interpret the new state. An already expanded or absent schema needs no
+ * upgrade DDL. Reversal refuses any pool still using organizer-only access before restoring the prior
+ * enum, preserving invoices, shares, snapshots and revision evidence rather than converting their meaning.
+ */
 
-/** Add the independent organizer-invoice state to existing installations. */
+import {MigrationInterface, QueryRunner} from 'typeorm';
+import {tableExists} from '../modules/database/utils/migrations/metadata';
+
+/**
+ * Owns the historical organizer-only invoice-pool enum extension under a stable TypeORM identity.
+ * The supplied runner retains OPEN as the default and preserves current rows on upgrade. The reverse
+ * path requires no remaining ORGANIZER_ONLY pool, leaving the intentional choice of another state to
+ * feature operations rather than reopening submissions as an implicit downgrade side effect.
+ */
 export class AddInvoicePoolOrganizerOnlyState1790985600000 implements MigrationInterface {
     name = "AddInvoicePoolOrganizerOnlyState1790985600000";
 
-    /** Extend the existing OPEN/CLOSED enum without changing any pool's current state. */
+    /**
+     * Expand an existing invoice-pool status enum only when ORGANIZER_ONLY is not already present.
+     * The supplied runner returns for an absent table or missing status metadata, otherwise executes the
+     * frozen OPEN-default/nonnullable definition. No pool state or financial data is updated and no
+     * participant-access grant is created here; inspection and DDL failures propagate through TypeORM.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // Bootstrap may already contain the final enum; missing tables follow the established migration pattern.
@@ -27,7 +45,12 @@ export class AddInvoicePoolOrganizerOnlyState1790985600000 implements MigrationI
         await queryRunner.query("ALTER TABLE `event_invoice_pools` MODIFY `status` enum('OPEN','CLOSED','ORGANIZER_ONLY') NOT NULL DEFAULT 'OPEN'");
     }
 
-    /** Restore the previous enum only when no pool still requires organizer-only invoice access. */
+    /**
+     * Restore OPEN/CLOSED vocabulary only after the supplied runner finds no organizer-only pool.
+     * An absent table returns without work; a retained ORGANIZER_ONLY state rejects before ALTER so the
+     * migration cannot silently reopen submissions or force calculation. Other records and financial evidence
+     * remain unchanged, with the frozen earlier default and native database failure behavior preserved.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
         if (!await tableExists(queryRunner, "event_invoice_pools")) return;
 

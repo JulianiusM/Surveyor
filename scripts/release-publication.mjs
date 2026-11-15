@@ -1,13 +1,27 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
+/**
+ * Owns the release workflow's tested-source verification, archive receipt and Git publication boundary.
+ * Explicit commands compare the selected CI commit/branch, permit one version-only commit and validate its tag
+ * and packaged source receipt before the publication command atomically pushes both references with a lease.
+ * This operator/CI entry reports failures without publishing an incomplete version; it performs no deployment.
+ */
+
+
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 
-/** Preserve Git diagnostics while masking actual credential values in place. */
+/**
+ * Redact recognized HTTP password/Authorization segments and configured GitHub token values from diagnostic text.
+ * Return the remaining Git context so release failures can be investigated without replacing the original cause.
+ * This is the declared diagnostic filter, not discovery of arbitrary secret values elsewhere in output.
+ */
 function redactCredentials(diagnostic) {
+
+    // Remove recognizable credential-bearing forms before comparing configured token literals.
     let result = diagnostic.replace(/(https?:\/\/[^\s/:@]+:)[^\s@]+(@)/gu, '$1[REDACTED]$2')
         .replace(/(authorization:\s*(?:basic|bearer)\s+)[^\s]+/giu, '$1[REDACTED]');
     for (const value of [process.env.GITHUB_TOKEN, process.env.GH_TOKEN]) {
@@ -16,7 +30,11 @@ function redactCredentials(diagnostic) {
     return result;
 }
 
-/** Execute only fixed Git operations and retain their complete error context. */
+/**
+ * Run one internally assembled Git argument list synchronously in the release checkout and trim stdout.
+ * The callers choose known verification/publication operations; failures preserve the operation name and
+ * sanitized stderr or process message. No shell interpolation, interactive input or automatic retry is used.
+ */
 function git(args) {
     try {
         return execFileSync('git', args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
@@ -26,8 +44,11 @@ function git(args) {
     }
 }
 
-/** Resolve the caller's immutable CI input and the explicit publication branch.
- * A detached checkout is expected; a tag must never become an implicit branch. */
+/**
+ * Resolve the tested revision and explicitly selected branch from the CI environment.
+ * Validate their syntax and compare the actual remote branch with that revision; an advanced or mismatched
+ * branch rejects before publication preparation. Return the same revision/reference for the later push lease.
+ */
 function releaseSource() {
     const revision = process.env.GITHUB_SHA;
     const reference = process.env.GITHUB_REF;
@@ -44,7 +65,11 @@ function releaseSource() {
     return {revision, reference};
 }
 
-/** Verify checkout before the version bump and every fallible build/package step. */
+/**
+ * Verify that the release checkout still equals the selected tested source and has no tracked working changes.
+ * Reuse remote-branch verification and report the confirmed revision; failure stops the caller before version
+ * preparation/build. This command verifies identity and performs no version bump or Git publication itself.
+ */
 function verifySource() {
     const {revision} = releaseSource();
     if (git(['rev-parse', 'HEAD']) !== revision) throw new Error('Release checkout differs from the tested commit');
@@ -52,11 +77,16 @@ function verifySource() {
     console.log(`Verified tested release source ${revision}`);
 }
 
-/** Compare semantic package contents, allowing only the requested version field.
- * npm may reformat JSON, but application/dependency changes cannot ride the bump. */
+/**
+ * Compare file at the tested revision and current version commit as parsed package metadata.
+ * Require the requested version, including the lockfile root package version when present, then compare every
+ * remaining value. Formatting differences are immaterial; dependency/application changes reject the release.
+ */
 function assertVersionOnly(file, revision, version) {
     const before = JSON.parse(git(['show', `${revision}:${file}`]));
     const after = JSON.parse(git(['show', `HEAD:${file}`]));
+
+    // Strip only the admitted version fields; deep comparison detects every other package change.
     if (after.version !== version) throw new Error(`${file} does not contain the requested release version`);
     delete before.version;
     delete after.version;
@@ -68,9 +98,12 @@ function assertVersionOnly(file, revision, version) {
     if (!isDeepStrictEqual(before, after)) throw new Error(`Release bump changed more than ${file} version metadata`);
 }
 
-/** Publish a locally prepared version commit/tag only after its archive exists.
- * The exact parent, version-only tree and remote lease connect CI to the artifact;
- * a single atomic push prevents a branch-only or tag-only publication. */
+/**
+ * Validate the locally prepared release commit/tag against the still-current tested branch.
+ * Require one direct child commit containing only package version metadata, the selected version syntax,
+ * a clean tracked tree and the matching tag. Return publication identities without pushing anything;
+ * archive validation and actual remote publication belong to the later explicit publish operation.
+ */
 function preparedRelease() {
     const {revision, reference} = releaseSource();
     const version = process.env.RELEASE_VERSION;
@@ -90,14 +123,22 @@ function preparedRelease() {
     return {revision, reference, version, tag, buildRevision: git(['rev-parse', 'HEAD'])};
 }
 
-/** Include source identity in the archive itself, after build/package preparation.
- * This is operator evidence beside the runtime files, never browser application data. */
+/**
+ * Record tested revision, build revision and version in the staged release directory after validating local refs.
+ * Packaging includes this operator receipt with the archive so publication can compare the archived bytes with
+ * the prepared version commit. This operation writes the receipt and does not expose Git references remotely.
+ */
 function recordBuild() {
     const {revision, version, buildRevision} = preparedRelease();
     fs.writeFileSync(path.join('release', 'release-source.json'), JSON.stringify({testedRevision: revision, buildRevision, version}) + '\n');
 }
 
-/** Validate the packaged source receipt and publish both references in one push. */
+/**
+ * Publish the prepared version commit and tag only after inspecting their actual nonempty release archive.
+ * Read its embedded receipt through tar, require exact tested/build/version identity and report the archive hash.
+ * The final atomic Git push carries the tested-branch lease; any validation or publication failure propagates
+ * instead of manufacturing success, replaying the command or deploying the application.
+ */
 function publishRelease() {
     const {revision, reference, version, tag, buildRevision} = preparedRelease();
     const archive = path.resolve('artifacts', `surveyor-v${version}.tar.gz`);
@@ -113,6 +154,8 @@ function publishRelease() {
     } catch {
         throw new Error('Release archive has no readable source receipt');
     }
+
+    // The receipt is checked before any public reference advances; Git enforces both updates together.
     if (!isDeepStrictEqual(source, {testedRevision: revision, buildRevision, version})) throw new Error('Release archive differs from the tested version commit');
     console.log(`Verified archive SHA-256 ${createHash('sha256').update(fs.readFileSync(archive)).digest('hex')}`);
     git(['push', '--atomic', `--force-with-lease=${reference}:${revision}`, 'origin', `HEAD:${reference}`, `${tag}:${tag}`]);

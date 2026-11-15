@@ -1,14 +1,25 @@
-import type {TestValueFactory} from '../../src/types/TestTypes';
-import type {DriversTestView as DriversView} from '../../src/types/TestDomainTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises the built Drivers application using real account/guest HTTP fixtures, browser controls and saved reads.
+ * Journeys protect ride membership/order, shared settings adoption, Event navigation and separately granted fields.
+ * Document markers retain enhanced-flow evidence; guest contexts and the extra inherited archive page are explicitly
+ * closed. Selected viewport measurements and optional screenshots complement persisted command/authority assertions.
+ */
+
+import type {DriversHeaderBaselineContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
+import type {DriversTestView as DriversView} from '../../src/types/tests/TestDomainTypes';
+
 import {expect, test, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createE2EDriversList, createE2ELogin} from '../factories/e2eCoreFactory';
-import {
-    createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure, readVisiblePresentation,
-    withProfileWorkflowFixtureForE2E, dismissFrontendSuccessNotifications, expectUsableFrontendLayout,
-} from '../keywords/e2eCoreKeywords';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {loginForE2E} from '../keywords/identity/commands';
+import {projectCreationPermissionDisclosure} from '../keywords/presentation/comparison';
+import {readVisiblePresentation} from '../keywords/presentation/inspection';
+import {withProfileWorkflowFixtureForE2E} from '../keywords/identity/fixtures';
+import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders as apiHeaders} from '../keywords/frontendEventE2EKeywords';
 import {
@@ -35,6 +46,7 @@ async function driversFixture(request: APIRequestContext) {
     return resource;
 }
 
+/** Read the supplied client's actual admitted saved detail and require successful HTTP before decoding its test projection. */
 async function readDrivers(request: APIRequestContext, id: string): Promise<DriversView> {
     const response = await request.get(`/api/v1/drivers-lists/${id}`, {headers: await apiHeaders(request)});
     expect(response.status()).toBe(200);
@@ -42,17 +54,25 @@ async function readDrivers(request: APIRequestContext, id: string): Promise<Driv
 }
 
 /** Observe the generated command through the actual integrated application;
- * a visible update alone could hide a document submission or wrong endpoint. */
+ * a visible update alone could hide a document submission or wrong endpoint.
+ * Always retire the response observer while leaving the real HTTP operation unchanged. */
 async function command(page: Page, id: string, suffix: string, method: string,
     act: TestValueFactory<Promise<unknown>>, status = 200): Promise<void> {
+    const cancellation = new AbortController();
     const response = page.waitForResponse(result => result.request().method() === method
-        && new URL(result.url()).pathname === `/api/v1/drivers-lists/${id}${suffix}`);
-    await act();
-    expect((await response).status()).toBe(status);
+        && new URL(result.url()).pathname === `/api/v1/drivers-lists/${id}${suffix}`, {signal: cancellation.signal});
+    void response.catch(() => undefined);
+    try {
+        await act();
+        expect((await response).status()).toBe(status);
+    } finally {
+        cancellation.abort();
+        await response.catch(() => undefined);
+    }
 }
 
-/** Preserve original screenshots and raw measurements while asserting complete
- * visible content, constraints, painted identity and usable control fit. */
+/** Record the supplied surface's visible content, control, style and geometry measurements plus optional screenshots.
+ * Callers own substantive content/constraint/layout assertions; creation may project its permission disclosure. */
 async function presentation(page: Page, info: TestInfo, name: string, surface: Locator,
     selectors: string[], focus?: Locator, creation = false) {
     await page.evaluate(() => document.fonts.ready);
@@ -79,6 +99,9 @@ async function presentation(page: Page, info: TestInfo, name: string, surface: L
 }
 
 for (const width of [320]) {
+
+    /** Create and mutate real German ride controls, preserving numeric normalization and the original creation document.
+     * Save shared metadata once and inspect that same membership/draft at the additional viewport widths. */
     test(`creates, joins and edits German Drivers through readable shared controls at ${width}px`, async ({page}, info) => {
         test.setTimeout(90_000);
         const messages = createTranslator('de');
@@ -163,6 +186,8 @@ for (const width of [320]) {
     });
 }
 
+/** Create a real image-backed list, add a ride and duplicate it through shared settings in the same document.
+ * Saved reads distinguish copied metadata from excluded rides/image/Event state; direct arrival separately checks the progressive shell. */
 test('creates and duplicates Drivers through multipart SPA commands with shared settings and an empty copied ride list', async ({page}) => {
     await loginForE2E(page.request, createE2ELogin());
     const title = `P3 SPA create ${randomUUID().slice(0, 8)}`;
@@ -193,6 +218,8 @@ test('creates and duplicates Drivers through multipart SPA commands with shared 
     await command(page, id, '/items', 'POST', () => page.getByRole('button', {name: 'Add', exact: true}).click(), 201);
     expect((await readDrivers(page.request, id)).items).toHaveLength(1);
 
+    // Start from a populated source; duplication must copy its metadata while
+    // excluding that actual ride and requiring a new optional image selection.
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
     const settings = page.getByRole('dialog');
     await expect(settings).toBeVisible();
@@ -209,6 +236,9 @@ test('creates and duplicates Drivers through multipart SPA commands with shared 
     await expect(page).toHaveURL(/\/drivers\/[a-f0-9-]+$/u);
     const copyId = new URL(page.url()).pathname.split('/').pop()!;
     expect(copyId).not.toBe(id);
+
+    // Read the new resource through the shared admission API rather than treating
+    // copied fields still visible in the creation form as persistence evidence.
     expect(await readDrivers(page.request, copyId)).toMatchObject({title: `${title} copy`, description: detail.description,
         items: [], headerUrl: null, currentEventId: null, archived: false});
     await expect(page.getByRole('heading', {name: `${title} copy`, exact: true})).toBeVisible();
@@ -222,6 +252,8 @@ test('creates and duplicates Drivers through multipart SPA commands with shared 
     expect(navigation).toEqual([]);
 });
 
+/** Mutate real ride membership, inline fields and order, then admit a separate guest and remove that guest's saved assignment as organizer.
+ * Current API projections/counters verify effects; the owned guest context closes in finally. */
 test('offers, edits, reorders and removes rides and passenger places in the same document', async ({page, browser, baseURL}) => {
     test.setTimeout(60_000);
     await page.setViewportSize({width: 390, height: 900});
@@ -336,6 +368,8 @@ test('offers, edits, reorders and removes rides and passenger places in the same
     expect(navigation).toEqual([]);
 });
 
+/** Follow real Event-child and parent links, create another linked list and find it through the owner's searched Overview.
+ * Saved Event identity and the unchanged document marker protect contextual creation and enhanced return navigation. */
 test('opens and creates Drivers from Event children and returns through Overview without replacing the document', async ({page}) => {
     const event = await createFrontendEventFixture(page.request);
     const input = createE2EDriversList();
@@ -391,6 +425,8 @@ test('opens and creates Drivers from Event children and returns through Overview
     expect(navigation).toEqual([]);
 });
 
+/** Inspect selected settings panes at two widths using one unchanged persisted predecessor and a fresh dialog each time.
+ * Retain measurements and browser errors without implying that inspection saves a setting. */
 test('Drivers settings panes remain usable on desktop and mobile with one persisted fixture', async function compareDriversSettings({page}, info) {
     test.setTimeout(90_000);
     const errors: string[] = [];
@@ -410,6 +446,8 @@ test('Drivers settings panes remain usable on desktop and mobile with one persis
     expect(errors).toEqual([]);
 });
 
+/** Exercise each injected settings operation and reload its saved effects, including stale image-token refusal.
+ * A separate owned page observes inherited archive state while the original document retains its deletion/navigation witness. */
 test('Drivers settings UI saves metadata, defaults, administrators, images, event linkage and lifecycle without document replacement', async function exerciseDriversSettings({page}) {
     test.setTimeout(150_000);
     const {event, resource} = await createDriversSettingsFixture(page);
@@ -450,6 +488,8 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     // Shared-account profiles accumulate across the broad suite. A unique
     // existing account/profile fixture makes the discovered target unambiguous;
     // its owner cleans exact fixture IDs after the real UI removes the grant.
+
+    /** Use the separately owned account/Profile as the real discovered administrator target; its fixture owns exact-identity cleanup. */
     await withProfileWorkflowFixtureForE2E(async function exerciseIndependentAdministrator(fixture) {
         await exerciseDriversAdministratorForE2E(page, resource.id, fixture.account);
     });
@@ -459,7 +499,7 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     await dialog.locator('summary').filter({hasText: /^Header image$/u}).click();
     const image = dialog.locator('[data-entity-section="image"]');
     const headerBaseline = await (await page.request.get(`/api/v1/drivers-lists/${resource.id}/header/edit-baseline`,
-        {headers: await apiHeaders(page.request)})).json() as components['schemas']['DriversHeaderBaseline'];
+        {headers: await apiHeaders(page.request)})).json() as DriversHeaderBaselineContract;
     await image.locator('input[type="file"]').setInputFiles('src/public/img/logo.png');
     await observeDriversSettingsCommand(page, resource.id, '/header', 'PUT', async function uploadImage() {
         await image.getByRole('button', {name: 'Upload', exact: true}).click();
@@ -545,6 +585,9 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
 });
 
 for (const width of [390]) {
+
+    /** Compare a separate guest's hidden controls with a crafted assignment refusal after audience grants are removed.
+     * A later description-only grant must expose that field alone; independent guest browser state closes in finally. */
     test(`compares restricted Drivers actions and description-only settings at ${width}px`, async function compareRestrictedDrivers({page, browser, baseURL}, info) {
         test.setTimeout(90_000);
         const resource = await driversFixture(page.request);
@@ -566,7 +609,7 @@ for (const width of [390]) {
             });
             expect(joined.status()).toBe(200);
             const participant = await restricted.newPage();
-            const session = await (await restricted.request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+            const session = await (await restricted.request.get('/api/v1/session')).json() as SessionViewContract;
             const deniedView = await readDrivers(restricted.request, resource.id);
             expect(deniedView.capabilities).toMatchObject({selfAssign: false, addItem: false, reorder: false, manageSettings: false});
 

@@ -1,6 +1,14 @@
+/**
+ * Configures the TypeORM command-line datasource used by source-checkout schema and migration commands.
+ * scripts/runMigration.ts first loads application settings and supplies the DB_* environment values;
+ * this module combines those values with the generated entity/migration/subscriber registry.
+ * Construction does not synchronize a schema. The command owner must verify its target before running
+ * a schema-changing action; ordinary application startup uses its separate settings-backed datasource.
+ */
+
 import {DataSource} from 'typeorm';
 import {entities, migrations, subscribers} from './src/backend/modules/database/__index__';
-import type {Settings} from './src/types/SettingsTypes';
+import type {Settings} from './src/types/server/SettingsTypes';
 
 export const AppDataSource = new DataSource({
     type: (process.env.DB_TYPE as Settings['dbType']) || 'mysql',

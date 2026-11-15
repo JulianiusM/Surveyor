@@ -4,7 +4,7 @@ documentation-metadata
 audience: permission implementation agents; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-09
+last-verified: 2026-11-15
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: planned steps and P0-P11 current status only; concise useful workload findings at their existing history owner
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
@@ -13,43 +13,100 @@ next-review: all-runner-review-outcomes-or-authorized-phase-change
 
 ## Current status
 
-The current task repairs repository-wide cohesion, shared implementations, readability and policy compliance,
-including pre-existing occurrences, and completes authorized implementation within its actual dependencies.
-The current [authorization](AUTHORIZATION.md) requires 25 review-then-correct passes and permits at most three full
-verification runs. Authorized P5 shared source, actual wire and caller preparation is assembled; targeted corrections
-have passing exact-case evidence, while complete-workload acceptance remains pending. One full-run slot is used;
-another broad batch requires an approved prospective relative-time extension despite unused run slots.
-Live normalized activation retains its P6/P7 action/Access, P9 assessment and P10 lossless
-conversion/coherent-cutover dependencies. P6–P11 retain their actual phase prerequisites.
-The [phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements,
-and [consolidated history](history/HISTORY.md) owns earlier evidence and withdrawn acceptance.
+Functional corrections are independently reviewed and verified at their actual scopes. Twenty-five focused invocations
+passed across twenty cases, with at most two attempts per case. Two test-only failures from the latest full run
+passed covered checks after correction; that native run retains its failed verdict.
+
+The normal-load batch took 26 minutes 46.737 seconds; the twenty-minute objective remains open. Shared broad
+consumption is 93 minutes 56.201 seconds of seventy minutes; three complete opportunities are used. Owned resources
+are cleaned up. The approved diagnostic measured predominantly temporary Git write cost; an optimization is unapproved.
+
+P5 preparation is verified; activation retains P6/P7, P9 and P10 dependencies. [Phase contracts](FUTURE_PHASE_CONTRACTS.md)
+own requirements; [history](history/HISTORY.md) retains evidence.
 
 ## Planned phases
 
+### Phase 1 — Correction: inventory and governing rules
+
+Status: governance, plan and complete current inventory independently reviewed and root reconciled.
+Execute corrections 1–7 in sequence before closing the earlier retained activities below.
+Review each actual responsibility after its correction, record concrete findings at the existing history owner,
+and obtain fresh nonauthor review where a finding invalidates acceptance.
+
+Inventory every tracked file, classify generated/binary and authored files, and assign exhaustive
+inspection partitions. Compare the last commit with current owners. Amend policy to allow cohesive boilerplate
+error/abstract-class families in dedicated owners, require subdomains in large modules, one shared contract across
+server/browser, separate test declarations, and substantive file/class/method and logical-block explanations.
+Preserve the original rules with a dated superseding amendment. Review the plan and rules independently.
+
+### Phase 2 — Correction: consolidate class families
+
+Status: consolidation and caller adoption independently reviewed; physical/runtime suite acceptance pending. Inspect all error and abstraction families and their callers; consolidate
+mundane small implementations under dedicated semantic owners. Remove semantic duplicates through actual caller
+adoption, retain meaningful distinct error identity, and preserve ORM metadata and inheritance order. Check imports
+and types, then obtain independent review of the complete changes and production adoption.
+
+### Phase 3 — Correction: organize large modules by subdomain
+
+Status: reviewed relocations are adopted; current repository layout partitions are independently reviewed and root reconciled. Inspect backend, frontend, common, tooling and test layout against canonical
+boundaries. Group large feature modules by cohesive use-case responsibility, update all runtime imports, worker
+paths, generators and source-sensitive tests, and avoid forwarding files or unnecessary small directories. Review
+the resulting human navigation and five-year extension path independently, then reconcile root findings.
+
+### Phase 4 — Correction: unify shared contracts
+
+Status: declaration/shared-owner corrections and the two fixture-typing repairs are independently reviewed and adopted; runtime verification remains pending. Preserve every declaration and API schema plus server/browser consumers. Reuse
+canonical API definitions and named generated aliases, move truly shared declarations under src/types/shared,
+organize test-only declarations separately, and preserve private server/browser details. Replace duplicate shapes
+with actual shared references/compositions and verify both consumers through typechecks and independent review.
+
+### Phase 5 — Correction: explain every authored file and operation
+
+Status: current source partitions are independently reviewed and root reconciled; the protected .codex/config.toml comment has an explicit one-file waiver. Inspect all inventory partitions semantically, including files outside the last
+commit. Explain module role, feature, use cases and boundaries; explain class and method contracts with relevant
+parameters, results, effects and failure conditions. Add purposeful internal explanations and spacing for logical
+steps. Preserve executable behavior and generated-file ownership. Review every completed partition independently;
+resolve omissions before claiming repository-wide completion.
+
+### Phase 6 — Correction: establish failures and repair
+
+Status: reviewed functional repairs are verified using unchanged full-run evidence and covered repaired-case checks; all twenty-five focused invocations passed. Timing remains with the outstanding performance objective. Inspect all-runner orchestration, fixture safety, resources,
+estimated duration and prerequisites; admit the exact establishment batch before execution. Run the full workload
+once, collect every actual outcome, then repair failures sequentially with at most three bounded local invocations
+per case and a root-held ledger. Independently review every repair; do not weaken assertions or framework budgets.
+
+### Phase 7 — Correction: verify and close
+
+Status: functional conformance verified at the recorded scopes and owned cleanup complete; the twenty-minute objective remains open. Further performance work requires its own decision. Run development, type, whitespace and advisory documentation checks. Admit and run
+one final complete verification batch with actual resource ownership and cleanup. Independently review the final
+source, inventory coverage, test evidence and actual final-answer wording. Consolidate material evidence only in
+the existing history owner; report actual changes, unresolved findings and unrun checks without claiming completion
+for uninspected files or unavailable runners.
+
 ### Step 0 — Finish outstanding earlier review repairs
 
-Status: current independent review pending. Preserve and recheck the existing malformed-document, Group/Link UUID,
+Status: current source independently reviewed and root reconciled; final whole-workload acceptance pending. Preserve and recheck the existing malformed-document, Group/Link UUID,
 declaration/migration reuse, build-order and fixture-failure repairs at their current owners.
 Earlier verification remains scoped historical evidence rather than current whole-workload acceptance.
 Keep later phase dependencies and installation/cutover safeguards explicit.
 
 ### Step 1 — Review the entire test workload
 
-Status: prior accounting is the source baseline; current changed-boundary acceptance and complete timing remain unverified. Account for every discovered case across Vitest, client and integrated browsers, source-runtime,
+Status: current source and all 196 file owners accounted for and independently reviewed; final changed-boundary runtime acceptance and complete timing remain unverified. Account for every discovered case across Vitest, client and integrated browsers, source-runtime,
 Node/tooling and documentation runners. Assess each case's distinct requirement, assertion value, duplication,
 fixture cost and appropriate layer; propose cuts or consolidation with explicit coverage consequences. No category
 is protected or omitted. Optimize toward the complete workload below 20 minutes rather than a smaller CI selection.
 
 ### Step 2 — Repair weak assertions and failure cleanup
 
-Status: preserve existing repairs; current independent and complete-workload acceptance pending. Establish exact migration refusal causes with valid controls; exercise the
+Status: current repairs independently reviewed and root reconciled; complete-workload acceptance pending. Establish exact migration refusal causes with valid controls; exercise the
 actual reset response, independent identity limits, multi-identity settlement order and isolated backslash guard.
 Remove fixed future-catalogue totals. Protect trigger, worker and mail transport cleanup on failure. Preserve current
 behavior and establish replacement oracles before deleting any overlapping case.
 
 ### Step 3 — Reduce database fixture work
 
-Status: preserve shared physical cohorts; current fixture/complete-workload acceptance pending. Use complete historical predecessors instead of full schemas immediately discarded;
+Status: current shared physical cohorts independently reviewed; final fixture/complete-workload acceptance pending. Use complete historical predecessors instead of full schemas immediately discarded;
 share compatible type/encoding cohorts with isolated mutation restoration. Retain all queried migration tables and
 physical no-loss refusals. Apply independently reviewed CHAR duplicates, compact batch/picker/finance fixtures and
 compatible account/Profile reuse with fresh actual Sessions. Keep query-work, independent money and real worker
@@ -57,7 +114,7 @@ adoption assertions; verify each changed fixture before broad execution.
 
 ### Step 4 — Reduce Vitest matrices and cold dependency graphs
 
-Status: preserve prior reductions; current independent and complete-workload acceptance pending. Apply per-case cuts and smaller independently expected precedence/compiler bases,
+Status: current source and retained reductions independently reviewed; complete-workload acceptance pending. Apply per-case cuts and smaller independently expected precedence/compiler bases,
 retaining per-bit winners, word boundaries, host applicability and distinct participants. Replace repeated route/App
 mounts with real metadata/component owners plus actual adoption witnesses. Remove backend/ORM graphs from UI-only
 fixtures; move Overview assertions to its existing frontend cohort. Preserve actual framework isolation and examine
@@ -65,7 +122,7 @@ compiled-browser module loading before any externalization. Independently review
 
 ### Step 5 — Reduce browser and tooling work
 
-Status: preserve existing browser/generator repairs; current complete-workload acceptance pending. Consolidate real browser journeys and measured geometry bases,
+Status: current browser/generator repairs independently reviewed and representative focused cases passed; complete-workload acceptance pending. Consolidate real browser journeys and measured geometry bases,
 remove helper-tautology cases and unnecessary captures, and retain actual mutation/privacy/persistence witnesses.
 Use component fixtures for incidental pagination/expansion. Share immutable generator/Git baselines in independent
 case directories and relocate compile-only assertions to the existing included typecheck. Keep real clean-output,
@@ -73,12 +130,12 @@ loader and Git behavior; include advisory suites in the complete workload withou
 
 ### Step 6 — Complete orchestration and measure the whole workload
 
-Status: complete-workload and hosted timing acceptance pending; additional broad relative time requires approval.
-Prepare the corrected 40-case MySQL union, including both historical-migration suites, and the complete 195-file
-MariaDB all-runner selection. Reconcile actual discovery with the complete case ledger and retained feature bundles.
+Status: the normal-load batch took 26 minutes 46.737 seconds; functional corrections are verified. The approved timing diagnostic is complete; optimization, below-twenty-minute and hosted timing acceptance remain open.
+Prepare the complete MySQL union, including both historical-migration suites, and the full MariaDB all-runner
+selection. Reconcile actual discovery with the complete case ledger and retained feature bundles.
 Distinguish required CI and additional nightly representations without hiding unique failures. Generate/build once,
 coordinate bounded workers and serialized schema owners, and include every runner, setup, reporting and cleanup in an investigated
-batch after focused repairs, independent review and the prospective relative-time approval. Target complete CI
+batch after focused repairs, independent review and current batch admission. Target complete CI
 below twenty minutes. Relative allowance starts at actual broad execution; admitted work finishes
 naturally. Keep receipts separately and only current status here.
 
@@ -99,19 +156,19 @@ and the one unpublished permission migration. Installed-data conversion remains 
 
 ### P3 — [Effective evaluation and query authorization](FUTURE_PHASE_CONTRACTS.md#p3--one-effective-evaluator-and-equivalent-query-authorization)
 
-Status: existing dormant foundation; current independent conformance review pending. Preserve one evaluator/cache/source direction and
+Status: existing dormant foundation independently source-reviewed; final runtime conformance pending. Preserve one evaluator/cache/source direction and
 direct/batch/SQL equivalence. The maintainer rejected R1; the deliberate broad-audience connection exception remains.
 Actual route adoption remains P5–P6 and the later coherent cutover.
 
 ### P4 — [Guarded policy, group and association operations](FUTURE_PHASE_CONTRACTS.md#p4--shared-guarded-policy-group-and-association-operations)
 
-Status: existing dormant foundation; current independent conformance review pending. Preserve current lock-time authority, atomic ordinary saves,
+Status: existing dormant foundation independently source-reviewed; final runtime conformance pending. Preserve current lock-time authority, atomic ordinary saves,
 protected projections and shared current-value comparisons. Complete relevant P9 assessment before access-changing
 activation; browser draft/recovery adoption remains with P7.
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 
-Status: authorized shared source, actual wire and caller preparation assembled; complete runtime verification pending.
+Status: authorized shared source, actual wire and caller preparation assembled and functionally verified at the recorded scopes.
 Preserve the [P5 contract](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery),
 independent children, canonical calculations and separate Survey/finance contexts. Live normalized activation remains
 dependent on P6/P7 action/Access integration, P9 assessment and P10 lossless conversion/coherent cutover; prepared

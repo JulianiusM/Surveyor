@@ -14,18 +14,24 @@
  * limitations under the License.
  */
 
+/**
+ * Owns configured OIDC protocol discovery, PKCE/state preparation, callback evidence and provider logout URLs.
+ * Identity business modules select local accounts and complete Session changes; verified provider
+ * claims alone do not choose that local binding. Logout persists local retirement before provider
+ * delivery, preserving explicit outcome callers' warning behavior without replaying local completion.
+ */
+
 import type {Request} from 'express';
 import * as oidc from 'openid-client';
-import type {
-    OidcLoginEvidence, ProviderLogoutEvidence, ProviderLogoutOutcome, ProviderLogoutPresentation,
-} from '../../types/IdentityTypes';
-import {ExpectedError} from './lib/expectedError';
-import {persistSession} from './lib/session';
-import {rotateFrontendSessionContext} from './lib/frontendSession';
+import type {OidcLoginEvidence, ProviderLogoutEvidence, ProviderLogoutOutcome, ProviderLogoutPresentation} from '../../types/server/IdentityTypes';
+import {ExpectedError} from './lib/errors';
+import {persistSession} from './lib/identity/session';
+import {rotateFrontendSessionContext} from './lib/identity/frontendSession';
 import settings from './settings';
 
 let config: oidc.Configuration;
 
+/** Discover the configured provider after settings initialization and retain its protocol configuration; discovery failures propagate to the caller. */
 export async function initOIDC() {
     if (!settings.value.initialized) await settings.read();
     const server = new URL(settings.value.oidcIssuerBaseUrl);
@@ -36,6 +42,7 @@ export async function initOIDC() {
     return config;
 }
 
+/** Reconstruct the existing callback URL from request/proxy headers for protocol verification; application return destinations are owned separately. */
 function getCurrentUrlFromRequest(req: Request) {
 
     // Builds the full callback URL exactly as received
@@ -137,7 +144,10 @@ export async function logoutLocal(session: Request['session']): Promise<void> {
     await persistSession(session);
 }
 
+/** Persist local logout and return its configured delivery URL, preserving provider errors for ordinary callers. */
 export function logout(session: Request['session']): Promise<string>;
+
+/** Return explicit provider-delivery warning evidence after local logout, without treating remote failure as a failed local sign-out. */
 export function logout(session: Request['session'], presentation: ProviderLogoutPresentation): Promise<ProviderLogoutOutcome>;
 
 /** Persist local-first logout before provider discovery; only explicit outcome callers distinguish remote failure. */

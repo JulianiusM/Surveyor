@@ -1,7 +1,18 @@
-import type {TestInvoiceNotificationsNotifyInvoice} from '../../src/types/TestInvoiceTypes';
+/**
+ * Exercises supplied-data invoice notification helpers while replacing only final email delivery with an observed
+ * promise.
+ * Explicit hydrated recipient fixtures protect direct personal address/context wording, organizer attribution, signed
+ * payments/refunds and independent coverage relationships.
+ * Representative messages also pass through the actual HTML/text renderer, preserving saved notes, escaping and frozen
+ * responsibility wording without mutating source records.
+ * Spies are restored per case; no SMTP connection, datasource or current-membership lookup is required for the
+ * supplied notification inputs.
+ */
+
+import type {TestInvoiceNotificationsNotifyInvoice} from '../../src/types/tests/TestInvoiceTypes';
 import type {MockInstance} from 'vitest';
-import type {StructuredEmailContent} from '../../src/types/EmailTypes';
-import type {ParticipantRow} from '../../src/types/EventTypes';
+import type {StructuredEmailContent} from '../../src/types/server/EmailTypes';
+import type {ParticipantRow} from '../../src/types/server/EventTypes';
 import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import type {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
@@ -12,20 +23,31 @@ import mailer, {renderEmail} from '../../src/backend/modules/email';
 import {
     notifyAcceptedInvoice, notifyClosedInvoice, notifyPoolShareSettlements, notifyRejectedInvoice,
     notifySavedInvoiceChange, notifyShareSettlement, notifySubmittedInvoice, notifyTakeoverChanges,
-} from '../../src/backend/modules/invoice/notifications';
+} from '../../src/backend/modules/invoice/settlement/notifications';
 
 const event = {id: 'notification-event', title: 'Shared trip'} as Event;
 const pool = {name: 'Travel'} as EventInvoicePool;
 const session = {profile: {name: 'Organizer'}} as Request['session'];
 
-/** Supply only the hydrated attribution read by notification preparation, without a database or SMTP connection. */
+/**
+ * Build the approved invoice and hydrated account/Profile attribution consumed by real notification preparation.
+ * The scalar fixture retains submitted amount/description, no correction and a fictitious named mailbox.
+ * It supplies no repository, SMTP connection or persisted invoice lifecycle, leaving each consuming case to vary the
+ * relevant evidence.
+ */
 function savedInvoice(): EventInvoice {
     return {id: 7, amount: 80, correctedAmount: null, description: 'Saved receipt', status: 'APPROVED',
         registration: {profile: {name: 'Taylor', user: {name: 'Taylor', username: 'taylor', email: 'taylor@example.test'}}},
     } as unknown as EventInvoice;
 }
 
-/** Select the actual public notification workflow so its recipient-facing catalog and renderer remain under test. */
+/**
+ * Dispatch the selected invoice notification action through its actual production preparation owner.
+ * Submitted, accepted, closed and initial-rejection branches retain their distinct calls; correction, saved rejection
+ * and retraction use the committed-change owner.
+ * Only the enclosing final mail-delivery spy is substituted, so recipients, catalog wording and structured message
+ * content remain production results.
+ */
 function notifyInvoice(action: string): void {
     const invoice = savedInvoice();
 
@@ -38,17 +60,36 @@ function notifyInvoice(action: string): void {
         action === 'saved-rejected' ? 'rejected' : action as TestInvoiceNotificationsNotifyInvoice, session);
 }
 
-/** Supply explicit recipient identities without importing persistence or current event membership services. */
+/**
+ * Build the explicit recipient projection for the supplied registration ID and name.
+ * Use a matching fictitious mailbox with absent Profile/date/dietary evidence, allowing coverage notices to observe
+ * exactly the supplied identities.
+ * This performs no persistence, Event membership lookup or recipient eligibility decision.
+ */
 function participant(id: number, name: string): ParticipantRow {
     return {id, profileId: null, name, email: `${id}@example.test`, arrivalDate: null, departureDate: null, dietaryChoices: []};
 }
 
+/**
+ * Inspect real recipient-specific notification preparation with only final delivery replaced; representative
+ * content also uses the actual renderer.
+ */
 describe('directly addressed invoice notifications', () => {
     let delivery: MockInstance<typeof mailer.sendEmail>;
 
+    /**
+     * Observe and resolve only the final mail-send boundary so production recipient selection and message
+     * preparation still run.
+     */
     beforeEach(() => { delivery = vi.spyOn(mailer, 'sendEmail').mockResolvedValue(undefined); });
+
+    /** Restore delivery spies after each case; no real SMTP transport is constructed by this fixture. */
     afterEach(() => { vi.restoreAllMocks(); });
 
+    /**
+     * For every listed invoice action, require one directly addressed message and context/action labels; render
+     * the accepted/rejected representatives too.
+     */
     it.each(['submitted', 'accepted', 'closed', 'rejected', 'corrected', 'saved-rejected', 'retracted'])
         ('addresses the %s invoice notice and its context labels directly to the recipient', (action) => {
             notifyInvoice(action);
@@ -75,6 +116,10 @@ describe('directly addressed invoice notifications', () => {
             }
         });
 
+    /**
+     * Remove the registration relation and retain the recorded organizer Profile as recipient of the
+     * accepted-invoice notice.
+     */
     it('addresses an organizer about their recorded invoice without implying event registration', () => {
         const invoice = savedInvoice();
         invoice.recordedByProfile = invoice.registration!.profile;
@@ -87,6 +132,10 @@ describe('directly addressed invoice notifications', () => {
             'An organizer reviewed and accepted your invoice. It will now be included in the invoice pool.');
     });
 
+    /**
+     * Retain either signed transfer amount in payer-directed status wording while leaving the supplied share's
+     * unpaid flag unchanged.
+     */
     it.each([-25, 25])('preserves signed settlement %s while directly addressing the payer', (shareAmount) => {
         const share = {registration: savedInvoice().registration, baseShareAmount: 75, extraAmount: 0,
             invoiceCreditAmount: 0, paymentCreditAmount: 75 - shareAmount, shareAmount, isPaid: false} as EventInvoiceShare;
@@ -100,6 +149,10 @@ describe('directly addressed invoice notifications', () => {
         expect(share.isPaid).toBe(false);
     });
 
+    /**
+     * Reassign one beneficiary between two payers and require exactly one notice for each of the three
+     * recipients with their distinct relationship text.
+     */
     it('names coverage relationships directly for each recipient and aggregates a reassignment once', async () => {
         const participants = [participant(1, 'Taylor'), participant(2, 'Casey'), participant(3, 'Jordan')];
         await notifyTakeoverChanges(event, pool, {added: [{payerId: 1, beneficiaryId: 2}],
@@ -118,6 +171,10 @@ describe('directly addressed invoice notifications', () => {
         }
     });
 
+    /**
+     * Prepare the retained settlement from applied exemption facts and require payer-directed responsibility
+     * wording rather than shared-ledger prose.
+     */
     it('uses recipient-specific frozen responsibility wording instead of the shared ledger description', () => {
         const person = participant(1, 'Taylor');
         const savedPool = {name: 'Travel', status: 'CLOSED', shares: [{registrationId: 1, baseShareAmount: 0,
@@ -132,6 +189,10 @@ describe('directly addressed invoice notifications', () => {
         expect(JSON.stringify(message)).not.toContain('this participant');
     });
 
+    /**
+     * Preserve and separately present recorded note fragments before the calculation disclosure, escaping only
+     * rendered HTML and leaving the saved note unchanged.
+     */
     it('keeps the actual recorded payer notes visible before the explanation without rewriting authored text', () => {
         const person = participant(1, 'Taylor');
         const note = 'Taylor: previous payment recorded • Author note <credit> & original wording';

@@ -1,3 +1,8 @@
+# Owns hosted verification of one immutable source revision through shared build inputs and explicit test layers.
+# Routine/full selection comes from workflow inputs and the existing suite policy; full retains its reviewed matrices.
+# Isolated Vitest, browser, MySQL and executable-tooling jobs retain native reports, while documentation work remains
+# advisory. Report replay merges completed Vitest evidence without rerunning cases, and build SHA checks bind consumers
+# to this run's generated inputs rather than a stale package. This workflow performs verification, not release publication.
 name: CI
 
 on:
@@ -24,6 +29,8 @@ env:
   SURVEYOR_TEST_TIER: ${{ inputs.tier || 'ci' }}
 
 jobs:
+
+  # Build/typecheck once, then share this exact source's generated inputs with each independent verification owner.
   build:
     name: Build and check test contracts once
     runs-on: ubuntu-latest
@@ -70,8 +77,8 @@ jobs:
             dist/
             .generated/
             src/backend/modules/database/__index__.ts
-            src/types/api/
-            src/types/LocalizationTypes.d.ts
+            src/types/shared/api/
+            src/types/shared/LocalizationTypes.d.ts
             src/common/localization/generated/
             src/common/generated/
             src/public/style/print.css
@@ -204,6 +211,7 @@ jobs:
           if-no-files-found: warn
           path: test-reports-${{ matrix.project }}-${{ matrix.group }}.tar
 
+  # Client, built-server and source-runtime browser checks keep separate lifetimes, configurations and diagnostics.
   browser:
     name: Verify browser (${{ matrix.layer }})
     needs: build
@@ -287,6 +295,7 @@ jobs:
           if-no-files-found: warn
           path: test-reports-browser-${{ matrix.layer }}.tar
 
+  # The second SQL driver runs only retained engine-sensitive witnesses after consuming the same built source.
   mysql:
     name: Verify MySQL physical and SQL compatibility
     needs: build
@@ -331,6 +340,7 @@ jobs:
           retention-days: 7
           path: test-reports-mysql.tar
 
+  # Node tooling tests need locked dependencies and their own source fixtures, independently of application build success.
   tooling:
     name: Verify executable tooling
     runs-on: ubuntu-latest
@@ -395,6 +405,7 @@ jobs:
             artifacts/advisory-tests
             test-results
 
+  # Collect native stage evidence even after failures; coverage/report replay consumes blobs rather than executing tests.
   reports:
     name: Collect reports and analyze
     needs: [build, test, browser, tooling, mysql]

@@ -1,19 +1,27 @@
-import type {IdentityReplyOperation, GuestIdentityReplyOperation, PreparedApiJsonResponse, ContextEvidence} from '../../../types/ApiTypes';
-import type {ApiActor} from '../../../types/ApiServerTypes';
+/**
+ * Admits one read-only API actor from Express and stored generation evidence, then projects public Session views.
+ * Mutation origin/context/CSRF and client compatibility checks precede controller work without replacing
+ * the request Session. Identity completion reuses the same public projection against isolated staging
+ * and prepares immutable replies before its owning transaction commits.
+ */
+
+import type {IdentityResultContract, RegistrationResultContract, SessionViewContract} from '../../../types/shared/ApiSchemas';
+import type {IdentityReplyOperation, GuestIdentityReplyOperation, PreparedApiJsonResponse, ContextEvidence} from '../../../types/shared/ApiTypes';
+import type {ApiActor} from '../../../types/server/ApiServerTypes';
 import type {Request, Response} from 'express';
 import {timingSafeEqual} from 'node:crypto';
 import {version} from '../../../../package.json';
 
-import type {SessionLike} from '../../../types/PermissionTypes';
-import type {components} from '../../../types/api/v1';
-import type {RegistrationEmailDelivery} from '../../../types/IdentityTypes';
+import type {SessionLike} from '../../../types/server/PermissionTypes';
+
+import type {RegistrationEmailDelivery} from '../../../types/server/IdentityTypes';
 
 import {prepareValidatedJson, prepareValidatedJsonVariants} from './transport';
 import * as userService from '../database/services/UserService';
-import {readFrontendSessionMetadata, sameFrontendSessionIdentity} from '../lib/frontendSession';
-import {readStoredSession} from '../lib/session';
-import {ApiProblem} from './problem';
-import {requestLocale} from '../lib/http';
+import {readFrontendSessionMetadata, sameFrontendSessionIdentity} from '../lib/identity/frontendSession';
+import {readStoredSession} from '../lib/identity/session';
+import {ApiProblem} from './errors';
+import {requestLocale} from '../lib/transport/http';
 import settings from '../settings';
 import {compatibleApiClient, deploymentView} from './deployment';
 
@@ -97,8 +105,6 @@ export async function requireApiContext(req: Request, res: Response, requireProf
         csrf: req.get('X-CSRF-Token'), compatibility: req.get('X-Surveyor-Api-Compatibility')});
 }
 
-/** Private transport evidence has no business authority independent of the stored session. */
-
 /** Verify browser request origin without interpreting any header as identity or permission. */
 function requireRequestOrigin(req: Request, requireEvidence: boolean): void {
 
@@ -162,7 +168,7 @@ async function requireContextEvidence(req: Request, res: Response, requireProfil
 }
 
 /** Project the admitted actor into public identity choices and the established common shell. */
-export async function sessionView(req: Request): Promise<components['schemas']['SessionView']> {
+export async function sessionView(req: Request): Promise<SessionViewContract> {
     const actor = await captureApiActor(req);
     const profiles = actor.auth?.user ? await userService.getProfilesForUser(actor.auth.user.id)
         : actor.profile ? [actor.profile] : [];
@@ -173,7 +179,7 @@ export async function sessionView(req: Request): Promise<components['schemas']['
 
 /** Project explicit admitted session evidence without reading a mutable store or serializing ORM objects. */
 export function projectSessionView(actor: ApiActor, csrfToken: string | null, locale: string,
-    profiles: NonNullable<ApiActor['profile']>[]): components['schemas']['SessionView'] {
+    profiles: NonNullable<ApiActor['profile']>[]): SessionViewContract {
 
     // Admission/transaction owners supply these rows and the corresponding token.
     // This common projection selects only browser-needed identity and shell data.
@@ -192,7 +198,7 @@ export function projectSessionView(actor: ApiActor, csrfToken: string | null, lo
             localLoginEnabled: settings.value.localLoginEnabled, oidcEnabled: settings.value.oidcEnabled,
             oidcName: settings.value.oidcName,
         },
-    } as components['schemas']['SessionView'];
+    } as SessionViewContract;
 }
 
 /**
@@ -200,12 +206,12 @@ export function projectSessionView(actor: ApiActor, csrfToken: string | null, lo
  * reply must not reload a later tab's identity. Other identity transitions prepare
  * this same projection before their locked completion commits.
  */
-export function committedSessionView(req: Request): components['schemas']['SessionView'] {
+export function committedSessionView(req: Request): SessionViewContract {
     return transitionSessionView(req, req.session);
 }
 
 /** Project the same admitted roster from detached staging or a completed ordinary session. */
-function transitionSessionView(req: Request, staged: Request['session']): components['schemas']['SessionView'] {
+function transitionSessionView(req: Request, staged: Request['session']): SessionViewContract {
 
     // Login supplies its newly checked account; a same-account profile selection
     // reuses the authoritative account/profile roster captured at request admission.
@@ -229,7 +235,7 @@ export function prepareIdentityReply(req: Request, staged: Request['session'],
     // Explicit public projection excludes ORM credentials/capabilities. Validate
     // and serialize this resulting scope before any durable identity transition.
     const session = transitionSessionView(req, staged);
-    const result: components['schemas']['IdentityResult'] = {session, personalLink: null, redirect: null};
+    const result: IdentityResultContract = {session, personalLink: null, redirect: null};
     return prepareValidatedJson(req, operation, 200, result, session.context);
 }
 
@@ -246,7 +252,7 @@ export function prepareGuestIdentityReplies(req: Request, staged: Request['sessi
     // Neither the original actor nor a later session-store generation is a source.
     const session = projectSessionView({context: staged.frontendContext!, auth: staged.auth, profile: staged.profile},
         staged.frontendCsrfToken!, requestLocale(req), staged.profile ? [staged.profile] : []);
-    const result: components['schemas']['IdentityResult'] = {session, personalLink, redirect: null};
+    const result: IdentityResultContract = {session, personalLink, redirect: null};
 
     // Validate/serialize all alternatives now; delivery only chooses their key.
     return prepareValidatedJsonVariants(req, operation, 200, {
@@ -263,7 +269,7 @@ export function prepareAccountRegistrationReplies(req: Request):
     // Signup returns only creation/delivery confirmation. Its captured context
     // is unchanged, including a read-only derived legacy generation. Raw partial
     // stored metadata is not this actor's scope. Activation material stays private.
-    const result: components['schemas']['RegistrationResult'] = {changed: true};
+    const result: RegistrationResultContract = {changed: true};
     return prepareValidatedJsonVariants(req, 'registerAccount', 200, {
         'not-requested': result,
         sent: {...result, emailDelivery: 'sent'},

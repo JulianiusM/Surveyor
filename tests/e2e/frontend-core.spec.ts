@@ -1,14 +1,25 @@
-import type {PersonalVisibility} from '../../src/types/ArchiveTypes';
-import type {TestValueFactory} from '../../src/types/TestTypes';
+/**
+ * Exercise built frontend startup, native browser controls, drafts, command finality and Overview lifecycle against real HTTP persistence.
+ * Held module/read/command deliveries order hydration and recovery while actual clients and server owners supply the results. Literal UI,
+ * fresh saved-state reads, request counts, document markers and browser geometry provide distinct witnesses. Presentation helpers record
+ * current surfaces and optional captures; prior native visual evidence is separate, with no live second renderer in these journeys.
+ */
+
 import type {
-    FrontendCoreCaptureStateOptionsViewportOnlyReachable, FrontendCoreOrdersItemIdPosition,
-    FrontendCoreConfirmationsTypeMessage, FrontendCoreWritesMethodPath,
-    FrontendCoreHeldControlOperation as HeldControlOperation,
-} from '../../src/types/TestFrontendTypes';
-import type {FrontendCoreChangedPermissionsKeyChecked} from '../../src/types/TestPermissionTypes';
-import type {TestSessionView as Session} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {ListViewWithActions} from '../../src/types/ListTypes';
+    EntityCreationResultContract,
+    EventViewContract,
+    ListSettingsContract,
+    OverviewRegionContract,
+    PackingDuplicateItemContract,
+    PackingListViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {PersonalVisibility} from '../../src/types/server/ArchiveTypes';
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
+import type {FrontendCoreCaptureStateOptionsViewportOnlyReachable, FrontendCoreOrdersItemIdPosition, FrontendCoreConfirmationsTypeMessage, FrontendCoreWritesMethodPath, FrontendCoreHeldControlOperation as HeldControlOperation} from '../../src/types/tests/TestFrontendTypes';
+import type {FrontendCoreChangedPermissionsKeyChecked} from '../../src/types/tests/TestPermissionTypes';
+import type {TestSessionView as Session} from '../../src/types/tests/TestIdentityTypes';
+
+import type {ListViewWithActions} from '../../src/types/server/ListTypes';
 import {
     expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type Route,
     type TestInfo,
@@ -19,11 +30,12 @@ import {writeFile} from 'node:fs/promises';
 import {
     createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey,
 } from '../factories/e2eCoreFactory';
-import {
-    createProfileForE2E, createResourceViaForm, createPackingOverviewRootsForE2E, expectMobileOverviewActionRows,
-    expectUsableFrontendLayout, loginForE2E, registerGuestForE2E, selectProfileForE2E,
-    projectCreationPermissionDisclosure, readVisiblePresentation,
-} from '../keywords/e2eCoreKeywords';
+import {createProfileForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E} from '../keywords/identity/commands';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {createPackingOverviewRootsForE2E} from '../keywords/resources/fixtures';
+import {expectMobileOverviewActionRows, expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {projectCreationPermissionDisclosure} from '../keywords/presentation/comparison';
+import {readVisiblePresentation} from '../keywords/presentation/inspection';
 import {createBrowserReadGate as readGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {readActivitySettingsForE2E} from '../keywords/frontendActivityE2EKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -55,6 +67,7 @@ async function captureState(page: Page, testInfo: TestInfo, name: string, target
     }
 }
 
+/** Read this real HTTP actor's current public Session rather than deriving authority from rendered labels or fixture claims. */
 async function bootstrap(request: APIRequestContext): Promise<Session> {
     const result = await request.get('/api/v1/session');
     expect(result.status()).toBe(200);
@@ -82,6 +95,7 @@ async function packingFixture(request: APIRequestContext, publicView = false) {
     return createResourceViaForm(request, input);
 }
 
+/** Persist a fresh Packing fixture and open its real document, waiting for its loaded heading; callers select further control/hydration readiness. */
 async function packing(page: Page, publicView = false) {
     const list = await packingFixture(page.request, publicView);
 
@@ -92,16 +106,15 @@ async function packing(page: Page, publicView = false) {
     return list;
 }
 
-/** Capture the genuine corresponding surface after fonts and hover state settle.
- * The shared assertion compares visible content/controls/styles and local boxes;
- * screenshots and raw measurements remain separately inspectable run evidence. */
+/** Record the current surface's visible content/controls/styles and boxes after layout, fonts and hover settle.
+ * Return those measurements (with optional creation-disclosure projection) for each case's explicit assertions;
+ * optional screenshots remain separately inspectable evidence, without a live renderer-parity comparison. */
 async function captureMatchedPresentation(page: Page, info: TestInfo, name: string, surface: Locator, selectors: string[], focus?: Locator, creation = false) {
     await expectUsableFrontendLayout(surface);
     await page.evaluate(() => document.fonts.ready);
 
-    // A no-op uncheck leaves native unfocused, while clearing the shared Packed
-    // key in Vue performs a real click. Establish the same deliberate focus state
-    // in both documents; keep focus-ring styles in the complete comparison.
+    // Earlier control actions can leave focus behind. Establish this sample's requested
+    // resting/focused state explicitly so the recorded styles have a known interaction context.
     await page.evaluate(function releasePreviousFocus() {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     });
@@ -209,6 +222,8 @@ for (const width of [390]) {
                 if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation.push(request.url());
             }
             page.on('request', captureNavigation);
+
+            /** Count real focus entries into the page feedback host and expose exact listener retirement to the case's finally block. */
             const observedFocus = await page.evaluateHandle(function observeGlobalAlertFocus() {
                 const observation = {count: 0, stop: stopObservation};
                 document.addEventListener('focusin', captureGlobalFocus);
@@ -310,8 +325,8 @@ for (const width of [390]) {
         page.on('pageerror', error => browserErrors.push(error.message));
         const list = await packingFixture(page.request);
 
-        // Consume setup's one-time flash. The same actor, entity, storage and
-        // viewport then supply both renderers without manufacturing application HTML.
+        // Consume setup's one-time flash before measuring this actor's current frontend
+        // surfaces, retaining the actual entity, storage and viewport throughout.
         await page.request.get('/users/profile');
         {
             const prefix = '';
@@ -386,10 +401,8 @@ for (const width of [390]) {
                 await page.setViewportSize({width, height: 900});
             }
 
-            // Native uses a div/span around this switch; its text is not an
-            // implicit label. Retain every form label/field comparison above and
-            // test its actual click boundary here, so changing a tag cannot silently
-            // introduce a different user action behind a passing picture.
+            // The painted span is not an implicit checkbox label. Exercise its real click
+            // boundary and the control's native Space action separately from the recorded picture.
             const everyone = page.locator('main tbody tr').first().locator('.form-switch');
             const everyoneCheckbox = everyone.locator('input[type="checkbox"]');
             await everyone.locator('span').click();
@@ -408,8 +421,8 @@ for (const width of [390]) {
             const table = page.locator('main table');
             await expect(table.locator('tbody tr')).toHaveCount(1);
 
-            // Native and Vue intentionally share the existing personal Packed
-            // key. Restore its unchecked baseline before comparing each renderer.
+            // Restore the existing personal Packed key's unchecked baseline before
+            // recording this table's resting, focused and checked presentations.
             const packed = table.locator('tbody tr').first().getByRole('checkbox');
             await packed.uncheck();
             const detail = await captureMatchedPresentation(page, info, label + '-packing-table', table,
@@ -461,9 +474,8 @@ for (const width of [390]) {
             {
                 const path = '/users/dashboard';
 
-                // Native Overview owns a closed navigation query and rejects
-                // frontend-only locale fields. Compare its real admitted URL, with
-                // the same feature filter and the frontend's explicit English UI.
+                // Select the current canonical Overview document with explicit English
+                // presentation and, for no-match, the independent owner-region search filter.
                 const query = new URLSearchParams();
                 query.set('locale', 'en');
                 if (state === 'no-match') query.set('owner_main_q', 'NoMatchingOverviewFixture');
@@ -486,9 +498,8 @@ for (const width of [390]) {
                     if (width === 390) await expectMobileOverviewActionRows(surface);
                 }
 
-                // The Vue Refresh control is outside the compared card and empty-state
-                // surfaces. Its visible exception needs an explicit decision; this
-                // scoped comparison cannot supply that approval.
+                // The region Refresh control is outside these sampled card/empty-state
+                // surfaces; their measurements do not inspect that control's presentation.
                 expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
                 await page.setViewportSize({width: 1280, height: 900});
                 await expectUsableFrontendLayout(surface);
@@ -509,6 +520,7 @@ test('keeps initial server notification space reserved through real hydration', 
     const pattern = /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u;
     const cardSelector = 'main > .card, main > [data-frontend-initial-loading] .card';
 
+    /** Hold the real built entry module before hydration, recording start and settled delivery for teardown without replacing its bytes. */
     async function holdEntry(route: Route): Promise<void> {
         intercepted = true;
         started.release();
@@ -594,7 +606,7 @@ test('boots real create and duplicate skeletons before exposing working controls
     await loginForE2E(page.request, createE2ELogin());
     for (const intent of ['create', 'duplicate'] as const) {
         const sourceInput = createE2EPackingList();
-        const sourceRows = JSON.parse(sourceInput.form.items) as components['schemas']['PackingDuplicateItem'][];
+        const sourceRows = JSON.parse(sourceInput.form.items) as PackingDuplicateItemContract[];
         sourceRows[0]!.requiredByAll = true;
         sourceInput.form.items = JSON.stringify(sourceRows);
         const source = intent === 'duplicate'
@@ -608,6 +620,7 @@ test('boots real create and duplicate skeletons before exposing working controls
         const title = `Early ${intent} ${randomUUID()}`;
         const changedPermissions: FrontendCoreChangedPermissionsKeyChecked[] = [];
 
+        /** Hold only built client initialization while the real server's creation/duplicate skeleton is inspected. */
         async function holdClient(route: Route): Promise<void> {
             started.release();
             await entry.promise;
@@ -661,7 +674,7 @@ test('boots real create and duplicate skeletons before exposing working controls
             await page.locator('main form').getByRole('button', {name: 'Create list', exact: true}).click();
             const response = await created;
             expect(response.status()).toBe(201);
-            const result = await response.json() as components['schemas']['EntityCreationResult'];
+            const result = await response.json() as EntityCreationResultContract;
             const persisted = await readPacking(page.request, result.id);
             expect(persisted.title).toBe(title);
             expect(persisted.items[0]).toMatchObject({title: 'Early equipment', maxAssignees: 9, requiredByAll});
@@ -670,7 +683,7 @@ test('boots real create and duplicate skeletons before exposing working controls
             const actor = await bootstrap(page.request);
             const settingsRead = await page.request.get(`/api/v1/packing-lists/${result.id}/settings`, {headers: headers(actor)});
             expect(settingsRead.status()).toBe(200);
-            const saved = await settingsRead.json() as components['schemas']['ListSettings'];
+            const saved = await settingsRead.json() as ListSettingsContract;
             for (const changed of changedPermissions) {
                 const bit = saved.access!.permissions.find(permission => permission.key === changed.key)!.bit;
                 expect(Boolean(saved.access!.defaults.participant & bit)).toBe(changed.checked);
@@ -703,6 +716,7 @@ function createAdmissionPresentation() {
     };
 }
 
+/** Fetch a fresh saved Packing projection using this actor's current Session evidence; callers compare persistence independently from browser state. */
 async function readPacking(request: APIRequestContext, id: string): Promise<ListViewWithActions<'packing'>> {
     const session = await bootstrap(request);
     const response = await request.get(`/api/v1/packing-lists/${id}`, {headers: headers(session)});
@@ -719,9 +733,6 @@ async function packingCommand(page: Page, id: string, suffix: string, method: st
     expect((await response).status()).toBe(status);
 }
 
-/** The existing feature chooses its actual operation; this shared browser check
- * only delays genuine backend bytes and observes the retained native control. */
-
 /** Observe native pending blur and restoration across one real operation. The
  * feature still owns commands, reads, draft values and its available lifecycle. */
 async function expectRetainedControlFocus(page: Page, control: Locator, operation: HeldControlOperation,
@@ -733,6 +744,8 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
     let intercepted = false;
     let actualStatus: number | undefined;
     let responseFailure: unknown;
+
+    /** Pass unrelated methods through; fetch the selected real result before holding delivery and retain any failure for the waiting case. */
     async function holdActualDelivery(route: Route): Promise<void> {
         if (route.request().method() !== operation.method) return route.continue();
         intercepted = true;
@@ -930,7 +943,7 @@ test('accepts native Unicode titles without imposing a new browser length policy
     await page.getByRole('button', {name: 'Create list', exact: true}).click();
     const created = await creation;
     expect(created.status()).toBe(201);
-    const {id} = await created.json() as components['schemas']['EntityCreationResult'];
+    const {id} = await created.json() as EntityCreationResultContract;
     await expect(page).toHaveURL(new RegExp(`/packing/${id}(?:\\?|$)`, 'u'));
     await expect(page.locator('tr[data-item-id]').first()).toBeVisible();
     const projection = await readPacking(page.request, id);
@@ -954,7 +967,7 @@ test('accepts native Unicode titles without imposing a new browser length policy
     await expect(row.locator('td').nth(2)).toHaveText(title);
 });
 
-/** Exercise identical native keyboard/pointer disclosure semantics in each delivered shell.
+/** Exercise native keyboard/pointer disclosure semantics in the current delivered shell.
  * Keep ordinary links/native fields rather than testing a replacement menu fixture. */
 async function navigationDisclosure(page: Page): Promise<void> {
     const create = page.locator('header .dropdown-toggle').filter({hasText: /^\s*New\s*$/});
@@ -963,8 +976,8 @@ async function navigationDisclosure(page: Page): Promise<void> {
     await create.focus();
     await page.keyboard.press('ArrowDown');
 
-    // Native icon fonts contribute their glyph to the accessible name; the frontend
-    // hides decorative icons. Match the same visible label suffix on both shells.
+    // Match the visible label suffix while decorative icon implementation remains
+    // outside this keyboard-focus assertion.
     await expect(menu.getByRole('link', {name: /Survey$/u})).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
@@ -1174,6 +1187,8 @@ test('loading overview regions renders the shell and faster authority independen
 
     const participantGate = readGate();
     const pattern = '**/api/v1/overview?*';
+
+    /** Delay only participant/main dispatch so the actual owner projection and shared shell can complete independently. */
     async function delayParticipant(route: Route): Promise<void> {
         const query = new URL(route.request().url()).searchParams;
         if (query.get('collection') === 'participant' && query.get('region') === 'main') {
@@ -1213,10 +1228,14 @@ test('loading packing and settings reveals available sections without replacing 
     const settingsGate = readGate();
     const listPattern = '**/api/v1/packing-lists/' + list.id;
     const settingsPattern = listPattern + '/settings';
+
+    /** Hold detail dispatch before the real backend reads it, exposing the table's independent loading state. */
     async function delayList(route: Route): Promise<void> {
         await listGate.promise;
         await route.continue();
     }
+
+    /** Hold only Settings dispatch; the common metadata reader remains free to admit and retain its local draft. */
     async function delaySettings(route: Route): Promise<void> {
         await settingsGate.promise;
         await route.continue();
@@ -1347,8 +1366,8 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
     await expect(dialog).toBeVisible();
     await expect(dialog).toBeFocused();
 
-    // Both implementations retain native roving tab focus and panel activation.
-    // This crosses the real keyboard/Bootstrap boundary that happy-dom cannot prove.
+    /** Exercise this real dialog's roving tab focus and panel activation through
+     * browser keyboard events; DOM-only fixtures cannot establish native focus behavior. */
     async function checkTabs(surface: ReturnType<Page['locator']>): Promise<void> {
         await surface.getByRole('tab', {name: 'General', exact: true}).focus();
         await surface.getByRole('tab', {name: 'General', exact: true}).press('ArrowRight');
@@ -1443,6 +1462,8 @@ test('pristine properties Save sends no command and pending work freezes Setting
         await writeGate.promise;
         await route.fulfill({response: committed});
     }
+
+    /** After a real metadata PATCH starts, hold the following Settings dispatch as a separate pending phase. */
     async function holdDependentSettings(route: Route): Promise<void> {
         if (frontendWrites) { settingsStarted.release(); await settingsGate.promise; }
         await route.continue();
@@ -1469,7 +1490,7 @@ test('pristine properties Save sends no command and pending work freezes Setting
         const actor = await bootstrap(page.request);
         const settingsRead = await page.request.get(`/api/v1/packing-lists/${list.id}/settings`, {headers: headers(actor)});
         expect(settingsRead.status()).toBe(200);
-        const snapshot = await settingsRead.json() as components['schemas']['ListSettings'];
+        const snapshot = await settingsRead.json() as ListSettingsContract;
         expect(snapshot.access).not.toBeNull();
         const accessPermission = snapshot.access!.permissions.find(permission => permission.key === 'ACCESS_VIEW')!;
         const titlePermission = snapshot.access!.permissions.find(permission => permission.key === 'EDIT_TITLE')!;
@@ -1632,6 +1653,8 @@ test('frontend distinguishes a lost assignment response from a confirmed assignm
     const itemId = await row.getAttribute('data-item-id');
     const assignmentPath = `**/api/v1/packing-lists/${list.id}/items/${itemId}/self-assignment`;
     let sends = 0;
+
+    // Persist the real assignment but drop its delivery; the following explicit GET must reconcile uncertainty without another command.
     await page.route(assignmentPath, async route => {
         sends++;
         const committed = await route.fetch();
@@ -1653,7 +1676,7 @@ test('frontend distinguishes a lost assignment response from a confirmed assignm
     await page.unroute(`**/api/v1/packing-lists/${list.id}`);
     const session = await bootstrap(page.request);
     const loaded = await page.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(session)});
-    const data = await loaded.json() as components['schemas']['PackingListView'];
+    const data = await loaded.json() as PackingListViewContract;
     expect(data.items.find(item => item.id === itemId)?.selfAssigned).toBe(false);
 });
 
@@ -1936,6 +1959,8 @@ test('frontend creates and duplicates complete lists through the SPA forms with 
     const admissionStarted = readGate();
     const admissionGate = readGate();
     let creations = 0;
+
+    /** Fetch the actual successful creation preflight and hold only its delivery while the same-document fragment changes. */
     async function holdSubmissionAdmission(route: Route): Promise<void> {
         const admitted = await route.fetch();
         expect(admitted.status()).toBe(200);
@@ -2012,7 +2037,7 @@ test('frontend creates and duplicates complete lists through the SPA forms with 
     expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('creation');
 });
 
-/** Create a future Activity through the native form without logging in again.
+/** Create a future Activity through the current versioned adapter for historical form-shaped inputs, without logging in again.
  * The caller's fresh active profile must own all three Overview fixtures. */
 async function createOverviewActivity(request: APIRequestContext, title: string, eventId?: string) {
     const input = createE2EActivityPlan();
@@ -2036,8 +2061,8 @@ async function openOverviewArchivalMenu(card: Locator): Promise<Locator> {
     const menu = footer.locator('.dropdown-menu');
     await expect(menu).toBeVisible();
 
-    // Both native Popper and the shared Vue owner position asynchronously. Check
-    // actual viewport placement before recording or activating the menu.
+    // The shared menu positions asynchronously. Check actual viewport placement
+    // before recording or activating any of its controls.
     await expect.poll(async function menuFitsViewport() {
         const box = await menu.boundingBox();
         const viewport = card.page().viewportSize()!;
@@ -2139,8 +2164,8 @@ for (const width of [390]) {
         page.on('pageerror', observeError);
         try {
 
-            // The same records supply both comparators. Cancel native commands:
-            // Vue must start from precisely the observed persisted schedule state.
+            // Start from the recorded saved schedule state. Cancel the first actions
+            // before executing later commands so refusal and confirmed writes stay distinct.
             {
                 const label = 'vue';
                 const response = await page.goto('/users/dashboard?locale=en', {waitUntil: 'domcontentloaded'});
@@ -2230,14 +2255,14 @@ for (const width of [390]) {
                 await expect(owner).toHaveAttribute('aria-busy', 'false');
                 const resumedEvent = await page.request.get(`/api/v1/events/${event.id}`, {headers: headers(await bootstrap(page.request))});
                 expect(resumedEvent.status()).toBe(200);
-                expect((await resumedEvent.json() as components['schemas']['EventView']).archive.autoArchivePaused).toBe(false);
+                expect((await resumedEvent.json() as EventViewContract).archive.autoArchivePaused).toBe(false);
                 await openOverviewArchivalMenu(eventCard);
                 await overviewLifecycleCommand(page, eventAutomaticPath, 'PUT',
                     () => eventCard.locator(':scope > .card-footer').getByRole('button', {name: 'Pause automatic archival', exact: true}).click());
                 await expect(owner).toHaveAttribute('aria-busy', 'false');
                 const pausedEvent = await page.request.get(`/api/v1/events/${event.id}`, {headers: headers(await bootstrap(page.request))});
                 expect(pausedEvent.status()).toBe(200);
-                expect((await pausedEvent.json() as components['schemas']['EventView']).archive.autoArchivePaused).toBe(true);
+                expect((await pausedEvent.json() as EventViewContract).archive.autoArchivePaused).toBe(true);
 
                 await owner.getByRole('link', {name: 'Back to overview', exact: true}).click();
                 await expect(eventCard.locator('.entity-overview-children')).toHaveCount(0);
@@ -2351,6 +2376,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     await expect(archiveMenu).toBeHidden();
     await expect(archiveTrigger).toBeFocused();
 
+    /** Submit this card's actual personal-placement choice and require its exact saved value, independently of shared archival. */
     async function preference(card: ReturnType<Page['locator']>, value: PersonalVisibility): Promise<void> {
         await card.locator('summary').click();
         const response = page.waitForResponse(result => new URL(result.url()).pathname === `/api/v1/overview/packing/${standalone.id}/visibility`
@@ -2391,7 +2417,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
 
     await owner.getByRole('searchbox').fill('');
 
-    // Native search commits after 300 ms and replaces/closes its old disclosure.
+    // Wait for the actual debounced region search to commit and retire its old disclosure.
     // Open Filter only after that observable region refresh has settled.
     await expect(page).not.toHaveURL(/[?&]owner_main_q=/);
     await expect(owner).toHaveAttribute('aria-busy', 'false');
@@ -2419,7 +2445,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     await expansion.scrollIntoViewIfNeeded();
     const originalScroll = await page.evaluate(() => window.scrollY);
 
-    // Both renderers save the position at activation. Playwright may scroll the
+    // The current navigation owner saves position at activation. Playwright may scroll the
     // anchor again while preparing its click, so observe that real event without
     // reading component state or changing the gesture's default behavior.
     await expansion.evaluate(element => element.addEventListener('click', function observeActivation() {
@@ -2459,7 +2485,7 @@ test('disclosures keep link semantics and failed pagination retains its confirme
     const scope = await bootstrap(page.request);
     const empty = await page.request.get('/api/v1/overview?collection=owner&region=main', {headers: headers(scope)});
     expect(empty.status()).toBe(200);
-    const pageSize = (await empty.json() as components['schemas']['OverviewRegion']).pageSize;
+    const pageSize = (await empty.json() as OverviewRegionContract).pageSize;
 
     // The built writer supplies exactly one overflow page without replaying the
     // unrelated full form/default/item creation adapter for each empty root.
@@ -2489,6 +2515,8 @@ test('disclosures keep link semantics and failed pagination retains its confirme
     let pageUnavailable = true;
     let pageReads = 0;
     let failedReads = 0;
+
+    /** Refuse only owner/main page two with the controlled temporary problem until explicit recovery restores real dispatch. */
     async function rejectUnavailablePage(route: Route): Promise<void> {
         const query = new URL(route.request().url()).searchParams;
         if (query.get('collection') !== 'owner' || query.get('region') !== 'main' || query.get('page') !== '2') {
@@ -2589,7 +2617,7 @@ test('rejected header MIME and oversized uploads retain the existing header and 
     const png = readFileSync('src/public/img/logo.png');
     const settings = await request.get(`${root}/settings`, {headers: headers(session)});
     expect(settings.status()).toBe(200);
-    const initial = await settings.json() as components['schemas']['ListSettings'];
+    const initial = await settings.json() as ListSettingsContract;
     const uploaded = await request.put(`${root}/header`, {
         headers: {...headers(session), 'If-Match': initial.settingsToken},
         multipart: {image: {name: 'existing-header.png', mimeType: 'image/png', buffer: png}},
@@ -2602,7 +2630,7 @@ test('rejected header MIME and oversized uploads retain the existing header and 
     const before = await readPacking(request, list.id);
     const currentSettings = await request.get(`${root}/settings`, {headers: headers(session)});
     expect(currentSettings.status()).toBe(200);
-    const reviewed = await currentSettings.json() as components['schemas']['ListSettings'];
+    const reviewed = await currentSettings.json() as ListSettingsContract;
 
     for (const rejected of [
         {name: 'wrong-type.png', mimeType: 'text/plain', buffer: Buffer.from('Rejected MIME'), status: 400, code: 'UPLOAD_INVALID'},

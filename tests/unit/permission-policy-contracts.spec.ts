@@ -1,26 +1,34 @@
+/**
+ * Checks the finite permission catalogue, permanent allocation identities and policy-editing recipes through their
+ * actual production owners.
+ * Independent historical pair and creation/preset fixtures distinguish published identities from current operation
+ * bindings, sparse inheritance selection and partially approved defaults.
+ * Synthetic future hosts and responsibilities exercise extensibility, immutability and invalid declarations without
+ * activating new production vocabulary.
+ * Draft cases cover editable-cell bounds, exact policy/resource identity, UUID comparison, selected Inherit and
+ * all-or-nothing patch validation; no persistence, effective authority or installed policy is changed.
+ */
 
-import type {
-    PermissionCapabilityId, PermissionPair, PermissionPolicyTarget, PermissionResourceType, PermissionCell,
-    PermissionListPlanResourceType, PermissionPolicyDraft, PermissionTaskPresetId, PermissionCatalogueDefinition,
-} from '../../src/types/PermissionTypes';
+
+import type {PermissionCapabilityId, PermissionPair, PermissionPolicyTarget, PermissionResourceType, PermissionCell, PermissionListPlanResourceType, PermissionPolicyDraft, PermissionTaskPresetId, PermissionCatalogueDefinition} from '../../src/types/server/PermissionTypes';
 
 import {describe, expect, it} from 'vitest';
 import {
     createPermissionCatalogue, getPermissionCapabilities, getPermissionCapability, getPermissionOperation,
     getPermissionPairs, isPermissionCapabilityApplicable, isPermissionPairApplicable, PERMISSION_CAPABILITIES,
     PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS, getPermissionManagementResponsibility,
-} from '../../src/backend/modules/permissions/catalogue';
+} from '../../src/backend/modules/permissions/catalogue/catalogue';
 import {
     PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES,
     PERMISSION_RESPONSIBILITY_DEFINITIONS,
-} from '../../src/backend/modules/permissions/values';
+} from '../../src/backend/modules/permissions/catalogue/values';
 import {
     createPermissionCreationDefaults, createPermissionInheritanceDefaults,
-} from '../../src/backend/modules/permissions/defaults';
+} from '../../src/backend/modules/permissions/catalogue/defaults';
 import {
     applyPermissionPolicyPatch, getPermissionTaskPreset, preparePermissionBulkChange, preparePermissionTaskPreset,
-} from '../../src/backend/modules/permissions/presets';
-import {ENTITIES} from '../../src/backend/modules/lib/util';
+} from '../../src/backend/modules/permissions/catalogue/presets';
+import {ENTITIES} from '../../src/common/lib/entityIdentity';
 import historicalPairIdentities from '../fixtures/permissions/permanent-pair-identities-2026-11-05.json';
 import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
 import {
@@ -34,18 +42,36 @@ const firstFuturePairId = Math.max(...PERMISSION_CATALOGUE.allocatedPairs.map(pa
 // Preserve a deliberately sparse allocation without freezing today's catalogue size.
 const sparseFuturePairId = firstFuturePairId + 817;
 
-/** Compare actual scalar tuples without depending on catalogue or presentation ordering. */
+/**
+ * Serialize this test's finite capability/responsibility tuple for order-independent set comparisons.
+ * The selected catalogue identifiers are controlled scalar strings; this helper is a comparison convenience, not the
+ * production collision-safe identifier codec.
+ * It neither resolves permission values nor selects a policy or resource identity.
+ */
 function pairKey(pair: PermissionPair): string {
     return `${pair.capability}:${pair.responsibility}`;
 }
 
-/** Read the explicit draft value only; this helper does not calculate an effective permission. */
+/**
+ * Locate the explicitly stored draft cell for a capability and responsibility, defaulting the latter to ordinary Use.
+ * Return the matching cell reference or undefined without filling sparse Inherit, following Event sources or
+ * calculating an effective value.
+ * Cases use the distinction between an absent cell and an authored value to inspect actual production patch/default
+ * behavior.
+ */
 function explicitCell(draft: PermissionPolicyDraft, capability: PermissionCapabilityId,
     responsibility: PermissionPair['responsibility'] = 'use'): PermissionCell | undefined {
     return draft.cells.find(cell => cell.capability === capability && cell.responsibility === responsibility);
 }
 
-/** Extend only test-owned static metadata; no extra production capability or responsibility is activated. */
+/**
+ * Construct test-owned catalogue metadata that retains all current published pairs and adds one independent future
+ * host.
+ * Copy current capability/responsibility declarations before adding review/certify roles and deliberately sparse
+ * permanent allocation IDs.
+ * Return the definition for the real catalogue validator; no production registry, runtime operation binding or
+ * approval is modified.
+ */
 function futureCatalogueDefinition(): PermissionCatalogueDefinition<string, string, string> {
 
     // Retain the real published pair identities while adding one independent host and two declared roles.
@@ -66,7 +92,13 @@ function futureCatalogueDefinition(): PermissionCatalogueDefinition<string, stri
         previousPairs: PERMISSION_CATALOGUE.pairs};
 }
 
+/**
+ * Validate synthetic catalogue extensions against physical bounds and immutable historical allocation
+ * identities.
+ */
 describe('explicit permanent permission catalogue identities', () => {
+
+    /** Compare shared Unicode bounds and collision-safe tuple keys while allowing longer responsibility names. */
     it('shares physical Unicode identifier bounds without a role-count ceiling or a new key grammar', () => {
         const definition = futureCatalogueDefinition();
         expect(() => createPermissionCatalogue({...definition,
@@ -78,6 +110,10 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(permissionPairKey('a', 'b ')).not.toBe(permissionPairKey('a', 'b'));
     });
 
+    /**
+     * Inspect all current management relationships and attempt mutation through the published immutable
+     * records.
+     */
     it('declares management relationships as immutable metadata while retaining all current independent meanings', () => {
         expect(Object.keys(PERMISSION_RESPONSIBILITY_DEFINITIONS)).toEqual(PERMISSION_RESPONSIBILITIES);
         for (const responsibility of PERMISSION_RESPONSIBILITIES) {
@@ -89,6 +125,10 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(Reflect.set(PERMISSION_PAIR_IDS['resource.read'], 'use', 9)).toBe(false);
     });
 
+    /**
+     * Extend a test-owned definition with a future host and sparse allocation without expanding unrelated
+     * hosts.
+     */
     it('adds a host with six responsibilities and a sparse permanent ID without manufacturing other supported pairs', () => {
         const future = createPermissionCatalogue(futureCatalogueDefinition());
         expect(future.pairsFor('future').filter(pair => pair.capability === 'future.resource.read')
@@ -104,6 +144,7 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(PERMISSION_CATALOGUE.pair('future.resource.read', 'use')).toBeUndefined();
     });
 
+    /** Reverse definition input order to require the same permanent IDs and ordered host lookup results. */
     it('keeps all old pair IDs and host lookups identical when definition inputs are reordered', () => {
         const definition = futureCatalogueDefinition();
         const original = createPermissionCatalogue(definition);
@@ -118,6 +159,7 @@ describe('explicit permanent permission catalogue identities', () => {
         }
     });
 
+    /** Mutate original declaration objects after construction and probe frozen published values for isolation. */
     it('detaches and freezes authored facts without exposing its mutable indexes', () => {
         const pair = {id: 47, capability: 'future.read', responsibility: 'exercise'};
         const role = {id: 'exercise', meaning: 'Exercise the future action.', management: 'exercise'};
@@ -135,6 +177,7 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(Reflect.set(catalogue.pair('future.read', 'exercise')!, 'id', 88)).toBe(false);
     });
 
+    /** Submit conflicting IDs, tuples and unresolved metadata references to the actual catalogue validator. */
     it('refuses duplicate, undeclared or invalid identities and unknown management references', () => {
         const definition = futureCatalogueDefinition();
         for (const pair of [
@@ -151,6 +194,7 @@ describe('explicit permanent permission catalogue identities', () => {
             capabilities: [...definition.capabilities, {id: 'missing.read', owner: 'unknown'}]})).toThrow(RangeError);
     });
 
+    /** Preserve published allocations and distinguish a forbidden historical gap fill from a valid append. */
     it('rejects published allocation removal, reassignment and filling an earlier reserved gap', () => {
         const definition = futureCatalogueDefinition();
         expect(() => createPermissionCatalogue({...definition, pairs: definition.pairs.filter(pair => pair.id !== 0)})).toThrow('published pair');
@@ -164,6 +208,7 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(appended.pair('description.read', 'review')?.id).toBe(sparseFuturePairId + 1);
     });
 
+    /** Remove active metadata while retaining retired allocations, immutable history and encoded bit length. */
     it('retires capability and responsibility metadata without losing historical identities or the highest allocated word', () => {
         const definition = futureCatalogueDefinition();
         const original = createPermissionCatalogue(definition);
@@ -184,6 +229,7 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(() => retired.management('review')).toThrow(RangeError);
     });
 
+    /** Retire one pair without retiring its capability/role, then compare gap rejection with a later allocation. */
     it('retires one pair independently and still appends after the highest historical allocation', () => {
         const definition = futureCatalogueDefinition();
         const original = createPermissionCatalogue(definition);
@@ -199,6 +245,7 @@ describe('explicit permanent permission catalogue identities', () => {
         expect(appended.pair('description.read', 'review')?.id).toBe(sparseFuturePairId + 1);
     });
 
+    /** Inspect each host's applicable public pairs to keep allocation IDs outside scalar policy selections. */
     it('publishes scalar policy pairs separately from their encoding identities', () => {
         for (const resourceType of Object.values(ENTITIES)) {
             for (const pair of getPermissionPairs(resourceType)) {
@@ -209,7 +256,16 @@ describe('explicit permanent permission catalogue identities', () => {
     });
 });
 
+/**
+ * Check selected shared meanings and actual operation bindings without treating policy validity as host
+ * behavior.
+ */
 describe('finite permission catalogue contracts', () => {
+
+    /**
+     * Compare the independent historical subset against current allocation history without freezing catalogue
+     * size.
+     */
     it('retains every historical pair identity while allowing any number of appended declarations', () => {
 
         // This fixture freezes earlier meanings, never the current catalogue's size
@@ -219,19 +275,21 @@ describe('finite permission catalogue contracts', () => {
         }
     });
 
-it('keeps Read prerequisites finite while retaining literal catalogue kinds', () => {
+    /** Inspect representative literal kinds for information, action and admission catalogue entries. */
+    it('keeps Read prerequisites finite while retaining literal catalogue kinds', () => {
 
         // This independent historical subset allows added information fields;
         // it does not freeze the current catalogue's complete future vocabulary.
 
-// A broad helper return would erase these discriminators and prevent
+        // A broad helper return would erase these discriminators and prevent
         // catalogue-only information additions from entering the derived Read type.
 
-expect(getPermissionCapability('description.read').kind).toBe('information');
+        expect(getPermissionCapability('description.read').kind).toBe('information');
         expect(getPermissionCapability('event.attachments.read').kind).toBe('action');
         expect(getPermissionCapability('event.admin.access').kind).toBe('admission');
     });
 
+    /** Check the current finite values, audiences and management chain against explicitly authored expectations. */
     it('keeps the four independent responsibilities and three local values explicit', () => {
         expect(PERMISSION_RESPONSIBILITIES).toEqual(['use', 'share', 'appoint', 'pass']);
         expect(PERMISSION_LOCAL_VALUES).toEqual(['inherit', 'allow', 'deny']);
@@ -241,7 +299,8 @@ expect(getPermissionCapability('description.read').kind).toBe('information');
         ] as const) expect(getPermissionManagementResponsibility(responsibility), responsibility).toBe(management);
     });
 
-it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s independently of host operations', resourceType => {
+    /** Compare every host's common capability set with the independent fixture and reject duplicate publication. */
+    it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s independently of host operations', resourceType => {
         const capabilities = getPermissionCapabilities(resourceType);
         expect(capabilities.filter(capability => getPermissionCapability(capability).owner === 'common').sort())
             .toEqual([...expectedCommonPermissionCapabilities].sort());
@@ -252,6 +311,7 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
         }
     });
 
+    /** Contrast valid common Event policy identities with missing Event and foreign-feature operation bindings. */
     it('interprets valid Event shared rights without inventing Event item or self-assignment operations', () => {
         for (const capability of ['items.add', 'items.own.manage', 'self.contribute'] as const) {
             expect(isPermissionCapabilityApplicable('event', capability)).toBe(true);
@@ -264,6 +324,7 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
         }
     });
 
+    /** Inspect Activity-specific validity and bindings separately from shared identities on Packing/Drivers. */
     it('keeps Activity-only information and assignment operations out of list modules', () => {
         for (const resourceType of ['packing', 'drivers'] as const) {
             expect(isPermissionCapabilityApplicable(resourceType, 'activity.sharedText.read')).toBe(false);
@@ -275,6 +336,10 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
         expect(isPermissionCapabilityApplicable('packing', 'drivers.assignments.ownOffers.manage')).toBe(false);
     });
 
+    /**
+     * Cross-check each feature's capacity/order ownership and the distinct relationship required by own-item
+     * actions.
+     */
     it('keeps capacity and ordering module-specific rather than making similarly named actions equivalent', () => {
         for (const [resourceType, capacity, order] of [
             ['packing', 'packing.items.capacity', 'packing.items.order'],
@@ -293,11 +358,13 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
         expect(getPermissionOperation('activity', 'activity.assignments.ownSlots.manage')?.requiredRelationship).toBe('slotOwner');
     });
 
+    /** Require finite capability lookup to reject invented IDs and inherited object-property names. */
     it('rejects unknown and prototype property names instead of accepting record-generated capabilities', () => {
         expect(() => getPermissionCapability('activity.role.123.read' as PermissionCapabilityId)).toThrow(RangeError);
         expect(() => getPermissionCapability('toString' as PermissionCapabilityId)).toThrow(RangeError);
     });
 
+    /** Probe the listed unselected Event split names through both capability and operation lookup. */
     it('does not publish any unapproved independent Event split as a policy capability', () => {
         for (const capability of ['event.deadline.edit', 'event.registrationPolicy.edit', 'event.dietaryPolicy.manage', 'event.finance.manage']) {
             expect(() => getPermissionCapability(capability as PermissionCapabilityId)).toThrow(RangeError);
@@ -305,6 +372,10 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
         }
     });
 
+    /**
+     * Keep Survey's common policy vocabulary while refusing unsupported creation and malformed runtime
+     * selectors.
+     */
     it('keeps generic Survey validity separate from finite approved creation recipes and invalid runtime input', () => {
         expect([...getPermissionCapabilities('survey')].sort()).toEqual([...expectedCommonPermissionCapabilities].sort());
         expect(isPermissionCapabilityApplicable('survey', 'items.own.manage')).toBe(true);
@@ -315,6 +386,7 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
         expect(() => getPermissionManagementResponsibility('owner' as PermissionPair['responsibility'])).toThrow(RangeError);
     });
 
+    /** Attempt nested operation/prerequisite mutations and re-read the original published description contract. */
     it('protects published nested catalogue metadata from caller mutation', () => {
         const definition = getPermissionCapability('resource.description.edit');
         const operation = getPermissionOperation('packing', 'resource.description.edit')!;
@@ -330,7 +402,10 @@ it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s ind
     });
 });
 
+/** Inspect operation metadata for independent information outputs, ordinary entry and retained-own contexts. */
 describe('information projection and independent reading contexts', () => {
+
+    /** Inspect own-record information contexts without adding ordinary entry or initial-claim authority. */
     it.each([
         ['description.read', 'description'], ['activity.sharedText.read', 'activitySharedText'],
     ] as const)('keeps %s readable in an already admitted own-record context without granting ordinary entry', (id, projection) => {
@@ -344,6 +419,7 @@ describe('information projection and independent reading contexts', () => {
         expect(operation.requiredReads.some(requirement => requirement.context === 'retainedOwn')).toBe(false);
     });
 
+    /** Check ordinary edit prerequisites for both resource entry and the specific information being authored. */
     it('requires the information being edited and resource Read for ordinary description/shared-text authoring', () => {
         expect(getPermissionOperation('packing', 'resource.description.edit')?.requiredReads).toContainEqual({
             context: 'ordinary', capabilities: ['resource.read', 'description.read'],
@@ -355,6 +431,7 @@ describe('information projection and independent reading contexts', () => {
         }
     });
 
+    /** Inspect connection-only contexts and their own information prerequisite without borrowing content Read. */
     it('keeps connection inspection and management separate from ordinary content Read', () => {
         expect(getPermissionOperation('event', 'connections.read')?.contexts).toEqual(['connection']);
         expect(getPermissionOperation('event', 'connections.read')?.informationProjection).toBe('connections');
@@ -364,6 +441,7 @@ describe('information projection and independent reading contexts', () => {
         ]);
     });
 
+    /** Compare information projections and export prerequisite metadata across Event, Activity and Packing. */
     it('separates Event information outputs and preserves Event-specific participant export prerequisites', () => {
         expect(getPermissionOperation('event', 'event.attendance.read')?.informationProjection).toBe('eventAttendance');
         expect(getPermissionOperation('event', 'event.contacts.read')?.informationProjection).toBe('eventContacts');
@@ -379,6 +457,7 @@ describe('information projection and independent reading contexts', () => {
         expect(getPermissionOperation('packing', 'resource.export')).toBeNull();
     });
 
+    /** Keep each embedded Event projection independently inspectable without declaring a retained-own guarantee. */
     it.each(['event.attendance.read', 'event.contacts.read', 'event.dietary.read'] as const)(
         'keeps embedded %s independent of Event page entry and guaranteed own-record reading', capability => {
             const operation = getPermissionOperation('event', capability)!;
@@ -394,7 +473,13 @@ describe('information projection and independent reading contexts', () => {
         });
 });
 
+/** Compare fresh creation drafts with selected finite recipes while retaining unresolved Use choices explicitly. */
 describe('approved local creation defaults', () => {
+
+    /**
+     * Check audience coverage and selected Allow starters against the authored host fixtures, including
+     * unresolved Use.
+     */
     it.each(settledPermissionResourceTypes)('covers settled %s starters and exposes unselected semantic-only Use separately', resourceType => {
         const result = createPermissionCreationDefaults(resourceType);
         expect(result.completeness).toBe('partial');
@@ -428,7 +513,11 @@ describe('approved local creation defaults', () => {
         }
     });
 
-it('keeps unselected Event defaults partial instead of inventing empty complete policies', () => {
+    /**
+     * Inspect Event's three selected Inherit cells and unresolved Read rather than borrowing a complete host
+     * recipe.
+     */
+    it('keeps unselected Event defaults partial instead of inventing empty complete policies', () => {
         const result = createPermissionCreationDefaults('event');
         expect(result.completeness).toBe('partial');
         expect(result.unresolved).toEqual(expect.arrayContaining([{capability: 'resource.read', responsibility: 'use'}]));
@@ -440,6 +529,10 @@ it('keeps unselected Event defaults partial instead of inventing empty complete 
         }
     });
 
+    /**
+     * Mutate one returned draft and request another to require independent target/cell objects and original
+     * values.
+     */
     it('returns fresh starter policy/target/cell values for independent creation and retry drafts', () => {
         const first = createPermissionCreationDefaults('packing');
         const profile = first.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'profile')!;
@@ -457,7 +550,13 @@ it('keeps unselected Event defaults partial instead of inventing empty complete 
     });
 });
 
+/** Separate optional accepted Event pairs from mandatory floors using fresh new-association selections. */
 describe('enabled finite new-association inheritance defaults', () => {
+
+    /**
+     * Compare each host's inherited selection with the independently authored shared pair set and mandatory
+     * exclusions.
+     */
     it.each(settledPermissionResourceTypes)('accepts exact current shared Event sources on %s without module proxies', resourceType => {
         const defaults = createPermissionInheritanceDefaults(resourceType);
         const mandatory = [{capability: 'connections.read', responsibility: 'use'},
@@ -487,6 +586,10 @@ describe('enabled finite new-association inheritance defaults', () => {
         expect(defaults.optionalPairs).toContainEqual({capability: 'assignments.others.manage', responsibility: 'pass'});
     });
 
+    /**
+     * Mutate returned optional/mandatory pairs and require new inheritance and local creation drafts to stay
+     * intact.
+     */
     it('keeps local policies and independent retry selections isolated from optional deselection', () => {
         const initial = createPermissionInheritanceDefaults('packing');
         const localBefore = createPermissionCreationDefaults('packing');
@@ -500,13 +603,20 @@ describe('enabled finite new-association inheritance defaults', () => {
         expect(createPermissionCreationDefaults('packing')).toEqual(localBefore);
     });
 
+    /**
+     * Reject Event/Survey selectors at the finite new-association recipe boundary without converting existing
+     * data.
+     */
     it('refuses unsupported new-association hosts instead of treating them as existing-association conversion', () => {
         expect(() => createPermissionInheritanceDefaults('event' as PermissionListPlanResourceType)).toThrow(RangeError);
         expect(() => createPermissionInheritanceDefaults('survey' as PermissionListPlanResourceType)).toThrow(RangeError);
     });
 });
 
+/** Prepare complete finite Use tasks within editable selections without mutating the source draft. */
 describe('finite manual task presets', () => {
+
+    /** Compare all listed task/host recipes with their independent finite capability expectations. */
     it('keeps every complete approved task definition on every settled host', () => {
         for (const resourceType of settledPermissionResourceTypes) for (const id of presetIds) {
             expect(getPermissionTaskPreset(resourceType, id).capabilities, `${resourceType}/${id}`)
@@ -514,6 +624,7 @@ describe('finite manual task presets', () => {
         }
     });
 
+    /** Omit one required Use cell while supplying its Share cell so the fixed task must block without a patch. */
     it('blocks a complete fixed preset when one declared Use cell cannot be edited', () => {
         const draft = createPermissionPolicyFixture('activity', [{capability: 'items.add', responsibility: 'use', value: 'deny'}]);
         const before = structuredClone(draft);
@@ -531,6 +642,7 @@ describe('finite manual task presets', () => {
         expect(draft).toEqual(before);
     });
 
+    /** Apply a prepared reading patch and compare unrelated decisions plus the unchanged source draft. */
     it('sets only declared Use cells and preserves unrelated Deny and management decisions', () => {
         const draft = createPermissionPolicyFixture('packing', [
             {capability: 'resource.read', responsibility: 'use', value: 'deny'},
@@ -554,13 +666,20 @@ describe('finite manual task presets', () => {
         expect(explicitCell(draft, 'resource.read')?.value).toBe('deny');
     });
 
+    /** Reject the retired preset name and an unsupported Event task instead of silently selecting alternatives. */
     it('does not restore retired or unspecified Event manual presets', () => {
         expect(() => getPermissionTaskPreset('packing', 'ADMIN' as PermissionTaskPresetId)).toThrow(RangeError);
         expect(() => getPermissionTaskPreset('event', 'basic-reading')).toThrow(RangeError);
     });
 });
 
+/** Bound in-memory patches to editable pairs and exact selected policy/resource scope, preserving sparse values. */
 describe('scoped bulk and sparse local draft changes', () => {
+
+    /**
+     * Prepare a valid shared Event cell independently of absent operation bindings and preserve its other
+     * responsibility.
+     */
     it('allows a shared Event policy cell even when that host has no current operation binding', () => {
         const draft = createPermissionPolicyFixture('event', [
             {capability: 'items.own.manage', responsibility: 'share', value: 'deny'},
@@ -576,6 +695,10 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(explicitCell(draft, 'items.own.manage')).toBeUndefined();
     });
 
+    /**
+     * Vary the selected value while distinguishing editable Share cells from unrelated Use/Pass and excluded
+     * Share.
+     */
     it.each(PERMISSION_LOCAL_VALUES)('changes only the chosen editable responsibility to %s', value => {
         const draft = createPermissionPolicyFixture('packing', [
             {capability: 'resource.read', responsibility: 'use', value: 'deny'},
@@ -601,6 +724,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(explicitCell(next, 'items.add', 'pass')?.value).toBe('deny');
     });
 
+    /** Supply no editable cells to require an empty patch, complete exclusions and an unchanged resulting draft. */
     it('reports all selected-responsibility cells as excluded when none are editable', () => {
         const draft = createPermissionPolicyFixture('drivers');
         const result = preparePermissionBulkChange(draft, 'use', 'deny', []);
@@ -610,6 +734,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(applyPermissionPolicyPatch(draft, result.patch)).toEqual(draft);
     });
 
+    /** Apply explicit Inherit for each supported target kind without erasing its selected policy header. */
     it.each([
         {kind: 'audience', audience: 'profile'},
         {kind: 'personal', profileId: 'profile-a'},
@@ -627,6 +752,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft.cells[0]?.value).toBe('allow');
     });
 
+    /** Change target or host independently to require scope rejection before any source-draft mutation. */
     it('rejects cross-policy and cross-resource patches without mutating the original draft', () => {
         const draft = createPermissionPolicyFixture('packing', [], {kind: 'personal', profileId: 'profile-a'});
         const changes: PermissionCell[] = [{capability: 'resource.read', responsibility: 'use', value: 'allow'}];
@@ -636,6 +762,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft.cells).toEqual([]);
     });
 
+    /** Apply case-equivalent UUID scope while preserving the draft's original identities and source cells. */
     it.each(['personal', 'group'] as const)('compares actual %s and resource UUIDs through the shared identity owner', kind => {
         const resourceId = 'aabbccdd-1234-5678-9012-aabbccddeeff';
         const subjectId = '11223344-aabb-ccdd-eeff-123456789abc';
@@ -653,6 +780,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft).toEqual(before);
     });
 
+    /** Vary opaque subject/root casing to require exact textual scope rather than UUID-style normalization. */
     it('does not case-fold opaque creation-selection text while comparing UUID identities', () => {
         const draft = createPermissionPolicyFixture('packing', [], {kind: 'personal', profileId: 'Profile-A'}, 'Root-A');
         const changes: PermissionCell[] = [{capability: 'resource.read', responsibility: 'use', value: 'allow'}];
@@ -662,6 +790,7 @@ describe('scoped bulk and sparse local draft changes', () => {
             target: draft.target, changes})).toThrow(RangeError);
     });
 
+    /** Prepare both patch families for an existing root and reject reuse at another root or creation scope. */
     it('binds prepared preset/bulk patches to the exact existing root and keeps creation scope distinct', () => {
         const draft = createPermissionPolicyFixture('packing', [], {kind: 'audience', audience: 'profile'}, 'root-a');
         const editable: PermissionPair[] = [{capability: 'resource.read', responsibility: 'use'},
@@ -678,6 +807,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(() => applyPermissionPolicyPatch(draft, creationPatch)).toThrow(RangeError);
     });
 
+    /** Reject a contradictory repeated tuple and a foreign-feature pair without partially changing the draft. */
     it('rejects contradictory repeated tuples and inapplicable changes as a whole', () => {
         const draft = createPermissionPolicyFixture();
         expect(() => applyPermissionPolicyPatch(draft, {resourceType: 'packing', target: draft.target, changes: [
@@ -691,6 +821,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft.cells).toEqual([]);
     });
 
+    /** Apply a common Survey policy patch without requiring or creating a Survey business-operation binding. */
     it('prepares generic Survey policy cells without adopting a creation recipe or business operation', () => {
         const draft = createPermissionPolicyFixture('survey');
         const editable = [{capability: 'resource.read', responsibility: 'use'}] as const;
@@ -702,12 +833,14 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(getPermissionOperation('survey', 'items.own.manage')).toBeNull();
     });
 
+    /** Submit an empty draft with an unsupported host to require validation before cell iteration. */
     it('rejects an unknown root instead of treating the absence of cells as valid scope', () => {
         const draft = createPermissionPolicyFixture('unknown-host' as PermissionResourceType);
         expect(() => preparePermissionBulkChange(draft, 'use', 'allow', [])).toThrow(RangeError);
         expect(() => applyPermissionPolicyPatch(draft, {resourceType: draft.resourceType, target: draft.target, changes: []})).toThrow(RangeError);
     });
 
+    /** Reject each malformed selected target before preparing any bulk changes, including an empty draft. */
     it.each([
         {kind: 'audience', audience: 'administrators'},
         {kind: 'personal', profileId: ''},
@@ -719,6 +852,7 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft.cells).toEqual([]);
     });
 
+    /** Compare an invalid present-empty root with valid undefined creation scope at bulk preparation. */
     it('rejects an empty present root identity while keeping undefined reserved for creation', () => {
         const draft = createPermissionPolicyFixture('packing', [], {kind: 'audience', audience: 'profile'}, '');
         expect(() => preparePermissionBulkChange(draft, 'use', 'allow', [])).toThrow(RangeError);

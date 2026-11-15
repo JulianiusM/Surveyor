@@ -1,15 +1,35 @@
+/**
+ * Protects Activity recommendation review identity, allocator-memory projection and shared warning/overlap
+ * acknowledgement inputs.
+ * Real normalization and warning owners distinguish UUID value equality from saved-row spelling and opaque
+ * identifiers, including source/operation differences and titleless overlap metadata.
+ * Independently changed conflict times must invalidate the acknowledgement digest while digest text itself remains
+ * case-sensitive.
+ * Scalar saved-row/slot fixtures exercise projection and hashing only; no recommendation job, assignment, review or
+ * database state is written.
+ */
+
 import {describe, expect, it} from 'vitest';
 import type {
     ActivityAssignmentRecommendation,
 } from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
-import {toRecommendationInput} from '../../src/backend/modules/activity/autoAssignment';
+import {toRecommendationInput} from '../../src/backend/modules/activity/allocation/autoAssignment';
 import {
     buildRecommendationWarnings, collectAssignmentWarnings, normalizeRecommendationInput, recommendationInputKey,
-} from '../../src/backend/modules/activity/availability';
-import {overlapConfirmation, requireOverlapConfirmation} from '../../src/backend/modules/activity/recommendations';
+} from '../../src/backend/modules/activity/participation/availability';
+import {overlapConfirmation, requireOverlapConfirmation} from '../../src/backend/modules/activity/recommendations/recommendations';
 import {createActivitySlotFixture} from '../factories/unitEntityFactory';
 
+/**
+ * Exercise actual review/memory projections and warning acknowledgement inputs with scalar saved facts, without
+ * persisting review or assignment changes.
+ */
 describe('Activity recommendation review and allocation identity', () => {
+
+    /**
+     * Retain saved row identity for review, omit it entirely from allocator memory and ignore a regenerated row
+     * ID in that memory projection.
+     */
     it('retains saved review identity while keeping allocation memory independent of row identity', () => {
         const recommendation = {
             id: 'saved-review-row', item: {id: 'slot'}, profile: {id: 'person'},
@@ -27,6 +47,10 @@ describe('Activity recommendation review and allocation identity', () => {
         expect(toRecommendationInput({...recommendation, id: 'regenerated-review-row'}, 'memory')).toEqual(memory);
     });
 
+    /**
+     * Canonicalize UUID reference components only in canonical mode while preserving the original input, saved
+     * row ID and opaque non-UUID spelling.
+     */
     it('normalizes reference components once without replacing saved row spelling or opaque identifiers', () => {
         const input = {id: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA', itemId: 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB',
             profileId: 'CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC', sourceItemId: 'DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD',
@@ -41,6 +65,10 @@ describe('Activity recommendation review and allocation identity', () => {
             .toMatchObject({itemId: 'Slot-A', profileId: 'Person-B'});
     });
 
+    /**
+     * Equate UUID case aliases but distinguish changed operation/source and differently cased opaque
+     * identifiers in the operation key.
+     */
     it('keys equivalent UUID operations together while preserving operation, source and opaque identity distinctions', () => {
         const input = {itemId: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
             profileId: 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB', sourceItemId: 'CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC',
@@ -55,6 +83,10 @@ describe('Activity recommendation review and allocation identity', () => {
             .not.toBe(recommendationInputKey({itemId: 'slot-a', profileId: 'Person-B'}));
     });
 
+    /**
+     * Resolve lowercase references against uppercase saved slots, release the local source, retain the target
+     * capacity warning and preserve source spelling.
+     */
     it('projects mixed stored slot spellings through the same release, overlap and capacity identities', () => {
         const sourceId = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
         const targetId = 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB';
@@ -72,6 +104,10 @@ describe('Activity recommendation review and allocation identity', () => {
         expect(target.id).toBe(targetId);
     });
 
+    /**
+     * Preserve saved/manual recommendation references and titleless overlap provenance for either operation
+     * while leaving all supplied slot IDs intact.
+     */
     it('preserves uppercase saved and manual warning identities with titleless conflict metadata', () => {
         const profileId = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
         const sourceId = 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB';
@@ -99,6 +135,10 @@ describe('Activity recommendation review and allocation identity', () => {
         expect([source.id, target.id, conflict.id]).toEqual([sourceId, targetId, conflictId]);
     });
 
+    /**
+     * Keep a digest stable under UUID case aliases, reject a differently cased digest and require changed
+     * conflict times to change acknowledgement evidence.
+     */
     it('binds overlap acknowledgement to UUID identity while keeping the opaque digest case-sensitive', () => {
         const planId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
         const slotId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -119,6 +159,7 @@ describe('Activity recommendation review and allocation identity', () => {
         }
         const digest = overlapConfirmation(planId, results)!;
 
+        // UUID references share value identity; the resulting bearer-like digest remains exact opaque text.
         expect(digest).toMatch(/^[a-f0-9]{64}$/);
         expect(overlapConfirmation(planId.toUpperCase(), JSON.parse(uppercase))).toBe(digest);
         expect(() => requireOverlapConfirmation(digest, digest)).not.toThrow();

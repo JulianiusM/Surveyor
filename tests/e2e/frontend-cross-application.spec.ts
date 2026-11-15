@@ -1,3 +1,11 @@
+/**
+ * Exercise mixed-family Overview presentation, navigation, personal placement and confirmed deletion in the real browser/application.
+ * One isolated saved Profile owns the fixture roots and linked child; held genuine collection responses expose focus and warm-cache
+ * reconciliation without substituting projection data. Current measurements and optional screenshots remain distinct from earlier
+ * native visual evidence, while response bodies, request counts and document identity witness actual saved-state recovery.
+ */
+
+import type {EventViewContract, OverviewRegionContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {
     expect, test, type APIRequestContext, type Locator, type Page, type Response, type Route, type TestInfo,
 } from '@playwright/test';
@@ -7,13 +15,13 @@ import {
     createE2EActivityPlan, createE2EDriversList, createE2EEvent, createE2ELogin, createE2EPackingList,
     createE2ESurvey,
 } from '../factories/e2eCoreFactory';
-import {
-    createProfileForE2E, createResourceViaForm, expectMobileOverviewActionRows, expectUsableFrontendLayout,
-    loginForE2E, readVisiblePresentation, selectProfileForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {createProfileForE2E, loginForE2E, selectProfileForE2E} from '../keywords/identity/commands';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {expectMobileOverviewActionRows, expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {readVisiblePresentation} from '../keywords/presentation/inspection';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import type {components} from '../../src/types/api/v1';
+
 
 /** Give this journey a bounded, private collection without deleting another
  * test's resources. All records and images use the application's HTTP owners. */
@@ -21,13 +29,14 @@ async function privateOverviewProfile(request: APIRequestContext): Promise<strin
     await loginForE2E(request, createE2ELogin());
     const name = `P10 ${randomUUID().slice(0, 8)}`;
     await createProfileForE2E(request, name);
-    const session = await (await request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const session = await (await request.get('/api/v1/session')).json() as SessionViewContract;
     const profile = session.profiles.find(candidate => candidate.name === name)!;
     expect(profile).toBeDefined();
     await selectProfileForE2E(request, profile.id);
     return name;
 }
 
+/** Create the selected root families and one linked Packing child for a fresh Profile; optional images use current per-family upload admission. */
 async function mixedOverview(request: APIRequestContext, withImages = false,
     families = ['event', 'packing', 'drivers', 'survey', 'activity']) {
     const name = await privateOverviewProfile(request);
@@ -62,7 +71,7 @@ async function mixedOverview(request: APIRequestContext, withImages = false,
     }
 
     // A linked child groups only with its independently admitted Event. The
-    // other four families stay standalone and exercise the mixed root grid.
+    // other selected families stay standalone and exercise the mixed root grid.
     const event = resources.find(resource => resource.type === 'event')!;
     const childInput = createE2EPackingList();
     childInput.title = childInput.form.title = name + ' linked child';
@@ -116,6 +125,7 @@ async function holdOverviewRead(page: Page, collection = 'participant', defaultO
     let failure: unknown;
     await page.route(pattern, holdResponse);
 
+    /** Hold only the first matching collection/main read (optionally the unfiltered destination), retaining real bytes and observed transport failure. */
     async function holdResponse(route: Route): Promise<void> {
         const query = new URL(route.request().url()).searchParams;
         if (started || query.get('collection') !== collection || query.get('region') !== 'main'
@@ -139,7 +149,10 @@ async function holdOverviewRead(page: Page, collection = 'participant', defaultO
         } finally { delivered.release(); }
     }
 
-    return {received: received.promise.then(() => {if (failure) throw failure;}), async finish(): Promise<void> {
+    return {received: received.promise.then(() => {if (failure) throw failure;}),
+
+        /** Release/drain this intercepted delivery and exact route handler, then surface any captured real fetch/fulfill failure. */
+        async finish(): Promise<void> {
             released.release();
             if (started) await delivered.promise;
             await page.unroute(pattern, holdResponse);
@@ -280,7 +293,7 @@ test('keeps parent grouping, personal placement, hidden-region history and count
     await expect(owner.locator('.js-item')).toHaveCount(5);
     const eventRead = await page.request.get(`/api/v1/events/${event.id}`, {headers: await frontendEventHeaders(page.request)});
     expect(eventRead.status()).toBe(200);
-    const savedEvent = await eventRead.json() as components['schemas']['EventView'];
+    const savedEvent = await eventRead.json() as EventViewContract;
     expect(savedEvent.archive.direct).toBe(false);
     expect(savedEvent.archive.inherited).toBe(false);
 
@@ -414,7 +427,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
         page.once('dialog', confirmation => confirmation.accept());
         await card.getByRole('button', {name: 'Delete', exact: true}).click();
         expect((await deleted).status()).toBe(200);
-        const projection = await (await reconciled).json() as components['schemas']['OverviewRegion'];
+        const projection = await (await reconciled).json() as OverviewRegionContract;
         await expect(page).toHaveURL('/users/dashboard');
         await expect(owner.locator(`.js-item[data-id="${resource.id}"]`)).toHaveCount(0);
         await expect(owner.locator('.js-item')).toHaveCount(2 - index);
@@ -440,7 +453,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
             if (response.request().method() !== 'GET' || response.status() !== 200 || url.pathname !== '/api/v1/overview'
                 || url.searchParams.get('collection') !== 'owner' || url.searchParams.get('region') !== 'main'
                 || url.searchParams.get('q') || url.searchParams.get('eventId')) return false;
-            const projection = await response.json() as components['schemas']['OverviewRegion'];
+            const projection = await response.json() as OverviewRegionContract;
             return !projection.items.some(item => item.type === resource.type && item.id === resource.id);
         }
     }

@@ -1,3 +1,7 @@
+# Owns the profile overview API's admitted resource cards, grouping regions and personal visibility preferences.
+# Browser navigation and backend response construction share these generated collection/command contracts.
+# The existing discovery owner decides which resource/parent information may appear before grouping or delivery.
+# Hiding a personal card remains separate from archival, resource deletion and permission changes.
 schemas:
   OverviewCard:
     $ref: ./common.yaml#/schemas/EntityCard

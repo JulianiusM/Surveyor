@@ -1,3 +1,7 @@
+# Owns Event API metadata, registration, participant information, registration links and connected-resource discovery.
+# Named request/response schemas bind browser adapters and backend transport to the same field and choice definitions.
+# Shared admission/creation contracts remain in common.yaml; invoice-pool workflows keep their finance.yaml owner.
+# Server operations separately enforce registration, information disclosure, deadlines and current command authority.
 schemas:
   EventDietaryChoice:
     type: string

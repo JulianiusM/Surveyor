@@ -5,8 +5,14 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {ArchiveReference, PersonalVisibility} from '../../../types/ArchiveTypes';
-import {uuidKey} from '../lib/util';
+/**
+ * Supplies pure lifecycle identity, inheritance, personal placement and automatic-cutoff rules.
+ * Feature orchestration supplies raw timestamps/preferences and a captured clock; DBAL owners persist
+ * only the resulting commands. Archival and Overview placement do not change resource permissions.
+ */
+
+import type {ArchiveReference, PersonalVisibility} from '../../../types/server/ArchiveTypes';
+import {uuidKey} from '../lib/identity/uuid';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

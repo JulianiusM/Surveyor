@@ -1,11 +1,17 @@
 // @vitest-environment happy-dom
-import type {TestVoidCallback, TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestFrontendCommonPresentationKind} from '../../src/types/TestFrontendTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+
+/** Exercise shared presentation through real components, router/SSR trees and local application contexts.
+ * Controlled responses and explicit DOM-emulator boundaries isolate admission, pending focus, retained
+ * native fields and escaped messages; they do not establish browser layout or server authorization. */
+
+import type {SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestVoidCallback, TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestFrontendCommonPresentationKind} from '../../src/types/tests/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import type {Component} from 'vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendCommonPage, FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {FrontendContext} from '../../src/types/FrontendUiTypes';
+
+import type {FrontendCommonPage, FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
+import type {FrontendContext} from '../../src/types/browser/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
@@ -15,30 +21,30 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import LandingPage from '../../src/frontend/features/common/LandingPage.vue';
 import CommonPage from '../../src/frontend/features/common/CommonPage.vue';
-import EntityDescription from '../../src/frontend/components/EntityDescription.vue';
-import FormField from '../../src/frontend/components/FormField.vue';
-import ChoiceCheckboxes from '../../src/frontend/components/ChoiceCheckboxes.vue';
-import FileField from '../../src/frontend/components/FileField.vue';
-import ActionButton from '../../src/frontend/components/ActionButton.vue';
-import EntityAssignmentActions from '../../src/frontend/components/EntityAssignmentActions.vue';
-import EntityQuickAdd from '../../src/frontend/components/EntityQuickAdd.vue';
-import EntityLifecycleActions from '../../src/frontend/components/EntityLifecycleActions.vue';
-import EntityDetailReadState from '../../src/frontend/components/EntityDetailReadState.vue';
-import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
-import AppNavigationDropdown from '../../src/frontend/components/AppNavigationDropdown.vue';
-import AppHeader from '../../src/frontend/components/AppHeader.vue';
+import EntityDescription from '../../src/frontend/components/entity/EntityDescription.vue';
+import FormField from '../../src/frontend/components/forms/FormField.vue';
+import ChoiceCheckboxes from '../../src/frontend/components/forms/ChoiceCheckboxes.vue';
+import FileField from '../../src/frontend/components/forms/FileField.vue';
+import ActionButton from '../../src/frontend/components/feedback/ActionButton.vue';
+import EntityAssignmentActions from '../../src/frontend/components/entity/EntityAssignmentActions.vue';
+import EntityQuickAdd from '../../src/frontend/components/entity/EntityQuickAdd.vue';
+import EntityLifecycleActions from '../../src/frontend/components/entity/EntityLifecycleActions.vue';
+import EntityDetailReadState from '../../src/frontend/components/entity/EntityDetailReadState.vue';
+import TimezonePicker from '../../src/frontend/components/forms/TimezonePicker.vue';
+import AppNavigationDropdown from '../../src/frontend/components/shell/AppNavigationDropdown.vue';
+import AppHeader from '../../src/frontend/components/shell/AppHeader.vue';
 import {
     createFrontendContext, observeInitialDocument, frontendContextKey, useActionState,
 } from '../../src/frontend/app/context';
 import {frontendRoutes} from '../../src/frontend/routes';
 import {render} from '../../src/frontend/app/entry-server';
-import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {copyEventText} from '../../src/frontend/features/event/clipboard';
-import {useListReorder} from '../../src/frontend/composables/listReorder';
-import {createEntityLifecycle} from '../../src/frontend/composables/entityLifecycle';
+import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
+import {copyEventText} from '../../src/frontend/features/event/registration/clipboard';
+import {useListReorder} from '../../src/frontend/composables/entity/listReorder';
+import {createEntityLifecycle} from '../../src/frontend/composables/entity/entityLifecycle';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'anonymous', context: 'common-presentation-context-1234567890', csrfToken: 'common-presentation-csrf-1234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -81,6 +87,7 @@ async function mounted(component: Component, props: Record<string, unknown> = {}
     return {wrapper, context, router, request};
 }
 
+/** Reject unconfigured transport so a presentation assertion cannot silently acquire feature data. */
 function rejectUnexpectedRequest(): Promise<Response> {
     return Promise.reject(new Error('A common presentation must not dispatch a feature or identity request.'));
 }
@@ -89,7 +96,7 @@ function rejectUnexpectedRequest(): Promise<Response> {
  * Login import isolates delivery lifetime without replacing its source admission. */
 async function dashboardJourney(login?: TestValueFactory<Promise<Component>>, requestFetch: typeof fetch = rejectUnexpectedRequest) {
     const request = vi.fn(requestFetch);
-    const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous', context: null, csrfToken: null,
+    const anonymous: SessionViewContract = {...session, kind: 'anonymous', context: null, csrfToken: null,
         activeProfile: null, profiles: [], logoutUrl: null};
     const context: FrontendContext = createFrontendContext({session: anonymous, initialUrl: '/'}, true, request);
     context.hydrated.value = true;
@@ -122,7 +129,7 @@ function normalizedText(element: Element): string {
     return element.textContent!.replace(/\s+/gu, ' ').trim();
 }
 
-function accountSession(kind: TestFrontendCommonPresentationKind): components['schemas']['SessionView'] {
+function accountSession(kind: TestFrontendCommonPresentationKind): SessionViewContract {
     const profile = {id: '11111111-1111-4111-8111-111111111111', name: '<Fixture profile>'};
     return {...session, kind, activeProfile: profile, profiles: kind === 'account' ? [profile] : [], logoutUrl: '/users/logout'};
 }
@@ -222,6 +229,8 @@ describe('common frontend presentation', () => {
             expect(context.pageNotice.value).toBeNull();
         } finally { release(routePlaceholder); await flushPromises(); }
 
+        /** Supply only the held journey's session reread; identity acceptance and redirect retirement
+         * remain owned by the real context/router, and every other request still fails. */
         async function admitAccount(input: RequestInfo | URL): Promise<Response> {
             if (new URL((input as Request).url).pathname !== '/api/v1/session') return rejectUnexpectedRequest();
             return new Response(JSON.stringify(account), {headers: {'Content-Type': 'application/json'}});
@@ -247,6 +256,8 @@ describe('common frontend presentation', () => {
             expect(context.pageNotice.value).toBeNull();
         } finally { release(routePlaceholder); await flushPromises(); }
 
+        /** Supply the authoritative-shaped session reread while the older Login import is held.
+         * The later deliberate route visit, rather than this response, owns the final destination. */
         async function admitAccount(input: RequestInfo | URL): Promise<Response> {
             if (new URL((input as Request).url).pathname !== '/api/v1/session') return rejectUnexpectedRequest();
             return new Response(JSON.stringify(account), {headers: {'Content-Type': 'application/json'}});

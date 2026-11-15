@@ -1,3 +1,10 @@
+/**
+ * Configures browser integration against Surveyor's source-runtime development renderer and real backend.
+ * Ordinary callers supply an already owned server/schema; complete orchestration may explicitly request
+ * this configuration's separate managed source-server lifetime. Neither loading this file nor choosing
+ * the existing-server mode initializes a database. Built-application system acceptance remains with E2E.
+ */
+
 import {defineConfig, devices, type ReporterDescription} from '@playwright/test';
 import * as dotenv from 'dotenv';
 
@@ -10,9 +17,9 @@ const reporters: ReporterDescription[] = [['list'], ['html', {open: 'never',
 if (process.env.PLAYWRIGHT_JUNIT_OUTPUT) reporters.push(['junit', {outputFile: process.env.PLAYWRIGHT_JUNIT_OUTPUT}]);
 if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) reporters.push(['json', {outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE}]);
 
-// Source-runtime integration uses an explicitly supplied development server and
-// its owned disposable schema. It starts no process and never resets a database;
-// the built-application E2E runner retains those separate responsibilities.
+// Ordinary source-runtime integration uses the caller's development server and
+// disposable schema. The explicit managed mode below instead initializes that
+// selected E2E schema and starts its own source server for this browser lifetime.
 export default defineConfig({
     testDir: 'tests/integration/browser',
     testMatch: '**/*.spec.ts',

@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains the existing workstation Sass watcher for authored .sass files in Project Files.
+  The enabled task invokes its explicit D:/ Sass executable in the source file directory,
+  declares sibling CSS/map outputs and observes external changes with root tracking.
+  This machine-specific editor workflow is separate from npm build:print and Vite's authored
+  application-style pipeline; the saved command/path and preferences remain unchanged.
+-->
+
 <project version="4">
   <component name="ProjectTasksOptions" suppressed-tasks="Pug/Jade">
     <TaskOptions isEnabled="true">

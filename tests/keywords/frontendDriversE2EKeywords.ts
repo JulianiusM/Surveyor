@@ -1,19 +1,36 @@
-import type {TestValueFactory, TestTitledIdentifierRow} from '../../src/types/TestTypes';
-import type {DriversAdministratorFixtureTarget} from '../../src/types/TestDomainTypes';
-import type {
-    FrontendDriversE2EKeywordsSettingsSurface as SettingsSurface,
-    FrontendDriversE2EKeywordsPresentation as Presentation,
-} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
+/**
+ * Exercises Drivers settings through the integrated application, hydrated dialogs and real versioned HTTP endpoints.
+ * Fixture creation can attach a real Event; pane helpers wait for their independently loaded controls, and
+ * administrator steps verify each saved Profile grant.
+ * Presentation capture retains actual text, geometry and optional screenshots without replacing DOM content or
+ * production styling.
+ * Command observation distinguishes reads started after delivery from earlier polling; caller scenarios retain
+ * assertions, resource lifetime and browser disposal.
+ */
+
+
+import type {DriversSettingsContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestTitledIdentifierRow} from '../../src/types/tests/TestTypes';
+import type {DriversAdministratorFixtureTarget} from '../../src/types/tests/TestDomainTypes';
+import type {FrontendDriversE2EKeywordsSettingsSurface as SettingsSurface, FrontendDriversE2EKeywordsPresentation as Presentation} from '../../src/types/tests/TestFrontendTypes';
+
 import {expect, type APIRequestContext, type Locator, type Page, type Request, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
 import {createE2EDriversList} from '../factories/e2eCoreFactory';
-import {createResourceViaForm, readVisiblePresentation, expectUsableFrontendLayout} from './e2eCoreKeywords';
+import {createResourceViaForm} from './resources/creation';
+import {readVisiblePresentation} from './presentation/inspection';
+import {expectUsableFrontendLayout} from './presentation/layout';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
 
-/** Seed the persisted root and optional parent through current built commands. */
+/**
+ * Create a real Event and Drivers list through the existing integrated fixture/creation owners.
+ * Give the list a unique title, multiline description and explicit public view/add choices; attached adds the same
+ * Event identity to query and form inputs.
+ * Return both saved resource descriptors for settings/discovery assertions; creating an unattached list still retains
+ * the independently created Event fixture.
+ */
 export async function createDriversSettingsFixture(page: Page, attached = false) {
     const event = await createFrontendEventFixture(page.request);
     const input = createE2EDriversList();
@@ -27,9 +44,13 @@ export async function createDriversSettingsFixture(page: Page, attached = false)
     return {event, resource: await createResourceViaForm(page.request, input)};
 }
 
-/** Open this actor's real settings after canonical document admission. Narrowly
- * delegated editors can omit title/actions; their caller supplies the field
- * whose independently authorized metadata read must have completed. */
+/**
+ * Navigate to the resource path in English, await actual hydration and open its Entity settings dialog.
+ * Wait for the supplied field's visible control, allowing narrow editors to choose an independently admitted field
+ * instead of title.
+ * The default title path additionally waits for Actions so a screenshot cannot race the separately loaded settings
+ * panels; return the actual dialog locator.
+ */
 export async function openDriversSettingsForE2E(page: Page, path: string, field = 'title'): Promise<Locator> {
     await page.goto(`${path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
@@ -44,9 +65,13 @@ export async function openDriversSettingsForE2E(page: Page, path: string, field 
     return dialog;
 }
 
-/** Wait for the selected pane's actual controls and discovery. Both event
- * searches use the unique fixture title, preserving complete text/order/layout
- * comparison without unrelated first-page fixtures changing the result set. */
+/**
+ * Select the requested settings pane and wait for its actual controls or scoped discovery response.
+ * General/image, linked Event, access matrix, administrator and action surfaces have distinct readiness witnesses;
+ * Event search uses the supplied unique title and exact endpoint.
+ * Settle usable geometry, fonts, focus and pointer position before returning, without changing feature values or
+ * replacing production layout.
+ */
 export async function selectDriversSettingsSurface(dialog: Locator, page: Page, surface: SettingsSurface,
     event: TestTitledIdentifierRow): Promise<void> {
     const tab = surface.startsWith('General') ? 'General' : surface === 'Administrators' ? 'Access' : surface;
@@ -62,11 +87,18 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
         // The selected event can already appear in the unfiltered page. Wait
         // for this exact debounced search before checking its rendered result;
         // an old idle page is not readiness for the query just typed.
-        const searchReply = page.waitForResponse(function matchEventSearch(response) {
-            const url = new URL(response.url());
-            return response.request().method() === 'GET' && url.searchParams.get('q') === event.title
-                && url.pathname === '/api/v1/drivers-lists/events';
-        });
+        const searchReply = page.waitForResponse(
+
+            /**
+             * Match only the real Drivers Event-search GET carrying the enclosing fixture's exact title query.
+             * Other requests or earlier unfiltered pages do not satisfy the pending readiness observation.
+             * This predicate observes the response identity and does not intercept or modify delivery.
+             */
+            function matchEventSearch(response) {
+                const url = new URL(response.url());
+                return response.request().method() === 'GET' && url.searchParams.get('q') === event.title
+                    && url.pathname === '/api/v1/drivers-lists/events';
+            });
         await dialog.getByLabel('Search events', {exact: true}).fill(event.title);
         const searched = await searchReply;
         expect(searched.status()).toBe(200);
@@ -87,15 +119,26 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
     // Settle fonts and focus without modifying application data or styles.
     await expectUsableFrontendLayout(dialog);
     await page.evaluate(() => document.fonts.ready);
-    await page.evaluate(function releaseFocus() {
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    });
+    await page.evaluate(
+
+        /**
+         * Blur the browser's actual active HTML element before presentation measurements.
+         * This removes transient keyboard focus from the captured surface without altering its controls, values or
+         * styles.
+         * No action is taken when the active element is not an HTMLElement.
+         */
+        function releaseFocus() {
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        });
     await page.mouse.move(0, 0);
 }
 
-/** Preserve screenshots and raw content/style/geometry before assertion. The
- * standard comparator remains authoritative; evidence is not rewritten to hide
- * failed comparisons or unapproved differences. */
+/**
+ * Capture the supplied dialog's real visible controls, styles and boxes under the case's output owner.
+ * When the screenshot environment flag is true, also save and attach unmodified page pixels with animations disabled.
+ * Always write and attach the presentation JSON before returning it; comparison and acceptance remain the consuming
+ * case's responsibility.
+ */
 export async function captureDriversSettingsPresentation(page: Page, info: TestInfo, name: string, dialog: Locator): Promise<Presentation> {
     const screenshot = info.outputPath(name + '.png');
     if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
@@ -111,18 +154,24 @@ export async function captureDriversSettingsPresentation(page: Page, info: TestI
     return result;
 }
 
-/** Read admitted settings through the real versioned boundary for persistence
- * assertions. It returns no ORM entity and cannot bypass feature admission. */
-export async function readDriversSettingsForE2E(request: APIRequestContext, id: string): Promise<components['schemas']['DriversSettings']> {
+/**
+ * Read the saved settings projection for id through the actual API and current Session-derived headers.
+ * Require HTTP200 before returning its decoded generated contract for independent persistence assertions.
+ * The cast does not replace response validation, backend admission or the separate scenario's semantic expectations.
+ */
+export async function readDriversSettingsForE2E(request: APIRequestContext, id: string): Promise<DriversSettingsContract> {
     const response = await request.get(`/api/v1/drivers-lists/${id}/settings`, {headers: await frontendEventHeaders(request)});
     expect(response.status()).toBe(200);
-    return response.json() as Promise<components['schemas']['DriversSettings']>;
+    return response.json() as Promise<DriversSettingsContract>;
 }
 
-/** Exercise one explicit account-profile grant through discovery and the real
- * Drivers settings controls. The caller owns the isolated target's lifetime;
- * username selection is never assumed to identify the acting profile or every
- * profile of a shared account. Every write verifies its exact persisted target. */
+/**
+ * Exercise adding, saving a real zero grant and explicitly removing one supplied account Profile through settings UI.
+ * Require exactly one discovered option for the isolated username, retain the selected real preset and compare every
+ * resulting saved admin row with the supplied Profile identity.
+ * Each command occurs once and is followed by a new settings read; the caller owns fixture isolation and the
+ * already-open dialog.
+ */
 export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
     target: DriversAdministratorFixtureTarget): Promise<void> {
     const dialog = page.getByRole('dialog', {name: 'Entity settings', exact: true});
@@ -141,9 +190,18 @@ export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
     expect(preset).toBeDefined();
     expect(preset!.mask).toBeGreaterThan(0);
 
-    await observeDriversSettingsCommand(page, id, '/admins', 'POST', async function addAdministrator() {
-        await add.getByRole('button', {name: 'Add', exact: true}).click();
-    });
+    await observeDriversSettingsCommand(page, id, '/admins', 'POST',
+
+        /**
+         * Click Add once in the current administrator-add editor after choosing the real discovered Profile and
+         * preset.
+         * The enclosing command observer owns HTTP delivery and subsequent-read observation; saved target/mask
+         * assertions follow separately.
+         * This callback supplies no substitute response or automatic retry.
+         */
+        async function addAdministrator() {
+            await add.getByRole('button', {name: 'Add', exact: true}).click();
+        });
     expect((await readDriversSettingsForE2E(page.request, id)).access!.admins).toEqual([
         expect.objectContaining({profileId: target.profileId, mask: preset!.mask}),
     ]);
@@ -153,21 +211,41 @@ export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
     const admin = dialog.locator('[data-entity-section="administrator"]');
     await admin.locator('.accordion-button').click();
     await admin.getByRole('button', {name: 'None', exact: true}).click();
-    await observeDriversSettingsCommand(page, id, `/admins/${target.profileId}`, 'PATCH', async function saveZeroGrant() {
-        await admin.getByRole('button', {name: 'Save', exact: true}).click();
-    });
+    await observeDriversSettingsCommand(page, id, `/admins/${target.profileId}`, 'PATCH',
+
+        /**
+         * Click Save once for the expanded existing administrator after the UI selected None.
+         * The enclosing scenario independently checks that the saved row remains present with mask zero.
+         * Command delivery and the subsequent admitted read are observed by the shared HTTP observer.
+         */
+        async function saveZeroGrant() {
+            await admin.getByRole('button', {name: 'Save', exact: true}).click();
+        });
     expect((await readDriversSettingsForE2E(page.request, id)).access!.admins).toEqual([
         expect.objectContaining({profileId: target.profileId, mask: 0}),
     ]);
-    await observeDriversSettingsCommand(page, id, `/admins/${target.profileId}`, 'DELETE', async function removeAdministrator() {
-        await admin.getByRole('button', {name: 'Remove', exact: true}).click();
-    });
+    await observeDriversSettingsCommand(page, id, `/admins/${target.profileId}`, 'DELETE',
+
+        /**
+         * Click Remove once for the same saved administrator after the zero-mask preservation check.
+         * The shared observer waits for the real DELETE and later settings read; the scenario then requires no saved
+         * administrators.
+         * This callback performs no direct storage deletion or replay.
+         */
+        async function removeAdministrator() {
+            await admin.getByRole('button', {name: 'Remove', exact: true}).click();
+        });
     expect((await readDriversSettingsForE2E(page.request, id)).access!.admins).toHaveLength(0);
 }
 
-/** Observe the generated command and a subsequent admitted settings read. Actions
- * execute once through the UI; there is no interception, substituted response
- * or automatic replay to manufacture a successful integrated workflow. */
+/**
+ * Arm observations for the exact method/resource/suffix, invoke act once and require successful command and subsequent
+ * settings responses.
+ * Only GET requests started after the matching command response is observed qualify, so an already-running poll cannot
+ * certify refresh.
+ * Always remove the temporary request listener after success or failure; this observes HTTP order while scenario
+ * assertions establish persisted effects.
+ */
 export async function observeDriversSettingsCommand(page: Page, id: string, suffix: string, method: string,
     act: TestValueFactory<Promise<unknown>>): Promise<void> {
     const path = `/api/v1/drivers-lists/${id}${suffix}`;
@@ -175,14 +253,28 @@ export async function observeDriversSettingsCommand(page: Page, id: string, suff
     const subsequentReads = new WeakSet<Request>();
     let commandDelivered = false;
     page.on('request', observeSettingsRead);
-    const reply = page.waitForResponse(function matchCommand(response) {
-        const matches = response.request().method() === method && new URL(response.url()).pathname === path;
-        if (matches) commandDelivered = true;
-        return matches;
-    });
-    const refreshed = page.waitForResponse(function matchSettings(response) {
-        return subsequentReads.has(response.request());
-    });
+    const reply = page.waitForResponse(
+
+        /**
+         * Recognize the exact configured method and Drivers command pathname in real browser responses.
+         * A match marks command delivery so only later-started settings requests can enter the refresh evidence set.
+         * The predicate changes fixture observation state only, never request content or response delivery.
+         */
+        function matchCommand(response) {
+            const matches = response.request().method() === method && new URL(response.url()).pathname === path;
+            if (matches) commandDelivered = true;
+            return matches;
+        });
+    const refreshed = page.waitForResponse(
+
+        /**
+         * Accept a response only when its originating request was recorded after matching command delivery.
+         * The request listener already restricted that set to this resource's settings GET endpoint.
+         * This excludes an earlier poll without rewriting or cancelling actual HTTP work.
+         */
+        function matchSettings(response) {
+            return subsequentReads.has(response.request());
+        });
     try {
         await act();
         expect((await reply).status()).toBe(200);
@@ -191,8 +283,12 @@ export async function observeDriversSettingsCommand(page: Page, id: string, suff
         page.off('request', observeSettingsRead);
     }
 
-    /** An already-running poll cannot establish a read after command delivery.
-     * Persistent-result assertions in the scenario independently verify effects. */
+    /**
+     * Record this resource's settings GET only after the exact command response was observed.
+     * The WeakSet identifies the originating Request rather than treating any later response as fresh evidence.
+     * The enclosing try/finally owns listener removal, and independent saved-result assertions establish mutation
+     * behavior.
+     */
     function observeSettingsRead(request: Request): void {
         if (commandDelivered && request.method() === 'GET' && new URL(request.url()).pathname === settingsPath) {
             subsequentReads.add(request);

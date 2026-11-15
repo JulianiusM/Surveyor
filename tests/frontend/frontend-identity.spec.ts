@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+
+/** Exercise identity/guest forms, shell completion and guarded recovery through actual frontend owners.
+ * Controlled HTTP separates confirmed rejection, unknown delivery and later actor admission. SSR assertions
+ * and initialized client mounts are separate observations here; built startup tests own actual DOM hydration. */
+
+import type {GuestRegistrationInputContract, ProblemContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+import type {FrontendRequestScope} from '../../src/types/browser/FrontendUiTypes';
+
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -18,20 +24,22 @@ import IdentityPage from '../../src/frontend/features/identity/IdentityPage.vue'
 import GuestEntryPage from '../../src/frontend/features/identity/GuestEntryPage.vue';
 import {usePackingApi} from '../../src/frontend/features/packing/api';
 import {useFrontend} from '../../src/frontend/app/context';
-import {packingKeys} from '../../src/frontend/app/queryKeys';
+import {packingKeys} from '../../src/frontend/app/queries/queryKeys';
 import App from '../../src/frontend/app/App.vue';
 import {render} from '../../src/frontend/app/entry-server';
 import {frontendIdentityPageEntry} from '../../src/common/lib/frontendIdentity';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const eventId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'identity-ui-context-1234567890', csrfToken: 'identity-ui-csrf-1234567890', locale: 'en',
     activeProfile: {id: profileId, name: 'Organizer'}, profiles: [{id: profileId, name: 'Organizer'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
-function json(value: unknown, status = 200, responseContext: components['schemas']['SessionView']['context'] = session.context): Response {
+
+/** Encode controlled JSON/status with the selected actor header, omitting it only for a null public scope. */
+function json(value: unknown, status = 200, responseContext: SessionViewContract['context'] = session.context): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             ...(responseContext === null ? {} : {'X-Surveyor-Context': responseContext})}});
 }
@@ -53,12 +61,20 @@ const PackingGuestFixture = defineComponent({setup() {
             const id = String(route.params.listId);
             return h(GuestEntryPage, {resourceId: id, destination: '/packing/' + id,
                 titleKey: 'app.packing', queryKey: packingKeys.guest(context.session.value?.context, id),
+
+                // Forward the mounted guest reader's captured scope/cancellation
+                // to Packing's actual adapter for this current route resource.
                 readEntry: (scope: FrontendRequestScope, signal?: AbortSignal) => api.guestEntry(id, scope, signal),
-                registerGuest: (input: components['schemas']['GuestRegistrationInput'], scope: FrontendRequestScope) => api.registerGuest(id, input, scope)});
+
+                // Registration retains the submitted input/scope and delegates
+                // command validation/delivery to the same feature adapter.
+                registerGuest: (input: GuestRegistrationInputContract, scope: FrontendRequestScope) => api.registerGuest(id, input, scope)});
         };
     }});
 
-/** Real route reuse, commands and generated validators; only the HTTP boundary is replaced. */
+/** Mount real identity/guest route reuse, commands and validators against the supplied HTTP handler.
+ * This helper marks its context initialized rather than running startup hydration; optional App retains
+ * shell delivery receipts. Expose idempotent unmount separately from final epoch/document/query cleanup. */
 async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
     bootstrap: Partial<FrontendBootstrap> = {}, useShell = false) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -93,6 +109,8 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
             provide: {[frontendContextKey as symbol]: context},
         }});
     let mountedFixture = true;
+
+    /** Dispose the component tree once while leaving its context available to a deliberately held read. */
     function unmountFixture(): void {
         if (!mountedFixture) return;
         mountedFixture = false;
@@ -303,7 +321,7 @@ describe('identity forms and guarded navigation', () => {
     it('blocks identity, route and browser departure while a header logout response is held', async () => {
         let finishLogout!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishLogout = resolve; });
-        const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous',
+        const anonymous: SessionViewContract = {...session, kind: 'anonymous',
             context: 'logout-anonymous-context-1234567890', activeProfile: null, profiles: [], logoutUrl: null};
         const {wrapper, context, router, request} = await mounted('/help', async req =>
             req.method === 'POST' ? held : json(anonymous, 200, anonymous.context), {}, true);
@@ -706,7 +724,7 @@ describe('identity forms and guarded navigation', () => {
     });
 
     it('preserves a native guest name and navigates confirmed registration to canonical detail', async () => {
-        const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous',
+        const anonymous: SessionViewContract = {...session, kind: 'anonymous',
             activeProfile: null, profiles: [], logoutUrl: null};
         const guest = {...session, kind: 'guest' as const, context: 'registered-guest-context-1234567890'};
         let submittedName: unknown;
@@ -730,7 +748,7 @@ describe('identity forms and guarded navigation', () => {
     });
 
     it.each([50, 51])('shares Unicode guest-name admission for %i supplementary code points', async length => {
-        const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous',
+        const anonymous: SessionViewContract = {...session, kind: 'anonymous',
             activeProfile: null, profiles: [], logoutUrl: null};
         const guest = {...session, kind: 'guest' as const, context: 'unicode-guest-context-1234567890'};
         let registered = false;
@@ -754,7 +772,7 @@ describe('identity forms and guarded navigation', () => {
     });
 
     it.each([true])('retains committed guest identity and warns about failed mail without replay (bootstrap failure=%s)', async function retainCommittedIdentity(failBootstrap) {
-        const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous',
+        const anonymous: SessionViewContract = {...session, kind: 'anonymous',
             activeProfile: null, profiles: [], logoutUrl: null};
         const guest = {...session, kind: 'guest' as const, context: 'email-failure-guest-context-1234567890'};
         const origin = `/packing/${eventId}/guest`;
@@ -762,7 +780,7 @@ describe('identity forms and guarded navigation', () => {
         const link = 'https://example.test/guest/committed-personal-link';
         let registrations = 0;
         let unavailable = failBootstrap;
-        let authoritative: components['schemas']['SessionView'] = guest;
+        let authoritative: SessionViewContract = guest;
         const {wrapper, context, router} = await mounted(origin, async function guestMailFixture(request) {
             const path = new URL(request.url).pathname;
             if (path === '/api/v1/auth/guest-email-exists') return json({exists: false}, 200, anonymous.context);
@@ -894,7 +912,7 @@ describe('identity forms and guarded navigation', () => {
 
     it('retains an admitted recovery problem on the full error surface across hydration', async () => {
         const path = '/guest/recovery';
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Bad Request', status: 400,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Bad Request', status: 400,
             code: 'VALIDATION_FAILED', messageKey: 'api:errors.VALIDATION_FAILED', params: {},
             detail: 'Invalid recovery email', requestId: 'recovery-error',
             fieldErrors: [{pointer: '/email', code: 'format', diagnostic: {field: 'email', rule: 'format', type: 'email'}}]};
@@ -906,6 +924,8 @@ describe('identity forms and guarded navigation', () => {
         content.innerHTML = result.html;
         expect(content.querySelector('main form')).toBeNull();
 
+        // Compare the admitted state in a separate initialized client mount;
+        // this does not hydrate the SSR nodes parsed above.
         const {wrapper, router, request} = await mounted(path, async () => json({changed: true}), bootstrap);
         expect(router.currentRoute.value.path).toBe(path);
         expect(wrapper.get('h1').text()).toBe('Error');
@@ -916,7 +936,7 @@ describe('identity forms and guarded navigation', () => {
 
     it('retires rejected recovery feedback after departure and admits a later clean form', async () => {
         const path = '/guest/recovery';
-        const identityProblem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Bad Request', status: 400,
+        const identityProblem: ProblemContract = {type: 'about:blank', title: 'Bad Request', status: 400,
             code: 'VALIDATION_FAILED', messageKey: 'api:errors.VALIDATION_FAILED', params: {},
             detail: 'Invalid recovery email', requestId: 'recovery-visit'};
         const {wrapper, router, context} = await mounted(path, async () => json({changed: true}),
@@ -1066,7 +1086,7 @@ describe('identity forms and guarded navigation', () => {
     });
 
     it('retranslates initial identity and non-token reset denials in their mounted message region', async () => {
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Forbidden', status: 403,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Forbidden', status: 403,
             code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {},
             detail: 'You do not have permission for this action.', requestId: 'localized-denial'};
         for (const path of ['/users/login', '/users/reset-password/fixture-token']) {
@@ -1496,7 +1516,7 @@ describe('identity forms and guarded navigation', () => {
 
     it('renders an SSR reset denial without password fields and preserves it through hydration', async () => {
         const path = '/users/reset-password/consumed-token';
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Unauthorized', status: 401,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Unauthorized', status: 401,
             detail: 'This link is invalid, expired, or already used.', requestId: 'reset-denial', code: 'TOKEN_INVALID',
             messageKey: 'api:errors.TOKEN_INVALID', params: {}};
         const bootstrap = {session, passwordReset: problem, initialUrl: path};
@@ -1508,6 +1528,9 @@ describe('identity forms and guarded navigation', () => {
         expect(result.html).not.toContain('id="password"');
         expect(result.state).toContain('"passwordReset"');
         expect(result.javascriptRequired).toBe(false);
+
+        // This separate client mount checks the same admitted denial. It does
+        // not establish node preservation across an SSR hydration transition.
         const {wrapper, request} = await mounted(path, async () => json({valid: true}), bootstrap);
         expect(wrapper.get('h1').text()).toBe('Error');
         expect(wrapper.get('[role="alert"]').text()).toBe('Invalid or expired token');

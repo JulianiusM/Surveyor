@@ -1,15 +1,29 @@
 <script setup lang="ts">
-import type {
-    ActivityParticipantsProps, ActivityParticipantsFiltersValueLabel,
-} from '../../../types/FrontendActivityTypes';
-import type {components} from '../../../types/api/v1';
+
+/**
+ * Renders Activity participant assignment/requirement coverage for both saved overviews and the live Rules draft-analysis step.
+ * Props supply the already selected participant projection, assignment mode, requirement availability,
+ * whole-roster evidence and optional localized civil attendance presentation. Local search/status
+ * filters affect only displayed rows; requirement provenance, role names, counts and attendance values
+ * remain data from the caller's admitted source or shared unsaved analysis. Whole-roster badges are
+ * hidden for partial sources, and withdrawn requirement/attendance fields are not reconstructed.
+ * This component calculates no new staffing requirements, performs no assignment command and keeps
+ * its presentation filters independent between saved and draft consumers.
+ */
+
+
+
+import type {ActivityParticipantContract} from '../../../types/shared/ApiSchemas';
+import type {ActivityParticipantsProps, ActivityParticipantsFiltersValueLabel} from '../../../types/browser/FrontendActivityTypes';
+
 import {computed, ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import {activityDateLabel, activityParticipantName} from './presentation';
-import ActionButton from '../../components/ActionButton.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
 
-// Search/filter are local presentation only. The server has already admitted
-// every participant field, requirement target, role and attendance window.
+// Search/filter are local presentation only. The caller supplies admitted
+// participant source fields; requirement values may also come from its unsaved
+// draft analysis through the shared requirement engine.
 const props = withDefaults(defineProps<ActivityParticipantsProps>(),
     {id: 'participant-status-overview', heading: true, localizeAttendance: false, requirementsAvailable: true, completeRoster: true});
 const {messages} = useFrontend();
@@ -21,13 +35,25 @@ const filters: ActivityParticipantsFiltersValueLabel[] = [
     {value: 'needs-more', label: 'activity.needsSlots', color: 'warning'}, {value: 'complete', label: 'activity.complete', color: 'success'},
     {value: 'no-requirement', label: 'activity.noMinimum', color: 'info'},
 ];
-function state(person: components['schemas']['ActivityParticipant']): string {
+
+/**
+ * Classify the supplied projected participant for local requirement-progress display/filtering.
+ * Without requirement availability return unavailable; otherwise prioritize no minimum, completed
+ * remaining demand, not-started assigned count, then needs-more. Use supplied numeric facts only,
+ * without calculating a target, inferring missing private rules or changing saved assignments.
+ */
+function state(person: ActivityParticipantContract): string {
     if (!props.requirementsAvailable) return 'unavailable';
     return person.requiredShifts <= 0 ? 'no-requirement' : person.remainingShifts <= 0 ? 'complete'
         : person.assignedShifts <= 0 ? 'unstarted' : 'needs-more';
 }
 
-/** Whole-roster summaries are shown only when the source admitted the complete roster. */
+/**
+ * Count supplied participants whose current display classification equals the requested state value.
+ * The count is over the caller's complete supplied array and ignores local search/filter state.
+ * The template shows whole-roster summaries only when completeRoster confirms that scope; this
+ * helper itself does not prove completeness or synthesize hidden participants.
+ */
 function countState(value: string): number {
     return props.participants.filter(person => state(person) === value).length;
 }
@@ -41,8 +67,12 @@ const sourceLabels = {
     none: 'activity.noMinimum', unconfigured: 'activity.missingDurationRule',
 } as const;
 
-/** The older participant DTO admits strings; unknown provenance must not become
- * an untranslated UI label or an object-property lookup outside this map. */
+/**
+ * Translate a known requirement-provenance machine value with the current locale, otherwise use the generic requirement label.
+ * Check an own map property because the historical DTO permits arbitrary strings, including
+ * prototype-like names. This is safe presentation only: unknown text never becomes an unvalidated
+ * translation key, an editable rule or a new staffing-source definition.
+ */
 function sourceLabel(source: string): string {
     return messages.value.t(Object.hasOwn(sourceLabels, source) ? sourceLabels[source as keyof typeof sourceLabels] : 'activity.requirement');
 }
@@ -55,9 +85,13 @@ const visible = computed(() => props.participants.filter(person => {
         || filter.value === 'unassigned' && person.assignedShifts === 0 || state(person) === filter.value;
 }));
 
-/** Saved participant overviews keep their ISO dates; the live Rules
- * coverage consumer opts into the approved shared civil-day presentation. */
-function attendance(person: components['schemas']['ActivityParticipant']): string {
+/**
+ * Render the participant's supplied arrival/departure civil bounds with consistent missing-boundary wording.
+ * No bounds means full plan; saved overviews keep ISO spelling while localizeAttendance opts the
+ * Rules coverage view into the shared civil-date label. Neither path changes dates/day count,
+ * calculates eligibility or fills a hidden attendance field from another projection.
+ */
+function attendance(person: ActivityParticipantContract): string {
     if (!person.attendance?.arrivalDate && !person.attendance?.departureDate) return messages.value.t('activity.fullPlan');
 
     // Presentation never changes the admitted civil dates or attendance count.

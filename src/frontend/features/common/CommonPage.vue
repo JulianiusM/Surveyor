@@ -1,13 +1,24 @@
 <script setup lang="ts">
-import type {CommonPageProps, CommonPageResolvePresentationPageRenewal} from '../../../types/FrontendEntityTypes';
+
+/**
+ * Presents admitted common message/error documents and the safe fallback for unsupported destinations.
+ * Explicit shell outcomes and matching initial documents take precedence; otherwise the message route
+ * can use current completion/context notice receipts rather than constructing success text from URL
+ * parameters. Localization updates wording independently of receipt renewal, and optional development
+ * stack text is only the server-supplied escaped projection. The shared title/message/notice owners
+ * retain severity, visibility and Home behavior without another identity or command outcome authority.
+ */
+
+
+import type {CommonPageProps, CommonPageResolvePresentationPageRenewal} from '../../../types/browser/FrontendEntityTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
 import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
 import {isPlainMessageKey} from '../../../common/localization/translator';
 import {useFrontend} from '../../app/context';
-import {usePageTitle} from '../../composables/pageTitle';
-import PageMessage from '../../components/PageMessage.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
 
 const props = defineProps<CommonPageProps>();
 const context = useFrontend();
@@ -28,9 +39,14 @@ const title = computed(() => page.value.kind === 'message'
     : `${messages.value.t('common.errorTitle')} | ${messages.value.t('app.title')}`);
 usePageTitle(title, true);
 
-/** Select only an admitted document or a current destination-owned completion.
- * Warm visits cannot reconstruct success, error text or stack traces from URL data;
- * an unsupported route remains a safe localized not-found presentation. */
+/**
+ * Choose this route's actual page projection and separate renewal receipt from already admitted sources.
+ * Prefer the explicit page prop or matching initial document, then allow the message route's current
+ * completion only when actor and canonical destination match, or its valid context-owned notice.
+ * Use only known plain catalog identities for those receipts; otherwise return localized not-found
+ * with no renewal. URL query text, retired bootstrap data and arbitrary errors cannot manufacture
+ * success, private stack disclosure or a newly extended message lifetime.
+ */
 function resolvePresentation(): CommonPageResolvePresentationPageRenewal {
 
     // Explicit App outcomes and eligible initial documents already crossed their

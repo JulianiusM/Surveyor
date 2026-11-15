@@ -7,19 +7,27 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-/** Package available release documentation without publishing temporary task
- * material. Profile discovery has one owner; packaging never applies profile
- * instructions, assembles amendments or changes an application delivery result. */
+/**
+ * Owns the release workflow's advisory copy of maintained documentation into a fresh package directory.
+ * Shared profile discovery identifies temporary task trees to omit while canonical guides, rules and runtime
+ * Help retain their existing source owners. Staged copy/rename publishes a completed tree after freshness checks; errors remain
+ * visible without changing application delivery, applying task instructions or rewriting documentation sources.
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import {fileURLToPath} from 'node:url';
 import {discoverTaskProfiles, repositoryPathKey} from './check-documentation.mjs';
 
-/** Explicit roots support isolated fixtures. Destination creation is limited to
- * a fresh workspace-owned directory, never the source documentation tree. */
+/**
+ * Resolve the explicitly supplied root/destination options for one publication attempt.
+ * Only those two path flags are accepted, and relative destinations resolve against the selected root.
+ * Return normalized paths without creating them; destination safety and freshness are checked separately.
+ */
 function readOptions(argumentsList) {
     const options = {root: process.cwd(), destination: 'release/docs'};
+
+    // Resolve path values only after recognizing their owning flags; no positional publication target is inferred.
     for (let index = 0; index < argumentsList.length; index += 1) {
         const argument = argumentsList[index];
         if (argument !== '--root' && argument !== '--destination') throw new Error(`Unknown argument: ${argument}`);
@@ -32,8 +40,11 @@ function readOptions(argumentsList) {
     return options;
 }
 
-/** Validate ancestors before mkdir/copy. A redirected output parent must not
- * turn an otherwise contained lexical path into an outside filesystem write. */
+/**
+ * Inspect existing ancestors of an absolute source/output path for symbolic-link redirection.
+ * Stop at the first nonexistent component; later directory creation belongs to the caller after validation.
+ * A detected link throws before copying or cleanup can follow it, and this inspection mutates no path.
+ */
 function assertPlainPath(absolute) {
     const filesystemRoot = path.parse(absolute).root;
     let current = filesystemRoot;
@@ -44,9 +55,14 @@ function assertPlainPath(absolute) {
     }
 }
 
-/** Keep every publication inside its declared workspace, excluding both the
- * maintained docs tree and Git metadata. Existing output is never overwritten. */
+/**
+ * Require the selected destination to be a fresh contained path outside maintained docs and Git metadata.
+ * Check lexical ownership and existing source/output ancestors before any mkdir or copy. An existing or
+ * redirected destination rejects this attempt instead of overwriting another package or changing sources.
+ */
 function validateDestination(options) {
+
+    // Lexical containment is checked separately from existing ancestor links and output freshness.
     const relative = path.relative(options.root, options.destination);
     if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
         throw new Error('Documentation destination must stay inside its workspace');
@@ -58,30 +74,44 @@ function validateDestination(options) {
     if (fs.existsSync(options.destination)) throw new Error('Documentation destination already exists; existing content is preserved');
 }
 
-/** All declared temporary profile directories are excluded, including inactive
- * or malformed declarations. A marker cannot exclude a canonical category such
- * as runtime Help or active policies; the shared resolver reports that conflict. */
+/**
+ * Select temporary task directories from the shared discovery result using policy-owned canonical categories.
+ * Inactive/malformed profile markers still identify temporary publication material; a canonical category is
+ * retained even when a marker tries to reclassify it. Discovery findings remain available to the report owner.
+ */
 function publicationExclusions(config, discovery) {
     if (!Array.isArray(discovery.profileDirectories)) throw new Error('Profile declaration inventory is unavailable');
     const permanentDirectories = new Set(Object.values(config.documentClassification?.categories ?? {})
         .map(repositoryPathKey));
     const exclusions = [];
+
+    // Canonical categories outrank profile classification so a marker cannot suppress maintained guides.
     for (const directory of discovery.profileDirectories) {
         if (!permanentDirectories.has(repositoryPathKey(directory))) exclusions.push(directory);
     }
     return exclusions;
 }
 
-/** Build a fresh temporary package before publishing its directory name. Failed
- * copies remain separate from the release destination and never mutate sources.
- * The filter excludes profile-owned material only; canonical Help and assets use
- * the same ordinary byte-copy path as all other retained documentation. */
+/**
+ * Copy the maintained source into an invocation-owned staging directory with the declared task-tree exclusions.
+ * Preserve retained content and symlink representation, recheck destination freshness after copying, then rename
+ * the completed docs tree into place. Outputs observed at either freshness check reject the attempt; the check
+ * and rename are separate filesystem operations. Finally retire only this checked temporary directory without
+ * rewriting source files.
+ */
 function copyDocumentation(options, source, exclusions) {
+
+    // A private staging directory keeps partial copies out of the requested final destination.
     const destinationParent = path.dirname(options.destination);
     fs.mkdirSync(destinationParent, {recursive: true});
     const temporary = fs.mkdtempSync(path.join(destinationParent, '.documentation-package-'));
     const copied = path.join(temporary, 'docs');
 
+
+    /**
+     * Admit one copy candidate unless its repository-relative path belongs to an excluded task tree.
+     * Exact directory or descendant matches are excluded together; other canonical content uses ordinary copying.
+     */
     function includePublishedPath(absolute) {
         const relative = path.relative(options.root, absolute).split(path.sep).join('/');
         for (const directory of exclusions) {
@@ -109,8 +139,11 @@ function copyDocumentation(options, source, exclusions) {
     }
 }
 
-/** Advisory output preserves discovery errors without turning documentation
- * publication or an unavailable tool into a build/release prerequisite. */
+/**
+ * Run one explicit documentation-copy attempt and report packaged, unavailable or incomplete advisory evidence.
+ * Read current classification/profile declarations before copying; retain discovery findings in the result.
+ * The outer catch/finally exposes failures while keeping this optional publication step's exit status zero.
+ */
 function main() {
     try {
         const options = readOptions(process.argv.slice(2));
@@ -121,6 +154,8 @@ function main() {
             return;
         }
         assertPlainPath(source);
+
+        // Publication reads profile declarations for exclusion only; it never activates their task instructions.
         const config = JSON.parse(fs.readFileSync(path.join(source, 'policies/documentation-check.json'), 'utf8'));
         const discovery = discoverTaskProfiles(options.root, config);
         const exclusions = publicationExclusions(config, discovery);

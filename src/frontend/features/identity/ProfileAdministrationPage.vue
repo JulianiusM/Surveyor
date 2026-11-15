@@ -1,35 +1,47 @@
 <script setup lang="ts">
-import type {FrontendResponseStatus} from '../../../types/FrontendTypes';
 
-import type {
-    ProfileAdministrationProfile as Profile, ProfileAdministrationProjection as Projection,
-    FrontendProfileAdministrationView,
-} from '../../../types/IdentityPresentationTypes';
+/**
+ * Owns current-Profile editing, additional Profile creation and the account-owned Profile roster/switch page.
+ * Shared route admission precedes private settings/roster reads, while Query owns saved projections
+ * and local name/default fields retain intentional edits. Read denial releases private data without
+ * reinterpreting command outcomes. Confirmed same-route saves evict old projection families and
+ * alternate bounded observer slots before a new clean form is admitted; destination/read recovery
+ * never repeats creation/update. Profile switching uses shared identity completion. Server owners
+ * retain ownership, default-selection rules, Session changes and persistence; this page stores no
+ * second account roster or client-selected ownership authority.
+ */
+
+
+
+import type {IdentityResultContract, MutationResultContract} from '../../../types/shared/ApiSchemas';
+import type {FrontendResponseStatus} from '../../../types/shared/FrontendTypes';
+
+import type {ProfileAdministrationProfile as Profile, ProfileAdministrationProjection as Projection, FrontendProfileAdministrationView} from '../../../types/shared/IdentityPresentationTypes';
 import type {QueryFunctionContext} from '@tanstack/vue-query';
-import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import {computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend, refreshInterval} from '../../app/context';
-import {isReadDenial} from '../../app/transport';
-import {evictQueryFamilies, refetchFreshQuery, retireQueryFamily, useQueryAdmission} from '../../app/queryCache';
-import {useCommand} from '../../composables/command';
-import {completeIdentityEntry, useConfirmedNavigation, usePageEntry} from '../../composables/pageEntry';
-import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
-import {usePageTitle} from '../../composables/pageTitle';
+import {isReadDenial} from '../../app/transport/transport';
+import {evictQueryFamilies, refetchFreshQuery, retireQueryFamily, useQueryAdmission} from '../../app/queries/queryCache';
+import {useCommand} from '../../composables/commands/command';
+import {completeIdentityEntry, useConfirmedNavigation, usePageEntry} from '../../composables/navigation/pageEntry';
+import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {isPlainMessageKey} from '../../../common/localization/translator';
 import {frontendOverviewPath} from '../../../common/lib/frontendIdentity';
 import {IdentityAdministrationApi} from './administrationApi';
-import {identityAdministrationKeys} from '../../app/queryKeys';
-import FormField from '../../components/FormField.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import PageMessage from '../../components/PageMessage.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import PageHeading from '../../components/PageHeading.vue';
+import {identityAdministrationKeys} from '../../app/queries/queryKeys';
+import FormField from '../../components/forms/FormField.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import PageHeading from '../../components/shell/PageHeading.vue';
 
 const context = useFrontend();
 const {messages} = context;
@@ -69,6 +81,13 @@ const projection = useQuery({
     queryKey: key,
     ...admission,
     queryFn: readProjection,
+
+    /**
+     * Choose ordinary private Profile/roster polling from the supplied Query error/failure state.
+     * Require current read admission and visible document, then reuse the shared interval
+     * policy; otherwise stop polling. This read cadence performs no Profile mutation,
+     * identity switch or automatic retry of an uncertain create/update command.
+     */
     refetchInterval(query) {
         return context.mayRead() && context.visible.value
             ? refreshInterval(query.state.error, query.state.fetchFailureCount, 0) : false;
@@ -105,12 +124,22 @@ watch([mode, context.epoch], resetVisit, {flush: 'sync'});
 watch(() => projection.error.value, retireDeniedProfile, {flush: 'sync'});
 watch([completion.target, completion.pending, projectionRetired], releaseConfirmedEditor);
 
-/** Wrap only the generated admission value required by the shared entry/navigation owner. */
+/**
+ * Read administration page admission for the current view and return destination under supplied scope/signal.
+ * Wrap only the generated entry result required by shared page/navigation handling.
+ * This GET loads no private Profile/roster by itself and executes no creation, update
+ * or switch; actual account/Guest decisions remain with the server admission owner.
+ */
 async function readEntry(scope: FrontendRequestScope, signal: AbortSignal) {
     return {entry: await api.entry(mode.value, route.fullPath, scope, signal)};
 }
 
-/** Admission denial removes all private administration snapshots for this actor, not the entry receipt. */
+/**
+ * Release private administration fields and both current-Profile/roster query families after entry denial.
+ * Use the denied entry's captured scope for eviction while retaining its own admission
+ * receipt/read. This callback changes no saved Profile or identity and does not cancel
+ * the producing entry read needed for explicit recovery.
+ */
 async function retireEntryProjection(_entry: FrontendResponseStatus, scope: FrontendRequestScope): Promise<void> {
 
     // Private queries may have been cached by another administration visit. Retire
@@ -122,7 +151,12 @@ async function retireEntryProjection(_entry: FrontendResponseStatus, scope: Fron
     identityAdministrationKeys.profiles(scope.context)]);
 }
 
-/** Keep server-owned denial wording separate from a recoverable admission read failure. */
+/**
+ * Select safe localized wording for this visit's admitted denial or unrecovered admission-read failure.
+ * Validated denial keys use their known catalog meaning with the existing generic fallback.
+ * A failed recheck with retained render admission leaves the mounted draft rather than
+ * replacing it with an error page; no translated text becomes authority evidence.
+ */
 function entryFailureText(): string | undefined {
     const entry = pageAdmission.outcome.value;
     if (entry?.kind === 'denied') {
@@ -133,7 +167,12 @@ function entryFailureText(): string | undefined {
     return pageAdmission.error.value && entry?.kind !== 'render' ? messages.value.t('state.loadFailed') : undefined;
 }
 
-/** A confirmed read denial retires private fields/cache while keeping the command's outcome protected. */
+/**
+ * Release local name/default/baseline and the private projection family on a validated read denial.
+ * Leave ordinary transport/read failures to retained-data recovery presentation. The
+ * shared command independently preserves pending/unknown outcomes; removing private
+ * content never proves a prior write rolled back or permits replay.
+ */
 function retireDeniedProfile(failure: Error | null): void {
     if (!isReadDenial(failure)) return;
 
@@ -145,20 +184,34 @@ function retireDeniedProfile(failure: Error | null): void {
     void retireQueryFamily(context.queryClient, key.value, failure);
 }
 
-/** Keep the actor and cancellation signal on the actual private read, including its decoder. */
+/**
+ * Read current Profile settings for edit mode or the owned account roster for other administration views.
+ * Use Query's abort signal and current captured scope through the generated identity API.
+ * The server selects actual ownership and result fields; this function neither chooses
+ * an arbitrary Profile ID nor copies data into another saved-state store.
+ */
 function readProjection({signal}: QueryFunctionContext): Promise<Projection> {
     return mode.value === 'edit' ? api.current(context.capture(), signal) : api.profiles(context.capture(), signal);
 }
 
-/** Generated admission bounds names by Unicode code points without imposing a
- * stricter native UTF-16 limit. Default false remains an explicit submitted value. */
+/**
+ * Compare this editable form against its local admitted baseline while excluding completed and roster-only views.
+ * Creation protects any entered name; editing compares both name and explicit default
+ * boolean. This local input predicate changes no Unicode validation, saved default
+ * selection or Session identity and performs no command.
+ */
 function isDirty(): boolean {
     if (finished.value || mode.value === 'manage') return false;
     return mode.value === 'create' ? fields.name !== '' : !!baseline.value
         && (fields.name !== baseline.value.name || fields.isDefault !== baseline.value.isDefault);
 }
 
-/** Fresh snapshots update clean fields only; a dirty form keeps its original values for review. */
+/**
+ * Adopt the supplied admitted current Profile only for a clean, unfinished edit form.
+ * Clone its baseline and copy name/default into local fields rather than mutating
+ * Query's projection. Dirty values remain retained for explicit remote-change review;
+ * other modes, missing data and completed submissions leave input untouched.
+ */
 function receiveProfile(current: Profile | null): void {
     if (mode.value !== 'edit' || !current || finished.value || isDirty()) return;
 
@@ -168,7 +221,12 @@ function receiveProfile(current: Profile | null): void {
     fields.isDefault = current.isDefault;
 }
 
-/** Accepted route/actor replacement releases this visit; locale and fragment changes retain it. */
+/**
+ * Release the former administration view's local input/markers after accepted mode or actor replacement.
+ * Acknowledge its local command state, clear baseline/completion/switch target and reset
+ * projection retirement presentation. Locale/fragment changes do not invoke this reset,
+ * and no saved Profile, default flag or account ownership is mutated.
+ */
 function resetVisit(): void {
     command.acknowledge();
     fields.name = '';
@@ -179,7 +237,12 @@ function resetVisit(): void {
     switchTarget = '';
 }
 
-/** A deliberate read certifies current admission without posting or replaying an uncertain command. */
+/**
+ * Require a newly dispatched private projection read for this captured actor/current observer key.
+ * Capture scope/key before shared cancellation yields, then let the fresh-query owner
+ * reject obsolete or cache-only delivery. Failure stays with read recovery; refreshing
+ * never posts a Profile command or concludes that an unknown creation did not persist.
+ */
 async function refreshProjection(): Promise<void> {
 
     // Capture before cancellation yields; a retired actor cannot resume this read.
@@ -187,24 +250,50 @@ async function refreshProjection(): Promise<void> {
     const currentKey = key.value;
     await refetchFreshQuery<Projection>(context.queryClient, currentKey, refetchProjection, mayRead);
 
+    /**
+     * Check that this captured projection-refresh owner remains mounted and read-admitted under its original scope.
+     * The shared fresh-query operation consults this closure across asynchronous cancellation
+     * and dispatch. False prevents a retired actor resuming the read; the predicate neither
+     * changes identity nor grants a Profile command.
+     */
     function mayRead(): boolean { return active && context.mayRead(scope); }
 }
 
+/**
+ * Dispatch this observer's actual private read with throw-on-error enabled for causal recovery.
+ * Return Query's real result promise rather than cached data or a synthesized success.
+ * The fresh-read owner supplies scope/currentness checks, and this callback neither
+ * changes local draft fields nor replays creation/update/switch commands.
+ */
 function refetchProjection(): Promise<unknown> { return projection.refetch({throwOnError: true}); }
 
-/** Read recovery retains input and command uncertainty; a roster cannot prove creation failed. */
+/**
+ * Request shared protected read recovery only while this page's private resource recovery action is available.
+ * Keep unfinished input and command uncertainty with their existing owners. A roster
+ * response cannot identify a missing creation receipt, so this handler never repeats
+ * creation or silently acknowledges noncompletion from an unchanged list.
+ */
 async function recover(): Promise<void> {
     if (!resourceRecovery.isAvailable()) return;
     await command.recover();
 }
 
+/**
+ * Report current mount/read/cooldown eligibility for this private projection's explicit recovery action.
+ * The shared command owner additionally applies pending/recovering barriers. This
+ * predicate performs no read, input reset or identity change and supplies no evidence
+ * about whether an uncertain Profile command committed.
+ */
 function mayRecoverProjection(): boolean {
     return active && context.mayRead() && retryAvailable.value;
 }
 
-/** A same-route save releases its old form only after its observer was retired.
- * The fresh read retains the normal loader/retry owner; a failed display read
- * cannot recreate submitted fields or change a confirmed write into uncertainty. */
+/**
+ * Release the completed same-route form only after its old observer is retired and confirmed navigation is settled.
+ * Clear completion/baseline and let ordinary clean-form adoption consume the current
+ * admitted Profile when present. A failed new read retains loader/retry ownership,
+ * rather than restoring submitted input or turning confirmed persistence into uncertainty.
+ */
 function releaseConfirmedEditor(): void {
     if (!finished.value || !projectionRetired.value || completion.target.value || completion.pending.value) return;
     finished.value = false;
@@ -212,7 +301,12 @@ function releaseConfirmedEditor(): void {
     receiveProfile(profile.value);
 }
 
-/** Explicitly discard local edits before adopting another tab's latest profile settings. */
+/**
+ * Explicitly discard local edits and adopt the latest admitted current Profile after action/read checks.
+ * Require human discard confirmation when dirty, then release the old baseline before
+ * ordinary clean-form adoption. Cancelling preserves input; this action performs no
+ * update/default-selection write and does not replay a prior command.
+ */
 function reloadProfile(): void {
     if (blocked.value || !profile.value || isDirty() && !window.confirm(messages.value.t('draft.discard'))) return;
 
@@ -221,7 +315,13 @@ function reloadProfile(): void {
     receiveProfile(profile.value);
 }
 
-/** Confirmed commands release their fields once, then recover session display and navigation separately. */
+/**
+ * Save this admitted create/edit form once through its shared command owner.
+ * Confirmed persistence releases fields, retires affected private families and starts
+ * retained success navigation; a current same-route edit then alternates the bounded
+ * projection slot after eviction. Failed following read/navigation recovers delivery
+ * without resending creation/update or reviving an old clean observer.
+ */
 async function submit(): Promise<void> {
     if (blocked.value || !data.value || mode.value === 'manage') return;
     const origin = route.fullPath;
@@ -250,12 +350,23 @@ async function submit(): Promise<void> {
     await delivery;
 }
 
-function saveProfile(scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
+/**
+ * Dispatch the current view's displayed name/default fields under shared command-provided scope.
+ * Edit sends the generated current-Profile patch; creation sends only the new Profile
+ * name. Server validation, default rules and ownership remain authoritative, while
+ * the enclosing command retains outcome, input release and navigation lifecycle.
+ */
+function saveProfile(scope: FrontendRequestScope): Promise<MutationResultContract> {
     return mode.value === 'edit' ? api.update({name: fields.name, isDefault: fields.isDefault}, scope)
         : api.create(fields.name, scope);
 }
 
-/** Reuse the existing profile switch; ownership and resulting session remain server decisions. */
+/**
+ * Request the supplied owned-roster Profile ID only when shared actions and identity transition admission allow it.
+ * Retain its initiating handle and origin, then use the existing switch operation.
+ * Confirmed identity completes through common bootstrap/cache retirement/navigation;
+ * server ownership and selected Session identity are never inferred from the displayed row alone.
+ */
 async function switchProfile(id: string): Promise<void> {
     if (blocked.value || !context.mayChangeIdentity()) return;
 
@@ -271,7 +382,13 @@ async function switchProfile(id: string): Promise<void> {
         {kind: 'redirect', url: frontendOverviewPath, notice: null}, origin, completion);
 }
 
-function changeProfile(scope: FrontendRequestScope): Promise<components['schemas']['IdentityResult']> {
+/**
+ * Dispatch the enclosing roster interaction's retained target ID under the supplied command scope.
+ * Return the actual shared identity switch result without selecting another active
+ * Profile locally. Server ownership, Session persistence and confirmed/unknown completion
+ * remain with existing identity and command owners, with no automatic switch replay.
+ */
+function changeProfile(scope: FrontendRequestScope): Promise<IdentityResultContract> {
     return context.api.switchProfile(switchTarget, scope);
 }
 </script>

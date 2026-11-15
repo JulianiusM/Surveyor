@@ -14,17 +14,27 @@
  * limitations under the License.
  */
 
-/** Persist original invoice evidence, optional participant attribution and independent recorder audit.
- * Corrections and review state retain the original submission; proof metadata refers to files managed by the proof feature. */
+/**
+ * Maps submitted and organizer-entered invoice evidence used by finance review and own-history views.
+ * Original amount/description remain distinct from corrections, rejection state and recorder attribution.
+ * Proof metadata refers to separately managed files; finance operations own transitions and disclosure.
+ */
 
-import type {InvoiceStatus} from '../../../../../types/InvoicePoolTypes';
+import type {InvoiceStatus} from '../../../../../types/server/InvoicePoolTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {Profile} from '../user/Profile';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
+import {financeInvoiceStatuses} from '../../../../../common/generated/domainChoices';
 
+/**
+ * Stores a numeric invoice under its UUID pool with optional payer registration and recorder Profile.
+ * Pool/registration deletion cascades the invoice; recorder deletion sets its optional link to null
+ * while retained recorder-name text remains. Original submission, corrections and proof references
+ * are storage evidence rather than commands to calculate shares or delete bytes.
+ */
 @Entity("event_invoices", {schema: "surveyor"})
 export class EventInvoice extends NumericBase {
     @ManyToOne(() => EventInvoicePool, (pool) => pool.invoices, {onDelete: "CASCADE", onUpdate: "CASCADE"})
@@ -80,6 +90,6 @@ export class EventInvoice extends NumericBase {
     @Column("text", {name: "rejection_reason", nullable: true})
     rejectionReason?: string | null;
 
-    @Column("enum", {name: "status", enum: ["NEW", "APPROVED", "REJECTED", "CLOSED", "RETRACTED"], default: "NEW"})
+    @Column("enum", {name: "status", enum: financeInvoiceStatuses, default: "NEW"})
     status!: InvoiceStatus;
 }

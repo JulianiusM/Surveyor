@@ -1,21 +1,24 @@
-import type {
-    ApiParameterDiagnosticCode, ApiBodyNormalizer, ApiJsonPreparation, ApiCapturedExecution, ApiOperationId,
-    ApiSuccessStatus, ApiResponseBody, PreparedApiJsonResponse, PreparedApiCommand, ApiParameterGroups,
-    ApiSchemaType, ApiComparisonContext, ApiFieldComparisonContext, ApiUntrustedComparisonContext,
-} from '../../../types/ApiTypes';
+/**
+ * Owns generated API request decoding, validated JSON/binary delivery and opaque edit-comparison evidence.
+ * Feature callers supply admitted actors, authorized projections and their actual receipt-preparation
+ * points. This owner adds no transaction or write replay: prepared replies capture immutable bytes,
+ * while ordinary reads revalidate before conditional delivery and comparison tokens grant no authority.
+ */
+
+import type {ApiParameterDiagnosticCode, ApiBodyNormalizer, ApiJsonPreparation, ApiCapturedExecution, ApiOperationId, ApiSuccessStatus, ApiResponseBody, PreparedApiJsonResponse, PreparedApiCommand, ApiParameterGroups, ApiSchemaType, ApiComparisonContext, ApiFieldComparisonContext, ApiUntrustedComparisonContext} from '../../../types/shared/ApiTypes';
 
 import type {Request, RequestHandler, Response} from 'express';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import type {SessionLike} from '../../../types/PermissionTypes';
+import type {SessionLike} from '../../../types/server/PermissionTypes';
 
 import {contractValidator, operationContract} from './contracts';
-import {ApiProblem} from './problem';
-import {requestLocale} from '../lib/http';
+import {ApiProblem} from './errors';
+import {requestLocale} from '../lib/transport/http';
 import type {ErrorObject} from 'ajv';
 import {decodeScalarParameter, fieldDiagnostic} from '../../../common/localization/inputValidation';
-import {resolveStoredFile} from '../lib/fileCommons';
-import {UploadRejectionError} from '../lib/uploadRejectionError';
+import {resolveStoredFile} from '../lib/files/fileCommons';
+import {UploadRejectionError} from '../lib/errors';
 import {MulterError} from 'multer';
 
 /** Await the caller's uploader without changing its filename, byte or type policy.

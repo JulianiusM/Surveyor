@@ -1,42 +1,59 @@
-import type {FrontendContextRouteScope} from '../../types/FrontendAppTypes';
-import type {
-    FrontendActionInputs, FrontendActionState, FrontendContext, FrontendIdentityConfirmation,
-    FrontendQueryRefreshInterval, FrontendRequestScope, FrontendValueGetter, FrontendVoidCallback,
-} from '../../types/FrontendUiTypes';
+/**
+ * Owns one Vue application's or SSR request's shared Session/actor, locale, query and startup lifecycle.
+ * Validated bootstrap initializes evidence without inventing an anonymous actor; captured scopes and
+ * epochs fence private results, while read-dispatch readiness stays separate from already admitted
+ * commands and mounted drafts. Authoritative Session recovery coalesces reads/deadlines, explicitly
+ * confirmed identity results retain private delivery only for a matching actor, and serialized locale
+ * writes cannot race cookie responses or erase newer language intent. Mounted page classifiers,
+ * operation action state and release guards read their real owners instead of mirrored feature
+ * permissions. Browser visibility/focus/reconnect/identity hints join this common lifetime; disposal
+ * retires generations, subscriptions and queries without replaying commands or persisting private drafts.
+ */
+
+
+import type {EntryNoticeContract, SessionViewContract} from '../../types/shared/ApiSchemas';
+import type {FrontendContextRouteScope} from '../../types/browser/FrontendAppTypes';
+import type {FrontendActionInputs, FrontendActionState, FrontendContext, FrontendIdentityConfirmation, FrontendQueryRefreshInterval, FrontendRequestScope, FrontendValueGetter, FrontendVoidCallback} from '../../types/browser/FrontendUiTypes';
 import type {InjectionKey, Ref} from 'vue';
 import type {QueryCacheNotifyEvent} from '@tanstack/vue-query';
-import type {FrontendBootstrap} from '../../types/FrontendTypes';
-import type {Locale, MessageKey} from '../../types/LocalizationTypes';
-import type {components} from '../../types/api/v1';
+import type {FrontendBootstrap} from '../../types/shared/FrontendTypes';
+import type {Locale, MessageKey} from '../../types/shared/LocalizationTypes';
+
 import type {RouteLocationNormalized, Router} from 'vue-router';
 import {computed, inject, onScopeDispose, ref, shallowRef, watch} from 'vue';
 import {useTranslation} from 'i18next-vue';
 import {QueryClient} from '@tanstack/vue-query';
 import {createLocalizationInstance, createTranslator, resolveLocale} from '../../common/localization/translator';
-import {FrontendApi} from './api';
-import {isTerminalReadFailure} from './transport';
-import {ApiFailure} from './apiFailure';
-import {ObsoleteRequestError} from './obsoleteRequestError';
+import {FrontendApi} from './transport/api';
+import {isTerminalReadFailure} from './transport/transport';
+import {ApiFailure} from './transport/errors';
+import {ObsoleteRequestError} from './transport/errors';
 import {createUpdateCoordinator} from './updateCoordinator';
 import {frontendDocumentUrl, frontendIdentityMessageFeedback} from '../../common/lib/frontendIdentity';
-import {belongsToLocalizedQueryFamily} from './queryKeys';
+import {belongsToLocalizedQueryFamily} from './queries/queryKeys';
 
 // Development SSR can invalidate the context module between app construction and a lazy route
 // import. A stable key spans those module generations; the provided value remains app/request-local.
 export const frontendContextKey: InjectionKey<FrontendContext> = Symbol.for('Surveyor frontend context');
 
-/** JS-only reusable controls share the application's initialization boundary.
- * Standalone controls keep their established behavior without requiring a frontend
- * context; real HTML navigation/search never uses this interaction gate. */
+/**
+ * Expose the shared hydration-complete gate for JS-only controls in the current component scope.
+ * Without a frontend injection, preserve standalone controls' existing available behavior.
+ * The computed gate concerns client initialization only; real HTML navigation/search remain
+ * native and resource/command admission stays with each operation's own action/source owner.
+ */
 export function useClientInitialization() {
     const context = inject(frontendContextKey, null);
     return computed(() => !context || context.hydrated.value);
 }
 
-/** Derive one operation state for both rendered controls and deliberate dispatch.
- * Admission belongs to the operation: a scoped read can wait for bootstrap while
- * session recovery and local draft controls remain available. No input, request,
- * retry or outcome is copied here, and an admitted operation keeps its lifetime. */
+/**
+ * Derive reactive available/disabled/pending presentation and a deliberate-dispatch predicate from live operation inputs.
+ * Compose optional eligible, blocked and pending getters with hydration and scope lifetime;
+ * pending belongs only to this operation, not routine global Session checks. Scope disposal
+ * retires future dispatch without cancelling/replaying already admitted promises or copying
+ * request, retry, input or outcome state into this reusable control owner.
+ */
 export function useActionState(inputs: FrontendActionInputs = {}): FrontendActionState {
     const initialized = useClientInitialization();
 
@@ -50,8 +67,12 @@ export function useActionState(inputs: FrontendActionInputs = {}): FrontendActio
     // tied to the owning operation rather than every routine session check.
     const available = computed(isAvailable);
 
-    /** Recheck nonreactive lifetime fences at dispatch too: a retained callback
-     * can run after its component's final render and cached computed evaluation. */
+    /**
+     * Re-evaluate actual action lifetime and live input predicates at deliberate dispatch, beyond cached computed rendering.
+     * Require active scope, client initialization, no current pending/block and optional eligibility.
+     * A retained callback after final render/unmount therefore cannot admit new work; a false result
+     * does not cancel an existing command or identify its server outcome.
+     */
     function isAvailable(): boolean {
         return active && initialized.value && !(inputs.pending?.() ?? false)
             && !(inputs.blocked?.() ?? false) && (inputs.eligible?.() ?? true);
@@ -60,6 +81,12 @@ export function useActionState(inputs: FrontendActionInputs = {}): FrontendActio
     return {available, disabled: computed(() => !available.value), pending, isAvailable};
 }
 
+/**
+ * Resolve the application/request context from Vue injection and add this component's reactive translation binding.
+ * Throw a bounded internal error when the required provider is absent. Preserve all shared
+ * context refs/owners while i18next-vue supplies locale/resource/HMR dependencies for messages;
+ * this wrapper creates neither another Session nor another feature API transport.
+ */
 export function useFrontend(): FrontendContext {
     const context = inject(frontendContextKey);
     if (!context) throw new Error('The frontend application context is missing.');
@@ -71,15 +98,25 @@ export function useFrontend(): FrontendContext {
     return {...context, messages};
 }
 
-/** Spread temporary read retries without another scheduler or an unbounded delay.
- * The existing two-retry limit uses 750–1000 ms, then 1500–2000 ms. The shared
- * exponential policy retains its eight-second ceiling if that limit later changes. */
+/**
+ * Choose a jittered temporary-query retry delay for the supplied zero-based failure attempt.
+ * Apply a 75–100% factor to capped exponential seconds, yielding the existing two retry
+ * windows and retaining the eight-second ceiling for later attempts. Query policy chooses
+ * whether a retry is permitted; this pure delay selector starts no timer or command.
+ */
 function retryDelay(attempt: number): number {
     const delay = Math.min(1000 * 2 ** attempt, 8000);
     return Math.round(delay * (0.75 + Math.random() * 0.25));
 }
 
-/** Request-local on the server, application-local in the browser; never a module singleton. */
+/**
+ * Create isolated reactive Session/locale/query/feedback owners from a validated bootstrap for browser or SSR use.
+ * Optional requestFetch supplies real request transport and mayReloadAutomatically supplies live
+ * route policy. Capture actual actor evidence and separate ready/readsReady/hydrated/content-ready
+ * phases; keep feature data in QueryClient and drafts with components. Return explicit Session,
+ * identity/locale, page-evidence and lifecycle operations; construction starts no browser listener
+ * or identity polling until start, and separate requests/apps share no private state singleton.
+ */
 export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boolean,
     requestFetch?: typeof fetch,
     mayReloadAutomatically: FrontendValueGetter<boolean> = () => false): FrontendContext {
@@ -110,7 +147,7 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
 
     // Entry feedback is a typed one-time page notice. Session/read conditions keep their
     // existing independent lifetime and must not replace an admission notice's severity.
-    const pageNotice = ref<components['schemas']['EntryNotice'] | null>(bootstrap.pageNotice
+    const pageNotice = ref<EntryNoticeContract | null>(bootstrap.pageNotice
         ?? (bootstrap.identityFeedback === 'auth.activated' ? {kind: 'success', messageKey: 'auth.activated'} : null));
 
     // A confirmed command can finish on a message destination without another
@@ -140,9 +177,12 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
     const queryStateRevision = ref(0);
     const stopQueryState = queryClient.getQueryCache().subscribe(receiveQueryState);
 
-    /** Query state changes renew observer eligibility after explicit recovery.
-     * Options/observer notifications do not change read policy and must not form
-     * a reactive options-update loop. No server data is stored in this signal. */
+    /**
+     * Renew the presentation revision only for actual query state-updated cache events.
+     * mayObserve then reads the cache owner's current failure instead of copying it.
+     * Observer/options notifications do not increment this signal, avoiding a reactive options
+     * update loop; no protected payload or command outcome is retained in the revision.
+     */
     function receiveQueryState(event: QueryCacheNotifyEvent): void {
         if (event.type === 'updated') queryStateRevision.value++;
     }
@@ -165,28 +205,44 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
     // presentation predicate and its actor fence, shared by rendering and reload.
     const pageOutcomes = shallowRef(new Set<FrontendContextRouteScope>());
 
-    /** Explicit cookie-changing controls must pass the same draft/pending checks as navigation.
-     * External identity changes remain authoritative and clear the previous identity immediately. */
+    /**
+     * Register one mounted draft/retained command's live decision for an intentional cookie-changing control.
+     * Return cleanup for that exact set entry rather than capture a clean/dirty snapshot.
+     * External authoritative actor changes still retire private state immediately; this guard
+     * applies deliberate UI transitions only and neither grants identity authority nor changes fields.
+     */
     function registerIdentityGuard(guard: FrontendValueGetter<boolean>): FrontendVoidCallback {
         identityGuards.add(guard);
         return () => { identityGuards.delete(guard); };
     }
 
-    /** Every mounted draft and retained command must admit an intentional actor switch. */
+    /**
+     * Require every currently registered live identity guard to admit an intentional actor transition.
+     * Guards own pending/dirty/unknown prompts and may return false without any command dispatch.
+     * The aggregate stores no form values and does not govern authoritative other-tab/session
+     * replacement, which must close old private presentation independently of local consent.
+     */
     function mayChangeIdentity(): boolean {
         return [...identityGuards].every(guard => guard());
     }
 
-    /** Capture server-projected evidence without inventing an anonymous visitor.
-     * A null pair still has this app's ordinary epoch/route/draft lifetimes. */
+    /**
+     * Capture the current server-projected context/CSRF pair, selected locale and application epoch for one operation.
+     * Preserve a legitimate null pair rather than manufacturing stored anonymous identity evidence.
+     * The snapshot has ordinary actor/visit/draft lifetime but is not a permission grant; callers
+     * recheck currentness/read admission and server operations enforce actual authorization.
+     */
     function capture(): FrontendRequestScope {
         return {context: session.value.context, csrfToken: session.value.csrfToken,
             locale: locale.value, epoch: epoch.value};
     }
 
-    /** Bootstrap is evidence of the initial GET's admission and authorized feedback.
-     * A later visit to the same URL is a new GET-style journey and must obtain fresh admission.
-     * The reactive eligibility flag prevents reused views from reviving an old response. */
+    /**
+     * Return the original validated document bootstrap only while its eligibility, ready actor and path/query still match.
+     * Fragments remain within the same server document and do not consume admission.
+     * A later visit to an already retired identical URL cannot revive this seed; feature readers
+     * retain any additional locale/source checks and must obtain fresh GET-style admission after retirement.
+     */
     function initialDocumentFor(url: string): FrontendBootstrap | undefined {
 
         // A fragment selects content within the same document; it is not sent to Express.
@@ -196,16 +252,22 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         return bootstrap;
     }
 
-    /** Committed departure retires presentation; canceled navigation retains it.
-     * Omit the destination when fresh admission explicitly supersedes the initial response.
-     * Identity retirement independently revokes eligibility even if the URL stays unchanged. */
+    /**
+     * Permanently retire original bootstrap seeding on a committed different document destination or explicit fresh-admission replacement.
+     * Omitting destination forces retirement; a same-document fragment/canonical commitment leaves
+     * existing eligibility unchanged. Actor retirement separately revokes the seed even at the same
+     * URL. This marker clears no independent mounted draft or current server read evidence.
+     */
     function retireInitialDocument(destination?: string): void {
         if (destination === undefined || frontendDocumentUrl(destination) !== initialDocumentUrl) initialDocumentActive.value = false;
     }
 
-    /** Keep mounted presentation independent of retired bootstrap authority. An
-     * admission owner supplies its current visit and releases this reference on
-     * unmount; the captured actor prevents an old component classifying a new one. */
+    /**
+     * Register a mounted admission owner's live document-route/static predicate with its captured actor scope.
+     * Publish a replacement reactive Set even during setup so seeded denial can classify presentation
+     * after bootstrap eligibility retires. Return an owner-specific cleanup; retain no DTO, error
+     * copy or command status and confer no read/permission admission through static classification.
+     */
     function registerPageOutcome(route: Readonly<Ref<string>>, isStatic: FrontendValueGetter<boolean>): FrontendVoidCallback {
         const source = {scope: capture(), route, isStatic};
 
@@ -213,6 +275,12 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         // during setup, before the shell has observed this mounted owner once.
         pageOutcomes.value = new Set([...pageOutcomes.value, source]);
 
+        /**
+         * Remove this captured mounted page-classification source using a replacement reactive Set.
+         * Repeated cleanup leaves successor/other registrations intact.
+         * The operation clears no query data or completion receipt and cannot classify a replacement
+         * actor/document once this source is gone.
+         */
         return function retirePageOutcome(): void {
             const remaining = new Set(pageOutcomes.value);
             remaining.delete(source);
@@ -220,10 +288,13 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         };
     }
 
-    /** Rendering and automatic release recovery share the displayed outcome,
-     * including mounted admission after initial GET evidence has been retired.
-     * This is presentation policy only; it neither admits reads nor blocks the
-     * separate deliberate-recovery path's ordinary draft/command protection. */
+    /**
+     * Determine whether this route currently presents an admitted static message/denial rather than interactive startup content.
+     * Check matching actor/destination completion, eligible initial-document message/error outcomes,
+     * then current mounted route classifiers. Read actual live predicates without copying a snapshot;
+     * ordinary field feedback cannot make an interactive page static. This shared render/reload
+     * classification admits no resource read and bypasses no deliberate-recovery draft protection.
+     */
     function hasStaticPageOutcome(route: Pick<RouteLocationNormalized, 'meta' | 'fullPath'>): boolean {
         const initial = initialDocumentFor(route.fullPath);
         const destination = frontendDocumentUrl(route.fullPath);
@@ -246,26 +317,43 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         return false;
     }
 
-    /** Static admitted outcomes remain readable during startup. All other
-     * interactive routes retain the shared skeleton until initialization. */
+    /**
+     * Require startup skeleton gating only for routes marked javascriptRequired that lack a current static admitted outcome.
+     * Static messages/denials remain readable while client initialization proceeds.
+     * This predicate chooses presentation, not permissions or request dispatch, and shares the same
+     * actual page classification used by automatic release recovery.
+     */
     function requiresClientInitialization(route: Pick<RouteLocationNormalized, 'meta' | 'fullPath'>): boolean {
         return route.meta.javascriptRequired === true && !hasStaticPageOutcome(route);
     }
 
+    /**
+     * Validate a captured request scope against live application disposal/readiness, actor epoch/context and optional selected locale.
+     * checkLocale defaults false so actor-owned confirmed results can survive presentation-language
+     * changes; localized reads opt into stricter comparison. Currentness does not itself require
+     * read-dispatch readiness, browser visibility or hydration and does not establish server permission.
+     */
     function isCurrent(scope: FrontendRequestScope, checkLocale = false): boolean {
         return !disposed && ready.value && scope.epoch === epoch.value && scope.context === session.value.context
             && (!checkLocale || scope.locale === locale.value);
     }
 
-    /** Session checks control new read dispatch, not the lifetime of admitted writes
-     * or already captured responses. Visibility/hydration remain each observer's policy. */
+    /**
+     * Check shared new-read dispatch readiness and optional captured actor/locale scope.
+     * Require undisposed ready context plus readsReady; observers separately own visibility/hydration.
+     * Session revalidation may pause this gate while mounted admitted data/drafts and already
+     * admitted writes retain their actual lifetimes, so a closed read barrier is not a rejected command.
+     */
     function mayRead(scope?: FrontendRequestScope, checkLocale = false): boolean {
         return !disposed && readsReady.value && ready.value && (!scope || isCurrent(scope, checkLocale));
     }
 
-    /** Resuming an enabled observer can itself dispatch a stale query. Preserve the
-     * read's terminal rejection policy through session checks; explicit Retry uses
-     * mayRead instead and can deliberately recover the same observed query. */
+    /**
+     * Admit an enabled query observer only while shared reads are open and its existing error policy permits automatic dispatch.
+     * Read the actual cache state after touching its revision, preserving confirmed terminal rejection
+     * through Session checks. firstRead and already-fetching state retain their declared exceptions;
+     * explicit Retry uses mayRead and its own deadline rather than being mistaken for automatic polling.
+     */
     function mayObserve(key: readonly unknown[], firstRead = false): boolean {
 
         // Track cache changes without mirroring QueryClient's current failure state.
@@ -274,9 +362,13 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         return mayRead() && (firstRead || state?.fetchStatus === 'fetching' || !isTerminalReadFailure(state?.error));
     }
 
-    /** Close the old actor's entire presentation before admitting another cookie
-     * context. Advancing the epoch also fences still-pending responses; canceling
-     * HTTP alone cannot prevent a completed response from restoring private state. */
+    /**
+     * Close old actor presentation before accepting replacement cookie authority by retiring bootstrap, private links/notices/completion and queries.
+     * Clear retained identity delivery/read receipts, pause ready/read dispatch, drop page classifiers
+     * and advance epoch so completed HTTP cannot republish old data. Keep existing Session evidence
+     * until authoritative replacement rather than inventing an anonymous actor. Cancellation alone
+     * is insufficient; the epoch fence protects all pending response/status owners as well.
+     */
     function clearIdentity(): void {
         initialDocumentActive.value = false;
         pendingIdentity = undefined;
@@ -296,6 +388,12 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         notice.value = 'state.sessionChanged';
     }
 
+    /**
+     * Close a currently ready actor after transport signals validated identity loss, then request authoritative Session recovery.
+     * Already closed contexts avoid another unnecessary epoch advance.
+     * Consume this background recovery rejection because refreshSession owns its warning/deadline;
+     * private presentation stays closed until a successful admitted bootstrap, with no command replay.
+     */
     function invalidateIdentity(): void {
         if (ready.value) clearIdentity();
         void refreshSession().catch(() => { /* Keep the private view closed until bootstrap succeeds. */ });
@@ -303,8 +401,13 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
 
     const api = new FrontendApi(isCurrent, invalidateIdentity, requestFetch, mayRead);
 
-    /** Publish one coherent session/language projection while retaining the server's actor evidence. */
-    function receiveSession(current: components['schemas']['SessionView'], selectedLocale: Locale): void {
+    /**
+     * Publish a coherent current Session and selected locale, then observe its actual deployment metadata.
+     * If an older Session read lost locale authority, preserve its useful actor/settings/deployment
+     * fields while retaining the newer selected locale. Translation follows the shared locale ref;
+     * this method performs no cookie command, feature read or private identity transition by itself.
+     */
+    function receiveSession(current: SessionViewContract, selectedLocale: Locale): void {
 
         // Keep the public session and the reactive translation owner in agreement. When an old
         // read loses its language authority, its remaining session fields are still useful.
@@ -313,9 +416,14 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         updates.observe(current.deployment);
     }
 
-    /** Gate focus/reconnect reads on current session evidence. A confirmed command
-     * requests fresh=true to drain an older in-flight bootstrap before its display
-     * refresh; failures retain the same shared read notice and server cooldown. */
+    /**
+     * Coalesce authoritative Session reads while synchronously closing new resource dispatch until recovery succeeds.
+     * Honor the existing Session failure's server cooldown; return that rejection instead of a
+     * skipped-success signal. fresh requests drain an older in-flight bootstrap before requesting
+     * subsequent authority. Capture epoch and independent locale generation so actor evidence
+     * remains authoritative while an overtaken language cannot replace newer preference. Failures
+     * retain readable same-actor state and the original read warning; no identity command is repeated.
+     */
     function refreshSession(fresh = false): Promise<void> {
 
         // Close dispatch synchronously, before visibility can re-enable a stale query.
@@ -336,10 +444,15 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         const capturedLocaleGeneration = localeGeneration;
         sessionRead.value = {...sessionRead.value, pending: true};
 
-        /** Adopt only this bootstrap generation. Identity changes retire private
-         * state even when locale changed meanwhile; locale generation independently
-         * decides whether this response may replace the current language choice. */
-        function receiveBootstrap(current: components['schemas']['SessionView']): void {
+        /**
+         * Adopt this successful Session read only for its still-live captured application generation.
+         * Capture a matching confirmed-identity receipt before actor retirement, clear old private state
+         * for actual context replacement, and choose locale according to independent locale generation.
+         * Open readiness/read dispatch with a real successful timestamp; publish only the matching private
+         * link/optional email-failure advisory, broadcast the identity hint and clear only the Session
+         * read's stale notice. A different actor never receives another confirmation's private result.
+         */
+        function receiveBootstrap(current: SessionViewContract): void {
             if (disposed || generation !== epoch.value) return;
 
             // Capture the matching receipt before ordinary actor retirement clears private
@@ -376,6 +489,12 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             if (notice.value === 'state.stale') notice.value = null;
         }
 
+        /**
+         * Record a Session-read failure only while this bootstrap's application generation remains current.
+         * Retain safe Error identity, pending false and the shared stale warning without discarding
+         * same-actor readable content or a matching pending identity receipt. Rethrow the original
+         * rejection to awaiting callers; obsolete/disposed reads cannot replace another actor's diagnostics.
+         */
         function rejectBootstrap(failure: unknown): never {
 
             // Obsolete responses cannot replace the current actor's read notice or
@@ -388,6 +507,12 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             throw failure;
         }
 
+        /**
+         * Release this shared bootstrap Promise slot after settlement.
+         * If an identity hint retired its generation while admission remains closed, queue the existing
+         * replacement recovery after the old Promise drains rather than waiting for another timer.
+         * A newer successful read makes that continuation inert; this cleanup replays no cookie command.
+         */
         function finishBootstrap(): void {
             bootstrapRequest = undefined;
 
@@ -398,14 +523,24 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             }
         }
 
-        /** Drain the retired generation before dispatching replacement bootstrap.
-         * Its failure remains the session owner's recovery state, never a new toast. */
+        /**
+         * Request replacement authoritative Session recovery after a retired generation drains, only while still undisposed/unready.
+         * Recheck live state in the microtask so a newer successful bootstrap suppresses duplicate work.
+         * Consume failure through the existing recovery owner without adding a separate toast, read
+         * clock, command replay or private-result publication.
+         */
         function resumeRetiredBootstrap(): void {
 
             // A newer bootstrap may already have restored admission before this microtask.
             if (!disposed && !ready.value) void refreshSession().catch(keepBootstrapRecovery);
         }
 
+        /**
+         * Intentionally consume the background replacement bootstrap rejection after its real owner records warning/cooldown.
+         * This callback owns no new feedback or retry state and returns no successful-read evidence.
+         * The closed/current context follows refreshSession's recovery rules rather than an unhandled
+         * background Promise or automatic repetition of an identity command.
+         */
         function keepBootstrapRecovery(): void {
 
             // refreshSession already publishes the current failure and cooldown.
@@ -415,18 +550,34 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         return bootstrapRequest;
     }
 
+    /**
+     * Consume an older bootstrap rejection only while draining it for a requested subsequent authoritative read.
+     * Its existing Session owner retains the actual failure and server deadline.
+     * The next refreshSession invocation still enforces that deadline; swallowing here never
+     * claims the earlier GET succeeded or allows a command replay.
+     */
     function ignoreEarlierBootstrapFailure(): void {
 
         // The existing bootstrap owner retains its failure and retry deadline.
     }
 
+    /**
+     * Request the ordinary authoritative Session read after an older in-flight Promise has drained.
+     * Reuse shared coalescing/current deadline instead of opening a second bootstrap implementation.
+     * Return its existing Promise/failure so the confirmed-result delivery caller observes actual
+     * read outcome, not a warm cache snapshot or a skipped callback.
+     */
     function refreshAfterEarlierBootstrap(): Promise<void> {
         return refreshSession();
     }
 
-    /** Serialize preference writes and share their completion across rapid clicks.
-     * Callers keep their current actor and drafts; only the final admitted language
-     * invalidates its dependent reads after the cookie command is confirmed. */
+    /**
+     * Serialize explicit locale preference writes and return shared completion for rapid successive choices.
+     * Ignore while actor admission is unready; otherwise keep only the latest desired locale and
+     * retain one release-update command lease across the sequence. Mounted drafts/current actor
+     * remain intact, and only a confirmed preference retires dependent translated query families.
+     * This prevents racing cookie responses rather than relying only on response-publication guards.
+     */
     function changeLocale(nextLocale: Locale): Promise<void> {
         if (!ready.value) return Promise.resolve();
         desiredLocale = nextLocale;
@@ -436,9 +587,13 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         // Serialize cookie-writing commands, coalescing clicks to the latest desired preference.
         // A response guard alone cannot prevent an older HTTP response overwriting the newer cookie.
 
-        /** Serialize cookie writes and consume only the latest queued choice.
-         * Actor retirement stops further writes; confirmation alone replaces
-         * translated reads while mounted editors retain their existing drafts. */
+        /**
+         * Consume queued locale choices serially, skipping the already selected locale and capturing actor scope per actual write.
+         * A confirmed current response advances locale generation, publishes coherent Session/translation
+         * and cancels/invalidates only actual localized families for that actor. Actor retirement stops
+         * further writes; failure propagates to the explicit caller without optimistic language adoption
+         * or erasing a valid older Session read's independent authority.
+         */
         async function updateLocalePreference(): Promise<void> {
             while (desiredLocale !== null) {
 
@@ -462,12 +617,24 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
                 await queryClient.cancelQueries(translated);
                 await queryClient.invalidateQueries(translated);
 
+                /**
+                 * Select actual locale-dependent query families for the actor captured by this confirmed language preference.
+                 * Delegate key interpretation to the canonical localized-family matcher.
+                 * Machine projections retain their locale-free keys/reads, and this predicate grants no new
+                 * feature admission or authority to retain another actor's translated DTO.
+                 */
                 function isTranslatedQuery(query: Parameters<typeof belongsToLocalizedQueryFamily>[0]): boolean {
                     return belongsToLocalizedQueryFamily(query, scope.context);
                 }
             }
         }
 
+        /**
+         * Clear the shared locale-write Promise slot and release this sequence's update-command lease.
+         * Run after success or failure so deliberate controls and guarded release recovery observe
+         * settlement without overlapping cookie writes. The cleanup neither retries a rejected preference
+         * nor marks an unconfirmed language saved.
+         */
         function finishLocalePreference(): void {
             localeRequest = undefined;
             finishUpdateCommand();
@@ -477,8 +644,13 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         return localeRequest;
     }
 
-    /** Bootstrap remains authoritative after a cookie-changing command. A private guest link
-     * is shown only when the confirmed identity is still current, and never survives a switch. */
+    /**
+     * Accept a confirmed cookie-changing result only through a subsequent authoritative Session read.
+     * Close old actor evidence/queries, retain the bounded confirmation privately, drain any bootstrap
+     * that could have captured the earlier cookie and request fresh authority. Require resulting
+     * Session context to match or throw obsolete; only a matching read publishes its private guest
+     * link/advisory, and recovery never repeats registration/login itself.
+     */
     async function acceptIdentity(result: FrontendIdentityConfirmation): Promise<void> {
 
         // A focus/bootstrap read may have captured the cookie before the command changed it.
@@ -491,9 +663,14 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         if (session.value.context !== result.session.context) throw new ObsoleteRequestError();
     }
 
-    /** Install the browser's shared session/recovery lifetime after hydration.
-     * SSR gets disposal only; browser disposal retires generations before releasing
-     * listeners and caches, including statuses retained by unmounted editors. */
+    /**
+     * Start the shared browser hydration/Session visibility-focus-online-identity lifecycle and return its disposer.
+     * Browser startup enables hydration, joins authoritative Session before resource recovery, observes
+     * other-tab identity hints and polls identity only every thirty seconds. SSR installs no native
+     * effects and returns request-local cleanup. Both disposers retire epochs before releasing query/
+     * translation/update/page references; admitted command callbacks cannot publish into the disposed
+     * application, and no private draft or receipt is persisted across documents.
+     */
     function start(): FrontendVoidCallback {
         if (!browser) return () => {
             disposed = true;
@@ -508,9 +685,13 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         hydrated.value = true;
         let checking = false;
 
-        /** Bootstrap precedes resource recovery so focus/reconnect cannot reuse an
-         * old cookie context. The interval checks identity only; active resource
-         * observers retain their own polling and server-imposed retry deadlines. */
+        /**
+         * Join authoritative Session recovery before optional active-resource recovery while visible and not already checking/disposed.
+         * Default refreshReads true for focus/reconnect; the periodic identity check supplies false.
+         * Join observers already resumed by admission with cancelRefetch false, retaining their own
+         * server deadlines. Consume failure at the existing bootstrap/query surface and release the
+         * checking flag in finally, without duplicate GET cancellation or command replay.
+         */
         async function revalidate(refreshReads = true): Promise<void> {
             if (disposed || checking || document.visibilityState === 'hidden') return;
             checking = true;
@@ -528,6 +709,12 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             } finally { checking = false; }
         }
 
+        /**
+         * Publish actual document visibility and revalidate on restoration.
+         * Close readsReady before making visible true because synchronous image/disclosure watchers
+         * may otherwise dispatch with an old cookie context. Hidden state starts no recovery;
+         * resource drafts and already admitted command results retain their existing owners.
+         */
         function visibilityChanged(): void {
             const resumed = document.visibilityState !== 'hidden';
 
@@ -537,10 +724,24 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             visible.value = resumed;
             if (visible.value) void revalidate();
         }
+
+        /**
+         * Treat a browser identity-channel hint as authority to retire the old local actor view, then revalidate actual Session.
+         * Broadcast payload is not trusted as replacement identity evidence.
+         * Epoch/query retirement fences old private results immediately; the authoritative GET decides
+         * the new actor and no local consent guard can preserve another actor's stale private data.
+         */
         function identityHint(): void {
             clearIdentity();
             void revalidate();
         }
+
+        /**
+         * Request the same guarded Session-then-active-read recovery for browser focus or online events.
+         * revalidate suppresses hidden/disposed/overlapping work and owns failure consumption.
+         * This zero-argument listener stores no event or actor state and introduces no independent
+         * retry scheduler or automatic mutation replay.
+         */
         const onFocus = () => { void revalidate(); };
         document.addEventListener('visibilitychange', visibilityChanged);
         window.addEventListener('focus', onFocus);
@@ -579,17 +780,33 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         changeLocale, invalidateIdentity, start};
 }
 
-/** Observe the actual router commitment, independently of which view happens to be mounted.
- * Server rendering and browser startup share this lifetime; failure and canceled guards do
- * not consume the initial document. The returned subscription belongs to that router. */
+/**
+ * Observe actual Router commitments for one context, independently of whichever feature component is mounted.
+ * Return the Router subscription cleanup for browser startup or SSR rendering lifetime.
+ * Failed/cancelled navigation does not consume initial evidence; the context compares committed
+ * path/query with the original document while preserving same-document fragments.
+ */
 export function observeInitialDocument(context: FrontendContext, router: Router): FrontendVoidCallback {
-    return router.afterEach(function retireCommittedDocument(to, _from, failure): void {
+    return router.afterEach(
+
+    /**
+     * Retire original bootstrap eligibility only after this Router transition commits without failure.
+     * Pass the actual destination fullPath to the context's single document-boundary owner.
+     * The observer clears no feature draft/feedback and cannot consume initial evidence for a
+     * blocked guard, failed chunk or navigation that never became current.
+     */
+    function retireCommittedDocument(to, _from, failure): void {
         if (!failure) context.retireInitialDocument(to.fullPath);
     });
 }
 
-/** Keep ordinary visible read recovery within roughly one minute. Server-imposed Retry-After
- * remains authoritative, including a longer delay; no independent timer may bypass it. */
+/**
+ * Choose automatic visible-read cadence from the actual failure, count and per-owner jitter.
+ * Obsolete or confirmed terminal rejection stops polling. A server retryAt remains authoritative
+ * with at least the ordinary thirty-second interval; other failures use bounded thirty/sixty
+ * second backoff, and healthy reads add jitter. This selector schedules nothing and cannot
+ * bypass the transport's shared deadline or establish current read success.
+ */
 export function refreshInterval(error: Error | null, failures: number, jitter: number): FrontendQueryRefreshInterval {
     if (error instanceof ObsoleteRequestError) return false;
     if (error instanceof ApiFailure) {
@@ -603,7 +820,12 @@ export function refreshInterval(error: Error | null, failures: number, jitter: n
     return error ? Math.min(30_000 * 2 ** Math.min(failures, 1), 60_000) : 30_000 + jitter;
 }
 
-/** Focus and manual refresh share the same server-imposed backoff boundary as scheduled reads. */
+/**
+ * Check only whether an ApiFailure's retained server retryAt is absent or already reached.
+ * Other errors remain explicitly retryable; terminal automatic-retry policy is a distinct owner.
+ * Focus/manual/polling callers combine this deadline with their own admission/lifetime guards,
+ * and true neither dispatches a request nor proves recovered authority or command rejection.
+ */
 export function canRetryRead(error: Error | null): boolean {
     return !(error instanceof ApiFailure) || error.retryAt === null || error.retryAt <= Date.now();
 }

@@ -1,20 +1,32 @@
-import type {TestVoidCallback} from '../../../src/types/TestTypes';
-import type {FrontendDevelopmentAssetsPathStatus} from '../../../src/types/TestFrontendTypes';
-import type {TestSessionView as SessionView} from '../../../src/types/TestIdentityTypes';
+/**
+ * Exercises genuine browser hydration and navigation against the source-runtime renderer and integrated backend.
+ * Real HTTP resource/identity keywords establish persisted inputs; routing gates delay delivery without substituting
+ * server results. Cases observe source assets/style/font/helper confinement, locale/navigation races, focused Overview
+ * search and a real Packing command. The configured owner supplies the source server/disposable schema; this file
+ * starts or resets neither, and source-runtime evidence remains separate from built-application E2E acceptance.
+ */
+
+import type {TestVoidCallback} from '../../../src/types/tests/TestTypes';
+import type {FrontendDevelopmentAssetsPathStatus} from '../../../src/types/tests/TestFrontendTypes';
+import type {TestSessionView as SessionView} from '../../../src/types/tests/TestIdentityTypes';
 import {expect, test, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../../factories/e2eCoreFactory';
-import {
-    createProfileForE2E, createResourceViaForm, loginForE2E, selectProfileForE2E,
-} from '../../keywords/e2eCoreKeywords';
+import {createProfileForE2E, loginForE2E, selectProfileForE2E} from '../../keywords/identity/commands';
+import {createResourceViaForm} from '../../keywords/resources/creation';
 import {createBrowserReadGate, waitForFrontendHydration} from '../../keywords/frontendDynamicKeywords';
 
 // Development has a different module loader and HTML transform from installed builds.
 // The caller must provide an owned source server and its dedicated disposable schema;
 // this suite neither starts a process nor initializes or resets a database.
+
+/** Register source-browser journeys on the selected real server, preserving public module delivery and actual saved commands. */
 test.describe('actual frontend development runtime', () => {
+
+    /** Observe actual module/style delivery and hydration before native-document markers protect Router navigation.
+     * Delay real Help/identity-module requests to test locale/navigation ordering, then inspect cold source/private-file boundaries. */
     test('loads executable source assets and preserves navigation during a locale refresh', async ({page}) => {
         const errors: string[] = [];
         const assets: Array<FrontendDevelopmentAssetsPathStatus> = [];
@@ -103,6 +115,8 @@ test.describe('actual frontend development runtime', () => {
         await verifySourceTransport(page);
     });
 
+    /** Create actual selected-Profile resources, hold client initialization and require only the admitted initial skeleton.
+     * Delay one completed owner search read and require unchanged focused input identity/selection plus the current source document. */
     test('withholds source Overview controls until initialization and retains its focused search through a real read', async ({page}) => {
         await loginForE2E(page.request, createE2ELogin());
         const marker = `Source search ${randomUUID().slice(0, 8)}`;
@@ -124,6 +138,8 @@ test.describe('actual frontend development runtime', () => {
         const readStarted = createBrowserReadGate();
         await page.route('**/app/src/frontend/app/entry-client.ts*', holdSourceEntry);
 
+
+        /** Signal the actual entry-module request and hold delivery until the case releases browser initialization. */
         async function holdSourceEntry(route: Route): Promise<void> {
             entryStarted.release();
             await entryGate.promise;
@@ -200,6 +216,8 @@ test.describe('actual frontend development runtime', () => {
         }
     });
 
+    /** Login and create real Packing state through HTTP keywords, then submit one hydrated item command in the browser.
+     * Require201, refreshed saved-row presentation, released draft and unchanged document identity with no page execution error. */
     test('hydrates source packing controls and confirms a real item command without replacing the document', async ({page}) => {
         await loginForE2E(page.request, createE2ELogin());
         const packing = await createResourceViaForm(page.request, createE2EPackingList());
@@ -227,6 +245,7 @@ test.describe('actual frontend development runtime', () => {
     });
 });
 
+/** Read this case's browser-authored document marker so navigation assertions detect full-document replacement. */
 async function documentMarker(page: Page): Promise<string | undefined> {
     return page.evaluate(() => document.documentElement.dataset.developmentDocument);
 }
@@ -295,7 +314,7 @@ async function verifySourceTransport(page: Page): Promise<void> {
     const privateFile = path.join(process.cwd(), 'src/backend/modules/settings.ts').split(path.sep).join('/');
     for (const target of ['/app/src/backend/modules/settings.ts', '/app/src/backend/modules/settings.ts?raw',
         '/app/src/backend/modules/settings.ts?url', '/app/src/backend/modules/settings.ts.map',
-        '/app/src/frontend/app/entry-server.ts', '/app/src/types/FrontendTypes.d.ts?raw',
+        '/app/src/frontend/app/entry-server.ts', '/app/src/types/shared/FrontendTypes.d.ts?raw',
         '/app/package.json', '/app/.generated/api/v1/server.cjs?raw',
         '/app/node_modules/express/package.json', '/app/node_modules/vite/package.json',
         `/app/@fs/${privateFile}?raw`, '/app/@id/express', '/app/@id/__x00__src/backend/modules/settings.ts',

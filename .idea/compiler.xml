@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains WebStorm's TypeScript compiler integration preferences for this project.
+  Automatic recompilation and server-provided types are enabled in the IDE component.
+  The npm build/typecheck scripts and their tsconfig files independently select actual
+  command-line compilation, output and validation; this file does not replace them.
+-->
+
 <project version="4">
   <component name="TypeScriptCompiler">
     <option name="recompileOnChanges" value="true" />

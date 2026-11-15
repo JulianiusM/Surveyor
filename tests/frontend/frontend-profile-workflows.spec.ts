@@ -1,8 +1,18 @@
 // @vitest-environment happy-dom
-import type {TestVoidCallback, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestFrontendProfileWorkflowsStatus, TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap, FrontendProfileWorkflow} from '../../src/types/FrontendTypes';
+
+/** Exercise hydrated profile workflows through actual routes, command guards and private-preview lifetimes.
+ * Controlled HTTP separates admission reads, body-only bearer previews, issuance and destructive outcomes;
+ * query/history checks inspect fixture secrets without establishing backend ownership or persisted migration. */
+
+import type {
+    ProfileMigrationPreviewContract,
+    ProfileMigrationPreviewOutcomeContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestVoidCallback, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestFrontendProfileWorkflowsStatus, TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendBootstrap, FrontendProfileWorkflow} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -13,9 +23,9 @@ import I18NextVue from 'i18next-vue';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';
 import {render} from '../../src/frontend/app/entry-server';
-import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
+import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {frontendContextKey} from '../../src/frontend/app/context';
-import {useDraftProtection} from '../../src/frontend/composables/command';
+import {useDraftProtection} from '../../src/frontend/composables/commands/command';
 import ProfileWorkflowPage from '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
 import {IdentityAdministrationApi} from '../../src/frontend/features/identity/administrationApi';
 
@@ -29,14 +39,14 @@ beforeAll(() => prepareFrontendInputContracts([
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const token = 'private-migration-token-1234567890';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'workflow-context-12345678901234567890', csrfToken: 'workflow-csrf-12345678901234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: {id: profileId, name: 'Fixture profile'}, profiles: [{id: profileId, name: 'Fixture profile'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
-const preview: components['schemas']['ProfileMigrationPreview'] = {kind: 'preview', token,
+const preview: ProfileMigrationPreviewContract = {kind: 'preview', token,
     profile: {id: profileId, name: 'Transferred <profile>', owner: {kind: 'account', name: 'Original owner',
             username: 'original-owner', email: 'owner@example.test'}}};
 const cleanups: (TestVoidCallback)[] = [];
@@ -60,8 +70,8 @@ async function mounted(workflow: FrontendProfileWorkflow | undefined,
         const received = input as Request;
         const pathname = new URL(received.url).pathname;
 
-        // These shared reads contain no capability or private preview. Keep their
-        // actor header tied to the captured request after an explicit retirement.
+        // Workflow-entry admission contains no bearer or private preview. Bind
+        // its response header below to the captured request after retirement.
         if (pathname === '/api/v1/session' && read === rejectUnexpectedRequest) return Promise.resolve(json(session));
         if (pathname === '/api/v1/profiles/workflow-entry') {
 
@@ -88,6 +98,7 @@ async function mounted(workflow: FrontendProfileWorkflow | undefined,
     return {...application, host, request};
 }
 
+/** Reject unconfigured workflow transport so no fixture silently issues a bearer or destructive command. */
 function rejectUnexpectedRequest(): Promise<Response> {
     return Promise.reject(new Error('No unexpected workflow read or mutation may be dispatched.'));
 }
@@ -98,6 +109,7 @@ function json(value: unknown, status = 200, responseContext = session.context): 
             'X-Surveyor-Context': responseContext}});
 }
 
+/** Supply a controlled validated rejection or unknown server outcome without replacing command classification. */
 function rejection(status: TestFrontendProfileWorkflowsStatus): Response {
     return new Response(JSON.stringify({type: 'about:blank', title: 'Workflow rejected', status,
         code: status === 400 ? 'VALIDATION_FAILED' : 'WORKFLOW_OUTCOME_UNKNOWN',
@@ -106,7 +118,7 @@ function rejection(status: TestFrontendProfileWorkflowsStatus): Response {
         {status, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
 }
 
-/** Query may hold admission, never token input, issued output or private preview. */
+/** Check query keys/data for the fixture's known bearer and private-preview values; admission may be cached. */
 function expectPrivateCache(context: ReturnType<typeof createFrontendApp>['context']): void {
     const cached = JSON.stringify(context.queryClient.getQueryCache().getAll().map(query => ({key: query.queryKey, data: query.state.data})));
     for (const secret of [token, 'validated-response-token', preview.profile.name, 'owner@example.test'])
@@ -114,7 +126,7 @@ function expectPrivateCache(context: ReturnType<typeof createFrontendApp>['conte
 }
 
 /** Substitute only the HTTP boundary; generated request/response validation remains actual. */
-function previewResponse(outcome: components['schemas']['ProfileMigrationPreviewOutcome']): Response {
+function previewResponse(outcome: ProfileMigrationPreviewOutcomeContract): Response {
     return new Response(JSON.stringify(outcome), {headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': session.context}});
 }

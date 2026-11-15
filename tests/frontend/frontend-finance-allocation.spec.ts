@@ -1,15 +1,20 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
-import type {
-    FrontendFinanceAllocationValidFormElement, FrontendFinanceAllocationWritesPathData,
-} from '../../src/types/TestInvoiceTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise independently saved Finance allocation, adjustment and takeover controls through real components.
+ * Controlled HTTP and parent-refresh promises separate captured revisions, confirmed input and uncertain
+ * commands. Selected form fixtures bypass native validity only; production collection/command guards remain active.
+ * These mounted cases establish no saved financial state or actual parent-query delivery unless explicitly supplied. */
+
+import type {FinancePoolContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {FrontendFinanceAllocationValidFormElement, FrontendFinanceAllocationWritesPathData} from '../../src/types/tests/TestInvoiceTypes';
+
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import FinanceAssignments from '../../src/frontend/features/finance/FinanceAssignments.vue';
-import FinanceAdjustments from '../../src/frontend/features/finance/FinanceAdjustments.vue';
-import FinanceTakeovers from '../../src/frontend/features/finance/FinanceTakeovers.vue';
-import FinancePoolActions from '../../src/frontend/features/finance/FinancePoolActions.vue';
+import FinanceAssignments from '../../src/frontend/features/finance/pools/FinanceAssignments.vue';
+import FinanceAdjustments from '../../src/frontend/features/finance/pools/FinanceAdjustments.vue';
+import FinanceTakeovers from '../../src/frontend/features/finance/pools/FinanceTakeovers.vue';
+import FinancePoolActions from '../../src/frontend/features/finance/pools/FinancePoolActions.vue';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {
@@ -20,7 +25,7 @@ const poolId = '22222222-2222-4222-8222-222222222222';
 const participants = [{id: '7', name: 'Original payer', email: 'payer@example.test'},
 {id: '8', name: 'Second participant', email: 'second@example.test'},
 {id: '9', name: 'Covered participant', email: null}, {id: '10', name: 'Free participant', email: null}];
-const pool: components['schemas']['FinancePool'] = {id: poolId, name: 'Saved pool', description: '', status: 'CLOSED',
+const pool: FinancePoolContract = {id: poolId, name: 'Saved pool', description: '', status: 'CLOSED',
     isDefault: false, needsRecalculation: false, hasPendingTakeovers: false, revision: 7, canSubmit: false, summary: null,
     calculation: null, exampleCalculation: null, coverageKnown: true, coverageGroups: [], pendingCoverageGroups: [], assignedCount: 1, assignAll: false,
     settings: {distribution: 'EQUAL', subtractPersonalInvoices: true, sendCalculationEmails: false, roundUpShares: false},
@@ -32,8 +37,10 @@ afterEach(async () => {
     vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '';
 });
 
-/** Dialogs use their real portal and controls; only HTTP delivery is supplied. */
+/** Inspect the real portal-mounted controls in the document rather than a replacement dialog. */
 function body(): DOMWrapper<Element> { return new DOMWrapper(document.body); }
+
+/** Admit native form validity for lexical/command-lifetime cases; this does not replace feature value collection. */
 function valid(form: FrontendFinanceAllocationValidFormElement): void { vi.spyOn(form.element as HTMLFormElement, 'reportValidity').mockReturnValue(true); }
 
 describe('P8 independently saved allocation inputs', () => {
@@ -225,6 +232,9 @@ describe('P8 independently saved allocation inputs', () => {
         const newcomer = {id: '11', name: 'New during editing', email: null};
         const later = {id: '12', name: 'New during saved read', email: null};
         const writes: unknown[] = [];
+
+        /** Supply a later parent roster projection after acknowledgement; the real allocation draft
+         * must incorporate new members without reseeding surviving lexical factors. */
         const refresh = vi.fn<TestValueFactory<Promise<void>>>(async () => {
             await mounted.wrapper.setProps({participants: [...participants, newcomer, later]});
         });
@@ -359,7 +369,7 @@ describe('P8 independently saved allocation inputs', () => {
         await flushPromises();
         try {
 
-            // Removal owns the unknown receipt. Its first saved-data GET must
+            // Removal owns the unknown receipt. Its held parent inspection must
             // already protect dismissal and repeat recovery, even though the
             // additive sibling command itself has a healthy history.
             expect(refresh).toHaveBeenCalledOnce();
@@ -441,6 +451,9 @@ describe('P8 independently saved allocation inputs', () => {
 
         let finishRead!: TestVoidCallback;
         const heldRead = new Promise<void>(resolve => { finishRead = resolve; });
+
+        /** Hold the parent inspection, then publish explicit saved coverage through props; this fixture
+         * does not issue a GET, and switching payers must await the supplied fresh projection. */
         refresh.mockImplementationOnce(async () => {
             await heldRead;
             await mounted.wrapper.setProps({pool: {...pool, currentCoverageGroups: [

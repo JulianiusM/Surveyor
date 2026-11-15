@@ -14,17 +14,32 @@
  * limitations under the License.
  */
 
+/**
+ * Introduces Activity plan stay-duration rules used to map stay days to required shift counts.
+ * The upgrade creates/completes the historical table, installs its per-plan/day unique key and adds the
+ * plan reference when the parent exists and no matching reference is installed. Child UUID storage is
+ * aligned with actual parent metadata before that missing FK is created. Reversal refuses any saved rule
+ * before dropping the table; requirement calculation and form admission remain with the Activity feature.
+ */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists, assertMigrationRollbackPreservesData, createConstraintIfNotExists, createUniqueIndexIfNotExists, getMigrationColumnEncoding,
-    migrationUuidStorageDefinition, tableExists,
-} from '../modules/database/utils/migration-helper';
-import type {MigrationCountRow} from '../../types/MigrationTypes';
+    addColumnIfNotExists, assertMigrationRollbackPreservesData, createConstraintIfNotExists,
+    createUniqueIndexIfNotExists
+} from '../modules/database/utils/migrations/schemaCommands';
+import {getMigrationColumnEncoding, migrationUuidStorageDefinition} from '../modules/database/utils/migrations/columns';
+import {tableExists} from '../modules/database/utils/migrations/metadata';
+import type {MigrationCountRow} from '../../types/server/MigrationTypes';
 
 const TABLE = "activity_plan_stay_requirements";
 const PLAN_TABLE = "activity_plans";
 
-/** Match the child FK to the actual parent storage before installing the missing reference. */
+/**
+ * Align the stay-rule entity_id column with the actual Activity plan ID storage read through queryRunner.
+ * Require parent metadata and reuse the shared validated UUID/text/binary definition, including text
+ * charset/collation, before issuing the historical required-column ALTER. Missing or unsupported metadata
+ * throws; this helper does not add the FK, reinterpret identifiers or copy primary/default attributes.
+ */
 async function alignEntityIdWithActivityPlan(queryRunner: QueryRunner): Promise<void> {
     const planId = await getMigrationColumnEncoding(queryRunner, PLAN_TABLE, 'id');
     if (!planId) throw new Error('Activity plan ID metadata is missing');
@@ -35,12 +50,24 @@ async function alignEntityIdWithActivityPlan(queryRunner: QueryRunner): Promise<
         MODIFY \`entity_id\` ${definition} NOT NULL`);
 }
 
+/**
+ * Owns historical stay-rule table creation, conditional completion and guarded retirement.
+ * The stable migration identity preserves integer row keys, microsecond tracking, required counts and
+ * plan/day uniqueness. The supplied runner retains actual parent UUID encoding and cascading reference
+ * behavior; this class neither invents stay rules nor derives required shifts from current registrations.
+ */
 export class AddActivityPlanStayRequirements1787688000000 implements MigrationInterface {
     name = "AddActivityPlanStayRequirements1787688000000";
 
-    /** Resume additive stay-requirement setup, align UUID storage before adding
-     * a missing parent FK, and preserve existing rows/indexes on repeated runs. */
+    /**
+     * Create or conditionally complete the stay-rule table using the supplied migration runner.
+     * Add missing historical columns, inspect installed plan references, align child storage only for an
+     * existing parent with no matching FK, then ensure per-plan/day uniqueness and that missing cascade.
+     * Existing rows are not backfilled or recalculated; helper/DDL failures propagate and partial DDL may remain.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Create the historical owner shape when absent; the conditional additions below complete interrupted setup.
         await queryRunner.query(`CREATE TABLE IF NOT EXISTS \`${TABLE}\` (
             \`id\` int NOT NULL AUTO_INCREMENT,
             \`stay_days\` smallint NOT NULL,
@@ -51,7 +78,8 @@ export class AddActivityPlanStayRequirements1787688000000 implements MigrationIn
             PRIMARY KEY (\`id\`)
         ) ENGINE=InnoDB`);
 
-        // Complete a partially-created table so rerunning this migration is safe.
+        // Conditionally add missing historical columns; existing rows and later index/FK requirements
+        // retain their own DDL constraints.
         await addColumnIfNotExists(queryRunner, TABLE, "id", "int", "NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST");
         await addColumnIfNotExists(queryRunner, TABLE, "stay_days", "smallint", "NOT NULL");
         await addColumnIfNotExists(queryRunner, TABLE, "required_shifts", "smallint", "NOT NULL");
@@ -65,6 +93,7 @@ export class AddActivityPlanStayRequirements1787688000000 implements MigrationIn
             "NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)",
         );
 
+        // Existing parent references preserve their installed encoding; only a missing relation needs storage alignment.
         const existingPlanForeignKeys: Array<MigrationCountRow> = await queryRunner.query(`
             SELECT COUNT(*) AS count
             FROM information_schema.KEY_COLUMN_USAGE
@@ -81,6 +110,7 @@ export class AddActivityPlanStayRequirements1787688000000 implements MigrationIn
             await alignEntityIdWithActivityPlan(queryRunner);
         }
 
+        // Rule uniqueness belongs to the plan/day pair independently of whether the optional parent table is present.
         await createUniqueIndexIfNotExists(
             queryRunner,
             TABLE,
@@ -98,7 +128,12 @@ export class AddActivityPlanStayRequirements1787688000000 implements MigrationIn
         }
     }
 
-    /** Remove the stay-rule table only when it contains no saved requirements. */
+    /**
+     * Remove the stay-rule table only after the supplied runner proves no saved requirement row remains.
+     * The shared no-loss guard checks the complete present table before DROP TABLE IF EXISTS, preserving
+     * rows rather than deleting them to fit the predecessor. An absent table is tolerated by the schema
+     * helpers; no Activity plan, registration or computed requirement is changed by this reversal.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // The predecessor has no representation for these rules; refuse before dropping their owner table.

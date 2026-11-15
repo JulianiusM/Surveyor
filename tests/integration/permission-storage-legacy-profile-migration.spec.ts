@@ -1,16 +1,15 @@
-import type {
-    TestPermissionStorageLegacyProfileMigrationStorage, TestPermissionStorageLegacyProfileMigrationCollation,
-    TestHistoricalIdentityCharacterSet, TestPermissionStorageLegacyProfileMigrationKind,
-    PermissionStorageLegacyProfileMigrationPrepareTextIdentityStorageWidth,
-    PermissionStorageLegacyProfileMigrationScopeQueryAliasWhere,
-    PermissionStorageLegacyProfileMigrationPhysicalTableNameCharacterSet,
-    PermissionStorageLegacyProfileMigrationHistoricalIdentityTable as HistoricalIdentityTable,
-    HistoricalParticipationSourceRow,
-} from '../../src/types/TestMigrationTypes';
-import type {TestValueFactory, TestNamedRow} from '../../src/types/TestTypes';
+/**
+ * Exercises retained text identity/FK layouts against actual domain readers, reference locks, normalized storage and
+ * directly invoked dormant permission evaluation/query owners. Guarded physical fixtures distinguish UUID-case
+ * identity from malformed, ambiguous and byte-distinct saved evidence. Shared encoding cohorts restore exact empty
+ * schema state; separate minimal predecessors rehearse the real migration without activating normalized application
+ * routes.
+ */
+import type {TestPermissionStorageLegacyProfileMigrationStorage, TestPermissionStorageLegacyProfileMigrationCollation, TestHistoricalIdentityCharacterSet, TestPermissionStorageLegacyProfileMigrationKind, PermissionStorageLegacyProfileMigrationPrepareTextIdentityStorageWidth, PermissionStorageLegacyProfileMigrationScopeQueryAliasWhere, PermissionStorageLegacyProfileMigrationPhysicalTableNameCharacterSet, PermissionStorageLegacyProfileMigrationHistoricalIdentityTable as HistoricalIdentityTable, HistoricalParticipationSourceRow} from '../../src/types/tests/TestMigrationTypes';
+import type {TestValueFactory, TestNamedRow} from '../../src/types/tests/TestTypes';
 
 import type {EntityManager, ObjectLiteral, QueryRunner} from 'typeorm';
-import type {PermissionStoredDecision, SessionLike} from '../../src/types/PermissionTypes';
+import type {PermissionStoredDecision, SessionLike} from '../../src/types/server/PermissionTypes';
 
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -59,11 +58,11 @@ import * as driversController from '../../src/backend/controller/driversControll
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import * as storageService from '../../src/backend/modules/database/services/PermissionStorageService';
-import * as policies from '../../src/backend/modules/permissions/policies';
+import * as policies from '../../src/backend/modules/permissions/management/policies';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {
     cleanupOrphanPermissionState, deleteRootWithPermissionState,
-} from '../../src/backend/modules/permissions/cleanup';
+} from '../../src/backend/modules/permissions/management/cleanup';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {
     deleteEvent, getEventParticipationQuery, getEventRegistrationSourceQuery, getRegisteredEventsFor,
@@ -71,18 +70,18 @@ import {
 import {
     checkPermissions, closePermissionPolicyCache, evaluatePermissionBatch, evaluatePermissions,
     getPreparedPermissions, withPermissionQuery,
-} from '../../src/backend/modules/permissions/evaluator';
+} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import settings from '../../src/backend/modules/settings';
 import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';
 import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
-import {canBypassDeadlineWithToken} from '../../src/backend/modules/event/registration';
-import {retractSavedInvoice} from '../../src/backend/modules/invoice/invoiceOperations';
+import {canBypassDeadlineWithToken} from '../../src/backend/modules/event/participation/registration';
+import {retractSavedInvoice} from '../../src/backend/modules/invoice/operations/invoiceOperations';
 import {
     applyActivityRecommendationOperations, buildPlanRecommendationContext,
-} from '../../src/backend/modules/activity/autoAssignment';
-import {assignActivityAssignmentRole, quickAddSlot} from '../../src/backend/modules/activity/slots';
+} from '../../src/backend/modules/activity/allocation/autoAssignment';
+import {assignActivityAssignmentRole, quickAddSlot} from '../../src/backend/modules/activity/participation/slots';
 import {projectEventParticipants} from '../../src/backend/modules/lib/util';
-import * as fileCommons from '../../src/backend/modules/lib/fileCommons';
+import * as fileCommons from '../../src/backend/modules/lib/files/fileCommons';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
     clearIntegrationDatabaseRows, closeIntegrationDatabase, connectIntegrationDatabase,
@@ -92,7 +91,7 @@ import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 import {
     isProfileReferenceDiscoveryQuery, observeQuery, pauseAfterQuery, requireQueryAttempt,
 } from '../support/queryScheduling';
-import {PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
+import {PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
 
 const migration = new AddPermissionStorage1793923200000();
 let runner: QueryRunner;
@@ -102,6 +101,9 @@ let sharedHistoricalFixtureActive = false;
 // fact only until the very next setup consumes it, before any mutation begins.
 let cleanCanonicalSchemaReady = false;
 
+/**
+ * Consume a proven empty canonical restoration once, otherwise rebuild only the already guarded disposable schema.
+ */
 async function prepareCanonicalIdentitySchema(): Promise<void> {
     const alreadyRestored = cleanCanonicalSchemaReady;
     cleanCanonicalSchemaReady = false;
@@ -186,6 +188,8 @@ async function prepareTextIdentity(tableName: HistoricalIdentityTable | readonly
 
 /** Prepare the initial historical identity/FK fixture after canonical reset, before the case deadline. */
 function prepareHistoricalIdentityFixture(action: TestValueFactory<Promise<void>>): void {
+
+    /** Honor cancellation and run this historical encoding’s prerequisite through the tracked setup lifetime. */
     beforeEach(async ({signal}) => {
         signal.throwIfAborted();
         await withIntegrationDatabaseFixture(action)();
@@ -220,10 +224,15 @@ function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>):
         cleanCanonicalSchemaReady = true;
     }
 
+    /**
+     * Drain preceding work before installing this shared encoding and capturing its independent canonical baseline.
+     */
     beforeAll(async () => {
         await drainIntegrationDatabaseFixtures();
         await withIntegrationDatabaseFixture(installHistoricalEncoding)();
     }, 300_000);
+
+    /** Drain all encoding-case work before restoring the canonical schema and releasing shared-fixture state. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
         if (!original) return;
@@ -561,6 +570,10 @@ async function assertEmptyHistoricalProfileSource(kind: (typeof emptyProfileSour
     expect(await userService.isOverviewMember('', {type: 'event', id: event.id}, runner.manager)).toBe(kind === 'owner');
 }
 
+/**
+ * Connect through the guarded fixture owner without building a schema before the cohort selects its physical
+ * predecessor.
+ */
 async function connectHistoricalPermissionFixture(): Promise<void> {
 
     // Both modern encoding cohorts and minimal historical predecessors use the
@@ -570,20 +583,32 @@ async function connectHistoricalPermissionFixture(): Promise<void> {
     runner = AppDataSource.createQueryRunner();
     await runner.connect();
 }
+
+/** Acquire this file’s guarded historical fixture connection and explicit runner through tracked setup. */
 beforeAll(async () => {
     await withIntegrationDatabaseFixture(connectHistoricalPermissionFixture)();
 }, 300_000);
 
+/** Drain pending work, release the held runner and close the database owner even after release failure. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     try { if (runner && !runner.isReleased) await runner.release(); }
     finally { await closeIntegrationDatabase(); }
 });
 
+/**
+ * Compare current domain/storage behavior on retained physical identity layouts without treating SQL collation
+ * equality as logical authority.
+ */
 describe('canonical permission persistence with historical text identities', () => {
 
     // Historical DDL cases own a fresh canonical schema. A group with one fixed
     // encoding instead clears its rows while keeping real FK enforcement active.
+
+    /**
+     * Drain work, honor cancellation and reset cache/owned rows or canonical schema according to this cohort’s
+     * actual fixture lifetime.
+     */
     beforeEach(async ({signal}) => {
         await drainIntegrationDatabaseFixtures();
 
@@ -603,9 +628,17 @@ describe('canonical permission persistence with historical text identities', () 
     }, 300_000);
     afterEach(drainIntegrationDatabaseFixtures);
 
+    /**
+     * Install each selected real Activity/Event/Profile encoding before inspecting raw-FK context and assignment
+     * boundaries.
+     */
     describe.each(activityIdentityStorage)('identity fixture: keeps actual $characterSet Activity context, slot and recommendation sources within raw FK scope', (encoding) => {
         prepareHistoricalIdentityFixture(() => prepareTextIdentity(['activity_plans', 'events', 'profiles'], 'varchar', encoding.collation, encoding.characterSet));
 
+        /**
+         * Retain UUID-case children, exclude malformed raw references and verify real context/role/assignment
+         * commands preserve unrelated stored evidence.
+         */
         it(`keeps actual ${encoding.characterSet} Activity context, slot and recommendation sources within raw FK scope`, withIntegrationDatabaseFixture(async () => {
             const owner = await persistIntegrationProfile();
             const participant = await persistIntegrationProfile();
@@ -689,11 +722,19 @@ describe('canonical permission persistence with historical text identities', () 
         }), 120_000);
     });
 
+    /**
+     * Share one CI Event encoding across independent projection, cascade, root-scope and participation scenarios.
+     */
     describe.each(ciIdentityStorage)('historical $characterSet VARCHAR CI Event sources', encoding => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'varchar', encoding.collation, encoding.characterSet));
 
+        /** Keep existing nullable/missing-parent projection behavior separate from valid UUID-case resolution. */
         describe(`identity fixture: keeps UUID-case nullable and missing Event projections in live ${encoding.characterSet} domain reads`, () => {
 
+            /**
+             * Compare actual Activity/List parent projections and unchanged schema, preserving direct field
+             * independence and legacy missing-parent behavior.
+             */
             it(`keeps UUID-case nullable and missing Event projections in live ${encoding.characterSet} domain reads`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
@@ -766,9 +807,14 @@ describe('canonical permission persistence with historical text identities', () 
             }), 60_000);
         });
 
+        /** Distinguish a malformed logical Event FK from its genuine native cascade consequence. */
         describe(`identity fixture: preserves a child whose malformed ${encoding.characterSet} Event FK still physically cascades`, () => {
             const {characterSet} = encoding;
 
+            /**
+             * Observe/roll back the actual cascade, then require managed cleanup to refuse before deleting retained
+             * malformed child evidence.
+             */
             it(`preserves a child whose malformed ${characterSet} Event FK still physically cascades`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const eventId = 'abcdef' + randomUUID().slice(6);
@@ -802,9 +848,17 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /**
+         * Refuse a collation-expanded held root before normalized writes or destructive cleanup can acquire false
+         * target authority.
+         */
         describe(`identity fixture: refuses an accent-expanded ${encoding.characterSet} Root lock before permission persistence`, () => {
             const {characterSet} = encoding;
 
+            /**
+             * Compare refused write/deletion state, then let orphan maintenance preserve the bad alias while
+             * removing an unrelated real orphan.
+             */
             it(`refuses an accent-expanded ${characterSet} Root lock before permission persistence`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const requestedId = `abcdef${randomUUID().slice(6)}`;
@@ -842,8 +896,16 @@ describe('canonical permission persistence with historical text identities', () 
 
         // This additional original scenario used UTF-8 only; do not create a new UCS-2 cross-product.
         if (encoding.characterSet === 'utf8mb4') {
+
+            /**
+             * Compare one real registration across standalone Event and associated-child evaluation source paths.
+             */
             describe('identity fixture: keeps UUID Event participation coherent across standalone and associated sources and refuses malformed references', () => {
 
+                /**
+                 * Admit genuine UUID-case participation, then require a simultaneous malformed registration to make
+                 * direct/batch/query evidence incomplete.
+                 */
                 it('keeps UUID Event participation coherent across standalone and associated sources and refuses malformed references', withIntegrationDatabaseFixture(async () => {
                     const owner = await persistIntegrationProfile();
                     const viewer = await persistIntegrationProfile();
@@ -909,12 +971,21 @@ describe('canonical permission persistence with historical text identities', () 
         }
     });
 
+    /**
+     * Share binary Event storage while retaining physical spelling, ambiguity, current primitives and real feature
+     * deletion behavior.
+     */
     describe.each(binaryProfileStorage)('historical $characterSet VARCHAR binary Event sources', encoding => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('events', encoding.storage, encoding.collation, encoding.characterSet));
 
+        /** Keep live mixed-case roots distinct from a canonical-key miss during orphan maintenance. */
         describe(`identity fixture: preserves live mixed-case ${encoding.characterSet} ${encoding.storage} Event roots during the real orphan sweep`, () => {
             const {storage, characterSet} = encoding;
 
+            /**
+             * Preserve the live physical root on sweep, use current prepared storage facts and exercise actual
+             * child/parent managed cleanup.
+             */
             it(`preserves live mixed-case ${characterSet} ${storage} Event roots during the real orphan sweep`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const viewer = await persistIntegrationProfile();
@@ -982,9 +1053,14 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /** Confine ambiguous Event identity refusal to resources whose selected source actually depends on it. */
         describe(`identity fixture: refuses ambiguous ${encoding.characterSet} logical Event roots only inside actual selected source scope`, () => {
             const {characterSet} = encoding;
 
+            /**
+             * Refuse direct/batch/query/deletion work for ambiguous Event/child sources while an unrelated selected
+             * Event remains healthy.
+             */
             it(`refuses ambiguous ${characterSet} logical Event roots only inside actual selected source scope`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const events = AppDataSource.getRepository(Event);
@@ -1028,8 +1104,16 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /**
+         * Retain exact physical Event scope for existing registration and deadline-link operations in an ambiguous
+         * logical namespace.
+         */
         describe(`identity fixture: keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, () => {
 
+            /**
+             * Move saved registrations among physical companions and verify unrelated Event spellings cannot read,
+             * delete or revoke their evidence.
+             */
             it(`keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const peerOwner = await persistIntegrationProfile();
@@ -1090,8 +1174,16 @@ describe('canonical permission persistence with historical text identities', () 
 
         // Keep the original UTF-8-only Save, chunk and private race cases on their exact prior encoding.
         if (encoding.characterSet === 'utf8mb4') {
+
+            /**
+             * Resolve actual retained Event keys before normalized reference coordination and real reassociation.
+             */
             describe('identity fixture: uses prepared physical event keys for normalized Save, current facts and real Event relinking', () => {
 
+                /**
+                 * Use held physical parent keys for sparse writes/current reads, then prepare a real relink result
+                 * and clear accepted selection on commit.
+                 */
                 it('uses prepared physical event keys for normalized Save, current facts and real Event relinking', withIntegrationDatabaseFixture(async () => {
                     const owner = await persistIntegrationProfile();
                     const events = AppDataSource.getRepository(Event);
@@ -1121,9 +1213,9 @@ describe('canonical permission persistence with historical text identities', () 
                     }, {additionalEventIds: [secondId]});
 
                     const supplied = AppDataSource.createQueryRunner();
-                    await supplied.connect();
-                    await supplied.startTransaction('REPEATABLE READ');
                     try {
+                        await supplied.connect();
+                        await supplied.startTransaction('REPEATABLE READ');
 
                         // A current primitive consumes its already prepared physical source
                         // key even when this same manager has an older ordinary RR snapshot.
@@ -1136,8 +1228,11 @@ describe('canonical permission persistence with historical text identities', () 
                             .toEqual([{...read, value: 'deny'}]);
                         await supplied.commitTransaction();
                     } finally {
-                        if (supplied.isTransactionActive) await supplied.rollbackTransaction();
-                        await supplied.release();
+                        try {
+                            if (supplied.isTransactionActive) await supplied.rollbackTransaction();
+                        } finally {
+                            await supplied.release();
+                        }
                     }
 
                     const loaded = await packingService.getPackingListById(list.id);
@@ -1153,8 +1248,15 @@ describe('canonical permission persistence with historical text identities', () 
                 }), 30_000);
             });
 
+            /**
+             * Keep selected Event participation attribution complete across real source transport chunk boundaries.
+             */
             describe('identity fixture: attributes registrations to the complete selected UUID Event set across transport chunks', () => {
 
+                /**
+                 * Vary order and source batch size, count actual source queries and retain each selected Event’s own
+                 * registration facts.
+                 */
                 it('attributes registrations to the complete selected UUID Event set across transport chunks', withIntegrationDatabaseFixture(async () => {
                     const owner = await persistIntegrationProfile();
                     const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
@@ -1222,9 +1324,18 @@ describe('canonical permission persistence with historical text identities', () 
                 }), 30_000);
             });
 
+            /** Exercise current-root deletion consequences after discovery on retained binary Event storage. */
             describe('historical binary Event deletion workflows', () => {
 
+                /**
+                 * Preserve a newly created root after an earlier managed-delete path has already observed absence.
+                 */
                 describe('identity fixture: keeps a canonical birth intact when managed deletion already observed an absent Event', () => {
+
+                    /**
+                     * Pause the real absence continuation, create canonical replacement state and verify the stale
+                     * removal callback never enters.
+                     */
                     it('keeps a canonical birth intact when managed deletion already observed an absent Event', withIntegrationDatabaseFixture(async () => {
                         const owner = await persistIntegrationProfile();
                         const id = 'abcdef00-0000-4000-8000-000000000054';
@@ -1270,7 +1381,16 @@ describe('canonical permission persistence with historical text identities', () 
                     }), 30_000);
                 });
 
+                /**
+                 * Require post-removal verification when a supplied adapter still deletes only its obsolete physical
+                 * key.
+                 */
                 describe('identity fixture: rolls back cleanup when an admitted deletion captured an obsolete physical Event key', () => {
+
+                    /**
+                     * Create a current canonical replacement and verify false-success deletion rolls back every
+                     * tentative permission clear.
+                     */
                     it('rolls back cleanup when an admitted deletion captured an obsolete physical Event key', withIntegrationDatabaseFixture(async () => {
                         const owner = await persistIntegrationProfile();
                         const nextOwner = await persistIntegrationProfile();
@@ -1306,7 +1426,16 @@ describe('canonical permission persistence with historical text identities', () 
                     }), 30_000);
                 });
 
+                /**
+                 * Repeat actual owner admission against the held replacement instead of trusting an earlier loaded
+                 * Event row.
+                 */
                 describe('identity fixture: refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', () => {
+
+                    /**
+                     * Replace the Event after adapter discovery and refuse the old owner without changing
+                     * replacement domain/permission evidence.
+                     */
                     it('refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', withIntegrationDatabaseFixture(async () => {
                         const owner = await persistIntegrationProfile();
                         const nextOwner = await persistIntegrationProfile();
@@ -1342,7 +1471,16 @@ describe('canonical permission persistence with historical text identities', () 
                     }), 30_000);
                 });
 
+                /**
+                 * Select the held Event’s current header for external cleanup only after its actual deletion
+                 * transaction commits.
+                 */
                 describe('identity fixture: retires the current Event header after commit when its header changed after the adapter read', () => {
+
+                    /**
+                     * Change the header after discovery, observe the real deletion runner and inspect only the
+                     * substituted filesystem call/commit state.
+                     */
                     it('retires the current Event header after commit when its header changed after the adapter read', withIntegrationDatabaseFixture(async () => {
                         const owner = await persistIntegrationProfile();
                         const id = randomUUID();
@@ -1387,11 +1525,21 @@ describe('canonical permission persistence with historical text identities', () 
                 });
             });
 
+            /**
+             * Keep malformed-source refusal and canonical birth fencing distinct on retained binary Event schemas.
+             */
             describe('historical binary Event malformed-source and creation workflows', () => {
 
                 // Empty exercises the falsy path; opaque text exercises UUID
                 // refusal. Whitespace repeats that same validator branch.
+
+                /** Exercise both empty and opaque retained root identities before any protected-owner shortcut. */
                 describe.each(['', 'opaque:root'])('identity fixture: refuses retained malformed Root %j and parent sources before an owner shortcut', (malformedId) => {
+
+                    /**
+                     * Refuse malformed root/parent evaluation before query delivery and retain the complete physical
+                     * snapshot.
+                     */
                     it(`refuses retained malformed Root ${JSON.stringify(malformedId)} and parent sources before an owner shortcut`, withIntegrationDatabaseFixture(async () => {
                         const owner = await persistIntegrationProfile();
                         const events = AppDataSource.getRepository(Event);
@@ -1421,7 +1569,15 @@ describe('canonical permission persistence with historical text identities', () 
                     }), 30_000);
                 });
 
+                /**
+                 * Fence the canonical missing-key gap even when retained orphan metadata uses another UUID spelling.
+                 */
                 describe('identity fixture: fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', () => {
+
+                    /**
+                     * Hold the actual canonical absence lock, queue a real creator and verify orphan retirement
+                     * completes before creation survives.
+                     */
                     it('fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', withIntegrationDatabaseFixture(async () => {
                         const owner = await persistIntegrationProfile();
                         const canonicalId = 'abcdef00-0000-0000-0000-000000000050';
@@ -1461,11 +1617,17 @@ describe('canonical permission persistence with historical text identities', () 
         }
     });
 
+    /** Share binary Packing storage for held physical-key writes and Event-cascade companion preservation. */
     describe('historical VARCHAR binary Packing sources', () => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('packing_lists', 'varchar'));
 
+        /** Prepare the actual retained Packing key before normalized writes/current reads and shared relinking. */
         describe('identity fixture: uses prepared physical packing keys for normalized Save, current facts and real Event relinking', () => {
 
+            /**
+             * Use the held uppercase root for policy/pair writes and current reads, then commit an actual relink and
+             * selection reset.
+             */
             it('uses prepared physical packing keys for normalized Save, current facts and real Event relinking', withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const events = AppDataSource.getRepository(Event);
@@ -1495,9 +1657,9 @@ describe('canonical permission persistence with historical text identities', () 
                 }, {additionalEventIds: [secondId]});
 
                 const supplied = AppDataSource.createQueryRunner();
-                await supplied.connect();
-                await supplied.startTransaction('REPEATABLE READ');
                 try {
+                    await supplied.connect();
+                    await supplied.startTransaction('REPEATABLE READ');
 
                     // A current primitive consumes its already prepared physical source
                     // key even when this same manager has an older ordinary RR snapshot.
@@ -1510,8 +1672,11 @@ describe('canonical permission persistence with historical text identities', () 
                         .toEqual([{...read, value: 'deny'}]);
                     await supplied.commitTransaction();
                 } finally {
-                    if (supplied.isTransactionActive) await supplied.rollbackTransaction();
-                    await supplied.release();
+                    try {
+                        if (supplied.isTransactionActive) await supplied.rollbackTransaction();
+                    } finally {
+                        await supplied.release();
+                    }
                 }
 
                 const loaded = await packingService.getPackingListById(list.id);
@@ -1527,8 +1692,13 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /** Retain a logical child companion at another Event before deleting a physical cascading child. */
         describe('identity fixture: preserves a logical child companion at another Event before managed Event deletion', () => {
 
+            /**
+             * Create two byte-distinct child companions and require Event cleanup refusal before losing their shared
+             * logical permission evidence.
+             */
             it('preserves a logical child companion at another Event before managed Event deletion', withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const events = AppDataSource.getRepository(Event);
@@ -1554,9 +1724,14 @@ describe('canonical permission persistence with historical text identities', () 
         });
     });
 
+    /** Compare canonical local participation factories with Overview membership on caller-selected managers. */
     describe('canonical local participation workflows', () => {
         prepareSharedIdentityFixture();
 
+        /**
+         * Change actual membership/driver sources, compare committed versus pending manager visibility and retain
+         * UUID-case input equivalence without unrelated-root membership.
+         */
         it.each(localParticipationCases)(
             'keeps $type participation and caller-manager visibility for both UUID input spellings', withIntegrationDatabaseFixture(async model => {
                 const owner = await persistIntegrationProfile();
@@ -1622,11 +1797,20 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
     });
 
+    /** Share retained binary Profile storage for ambiguous-recipient and actual FK-write paths. */
     describe.each(binaryProfileStorage)('historical $characterSet VARCHAR binary Profile sources', encoding => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('profiles', encoding.storage, encoding.collation, encoding.characterSet));
 
+        /**
+         * Keep physical Profile ambiguity visible to directly invoked dormant single/batch/query evaluation before
+         * owner shortcuts.
+         */
         describe(`identity fixture: refuses ambiguous ${encoding.characterSet} Profile identity in P3 single batch and query reads`, () => {
 
+            /**
+             * Inspect complete mixed-case identity ambiguity and selected-source failures, then remove only corrupt
+             * companions before actual unique-owner deletion.
+             */
             it(`refuses ambiguous ${encoding.characterSet} Profile identity in P3 single batch and query reads`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const other = await persistIntegrationProfile();
@@ -1711,12 +1895,24 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /**
+         * Use the real retained uppercase Profile spelling for normalized personal/member FKs and existing domain
+         * operations.
+         */
         describe(`identity fixture: writes real policy and membership FKs using retained uppercase ${encoding.characterSet} ${encoding.storage} Profile spelling`, () => {
             let preparedIdentityFixture: Awaited<ReturnType<typeof createBinaryProfileFixture>>;
+
+            /**
+             * Prepare the retained Profile/root fixture through the encoding cohort’s tracked prerequisite hook.
+             */
             prepareHistoricalIdentityFixture(async () => {
                 preparedIdentityFixture = await createBinaryProfileFixture();
             });
 
+            /**
+             * Resolve logical aliases to exact Profile/FK facts, exercise genuine registration/retraction and refuse
+             * newly ambiguous Profile references without writes.
+             */
             it(`writes real policy and membership FKs using retained uppercase ${encoding.characterSet} ${encoding.storage} Profile spelling`, withIntegrationDatabaseFixture(async () => {
                 const {owner, profileId, resource} = preparedIdentityFixture;
                 const groupId = await admin.withLockedPermissionWrite(resource, [owner.id, profileId], async (manager, context) => {
@@ -1789,24 +1985,43 @@ describe('canonical permission persistence with historical text identities', () 
         });
     });
 
+    /** Share one fixed CI Profile encoding for actual source completeness and empty-FK compatibility cases. */
     describe.each(ciIdentityStorage)('historical $characterSet Profile sources with one fixed physical encoding', encoding => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('profiles', 'char', encoding.collation, encoding.characterSet));
 
+        /**
+         * Compare malformed versus valid UUID-case member/owner/Event-owner sources through the actual shared
+         * assertion owner.
+         */
         it.each(['member', 'owner', 'eventOwner'] as const)(
             'rejects CI Profile aliases in actual %s sources but retains valid UUID casing',
             withIntegrationDatabaseFixture(assertHistoricalProfileSource), 60_000);
 
+        /**
+         * Retain the established empty-Profile distinction between absent participation and saved root ownership.
+         */
         it.each(emptyProfileSourceKinds)(
             'keeps registration sources absent and restored owner overview matching for an empty Profile %s FK',
             withIntegrationDatabaseFixture(assertEmptyHistoricalProfileSource), 30_000);
     });
 
+    /**
+     * Share fixed-width CI Event storage for registration completeness and current Event-scoped domain operations.
+     */
     describe.each(ciIdentityStorage)('historical $characterSet CHAR CI Event sources', encoding => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'char', encoding.collation, encoding.characterSet));
 
+        /**
+         * Keep genuine and malformed registration evidence visible together instead of allowing one valid row to
+         * hide the other.
+         */
         describe(`identity fixture: refuses mixed genuine and accent-aliased ${encoding.characterSet} CI registrations before authorization`, () => {
             const {characterSet} = encoding;
 
+            /**
+             * Require incomplete direct/batch/query results before removing only the malformed row and observing
+             * healthy current reads again.
+             */
             it(`refuses mixed genuine and accent-aliased ${characterSet} CI registrations before authorization`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const viewer = await persistIntegrationProfile();
@@ -1857,9 +2072,17 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /**
+         * Keep actual CI Event registration/owner alternatives distinct from physical aliases across domain and
+         * dormant evaluation callers.
+         */
         describe(`identity fixture: keeps ${encoding.characterSet} CI Event references exact for registration and owner alternatives`, () => {
             const {characterSet} = encoding;
 
+            /**
+             * Compare real registration/history/mutation, finance enrollment and deadline-link behavior for valid
+             * case aliases versus malformed raw FKs.
+             */
             it(`keeps ${characterSet} CI Event references exact for registration and owner alternatives`, withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
                 const viewer = await persistIntegrationProfile();
@@ -2000,10 +2223,17 @@ describe('canonical permission persistence with historical text identities', () 
         });
     });
 
+    /** Retain byte-distinct Guest owners while coordinating existing Profile reference scopes. */
     describe('historical binary Guest owner workflows', () => {
         prepareSharedIdentityFixture(() => prepareTextIdentity('guests', 'varchar'));
 
+        /** Refuse simultaneous physical Guest aliases before retaining any owner fence. */
         describe('identity fixture: rejects different physical Guest aliases in one admitted scope before retaining owner fences', () => {
+
+            /**
+             * Plan both real Profile references and verify ambiguous-owner rejection precedes callback entry, owner
+             * locks and normalized writes.
+             */
             it('rejects different physical Guest aliases in one admitted scope before retaining owner fences', withIntegrationDatabaseFixture(async () => {
                 const {first, second} = await createGuestAliases();
                 const owner = await persistIntegrationProfile();
@@ -2030,7 +2260,13 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
+        /** Revalidate the actual physical Guest owner after discovery before entering a permission Save. */
         describe('identity fixture: rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', () => {
+
+            /**
+             * Drift a saved Profile to an unplanned physical Guest and refuse the entire callback without personal
+             * policy creation.
+             */
             it('rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', withIntegrationDatabaseFixture(async () => {
                 const {first, second, lowerId, upperId} = await createGuestAliases();
                 await AppDataSource.getRepository(Profile).delete(second.id);
@@ -2064,16 +2300,28 @@ describe('canonical permission persistence with historical text identities', () 
         });
     });
 
+    /** Install the selected CI Profile/Guest encoding for actual registration and contact projections. */
     describe.each(ciIdentityStorage)('historical $characterSet Profile and Guest registration sources', encoding => {
         prepareHistoricalIdentityFixture(() => prepareTextIdentity(['profiles', 'guests'], 'char', encoding.collation, encoding.characterSet));
 
+        /**
+         * Exercise registration-source and Guest contact identity checks through the existing historical-source
+         * assertion owner.
+         */
         it('rejects CI Profile aliases in actual registration sources but retains valid UUID casing',
             withIntegrationDatabaseFixture(() => assertHistoricalProfileSource('registration')), 60_000);
     });
 
+    /**
+     * Keep normalized policy-source identity independent from retained uppercase root spelling under CI storage.
+     */
     describe('identity fixture: keeps canonical policy-source identity under CI storage with an uppercase physical Event', () => {
         prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
 
+        /**
+         * Admit canonical logical policy sources, then require malformed inactive-audience evidence to make
+         * direct/query results incomplete.
+         */
         it('keeps canonical policy-source identity under CI storage with an uppercase physical Event', withIntegrationDatabaseFixture(async () => {
             const table = '`permission_audience_policies`';
             const [before] = await runner.query(`SHOW CREATE TABLE ${table}`) as Array<Record<string, string>>;
@@ -2124,9 +2372,17 @@ describe('canonical permission persistence with historical text identities', () 
         }), 30_000);
     });
 
+    /**
+     * Coalesce equivalent captured actor spellings without caching malformed registration evidence as healthy
+     * authority.
+     */
     describe('identity fixture: coalesces UUID actor spellings into one full mask and refuses malformed registration evidence for both', () => {
         prepareHistoricalIdentityFixture(() => prepareTextIdentity('profiles', 'varchar', 'utf8mb4_general_ci'));
 
+        /**
+         * Compare the same prepared mask for UUID aliases, then start a cold lease after corruption and require
+         * incomplete results for both.
+         */
         it('coalesces UUID actor spellings into one full mask and refuses malformed registration evidence for both', withIntegrationDatabaseFixture(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
@@ -2176,7 +2432,13 @@ describe('canonical permission persistence with historical text identities', () 
 
 });
 
+/**
+ * Build minimal historical Profile parents independently of synchronized application metadata for actual
+ * frozen-migration admission.
+ */
 describe('minimal historical permission migration predecessors', () => {
+
+    /** Drain/cancel-check before clearing only the guarded fixture schema for the selected minimal predecessor. */
     beforeEach(async ({signal}) => {
         await drainIntegrationDatabaseFixtures();
         signal.throwIfAborted();
@@ -2190,6 +2452,11 @@ describe('minimal historical permission migration predecessors', () => {
 
     // CHAR and VARCHAR success/FK behavior is covered below. Ambiguity and
     // prefix-index rejection each need one physical predecessor, not both.
+
+    /**
+     * Create case-distinct binary Profile aliases and require preflight refusal with complete source preservation
+     * before target creation.
+     */
     it.each(['char'] as const)('[mysql] refuses ambiguous case aliases in %s Profiles before creating target tables', withIntegrationDatabaseFixture(async storage => {
         await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
             source_note varchar(255) NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB`);
@@ -2201,6 +2468,10 @@ describe('minimal historical permission migration predecessors', () => {
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
+    /**
+     * Create a real prefix primary key and refuse unsupported physical identity storage without rewriting the source
+     * table.
+     */
     it.each(['varchar'] as const)('[mysql] refuses a truncated %s Profile primary key without rewriting source evidence', withIntegrationDatabaseFixture(async storage => {
         await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
             source_note varchar(255) NOT NULL, PRIMARY KEY (id(1))) ENGINE=InnoDB`);
@@ -2210,10 +2481,15 @@ describe('minimal historical permission migration predecessors', () => {
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
+    /**
+     * Rehearse each historical text parent through real bootstrap/retry, populated reversal refusal, FK actions and
+     * safe empty down while retaining an independent parent sentinel.
+     */
     it.each(['char', 'varchar'] as const)('[mysql] preserves %s Profile storage and real FK actions through actual up/down SQL', withIntegrationDatabaseFixture(async storage => {
 
         // Build a genuinely historical parent shape instead of synchronizing modern UUID metadata.
-        // The setup hook cleared only this verified TEST_DB_NAME and test account.
+        // The setup hook cleared the selected name-guarded schema; dedicated credentials
+        // and disposable-target admission remain caller preconditions.
         await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
             source_note varchar(255) NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB`);
         const profileId = randomUUID();

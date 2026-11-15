@@ -1,9 +1,15 @@
-import type {
-    SharedPermissionAdministrationPermissionFeature as PermissionFeature,
-} from '../../src/types/TestPermissionTypes';
+
+/**
+ * Exercises existing feature administration over real legacy grants, persisted domain roots and reviewed comparison
+ * tokens. UUID aliases identify the same stored target; absent and zero grants remain different evidence. These
+ * direct controller calls retain method-specific public admission and required receipt transactions without
+ * activating the prepared normalized permission engine or exercising HTTP transport.
+ */
+import type {PermissionDefaultsPatchContract} from '../../src/types/shared/ApiSchemas';
+import type {SharedPermissionAdministrationPermissionFeature as PermissionFeature} from '../../src/types/tests/TestPermissionTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {components} from '../../src/types/api/v1';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as packing from '../../src/backend/controller/packingController';
@@ -19,7 +25,7 @@ import {PackingAssignment} from '../../src/backend/modules/database/entities/pac
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
-import {buildPermBundle, evaluateEntities, entityPermissionKey} from '../../src/backend/modules/permissionEngine';
+import {buildPermBundle, evaluateEntities, entityPermissionKey} from '../../src/backend/modules/permissions/legacy/evaluation';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
@@ -34,6 +40,7 @@ const features: PermissionFeature[] = ['packing', 'drivers', 'event', 'activity'
 let owner: Profile;
 let target: Profile;
 
+/** Construct captured account/Profile authority from the saved test actor rather than submitted identity claims. */
 function actor(profile: Profile): SessionLike {
     return {profile, auth: {user: profile.user!}};
 }
@@ -48,6 +55,7 @@ async function fixture(type: PermissionFeature): Promise<string> {
     }
 }
 
+/** Read the selected feature’s narrow defaults baseline through its real public method admission. */
 function readDefaults(type: PermissionFeature, id: string, session: SessionLike) {
     switch (type) {
         case 'packing': return packing.readPackingDefaultsBaseline(id, session);
@@ -57,6 +65,7 @@ function readDefaults(type: PermissionFeature, id: string, session: SessionLike)
     }
 }
 
+/** Read full settings through the feature’s independent page/actor admission and comparison projection. */
 function readSettings(type: PermissionFeature, id: string, session: SessionLike) {
     switch (type) {
         case 'packing': return packing.readPackingSettings(id, session);
@@ -66,6 +75,7 @@ function readSettings(type: PermissionFeature, id: string, session: SessionLike)
     }
 }
 
+/** Clear a header through the actual feature method using its supplied sparse/full comparison evidence. */
 function clearHeader(type: PermissionFeature, id: string, session: SessionLike, token: string) {
     switch (type) {
         case 'packing': return packing.setPackingHeader(id, undefined, session, token);
@@ -75,7 +85,8 @@ function clearHeader(type: PermissionFeature, id: string, session: SessionLike, 
     }
 }
 
-function updateDefaults(type: PermissionFeature, id: string, body: components['schemas']['PermissionDefaultsPatch'],
+/** Apply only supplied audience fields through the feature’s reviewed defaults transaction. */
+function updateDefaults(type: PermissionFeature, id: string, body: PermissionDefaultsPatchContract,
     session: SessionLike, token: string) {
     switch (type) {
         case 'packing': return packing.updatePackingDefaults(id, body, session, token);
@@ -85,6 +96,7 @@ function updateDefaults(type: PermissionFeature, id: string, body: components['s
     }
 }
 
+/** Read one target Profile’s narrow administrator evidence through actual method admission. */
 function readAdmin(type: PermissionFeature, id: string, profileId: string, session: SessionLike) {
     switch (type) {
         case 'packing': return packing.readPackingAdminBaseline(id, profileId, session);
@@ -94,6 +106,10 @@ function readAdmin(type: PermissionFeature, id: string, profileId: string, sessi
     }
 }
 
+/**
+ * Create/change/remove a real administrator grant, preserving absent-versus-zero semantics and the caller’s reviewed
+ * token.
+ */
 function setAdmin(type: PermissionFeature, id: string, profileId: string, mask: number | null,
     session: SessionLike, token?: string) {
     switch (type) {
@@ -107,20 +123,34 @@ function setAdmin(type: PermissionFeature, id: string, profileId: string, mask: 
 // Rebuilding the complete disposable schema can exceed two minutes during local
 // MariaDB DDL. Only fixture initialization gets this bounded five-minute budget;
 // individual tests and production operation deadlines retain their normal limits.
+
+/** Initialize guarded storage and independent owner/target actors for real domain administration cases. */
 async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Shared permission owner'});
     target = await persistIntegrationProfile({name: 'Shared permission target'});
 }
+
+/** Acquire the native fixture through tracked setup with its existing separate initialization budget. */
 beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 300_000);
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 afterAll(async () => {
+
+    /** Drain tracked work before closing the database owner. */
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
+/**
+ * Compare actual feature controllers’ existing grants, UUID identity, evidence and precommit receipt boundaries.
+ */
 describe('shared permission administration through actual feature controllers', () => {
+
+    /**
+     * Resolve real root/item aliases through edits and membership removal, then retain item scope and current
+     * admission refusals.
+     */
     it.each(['packing', 'drivers'] as const)('%s resolves UUID aliases across item reads, commands and actual membership removal', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
         const session = actor(owner);
@@ -170,6 +200,10 @@ describe('shared permission administration through actual feature controllers', 
         expect(await items.findOneBy({id: storedItem})).toBeNull();
     }));
 
+    /**
+     * Submit an aliased unchanged parent with stale comparison fields and inspect the one actual parent locking
+     * query plus unchanged saved row.
+     */
     it('locks one logical parent once and treats an aliased existing Event selection as an unchanged choice', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'UUID parent coordination');
         const [id] = await createPackingListWithItem(owner.id);
@@ -191,6 +225,10 @@ describe('shared permission administration through actual feature controllers', 
         }
     }));
 
+    /**
+     * Treat complete aliased item order as unchanged, refuse semantic duplicates and persist an explicitly reversed
+     * valid order.
+     */
     it.each(['packing', 'drivers'] as const)('%s complete ordering resolves actual IDs and still rejects semantic duplicates', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
         const session = actor(owner);
@@ -208,6 +246,7 @@ describe('shared permission administration through actual feature controllers', 
         expect((await baseline(id, session)).items.map(item => item.id)).toEqual([second!.id, first!.id]);
     }));
 
+    /** Resolve the individual item grant across UUID spellings without granting the root or another item. */
     it('retains an individually granted item across UUID aliases without copying its grant to another item', withIntegrationDatabaseFixture(async () => {
         const [id, item] = await createPackingListWithItem(owner.id);
         const itemId = item.id;
@@ -222,6 +261,10 @@ describe('shared permission administration through actual feature controllers', 
         expect(views.get(entityPermissionKey('packing', id))).toBeDefined();
     }));
 
+    /**
+     * Refuse unauthorized private evidence first, then retain the existing public manage-permissions grant and
+     * sparse audience writes.
+     */
     it.each(features)('%s checks authority before evidence and retains public sparse-audience management', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
         const missingProfile = randomUUID();
@@ -245,6 +288,10 @@ describe('shared permission administration through actual feature controllers', 
         expect((await adminService.getDefaultPerms(type, id)).guest).toBe(PERM.ACCESS_VIEW);
     }));
 
+    /**
+     * Reuse full/narrow settings evidence across UUID aliases while retaining stale, exact-token and
+     * revoked-current-authority refusals.
+     */
     it.each(features)('%s shares UUID identity across full settings, audience writes and header writes', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
         const session = actor(owner);
@@ -285,10 +332,16 @@ describe('shared permission administration through actual feature controllers', 
         }
     }));
 
+    /**
+     * Reject required Drivers admin/defaults receipts after tentative writes and retain exact saved grants including
+     * absent audience rows.
+     */
     it('keeps Drivers receipt preparation inside both existing administration transactions', withIntegrationDatabaseFixture(async () => {
         const id = await fixture('drivers');
         const session = actor(owner);
         const failure = new Error('Fixture receipt unavailable');
+
+        /** Fail required receipt preparation inside each existing administration transaction. */
         function rejectReceipt(): never { throw failure; }
         const admin = await drivers.readDriversAdminBaseline(id, target.id, session);
         await expect(drivers.setDriversAdmin(id, target.id, 0, session, admin.editToken, rejectReceipt)).rejects.toBe(failure);
@@ -304,6 +357,10 @@ describe('shared permission administration through actual feature controllers', 
         expect(await adminService.getDefaultPerms('drivers', id)).toEqual(savedDefaults);
     }));
 
+    /**
+     * Compare full/narrow administrator tokens across absent, zero and changed grants, then retain feature-specific
+     * current authority and page admission.
+     */
     it.each(features)('%s resolves full-settings administrator evidence across UUID aliases while distinguishing absent and zero grants', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
         const upperId = id.toUpperCase();

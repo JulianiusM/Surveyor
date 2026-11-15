@@ -1,28 +1,45 @@
 <script setup lang="ts">
+
+/**
+ * Owns explicit Profile migration-token, token-holder preview/transfer, deactivation and account-deletion forms.
+ * Shared page admission selects the current workflow without issuing a token or executing a mutation.
+ * Bearer output and private preview stay in mounted feature state, while history carries only an
+ * explicit public intent/preview marker. Captured preview reads fence actor/document/unmount;
+ * destructive submission obtains sibling-draft departure consent and retains the exact submitted
+ * operation/input. Shared command/identity completion owners preserve partial legacy/unknown outcomes
+ * and confirmed navigation without replay. Server owners retain ownership, deletion/cleanup, token
+ * consumption, Session changes and provider handoff; ordinary authority refresh never repeats those effects.
+ */
+
+
+
 import type {
-    ProfileWorkflowWorkflowKind as WorkflowKind, ProfileWorkflowPresentation as Presentation,
-} from '../../../types/IdentityPresentationTypes';
-import type {FrontendCommonPage} from '../../../types/FrontendTypes';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {components} from '../../../types/api/v1';
+    ProblemContract,
+    ProfileMigrationPreviewOutcomeContract,
+    ProfileWorkflowEntryContract,
+} from '../../../types/shared/ApiSchemas';
+import type {ProfileWorkflowWorkflowKind as WorkflowKind, ProfileWorkflowPresentation as Presentation} from '../../../types/shared/IdentityPresentationTypes';
+import type {FrontendCommonPage} from '../../../types/shared/FrontendTypes';
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
+
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
-import {identityAdministrationKeys} from '../../app/queryKeys';
-import {useCommand} from '../../composables/command';
-import {completeIdentityEntry, useConfirmedNavigation, usePageEntry} from '../../composables/pageEntry';
-import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
-import {usePageTitle} from '../../composables/pageTitle';
+import {identityAdministrationKeys} from '../../app/queries/queryKeys';
+import {useCommand} from '../../composables/commands/command';
+import {completeIdentityEntry, useConfirmedNavigation, usePageEntry} from '../../composables/navigation/pageEntry';
+import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
 import {IdentityAdministrationApi} from './administrationApi';
-import ActionButton from '../../components/ActionButton.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import FormField from '../../components/FormField.vue';
-import PageMessage from '../../components/PageMessage.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import PageHeading from '../../components/PageHeading.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import FormField from '../../components/forms/FormField.vue';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import PageHeading from '../../components/shell/PageHeading.vue';
 import CommonPage from '../common/CommonPage.vue';
 
 const context = useFrontend();
@@ -39,7 +56,7 @@ const value = ref(initialWorkflow && 'value' in initialWorkflow ? initialWorkflo
 const baseline = ref(value.value);
 const issuedToken = ref(initialWorkflow?.kind === 'token' ? initialWorkflow.token : '');
 const previewHash = computed(() => route.meta.profilePreviewHash as string | undefined);
-const preview = shallowRef<components['schemas']['ProfileMigrationPreviewOutcome']>();
+const preview = shallowRef<ProfileMigrationPreviewOutcomeContract>();
 const reading = ref(false);
 const readError = shallowRef<Error | null>(null);
 const readRetryAvailable = useReadRetry(() => readError.value);
@@ -52,7 +69,7 @@ let previewController: AbortController | undefined;
 // This nonsecret navigation flag represents an actual Show token click. Consume
 // it before dispatch so Back/Forward cannot issue another token or retry a failure.
 let requestedToken = consumeTokenIntent() && !issuedToken.value;
-const admission = usePageEntry<components['schemas']['ProfileWorkflowEntry']>({
+const admission = usePageEntry<ProfileWorkflowEntryContract>({
     key: computed(() => identityAdministrationKeys.workflow(context.session.value?.context, routeKind.value)),
     initial: initialWorkflow ? {entry: initial?.pageEntry ?? {kind: 'render'}}
         : initial?.pageEntry ? {entry: initial.pageEntry} : undefined,
@@ -102,13 +119,22 @@ watch([documentUrl, context.epoch], retireVisit, {flush: 'sync'});
 watch([() => admission.outcome.value?.kind, context.readsReady, context.hydrated], issueRequestedToken, {immediate: true});
 onBeforeUnmount(retirePreviewRead);
 
-/** Query owns read-only admission; it never issues tokens or runs a legacy mutation. */
+/**
+ * Read the current workflow kind/return destination through supplied captured scope and optional Query signal.
+ * Return the generated admission outcome without obtaining a migration token or executing
+ * transfer/deactivation/deletion. Shared page-entry/transport owners retain validation,
+ * current delivery, read cooldown and actual denial/redirect behavior.
+ */
 function readWorkflowEntry(scope: FrontendRequestScope, signal: AbortSignal) {
     return api.workflowEntry(routeKind.value, route.fullPath, scope, signal);
 }
 
-/** Present cold SSR and warm admitted visits through the same form markup.
- * Secret output remains mounted feature state rather than a Query snapshot. */
+/**
+ * Select mounted form presentation only after shared workflow admission renders the visit.
+ * Use the private token-holder preview for its marker, otherwise current token/entry or
+ * destructive confirmation state. Secret output remains local rather than a Query snapshot,
+ * and selecting presentation performs no mutation or additional token request.
+ */
 function workflowPresentation(): Presentation | undefined {
     if (admission.outcome.value?.kind !== 'render') return;
     if (previewVisit.value?.kind === 'preview') return previewVisit.value;
@@ -117,30 +143,48 @@ function workflowPresentation(): Presentation | undefined {
     return {kind: routeKind.value, value: value.value};
 }
 
-/** Consume only the public intent flag; never put the issued bearer in history. */
+/**
+ * Consume only an explicit public Show-token history flag in the browser before any issuance dispatch.
+ * Replace that flag with false while retaining other history state and current URL.
+ * Return whether intent existed; no bearer token enters history, and Back/Forward cannot
+ * automatically regenerate a failed or already consumed request intent.
+ */
 function consumeTokenIntent(): boolean {
     if (!context.browser || window.history.state?.profileTokenRequest !== true) return false;
     window.history.replaceState({...window.history.state, profileTokenRequest: false}, '', window.location.href);
     return true;
 }
 
-/** An explicit navigation can wait for admission, but cannot dispatch twice. */
+/**
+ * Dispatch a retained explicit token intent only on the token workflow after current workflow admission.
+ * Consume the local intent before calling the guarded token operation, preventing a
+ * watch reentry from issuing twice. Ordinary refresh/locale/history movement grants no
+ * new intent, and no automatic retry is scheduled for unknown token delivery.
+ */
 function issueRequestedToken(): void {
     if (!requestedToken || routeKind.value !== 'token' || !maySubmitWorkflow()) return;
     requestedToken = false;
     void requestToken();
 }
 
-/** Explicit token issuance shares pending, unknown and retained-status handling.
- * Read refresh, locale changes and browser history never call this operation. */
+/**
+ * Issue a migration token only from a currently available workflow action when none is already retained.
+ * Use the shared command once and adopt confirmed token output in mounted private state.
+ * Failure/uncertainty stays with that owner; this operation adds no URL/query/history
+ * bearer storage or automatic issuance during later read recovery.
+ */
 async function requestToken(): Promise<void> {
     if (!workflowAction.isAvailable() || issuedToken.value) return;
     const result = await command.run(api.migrationToken.bind(api), false);
     if (result) issuedToken.value = result.token;
 }
 
-/** Retain readable input during a paused read; actual actor/visit retirement
- * releases fields and private preview/token output, never a running mutation. */
+/**
+ * Release former actor/document input, token and private preview when its visit identity changes.
+ * Abort the pending preview read, clear local presentation/baseline/completion state and
+ * consume only any new explicit public token intent. Running mutations retain their shared
+ * receipts; clearing local values neither cancels persistence nor proves a lost operation failed.
+ */
 function retireVisit(): void {
     previewController?.abort();
     preview.value = undefined;
@@ -152,33 +196,77 @@ function retireVisit(): void {
     requestedToken = consumeTokenIntent();
 }
 
+/**
+ * Mark this mounted workflow inactive and abort its preview read during component teardown.
+ * Subsequent read adoption checks reject this retired owner. The callback starts no
+ * replacement read, issues no token and cannot cancel an admitted destructive operation
+ * or turn its uncertain result into a safe automatic retry.
+ */
 function retirePreviewRead(): void {
     active = false;
     previewController?.abort();
 }
+
+/**
+ * Report unfinished confirmation/token input for a live non-token workflow relative to its local baseline.
+ * Suppress this form's own discard check only during synchronous accepted-input preparation,
+ * while sibling draft guards remain separate. This predicate grants no mutation authority
+ * and changes no secret, saved Profile or command outcome.
+ */
 function isDirty(): boolean { return !acceptingInput && !finished.value && routeKind.value !== 'token' && value.value !== baseline.value; }
+
+/**
+ * Permit token-holder preview reads only for this active unfinished admitted entry workflow with its preview marker.
+ * Require current application read/cooldown admission; actual token nonemptiness is checked
+ * by the request handler. This local predicate neither validates the bearer nor grants
+ * Profile ownership/transfer authority, which remain server decisions.
+ */
 function mayReadPreview(): boolean {
     return active && !finished.value && readRetryAvailable.value && context.mayRead() && !!previewHash.value
         && admission.outcome.value?.kind === 'render' && routeKind.value === 'entry';
 }
+
+/**
+ * Report current local workflow action admission from mount/completion/read/page-entry and pending/unknown/read state.
+ * A shared rendered outcome is required before any explicit workflow operation. This
+ * predicate does not validate destructive confirmation text or bearer ownership; native
+ * form constraints and actual server operations retain those independent checks.
+ */
 function maySubmitWorkflow(): boolean {
     return active && !finished.value && context.mayRead() && admission.outcome.value?.kind === 'render'
         && !command.pending.value && !command.uncertain.value && !reading.value;
 }
 
-/** Recovery needs both existing read deadlines, but may itself restore session
- * admission. Keep this predicate on the command so direct recovery and toolbar
- * presentation share it without restricting ordinary workflow commands. */
+/**
+ * Combine the existing Session and workflow-entry retry deadlines for shared authority recovery.
+ * Recovery may itself restore Session admission, so this predicate does not require the
+ * ordinary mutation gate. It changes no token/input or outcome, and availability is
+ * never evidence that an irreversible or mail operation did not complete.
+ */
 function mayRecoverWorkflow(): boolean {
     return sessionRetryAvailable.value && admission.retryAvailable.value;
 }
-function workflowProblemKey(problem: components['schemas']['Problem']) {
+
+/**
+ * Choose operation-specific local wording only for a supplied validated workflow VALIDATION_FAILED problem.
+ * Deactivation/account deletion retain distinct confirmation messages; other codes/workflows
+ * return undefined for shared problem presentation. No controller prose or submitted
+ * secret is parsed, and selecting wording changes no status or saved operation outcome.
+ */
+function workflowProblemKey(problem: ProblemContract) {
     if (problem.code !== 'VALIDATION_FAILED') return;
     if (routeKind.value === 'deactivate') return 'profile.invalidDeactivation' as const;
     if (routeKind.value === 'delete-account') return 'profile.invalidAccountDeletion' as const;
 }
 
-/** Browser constraints remain local; every actual mutation uses the shared command owner. */
+/**
+ * Admit a native-valid explicit workflow form submission and retain its exact operation/input before dispatch.
+ * Entry submits a read-only preview; destructive execution obtains whole-page sibling-
+ * draft departure consent while accepting this form's own confirmation. Confirmed results
+ * release secrets/input and complete retained application navigation or the existing provider
+ * handoff. Unknown/partial failures remain protected; finally releases originating consent
+ * without replaying an irreversible command.
+ */
 async function submitWorkflow(event: Event): Promise<void> {
     if (event.defaultPrevented) return;
     event.preventDefault();
@@ -194,10 +282,19 @@ async function submitWorkflow(event: Event): Promise<void> {
     const releaseDeparture = command.prepareDeparture();
     acceptingInput = false;
     if (!releaseDeparture) return;
+
+    // Retain this accepted operation and secret/confirmation value before any asynchronous command or navigation.
     const origin = route.fullPath;
     const submitted = workflow.value;
     const submittedKind = submitted?.kind;
     const submittedValue = submitted?.kind === 'preview' ? submitted.token : value.value;
+
+    /**
+     * Dispatch the enclosing submission's captured preview-transfer, deactivation or account-deletion input under scope.
+     * Use the captured kind/value rather than later mutable form or route state. The actual
+     * identity API/server own validation, ownership and partial completion; this closure
+     * performs no speculative rollback, extra Session write or automatic command retry.
+     */
     async function performWorkflow(scope: FrontendRequestScope) {
         if (submittedKind === 'preview') return api.transfer(submittedValue ?? '', scope);
         if (submittedKind === 'deactivate') return api.deactivate(submittedValue ?? '', scope);
@@ -233,8 +330,12 @@ async function submitWorkflow(event: Event): Promise<void> {
     }
 }
 
-/** Refresh only authority after an unknown result; unchanged reads cannot prove
- * that a transfer, deletion, token issuance or mail operation failed. */
+/**
+ * Recheck Session authority and then require a newly dispatched scoped workflow-entry read.
+ * A cookie-changing legacy command may have completed despite lost delivery, so Session
+ * verification precedes entry recovery. Existing resumed reads do not substitute for fresh
+ * recovery evidence and this operation executes no mutation or token issuance.
+ */
 async function refreshAdmission(): Promise<void> {
 
     // Cookie-changing legacy operations can have completed despite lost delivery.
@@ -246,8 +347,12 @@ async function refreshAdmission(): Promise<void> {
     await admission.readFreshAdmission();
 }
 
-/** Healthy Refresh and unknown-result recovery recheck current authority only.
- * The shared read lease never replaces an issued token, private preview or draft. */
+/**
+ * Run shared protected recovery for current Session/workflow authority without resubmitting the workflow.
+ * Keep issued token, private preview and unfinished local input unless their actual visit/
+ * actor lifecycle retires them. Unchanged authority reads cannot prove noncompletion,
+ * so this handler does not reopen submission by acknowledging an unknown irreversible write.
+ */
 async function refreshWorkflowAuthority(): Promise<void> {
 
     // Reading cannot prove that an irreversible legacy operation failed. Keep
@@ -255,8 +360,13 @@ async function refreshWorkflowAuthority(): Promise<void> {
     await command.recover();
 }
 
-/** Read one token-holder preview and retain its private result for this mounted
- * nonsecret Back/Forward marker. Neither history movement nor reload repeats it. */
+/**
+ * Read one exact submitted bearer preview under captured actor/document/controller ownership.
+ * Retire an expired public marker before dispatch, adopt only a still-owned result and
+ * push the nonsecret preview fragment afterward. Keep bearer/private projection in local
+ * state, expose current read failures for deliberate retry and release only this controller's
+ * busy marker in finally; neither history traversal nor reload automatically repeats the read.
+ */
 async function requestPreview(): Promise<void> {
     if (!previewAction.isAvailable() || !value.value) return;
     const scope = context.capture();
@@ -284,6 +394,13 @@ async function requestPreview(): Promise<void> {
         }
     }
 }
+
+/**
+ * Check that the supplied scope/controller/origin still identify this active mounted entry-workflow preview.
+ * Require no abort, the same owned controller, current actor and unchanged document URL.
+ * This fences read adoption after asynchronous navigation; it validates no bearer itself
+ * and supplies no authority to transfer, deactivate or delete an account.
+ */
 function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortController, origin: string): boolean {
     return active && !controller.signal.aborted && previewController === controller && context.isCurrent(scope)
         && documentUrl.value === origin && routeKind.value === 'entry';

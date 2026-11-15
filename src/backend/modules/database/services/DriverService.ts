@@ -14,16 +14,19 @@
  * limitations under the License.
  */
 
-// src/backend/modules/database/driversService.ts
-import type {
-    DriversAssignmentAction, DriversSnapshotReader, DriversItemAssignee, EnrichedDriversItem, DriversItemPosition,
-    DriversAssignedCount, DriversItemCountRow,
-} from '../../../../types/DriversTypes';
+/**
+ * Owns Drivers root, ride and passenger persistence plus transaction-scoped read evidence.
+ * Shared ListService supplies membership mechanics, while this owner retains driver relationships,
+ * passenger counts and its established item-lock boundary. Controllers coordinate admission, comparison
+ * and receipts; the shared membership feature owns capacity and idempotency decisions outside DBAL.
+ */
+
+import type {DriversAssignmentAction, DriversSnapshotReader, DriversItemAssignee, EnrichedDriversItem, DriversItemPosition, DriversAssignedCount, DriversItemCountRow} from '../../../../types/server/DriversTypes';
 import {Brackets, DeepPartial, EntityNotFoundError, Equal, type EntityManager} from 'typeorm';
 import {assertListAssignmentRoot, deleteListMemberships, getLockedListAssignment} from './ListService';
-import type {BasicEntityPropertyPatch} from '../../../../types/EntityTypes';
+import type {BasicEntityPropertyPatch} from '../../../../types/server/EntityTypes';
 
-import {generateUniqueId, groupByUuid, uuidKey} from '../../lib/util';
+import {generateUniqueId, groupByUuid, uuidKey} from '../../lib/identity/uuid';
 import {sqlUuidEqual} from '../utils/textComparison';
 import {AppDataSource} from '../dataSource';
 import {DriversAssignment} from '../entities/drivers/DriversAssignment';
@@ -63,6 +66,7 @@ export async function createDriversList(
     return id;
 }
 
+/** Persist the admitted root title through the default manager without changing membership or Event linkage. */
 export async function updateDriversListTitle(listId: string, title: string): Promise<void> {
     await AppDataSource.getRepository(DriversList).update({id: listId}, {title});
 }
@@ -72,14 +76,17 @@ export async function deleteDriversList(listId: string, manager: EntityManager =
     await manager.getRepository(DriversList).delete({id: listId});
 }
 
+/** Read the nullable root and parent through the default manager; callers select missing-row and admission outcomes. */
 export async function getDriversListById(listId: string): Promise<DriversList | null> {
     return getDriversSnapshotRoot(AppDataSource.manager, listId);
 }
 
+/** Discover roots owned by this Profile; this narrow owner query does not include administered or participated lists. */
 export async function getDriversListByProfileId(profileId: string): Promise<DriversList[]> {
     return await AppDataSource.getRepository(DriversList).find({where: {owner: {id: profileId}}});
 }
 
+/** Store the caller-selected description without applying form normalization or a permission decision. */
 export async function updateDriversListDescription(listId: string, description: string): Promise<void> {
     await AppDataSource.getRepository(DriversList).update({id: listId}, {description});
 }
@@ -89,12 +96,14 @@ export async function updateHeaderImage(listId: string, headerImg?: string | nul
     await manager.getRepository(DriversList).update(listId, {headerImg});
 }
 
+/** Discover roots using the shared owner/administrator predicate also used by personal visibility writes. */
 export async function getManagedListsForProfile(profileId: string) {
 
     // Use the same ownership/administration predicate as personal visibility writes.
     return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(DriversList), 'drivers', profileId).getMany();
 }
 
+/** Resolve the shared driver-or-passenger participation query for overview discovery. */
 export async function getDriversListByParticipant(profileId: string) {
     return getDriversParticipationQuery(profileId).getMany();
 }
@@ -137,6 +146,8 @@ export async function createDriversItem(listId: string, profileId: string, item:
     await repo.save(entity);
 }
 
+/** Persist the supported sparse ride fields and return exact affected-row evidence.
+ * Empty patches return false; lowering passenger capacity leaves existing assignments intact. */
 export async function updateDriversItem(
     itemId: string,
     fields: Partial<Pick<DriversItem, 'title' | 'description' | 'maxAssignees' | 'pos'>>,
@@ -232,7 +243,7 @@ export async function getDriversItemById(itemId: string): Promise<EnrichedDriver
 
 /** Read passenger-assignment counts per ride without loading profile rows.
  * The projection preserves raw COUNT conversion and omits rides with no rows;
- * feature controllers retain capacity and driver/passenger interpretation. */
+ * feature callers retain capacity and driver/passenger interpretation. */
 export async function getDriversAssignmentCounts(
     listId: string
 ): Promise<Record<string, number>> {
@@ -256,18 +267,20 @@ export async function getLastDriversItemNumber(listId: string, manager: EntityMa
 }
 
 /**
- * Hold the item row while the controller evaluates assignment policy. Every assignment write
- * through the controller acquires this lock, so its existing/count snapshot cannot become stale
- * before the transaction commits. Missing records remain nullable; the caller chooses the error.
+ * Hold the item row while the admitted caller invokes shared membership policy. Assignment insertion
+ * uses this lock, so its existing/count snapshot remains held through the transaction's writes.
+ * Missing records remain nullable; the caller chooses the missing-item error.
  */
 export async function withDriversAssignmentLock<T>(
     itemId: string, profileId: string,
     action: DriversAssignmentAction<T>,
 ): Promise<T> {
+
+    /** Load current ride, personal membership and occupancy under the shared item lock before invoking feature policy. */
     async function readLocked(manager: EntityManager): Promise<T> {
 
         // Both adapters read capacity and personal membership under the same
-        // existing item lock before their shared controller decision runs.
+        // existing item lock before their shared membership feature runs.
         const {item, existing, count} = await getLockedListAssignment('drivers', manager, itemId, profileId);
         return action(manager, item, existing, count);
     }
@@ -293,6 +306,7 @@ export async function getDriversAssignmentById(assignId: number, manager: Entity
     return assignment;
 }
 
+/** Return this Profile's passenger ride IDs scoped to the selected list, retaining one entry per saved assignment. */
 export async function getDriversAssignments(listId: string, profileId: string): Promise<string[]> {
     const rows = await AppDataSource.getRepository(DriversAssignment).find({
         where: {entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)},
@@ -351,6 +365,8 @@ export async function getDriversSnapshotItem(manager: EntityManager, itemId: str
 /** Keep displayed names, assignments and their permission evidence in one read
  * snapshot. This DBAL callback supplies evidence without choosing page admission. */
 export async function withDriversReadSnapshot<T>(id: string, read: DriversSnapshotReader<T>): Promise<T> {
+
+    /** Supply the nullable root and the same snapshot manager to the controller's delegated reads. */
     async function readSnapshot(manager: EntityManager): Promise<T> {
 
         // The root, its parent and all delegated reads share this connection.

@@ -1,6 +1,17 @@
 // @vitest-environment happy-dom
-import type {components} from '../../src/types/api/v1';
-import type {FrontendContext} from '../../src/types/FrontendUiTypes';
+
+/**
+ * Exercises actual i18next-vue component bindings across SSR applications and hydration.
+ * Independent contexts must share feature API owners within one transport while isolating another request, and real
+ * library resource updates must refresh rendered messages and known-Problem notices.
+ * The hydration case retains input identity, draft value and shell controls across language changes, checks warnings
+ * and confirms that browser resource edits do not contaminate a later server instance.
+ */
+
+
+
+import type {ProblemContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {FrontendContext} from '../../src/types/browser/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {defineComponent, h, nextTick, ref} from 'vue';
@@ -8,25 +19,32 @@ import {renderToString} from 'vue/server-renderer';
 import {createFrontendApp} from '../../src/frontend/app/createApp';
 import {useFrontend} from '../../src/frontend/app/context';
 import {PackingApi, usePackingApi} from '../../src/frontend/features/packing/api';
-import {createFeatureApiResolver} from '../../src/frontend/app/api';
-import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import {createFeatureApiResolver} from '../../src/frontend/app/transport/api';
+import StatusNotice from '../../src/frontend/components/feedback/StatusNotice.vue';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 import {validateProblem} from '../../.generated/api/v1/browser/validateProblem.mjs';
 
-const session: components['schemas']['SessionView'] = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'binding-context',
+const session: SessionViewContract = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'binding-context',
     csrfToken: 'binding-csrf', locale: 'en', activeProfile: null, profiles: [], loginUrl: '/users/login',
     logoutUrl: null,
     shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy',
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
 const path = '/binding-fixture';
 const Fixture = defineComponent({
+
+    /**
+     * Create the real binding's reactive draft and one fully validated known Problem for the controlled render tree.
+     * Resolve messages through useFrontend so library translation/resource events remain observable in labels and
+     * StatusNotice.
+     * Return the fixture render function without replacing i18next, feature API resolution or application hydration.
+     */
     setup() {
         const {messages} = useFrontend();
         const draft = ref('');
 
         // This must be a complete known Problem: an invalid envelope deliberately
         // keeps its safe text rather than gaining a catalog/message identity.
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Rejected', status: 400,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Rejected', status: 400,
             code: 'VALIDATION_FAILED', detail: 'Review the request.', requestId: 'binding-read-validation',
             messageKey: 'api:errors.VALIDATION_FAILED', params: {}};
         if (!validateProblem(problem)) throw new Error('The binding fixture requires a validated known Problem.');
@@ -36,6 +54,13 @@ const Fixture = defineComponent({
             lastUpdatedAt: Date.UTC(2026, 9, 11, 6), retryAt: Date.UTC(2026, 9, 11, 6, 1)},
             () => messages.value.t('state.stale')),
         h('input', {id: 'binding-draft', value: draft.value,
+
+            /**
+             * Copy the actual input event target's current string into this fixture's reactive draft.
+             * The returned render uses that value while language/resource changes test that the same DOM input remains
+             * mounted.
+             * No command, normalization or persistence occurs in this local input observer.
+             */
             onInput: (event: Event) => { draft.value = (event.target as HTMLInputElement).value; }})]);
     },
 });
@@ -46,12 +71,26 @@ describe('typed i18next-vue binding', () => {
     it('reuses feature API owners across component bindings while isolating server requests', async () => {
         const bindings: FrontendContext[] = [];
         const Probe = defineComponent({
+
+            /**
+             * Capture the actual useFrontend binding created for each rendered probe component.
+             * Return an inert span renderer so assertions can compare feature API identity across bindings and SSR
+             * applications.
+             * The method manufactures no context or API owner and performs no HTTP delivery.
+             */
             setup() {
                 bindings.push(useFrontend());
                 return () => h('span', 'Feature owner probe');
             },
         });
-        const OwnerFixture = defineComponent({render: () => h('section', [h(Probe), h(Probe)])});
+        const OwnerFixture = defineComponent({
+
+            /**
+             * Render two real probe components under the same application owner.
+             * Their separate library bindings let the case inspect stable per-transport feature API sharing.
+             * The wrapper adds no replacement context, routing or validator behavior.
+             */
+            render: () => h('section', [h(Probe), h(Probe)])});
         const first = createFrontendApp({session}, false);
         const second = createFrontendApp({session}, false);
         try {
@@ -82,7 +121,7 @@ describe('typed i18next-vue binding', () => {
     it('hydrates the real application and refreshes library translations without replacing draft input', async () => {
         const profiles = [{id: '11111111-1111-4111-8111-111111111111', name: 'First profile'},
         {id: '22222222-2222-4222-8222-222222222222', name: 'Second profile'}];
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account', profiles,
+        const account: SessionViewContract = {...session, kind: 'account', profiles,
             activeProfile: profiles[0]!, logoutUrl: '/users/logout'};
         const bootstrap = {session: account, initialUrl: path};
         const server = createFrontendApp(bootstrap, false);

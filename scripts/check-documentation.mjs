@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 /**
- * Surveyor advisory documentation diagnostics.
- *
- * This checker validates structural integrity and maintained review evidence.
- * Behavioral truth belongs to the authorized task's source review and tests;
- * optional task profiles own their temporary working material and staging.
+ * Owns advisory documentation structure reports and explicit agent governance/profile context delivery.
+ * Shared traversal and parsing support fingerprints, metadata, local links/paths/scripts, canonical Help,
+ * publication declarations and plan/history classification. Optional profile discovery supplies candidate
+ * ownership and safe staged projections; only explicit context selection delivers a profile's direct references.
+ * Receipts preserve caller-held scope/decisions and flag stale identities without granting approval or proving
+ * reading. Behavioral truth remains with source review/tests, and ordinary findings never gate application delivery.
  */
 
 import crypto from 'node:crypto';
@@ -23,6 +24,13 @@ const NPM_RUN_RE = /\bnpm\s+run\s+([A-Za-z0-9:_-]+)/g;
 const INLINE_CODE_RE = /(?<!`)`([^`\n]+)`(?!`)/g;
 const EXTERNAL_TARGET_RE = /^(?:https?:|mailto:|tel:|javascript:|data:|#|\/)/i;
 
+/**
+ * Parse the explicit advisory report, fingerprint, profile-discovery or caller-context command modes.
+ * Resolve supplied root/config/output/reference/receipt paths and retain repeatable selected profiles/owned scope.
+ * Reject unknown arguments, explicitly checked missing values and recognized mode conflicts before discovery.
+ * Ordinary root/config/output options consume the following token as supplied; profile selection records intent
+ * without granting approval.
+ */
 function parseArguments(argv) {
     const options = {
         root: process.cwd(),
@@ -40,6 +48,7 @@ function parseArguments(argv) {
         referenceRoot: null,
     };
 
+    // Keep context selection separate from ordinary diagnostics; no discovery option silently activates a profile.
     for (let index = 0; index < argv.length; index += 1) {
         const argument = argv[index];
         if (argument === '--strict') {
@@ -92,6 +101,7 @@ function parseArguments(argv) {
         }
     }
 
+    // Resolve requested paths only after parsing, then reject incompatible modes before any source scan.
     options.root = path.resolve(options.root);
     options.configPath = path.resolve(options.root, options.configPath);
     if (options.jsonPath) {
@@ -113,6 +123,10 @@ function parseArguments(argv) {
     return options;
 }
 
+/**
+ * Print the supported CLI options and their distinct report/context responsibilities.
+ * This presentation performs no scan, profile activation, output write or policy/authorization inference.
+ */
 function printHelp() {
     console.log(`Usage: node scripts/check-documentation.mjs [options]\n\n` +
         `Options:\n` +
@@ -132,14 +146,27 @@ function printHelp() {
         `  -h, --help          Show this help`);
 }
 
+/**
+ * Convert the current host's path separators to forward-slash repository display spelling.
+ * This formatting step does not resolve traversal, physical containment or cross-platform alias identity.
+ */
 function toPosix(value) {
     return value.split(path.sep).join('/');
 }
 
+/**
+ * Count source line separators preceding offset and return the corresponding one-based diagnostic line.
+ * Offsets refer to the supplied original text, preserving navigation even when a caller separately projects document content.
+ */
 function lineNumber(text, offset) {
     return text.slice(0, offset).split('\n').length;
 }
 
+/**
+ * Extract the path/URI portion from an authored Markdown destination or reference target.
+ * Unwrap closed angle brackets or remove optional quoted title text, returning trimmed spelling without resolving it.
+ * Malformed/external/reference semantics remain with the caller's actual diagnostic checks.
+ */
 function normalizeLinkTarget(rawTarget) {
     let target = rawTarget.trim();
     if (target.startsWith('<')) {
@@ -153,19 +180,29 @@ function normalizeLinkTarget(rawTarget) {
     return target.trim();
 }
 
+/**
+ * Check whether any segment of a repository-relative path belongs to the configured excluded directory names.
+ * This traversal filter is exact segment matching, not a glob, permission decision or claim that excluded material was reviewed.
+ */
 function isExcluded(relativePath, excludedDirectories) {
     const parts = relativePath.split('/');
     return parts.some(part => excludedDirectories.includes(part));
 }
 
-/** Return sorted authored regular-file paths using the existing exclusion rules.
- * Directory/file symlinks are not followed; callers reuse this inventory rather
- * than construct a different scanner for fingerprints or scoped drift evidence.
- * An optional visitor sees each nonexcluded entry before type filtering, allowing
- * a scoped caller to reject redirections without changing default traversal. */
+/**
+ * Return sorted regular-file paths under root while honoring the existing excluded directory segments.
+ * Do not follow directory/file symlinks; optional visitEntry sees every nonexcluded entry before type filtering so
+ * scoped consumers can reject redirection evidence. Reuse this inventory for fingerprints and source projections,
+ * without executing files or changing traversal according to whether an optional caller supplied a visitor.
+ */
 export function walkFiles(root, excludedDirectories, visitEntry = null) {
     const files = [];
 
+    /**
+     * Traverse one physical directory in stable entry-name order and append authored regular-file identities.
+     * Apply exclusions before optional entry observation, recurse only through actual directories and leave symlinks untraversed.
+     * Filesystem/visitor failures propagate instead of silently producing a reduced inventory.
+     */
     function walk(directory) {
         const entries = fs.readdirSync(directory, {withFileTypes: true})
             .sort((left, right) => left.name.localeCompare(right.name));
@@ -191,7 +228,10 @@ export function walkFiles(root, excludedDirectories, visitEntry = null) {
     return files.sort();
 }
 
-/** Match an exact authored path or a subtree rule ending in a slash. */
+/**
+ * Match relativePath against one exact path or explicit trailing-slash subtree rule.
+ * No implicit prefix/glob expansion is performed, so unrelated similarly named source owners stay independently inventoried.
+ */
 export function pathMatchesRule(relativePath, rule) {
     if (rule.endsWith('/')) {
         return relativePath.startsWith(rule);
@@ -199,8 +239,11 @@ export function pathMatchesRule(relativePath, rule) {
     return relativePath === rule;
 }
 
-/** Fingerprint configured authored sources and return their exact sorted inventory.
- * Historical baseline comparison remains a separate advisory operation. */
+/**
+ * Hash configured authored file identities and contents in stable inventory order.
+ * Apply exact excluded paths/extensions and the selected supported UTF-8 CRLF normalization; binary bytes remain exact.
+ * Return SHA-256 plus its full file inventory, without updating the registered baseline or treating a hash as proof of reading.
+ */
 export function computeSourceFingerprint(root, config) {
     const excludedDirectories = config.excludedDirectories ?? [];
     const allFiles = walkFiles(root, excludedDirectories);
@@ -218,6 +261,8 @@ export function computeSourceFingerprint(root, config) {
         throw new Error(`Unsupported fingerprint text normalization: ${normalization}`);
     }
     const hash = crypto.createHash('sha256');
+
+    // Feed each stable path and its content into the digest with NUL separators between the recorded fields.
     for (const relativePath of files) {
         hash.update(relativePath, 'utf8');
         hash.update('\0');
@@ -238,6 +283,11 @@ export function computeSourceFingerprint(root, config) {
     };
 }
 
+/**
+ * Read the first documentation-metadata comment into its authored string field map.
+ * Ignore blank/malformed lines and split each admitted line at its first colon; repeated keys retain the last parsed value.
+ * Return null when absent. Required fields, statuses, dates and source anchors are validated separately.
+ */
 export function parseMetadata(text) {
     const match = METADATA_RE.exec(text);
     if (!match) {
@@ -245,6 +295,8 @@ export function parseMetadata(text) {
     }
 
     const metadata = {};
+
+    // Preserve the existing lightweight field grammar; semantic requirements are checked by validateMetadata.
     for (const rawLine of match[1].split(/\r?\n/u)) {
         const line = rawLine.trim();
         if (!line) {
@@ -261,9 +313,11 @@ export function parseMetadata(text) {
     return metadata;
 }
 
-/** Expose the existing metadata owner's exact comment span for read-only delta
- * composition. Preserve parseMetadata's established return contract for callers
- * which need only the authored fields, and keep offsets in the original text. */
+/**
+ * Return the first metadata comment's parsed fields, exact original span and original comment content.
+ * Keep parseMetadata's established field behavior while exposing offsets for read-only delta/plan projection.
+ * Absence returns null; callers never need to rewrite text merely to find the metadata owner.
+ */
 export function parseMetadataBlock(text) {
     const match = METADATA_RE.exec(text);
     if (!match) return null;
@@ -271,14 +325,20 @@ export function parseMetadataBlock(text) {
         end: match.index + match[0].length, content: match[0]};
 }
 
+/**
+ * Select Markdown owners from the shared regular-file traversal under root and configured exclusions.
+ * Return repository-relative paths only, without classifying them, reading their prose or activating task profiles.
+ */
 function collectMarkdownFiles(root, config) {
     return walkFiles(root, config.excludedDirectories ?? [])
         .filter(relativePath => relativePath.endsWith('.md'));
 }
 
-/** Accept canonical repository-relative spelling before resolving a profile path.
- * Reject traversal, drive-relative paths and URL delimiters on every host, so a
- * Windows-authored manifest cannot escape when inspected on another platform. */
+/**
+ * Admit a canonical nonempty repository-relative path spelling for profile/context evidence.
+ * Reject cross-host absolute/drive-relative paths, traversal, backslashes and URL/NUL delimiters before resolution.
+ * Return the original admitted identity or null; physical ownership is checked separately before file access.
+ */
 function normalizedRelativePath(value) {
     if (typeof value !== 'string' || !value || value.includes('\\') || /[:\0?#]/u.test(value)
         || path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[A-Za-z]:/u.test(value)
@@ -289,15 +349,20 @@ function normalizedRelativePath(value) {
     return value;
 }
 
-/** Match the host filesystem's case rule consistently without changing the authored
- * path used in diagnostics. Windows aliases must share duplicate and lookup keys. */
+/**
+ * Derive the host-consistent duplicate/lookup key for an authored repository path.
+ * Windows case aliases share a folded key while diagnostics retain the original spelling; other hosts keep exact case.
+ * This is logical keying rather than filesystem realpath resolution or content identity.
+ */
 export function repositoryPathKey(value) {
     return process.platform === 'win32' ? value.toLowerCase() : value;
 }
 
-/** Check real containment as well as lexical spelling, including existing parents
- * of a destination which has not been created. Profile maps are read-only evidence;
- * a symlink must not make an outside source appear owned by a profile. */
+/**
+ * Check whether a path's existing physical entry or nearest existing ancestor stays beneath an owned directory.
+ * Resolve the base and candidate ancestor with realpath, admitting a not-yet-created destination only through its
+ * contained existing parent. Return false on lookup/containment failure; this read-only evidence grants no mutation authority.
+ */
 function physicallyContained(root, directory, relativePath) {
     try {
         const base = fs.realpathSync(path.join(root, directory));
@@ -315,11 +380,11 @@ function physicallyContained(root, directory, relativePath) {
     }
 }
 
-/** Parse named Markdown amendment payloads without interpreting task operations.
- * Offsets refer to the original string, including CRLF. Callers share this grammar
- * for final-location link review and temporary composition; malformed blocks never
- * supply a partial payload map. IDs are stable letters followed by letters,
- * digits, underscores or hyphens; nesting and duplicate ownership are forbidden. */
+/**
+ * Parse named Markdown delta marker pairs into exact original-text payload spans.
+ * Require stable identifier spelling and reject malformed, nested, repeated or mismatched ownership markers.
+ * Return no partial block map when any marker error exists; other comments stay ordinary text and no payload is applied.
+ */
 export function parseDocumentationDelta(text) {
     const blocks = [];
     const errors = [];
@@ -357,10 +422,12 @@ export function parseDocumentationDelta(text) {
     return {blocks: errors.length ? [] : blocks, errors};
 }
 
-/** Read a profile's optional replacement map without interpreting its task rules.
- * Every source belongs to that profile's declared staging subtree (or its own
- * subtree when no staging directory is declared); destinations stay in the repo.
- * A malformed map supplies no partial overlay which could conceal another error. */
+/**
+ * Read one profile's optional owned replacement/delta manifest as structural projection evidence.
+ * Require normalized contained source/target paths, regular owned staged files, unique source/destination identities
+ * and valid delta payloads. Absence may supply no candidates; malformed maps append findings and publish no partial
+ * overlay. This never interprets task rules, writes destination documents or grants implementation authorization.
+ */
 function readProfileReplacements(root, profile, errors) {
     const manifestName = profile.metadata['replacement-manifest'];
     if (!manifestName) return [];
@@ -454,10 +521,12 @@ function readProfileReplacements(root, profile, errors) {
     return errors.length === initialErrors ? replacements : [];
 }
 
-/** Discover current profiles directly under docs' immediate child directories.
- * Ordinary metadata is validated once by the existing owner. Discovery adds only
- * the activation declaration and optional safe map; absence never creates a finding
- * or directory. Link and classification checks consume this same result. */
+/**
+ * Discover current optional PROFILE markers only beneath docs' immediate child directories.
+ * Reuse validated metadata, retain every marked temporary directory for publication exclusion, and reject canonical
+ * category reclassification or invalid ownership/activation declarations. Build noncolliding replacement/delta lookup
+ * maps without activating profiles, loading application code or creating a missing task directory.
+ */
 export function discoverTaskProfiles(root, config, validatedMetadata = null) {
     const result = {profiles: [], profileDirectories: [], replacementsBySource: new Map(), deltasBySource: new Map(),
         mappedTargetsBySource: new Map(), sourcesByTarget: new Map(), errors: []};
@@ -537,9 +606,11 @@ export function discoverTaskProfiles(root, config, validatedMetadata = null) {
     return result;
 }
 
-/** Inventory the marker itself, including an invalid dangling symbolic link.
- * Publication must not leak temporary material just because its marker cannot
- * supply valid current instructions. Other filesystem errors remain visible. */
+/**
+ * Inspect the marker entry itself with lstat, including an invalid dangling symbolic link.
+ * Return false only for absence/non-directory ancestry; other filesystem failures remain visible.
+ * Publication can therefore retain temporary-directory ownership even when a marker cannot supply current instructions.
+ */
 function profileMarkerPresent(filename) {
     try {
         fs.lstatSync(filename);
@@ -550,7 +621,10 @@ function profileMarkerPresent(filename) {
     }
 }
 
-/** Find the profile owning working material without hard-coding a task directory. */
+/**
+ * Find the discovered current profile whose directory contains the supplied working-material path.
+ * Return its declaration or null without hard-coding a particular task tree, activating it or interpreting its instructions.
+ */
 function owningTaskProfile(relativePath, discovery) {
     for (const profile of discovery.profiles) {
         if (relativePath.startsWith(`${profile.directory}/`)) return profile;
@@ -558,8 +632,11 @@ function owningTaskProfile(relativePath, discovery) {
     return null;
 }
 
-/** Read a current context source by its repository identity. Missing or unsafe
- * sources are review findings, not an excuse to reuse stale handoff content. */
+/**
+ * Read one current repository context source after canonical spelling, physical ownership and regular-file checks.
+ * Return role/path/hash/content for available bytes; missing/unsafe/unreadable sources append review findings and return
+ * null identity/content instead of substituting stale handoff text. The supplied owningDirectory narrows profile ownership.
+ */
 function readContextSource(root, relativePath, role, findings, owningDirectory = '') {
     if (!normalizedRelativePath(relativePath) || !physicallyContained(root, owningDirectory, relativePath)
         || !fs.existsSync(path.join(root, relativePath)) || !fs.lstatSync(path.join(root, relativePath)).isFile()) {
@@ -578,8 +655,11 @@ function readContextSource(root, relativePath, role, findings, owningDirectory =
     }
 }
 
-/** Read caller-held continuation evidence. Authorization and unresolved decisions
- * are caller statements, never derived from task text, paths or profile discovery. */
+/**
+ * Read an optional caller-held full context delivery or receipt and validate its identity envelope.
+ * Reject malformed repository/task/profile/source fields as findings rather than trusting them for continuation.
+ * Authorization and unresolved-decision statements remain unverified caller evidence; parsing cannot create approval.
+ */
 function readExpectedContext(filename, findings) {
     if (!filename) return null;
     try {
@@ -607,9 +687,11 @@ function readExpectedContext(filename, findings) {
     }
 }
 
-/** List direct owned Markdown references for selected profiles. This is not a
- * recursive documentation crawler: activation is explicit, and the caller still
- * selects which referenced procedures apply to its actual task. */
+/**
+ * List sorted direct owned Markdown references from one explicitly selected profile's text.
+ * Ignore external/general-policy/other-owner references and leave malformed links to ordinary advisory diagnostics.
+ * This is no recursive instruction crawler: the caller must still read and select procedures applicable to its actual task.
+ */
 function profileWorkingReferences(root, profile, text) {
     const references = new Set();
 
@@ -632,9 +714,11 @@ function profileWorkingReferences(root, profile, text) {
     return [...references].sort();
 }
 
-/** Compare exact source identities and the caller's explicit task scope on resume.
- * A previous unresolved review stays visible until the caller reconciles its held
- * evidence; refreshing bytes alone cannot certify reading or renew authorization. */
+/**
+ * Compare held receipt repository/scope/selection/source identities with current context and append required reviews.
+ * Report added/changed/removed sources plus previously unresolved review; refreshing a hash cannot establish reading,
+ * resolve a conflict or renew authorization. The caller reconciles its held decision history before dependent work.
+ */
 function compareExpectedContext(root, expected, task, selected, sources, findings) {
     if (!expected) return;
     if (repositoryPathKey(path.resolve(expected.repository)) !== repositoryPathKey(fs.realpathSync(root))) {
@@ -664,10 +748,12 @@ function compareExpectedContext(root, expected, task, selected, sources, finding
     }
 }
 
-/** Produce current policy and optional profile context without a fingerprint,
- * baseline prerequisite, automatic profile activation or repository registry.
- * The caller owns receipt storage and task/approval history. Output exposes exact
- * source bytes and freshness evidence, not proof that a person or agent read them. */
+/**
+ * Assemble current governance, optional profile candidates and explicitly selected direct references for the caller.
+ * Inherit held selection/scope only through the validated receipt, validate owned paths and compare current source identities.
+ * Return source content plus a caller-held receipt preserving supplied authorization/unresolved statements verbatim.
+ * This context mode has no fingerprint/baseline prerequisite and provides neither host injection proof nor implementation approval.
+ */
 function buildAgentContext(root, discovery, options) {
     const findings = [...discovery.errors];
     const expected = readExpectedContext(options.expectedContext, findings);
@@ -737,9 +823,17 @@ function buildAgentContext(root, discovery, options) {
             'The caller must review applicable procedures and reconcile stale handoff evidence.']};
 }
 
+/**
+ * Inspect supported inline/reference Markdown destinations and report missing local targets with original locations.
+ * Live documents resolve against their own paths; mapped candidates/delta payloads resolve at final destinations and
+ * may see the staged overlay. Future candidates never conceal broken live links. External/fragment-only targets are
+ * excluded; decoding/filesystem failures can propagate, and this structural check does not validate heading anchors.
+ */
 function collectLinkErrors(root, markdownFiles, discovery) {
     const links = [];
     const errors = [];
+
+    // Candidate location changes link coordinates only for that candidate's mapped content, never for live guides.
 
     for (const relativePath of markdownFiles) {
         const absolutePath = path.join(root, relativePath);
@@ -790,6 +884,11 @@ function collectLinkErrors(root, markdownFiles, discovery) {
     return {links, errors};
 }
 
+/**
+ * Recognize a literal documented repository-path token using configured prefixes/root names and syntax exclusions.
+ * Remove supported quote/punctuation/fragment/line-number adornments while rejecting whitespace, placeholders and globs.
+ * Return a path-looking file/directory identity or null without checking existence or approving a new canonical owner.
+ */
 function normalizeRepositoryPathToken(rawToken, config) {
     let token = rawToken.trim().replace(/^["']|["']$/gu, '');
     if (!token || /\s/u.test(token) || /[{}$*<>|]/u.test(token)) {
@@ -814,8 +913,11 @@ function normalizeRepositoryPathToken(rawToken, config) {
     return token;
 }
 
-/** Read authored path occurrences once for live reports and assembled projections.
- * Filesystem presence does not affect the count of a documented local/generated path. */
+/**
+ * Collect recognized inline-code repository-path occurrences with original document/line identities.
+ * Count authored references regardless of whether a generated/local target currently exists in this checkout.
+ * Shared discovery feeds both live reports and reference-tree projections instead of maintaining two different scanners.
+ */
 function collectRepositoryPathReferences(root, config, markdownFiles) {
     const references = [];
     for (const relativePath of markdownFiles) {
@@ -836,9 +938,12 @@ function collectRepositoryPathReferences(root, config, markdownFiles) {
     return references;
 }
 
-/** Preserve fixed live-tree expectations while accounting for a deliberate document
- * projection. Its reference delta moves the expected count by the same amount, so
- * an existing source mismatch remains a finding rather than approving itself. */
+/**
+ * Check recognized documented paths against actual targets and exact configured generated/local allowances.
+ * Retain authored occurrence counts even when files exist; with referenceRoot, project count deltas while preserving
+ * inherited source mismatch against its configured expectation. Return findings and projection evidence without
+ * updating configuration, making files or allowing an omitted task tree to excuse an actually missing destination.
+ */
 function collectRepositoryPathErrors(root, config, markdownFiles, referenceRoot) {
     const references = collectRepositoryPathReferences(root, config, markdownFiles);
     const referenceOccurrences = referenceRoot
@@ -899,12 +1004,19 @@ function collectRepositoryPathErrors(root, config, markdownFiles, referenceRoot)
     return {references, allowlisted, errors, projection};
 }
 
+/**
+ * Find literal npm run references in maintained Markdown and compare names with actual package.json scripts.
+ * Return source occurrences, defined names and missing-script findings without running commands or certifying their behavior.
+ * JSON/read failures propagate rather than substituting an empty script inventory.
+ */
 function collectNpmScriptErrors(root, markdownFiles) {
     const packagePath = path.join(root, 'package.json');
     const packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
     const scripts = new Set(Object.keys(packageJson.scripts ?? {}));
     const references = [];
     const errors = [];
+
+    // Compare authored command names with executable package configuration without invoking any package script.
 
     for (const relativePath of markdownFiles) {
         const text = fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -929,9 +1041,11 @@ function collectNpmScriptErrors(root, markdownFiles) {
     return {references, definedScripts: [...scripts].sort(), errors};
 }
 
-/** Validate authored headers, configured verification identifiers and source
- * anchors using the existing metadata parser. Unavailable reads remain findings
- * so optional discovery can retain a marker's declared temporary ownership. */
+/**
+ * Validate nonexempt authored metadata fields, supported statuses, baseline identities, date spelling and source-anchor paths.
+ * Retain parsed records and report unavailable reads/missing headers as findings so optional profile ownership is not lost.
+ * This structural evidence checks declared anchors and identifiers, not source truth, calendar validity or actual review provenance.
+ */
 function validateMetadata(root, config, markdownFiles) {
     const errors = [];
     const records = [];
@@ -1005,6 +1119,7 @@ function validateMetadata(root, config, markdownFiles) {
             });
         }
 
+        // Anchors name maintained source owners; path existence is measurable, behavioral truth still needs reading.
         const anchors = (metadata['source-anchors'] ?? '')
             .split(';')
             .map(anchor => anchor.trim().replace(/^`|`$/gu, ''))
@@ -1028,6 +1143,10 @@ function validateMetadata(root, config, markdownFiles) {
     return {records, errors};
 }
 
+/**
+ * Compile each policy-configured stale-term pattern with global matching while retaining its declared flags/metadata.
+ * Malformed regex configuration throws; no replacement rule, source rewrite or interpretation of historical debt occurs here.
+ */
 function compileForbiddenTerms(config) {
     return (config.forbiddenTerms ?? []).map(term => {
         const flags = new Set((term.flags ?? '').split(''));
@@ -1039,12 +1158,19 @@ function compileForbiddenTerms(config) {
     });
 }
 
+/**
+ * Collect configured stale-term occurrences and compare exact file/term debt counts against maintained expectations.
+ * Normal mode records declared debt separately; strict mode reports those occurrences too while retaining count mismatch findings.
+ * Return bounded excerpts and source locations without rewriting wording, deleting history or treating debt registration as correctness.
+ */
 function collectStaleTerms(root, config, markdownFiles, strict) {
     const occurrences = [];
     const errors = [];
     const deferred = [];
     const terms = compileForbiddenTerms(config);
     const debtEntries = config.deferredStaleTerms ?? [];
+
+    // Retain every occurrence even when normal mode defers it, so debt-count drift cannot disappear from evidence.
 
     for (const relativePath of markdownFiles) {
         const text = fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -1072,6 +1198,7 @@ function collectStaleTerms(root, config, markdownFiles, strict) {
         }
     }
 
+    // Exact expected counts detect both new debt and stale allowances after wording has already been repaired.
     for (const debt of debtEntries) {
         const actualCount = occurrences.filter(
             occurrence => occurrence.termId === debt.termId && occurrence.path === debt.path,
@@ -1092,9 +1219,11 @@ function collectStaleTerms(root, config, markdownFiles, strict) {
     return {occurrences, deferred, errors};
 }
 
-/** Check the policy-owned source location and authored references. Equivalent source
- * expressions are deliberately not interpreted as runtime proof; synthetic application
- * tests exercise actual selection, while alias conflicts remain visible for human review. */
+/**
+ * Check the configured physical Help corpus/controller existence and flag references to retired Help aliases.
+ * Do not infer runtime trust boundaries from one source expression or stage a different canonical Help owner.
+ * Equivalent code composition and actual source selection remain application-review/test responsibilities, independent of this report.
+ */
 function validateCanonicalUserGuide(root, config, markdownFiles) {
     const errors = [];
     const canonical = config.canonicalUserGuideDirectory;
@@ -1135,10 +1264,11 @@ function validateCanonicalUserGuide(root, config, markdownFiles) {
     return errors;
 }
 
-/** Inspect the shared release publication declaration, without executing it.
- * Existing callers may additionally admit their configured explicit Help-tree
- * copy; the Help-authoring report retains its full-documentation-copy boundary.
- * Actual publisher byte preservation belongs to its isolated CLI regressions. */
+/**
+ * Recognize the maintained documentation-copy declaration or an optionally configured exact Help-tree copy in workflow text.
+ * For the generic publisher command, also require its contained regular executable source owner. Return structural wiring
+ * evidence only: no workflow executes and actual copied-byte preservation belongs to isolated publisher/runtime review.
+ */
 export function declaresDocumentationPublication(root, workflow, canonicalUserGuideDirectory = null) {
     if (/cp\s+-R\s+docs\s+release\/docs/u.test(workflow)) return true;
     if (canonicalUserGuideDirectory) {
@@ -1154,7 +1284,11 @@ export function declaresDocumentationPublication(root, workflow, canonicalUserGu
         && physicallyContained(root, '', publisher);
 }
 
-/** Report packaging declaration drift without controlling release continuation. */
+/**
+ * Read the configured release workflow and report absent maintained-document publication declarations.
+ * Return findings without executing packaging or controlling release continuation; recognized text does not prove that a package
+ * contains current reviewed Help bytes, which require the actual delivery owner's independent evidence.
+ */
 function validateReleaseBundle(root, config) {
     const errors = [];
     const workflowPath = path.join(root, config.releaseWorkflow);
@@ -1175,11 +1309,12 @@ function validateReleaseBundle(root, config) {
     return errors;
 }
 
-/** Classify maintained documentation from the explicit policy and discovered profiles. Findings
- * request human review; this diagnostic never moves/deletes documents or reinterprets
- * an ADR as permission to rewrite the governing policy. Non-Markdown assets are checked
- * too. Mapped guide candidates use their final category, while actual runtime Help
- * and decision owners remain physical canonical locations, never staging aliases. */
+/**
+ * Classify every maintained docs file/asset from policy-owned categories and discovered temporary task owners.
+ * Mapped ordinary guide candidates use final category paths; active policy, decisions and runtime Help retain physical
+ * canonical ownership. Report unclassified/misplaced material for human resolution without moving/deleting content,
+ * creating destinations or treating a historical decision as authority to amend governing policy.
+ */
 function validateDocumentClassification(root, config, discovery) {
     const classification = config.documentClassification;
     if (!classification || !Array.isArray(classification.rootAllowlist)
@@ -1258,6 +1393,7 @@ function validateDocumentClassification(root, config, discovery) {
         }
     }
 
+    // Audience/migration metadata is a second ownership check after physical files and staged targets are classified.
     for (const [relativePath, metadata] of metadataByPath) {
         const inHelp = relativePath.startsWith(`${classification.categories.userHelp}/`);
         const inProfile = owningTaskProfile(relativePath, discovery) !== null;
@@ -1278,9 +1414,12 @@ function validateDocumentClassification(root, config, discovery) {
     return errors;
 }
 
-/** Check active-plan syntax without interpreting decisions or modifying documents.
- * The same advisory report covers every named plan; historical exemptions require
- * both their physical history location and explicit historical metadata. */
+/**
+ * Check every named active plan's configured short current-status and numbered-phase Markdown structure.
+ * Only explicit historical metadata at the physical history owner exempts a plan. Remove the actual metadata span
+ * without hiding other comments, detect bounded retrospective payload patterns and preserve source locations.
+ * Return syntax findings without interpreting decisions, amending task authority or rewriting approved plans/history.
+ */
 function collectImplementationPlanErrors(root, config, markdownFiles) {
     const rules = config.implementationPlans;
     const errors = [];
@@ -1319,6 +1458,11 @@ function collectImplementationPlanErrors(root, config, markdownFiles) {
         const topLevel = [];
         let parent = '';
         let section;
+
+        /**
+         * Append a plan-structure/history/detail finding with its exact active-plan owner and one-based source line.
+         * The detail describes observable prose layout only; it does not decide implementation approval or erase prior evidence.
+         */
         function finding(type, line, detail) {
             errors.push({type, path: file, line, message: `${file}:${line} ${detail}`});
         }
@@ -1373,6 +1517,11 @@ function collectImplementationPlanErrors(root, config, markdownFiles) {
     return {plans, errors};
 }
 
+/**
+ * Compare the current computed fingerprint with the uniquely registered configured baseline identity.
+ * Report duplicate/missing/malformed registrations and source mismatch while returning the selected record and match flag.
+ * No baseline is rewritten, and matching bytes alone establish neither semantic correctness nor a maintainer's actual review.
+ */
 function validateCurrentBaseline(config, fingerprint) {
     const errors = [];
     const baselines = config.baselines ?? [];
@@ -1420,6 +1569,12 @@ function validateCurrentBaseline(config, fingerprint) {
     return {current, matches, errors};
 }
 
+/**
+ * Assemble ordinary or strict advisory documentation diagnostics from the shared inventories and configured policy.
+ * Combine fingerprint, metadata/profile, links/paths/scripts, stale-term, canonical Help, release, classification and plan findings.
+ * Return measured counts with actual source/debt/projection evidence; do not execute application checks or treat this report
+ * as a delivery gate, authorization receipt or proof that every behavioral claim in prose is true.
+ */
 function buildReport(root, config, strict, referenceRoot = null) {
     const markdownFiles = collectMarkdownFiles(root, config);
     const fingerprint = computeSourceFingerprint(root, config);
@@ -1435,6 +1590,7 @@ function buildReport(root, config, strict, referenceRoot = null) {
     const implementationPlans = collectImplementationPlanErrors(root, config, markdownFiles);
     const baseline = validateCurrentBaseline(config, fingerprint);
 
+    // Keep all diagnostic families visible in one report; a baseline mismatch cannot hide ordinary source findings.
     const errors = [
         ...baseline.errors,
         ...links.errors,
@@ -1494,6 +1650,11 @@ function buildReport(root, config, strict, referenceRoot = null) {
     };
 }
 
+/**
+ * Render an existing advisory report's scope, fingerprint, measured counts, findings and grouped deferred debt.
+ * Keep projected path expectations visible and explicitly nonblocking; printing changes neither source nor the underlying verdict.
+ * Machine-readable evidence remains with the report/optional JSON output owner.
+ */
 function printReport(report) {
     const summary = report.summary;
     console.log(`Surveyor documentation report (${report.mode} mode; advisory)`);
@@ -1533,6 +1694,12 @@ function printReport(report) {
     }
 }
 
+/**
+ * Validate CLI/repository/config prerequisites, select the explicit discovery/context/fingerprint/report mode and publish its output.
+ * Argument/missing-prerequisite failures use the existing unsuccessful tool status; ordinary diagnostic findings stay advisory.
+ * Write JSON only when explicitly requested and never execute work on import. Other parse/read failures retain their actual
+ * exception outcome rather than being silently converted into a clean report or invented authorization.
+ */
 function main() {
     let options;
     try {
@@ -1559,6 +1726,7 @@ function main() {
         return;
     }
 
+    // Explicit context/discovery modes avoid ordinary fingerprint/report prerequisites and preserve their own limits.
     const config = JSON.parse(fs.readFileSync(options.configPath, 'utf8'));
     if (options.profilesOnly || options.context) {
         const discovery = discoverTaskProfiles(options.root, config);

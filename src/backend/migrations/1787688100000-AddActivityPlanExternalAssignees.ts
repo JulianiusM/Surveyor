@@ -14,21 +14,36 @@
  * limitations under the License.
  */
 
-/** Add the historical Activity external-assignee policy flag with its disabled default.
- * The migration changes storage only; current Activity operations interpret and enforce eligibility. */
+/**
+ * Adds Activity's stored opt-in for assigning Profiles outside the plan's ordinary participant set.
+ * The historical flag defaults to disabled and is added only when the plan table exists. Reversal admits
+ * only its reconstructible disabled value before removing the column, preserving any enabled policy.
+ * TypeORM executes the schema step through its runner; actual external-assignment eligibility and
+ * relationship checks remain in feature operations rather than this storage migration.
+ */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
-import {
-    addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists, tableExists,
-} from '../modules/database/utils/migration-helper';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
+import {tableExists} from '../modules/database/utils/migrations/metadata';
 
 const TABLE = "activity_plans";
 const COLUMN = "allow_external_assignees";
 
+/**
+ * Owns the conditional allow_external_assignees column transition on Activity plans.
+ * Its stable name retains the historical optional-table behavior and disabled default. Shared migration
+ * helpers add/drop the field and enforce no-loss reversal; this class does not create assignments or
+ * change any existing participant membership when the schema becomes available.
+ */
 export class AddActivityPlanExternalAssignees1787688100000 implements MigrationInterface {
     name = "AddActivityPlanExternalAssignees1787688100000";
 
-    /** Add the default-disabled flag only when the Activity table exists. */
+    /**
+     * Add Activity's disabled external-assignee flag through the supplied connected runner.
+     * Return without DDL when activity_plans is absent; otherwise conditionally add nonnull tinyint storage
+     * with default zero, retaining an already present column. No assignments or participant rows are changed,
+     * and table inspection/addition failures propagate to TypeORM rather than being treated as absence.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // Preserve optional-table bootstrap and the original default for existing plans.
@@ -36,7 +51,12 @@ export class AddActivityPlanExternalAssignees1787688100000 implements MigrationI
         await addColumnIfNotExists(queryRunner, TABLE, COLUMN, "tinyint", "NOT NULL DEFAULT 0");
     }
 
-    /** Remove the historical external-assignee flag from an existing Activity table. */
+    /**
+     * Retire the external-assignee flag only when the existing plan table has no newer policy evidence.
+     * The supplied runner returns for an absent table and otherwise rejects null or nonzero flag values
+     * before conditional column removal. No enabled plan is silently disabled and no assignment is removed;
+     * shared guard or DDL failures leave their actual migration error visible.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Preserve optional-table bootstrap before dropping the added policy input.

@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
-import type {FrontendEventRegistrationWritesMethodBody} from '../../src/types/TestFrontendTypes';
+
+/** Exercise participant registration controls and generated commands against controlled Event projections.
+ * Supplied refresh callbacks expose parent-read success/failure separately from acknowledgement, preserving
+ * civil-date/diet drafts and unknown outcomes; whole Event-page dependencies and persistence have other owners. */
+
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {FrontendEventRegistrationWritesMethodBody} from '../../src/types/tests/TestFrontendTypes';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import EventRegistration from '../../src/frontend/features/event/EventRegistration.vue';
+import EventRegistration from '../../src/frontend/features/event/registration/EventRegistration.vue';
 import {useEventApi} from '../../src/frontend/features/event/api';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 import {
@@ -126,6 +131,9 @@ describe('Event participant registration', () => {
         }, {event, refresh}, `/event/${frontendEventId}?regToken=private%2Btoken`);
         cleanups.push(mounted.dispose);
         expect(mounted.request).not.toHaveBeenCalled();
+
+        // This component fixture supplies its parent's updated projection directly;
+        // the complete EventPage fixture owns the actual following-query witness.
         refresh.mockImplementation(async () => {
             await mounted.wrapper.setProps({event: {...event, registrationCount: 1,
                     registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
@@ -175,6 +183,9 @@ describe('Event participant registration', () => {
             return json({changed: true});
         }, {event, refresh});
         cleanups.push(mounted.dispose);
+
+        /** Perform a real generated Event GET and publish its result as the parent prop; a read can
+         * reconcile the controlled cancellation outcome without replaying the DELETE. */
         refresh.mockImplementation(async () => {
             const admitted = await useEventApi(mounted.context).event(event.id, mounted.context.capture());
             await mounted.wrapper.setProps({event: admitted});
@@ -285,6 +296,9 @@ describe('Event participant registration', () => {
         cleanups.push(mounted.dispose);
         const eventErrors = vi.fn();
         mounted.wrapper.vm.$.appContext.config.errorHandler = eventErrors;
+
+        /** Recover through the real generated Event reader before replacing the parent projection.
+         * The one-shot rejection below withholds that read so uncertainty must remain unresolved. */
         refresh.mockImplementation(async () => {
             const result = await useEventApi(mounted.context).event(event.id, mounted.context.capture());
             await mounted.wrapper.setProps({event: result});

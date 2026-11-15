@@ -1,10 +1,24 @@
+/**
+ * Preloads the installed production SSR entry and explicitly selected built route graphs for integration fixtures.
+ * The production renderer initializes before lazy chunks, and each requested prefix must match exactly one built
+ * module.
+ * This makes cold module availability an owned setup responsibility while real requests still construct their own app,
+ * actor and query context.
+ * It performs no HTTP request, schema initialization, rendering or admission and rejects missing/ambiguous builds.
+ */
+
 import {readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
 
-/** Prepare installed renderer code and the named lazy route graphs as suite
- * infrastructure. Create no app, document, request, actor, query or private state. */
+/**
+ * Initialize the production SSR entry, then preload exactly one built lazy route module for each supplied chunk-name
+ * prefix.
+ * Only the named graphs are loaded; a missing or ambiguous built chunk rejects fixture setup instead of accepting
+ * stale or unrelated output.
+ * This prepares module availability without creating an application, request, actor, document or query state.
+ */
 export async function prepareFrontendSsrModules(names: readonly string[]): Promise<void> {
 
     // Follow production's entry-before-route readiness through its actual owner.

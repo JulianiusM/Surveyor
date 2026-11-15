@@ -1,8 +1,17 @@
-/** Share saved list/Activity capacity arithmetic between server counters and browser assignment controls.
- * Callers retain feature exclusions, self-assignment authority and the canonical assignment count. */
+/**
+ * Owns the saved-capacity arithmetic shared by list/Activity server counters and browser controls.
+ * It reports open, full and overfilled state from the caller's canonical assignment count, using
+ * the established zero threshold for absent capacity. Feature exclusions, settings validation
+ * and self-assignment authorization remain with feature operations rather than this projection.
+ */
 
-/** Preserve the established zero threshold for absent capacity and independent numeric comparisons.
- * Noncomparable values are neither open nor full; validation remains the admitting caller's responsibility. */
+
+/**
+ * Compare assignedCount with the saved maxAssignees value and return independent capacity facts.
+ * Null/undefined capacity uses zero; equality is full, a strictly greater count is overfilled,
+ * and positiveCapacity describes the threshold itself. Independent comparisons preserve the
+ * established NaN behavior (neither open nor full). Callers validate settings and own permissions.
+ */
 export function listCapacityState(assignedCount: number, maxAssignees?: number | null) {
     const capacity = maxAssignees ?? 0;
     return {full: assignedCount >= capacity, open: assignedCount < capacity,

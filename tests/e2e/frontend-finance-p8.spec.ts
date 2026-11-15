@@ -1,13 +1,20 @@
+/**
+ * Exercises organizer Finance input, invoice decisions, allocation and participant coverage through mounted controls.
+ * Real admitted fixture commands establish original receipts and optional closed/settled shares before review;
+ * cancellation, explicit confirmation and stale revision rejection remain distinct from saved results.
+ * English/German form, geometry and lexical-value observations use the current frontend at desktop/phone widths.
+ * A controlled CDP response loss forwards one real expense before protecting its uncertain result from resubmission.
+ * Contexts and CDP gates retain their existing case-owned teardown; these workflows do not replace business validation.
+ */
+
+import type {FinanceViewContract} from '../../src/types/shared/ApiSchemas';
 import {openFinancePoolForE2E as openPool} from '../keywords/frontendFinanceE2EKeywords';
 import {readFinanceForE2E as readFinance} from '../keywords/frontendFinanceE2EKeywords';
-import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
-import type {
-    FrontendFinanceP8ReviewInvoice as ReviewInvoice, FrontendFinanceP8ReviewScene as ReviewScene,
-} from '../../src/types/TestInvoiceTypes';
-import type {components} from '../../src/types/api/v1';
+import type {FrontendFinanceP8ReviewInvoice as ReviewInvoice, FrontendFinanceP8ReviewScene as ReviewScene} from '../../src/types/tests/TestInvoiceTypes';
+
 import {
     submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture,
-    registerFinanceParticipantFixture,
+    registerFinanceParticipantFixture, observeFinanceResponsePause,
 } from '../keywords/frontendFinanceE2EKeywords';
 import {
     expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type TestInfo,
@@ -15,10 +22,8 @@ import {
 import {writeFile} from 'node:fs/promises';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import {
-    dismissFrontendSuccessNotifications, expectUsableFrontendLayout, readSecondaryInstructionColors,
-    readVisiblePresentation,
-} from '../keywords/e2eCoreKeywords';
+import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {readSecondaryInstructionColors, readVisiblePresentation} from '../keywords/presentation/inspection';
 import {createTranslator} from '../../src/common/localization/translator';
 
 test.use({actionTimeout: 10_000});
@@ -50,9 +55,6 @@ function proof(name = 'p8-receipt.pdf') {
     return {name, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nP8 original evidence\n%%EOF')};
 }
 
-/** An explicit case describes the existing operation, rather than reconstructing
- * business eligibility or a second invoice state machine inside the comparator. */
-
 /** Establish a saved closed pool and settlement through admitted fixture
  * commands before exercising later invoice changes in the browser. */
 async function closeReviewPoolFixture(request: APIRequestContext, eventId: string, poolId: string): Promise<void> {
@@ -78,7 +80,7 @@ async function closeReviewPoolFixture(request: APIRequestContext, eventId: strin
 
 /** Compare the complete saved share/settlement presentation while allowing its
  * explicit stale-display flag to reflect newly pending source changes. */
-function savedReviewShares(view: components['schemas']['FinanceView']) {
+function savedReviewShares(view: FinanceViewContract) {
 
     // The flag describes current pool inputs; it is not a saved balance, payment
     // or audit value. Every other admitted share field must remain unchanged.
@@ -88,8 +90,8 @@ function savedReviewShares(view: components['schemas']['FinanceView']) {
     });
 }
 
-/** Preserve each original and its raw browser measurements for independent
- * review against the separately recorded final native screenshots. */
+/** Attach raw measurements of the actual review surface and optionally its
+ * screenshot, preserving observed text, controls, styles and geometry. */
 async function captureReviewSurface(surface: Locator, info: TestInfo, name: string): Promise<void> {
 
     // Wait for the actual painted controls and fonts before retaining evidence.
@@ -109,8 +111,8 @@ async function captureReviewSurface(surface: Locator, info: TestInfo, name: stri
     await writeFile(info.outputPath(`${name}-presentation.json`), JSON.stringify(measured, null, 2));
 }
 
-/** Read the values and validation rules shared by the two real field sets.
- * NEW fields belong to the saved row on both surfaces; retroactive edits retain
+/** Read values and validation rules from inline or retroactive review fields.
+ * NEW drafts belong to the saved row; retroactive edits retain
  * their separate editing stage before the final frozen review. */
 async function reviewFieldContracts(surface: Locator, selectors: string[]) {
     const contracts = [];
@@ -248,6 +250,11 @@ async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poo
     // Inline Cancel closes only its summary, retaining the same row draft.
     // A dirty retroactive editor still requires its ordinary discard consent.
     let discarded = false;
+
+    /**
+     * Observe and accept the actual discard prompt, distinguishing it from nonmutating inline-summary
+     * cancellation.
+     */
     async function discardPreview(prompt: Dialog): Promise<void> {
         expect(prompt.type()).toBe('confirm');
         discarded = true;
@@ -265,6 +272,11 @@ async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poo
 }
 
 for (const width of [390]) {
+
+    /**
+     * Preview/cancel each decision before one confirmed command, preserving originals and any saved closed-pool
+     * balances.
+     */
     test(`preserves invoice review, accepted changes and closure at ${width}px`, async function compareInvoiceReview({page, browser, baseURL}, info) {
         test.setTimeout(180_000);
         const participant = await browser.newContext({baseURL});
@@ -365,12 +377,20 @@ for (const width of [390]) {
                 expect(await page.evaluate(() => performance.timeOrigin)).toBe(marker);
                 await dismissFrontendSuccessNotifications(page);
 
+                /**
+                 * Read this exact invoice's current admitted organizer projection for polling and
+                 * original-value checks.
+                 */
                 async function readSavedInvoice(): Promise<ReviewInvoice | undefined> {
                     return (await readFinance(page.request, event.id, true)).invoices.find(candidate => candidate.id === invoice.id);
                 }
             }
             expect(errors).toEqual([]);
 
+            /**
+             * Count actual invoice POST destinations for this pool without treating projection reads as
+             * commands.
+             */
             function recordReviewCommand(request: Request): void {
                 const path = new URL(request.url()).pathname;
                 if (request.method() === 'POST' && (path.startsWith(`${endpoint}/invoices/`)
@@ -383,6 +403,10 @@ for (const width of [390]) {
     });
 }
 
+/**
+ * Create an organizer-only pool and attributed expense, then reject a stale reviewed correction while retaining
+ * its draft.
+ */
 test('preserves organizer form information and completes pool creation, attributed entry and invoice review within the Vue document', async ({page, browser, baseURL}, info) => {
     test.setTimeout(180_000);
     const participant = await browser.newContext({baseURL});
@@ -414,8 +438,8 @@ test('preserves organizer form information and completes pool creation, attribut
         await submitFinanceInvoiceFixture(other.request, `${fixtureEndpoint}/invoices`,
             {amount: '9', description: 'P8 rejected receipt'}, proof('p8-rejected.pdf'));
 
-        // Each renderer exposes equivalent settings and optional-proof entry at
-        // desktop and phone widths. These captures preserve both real surfaces.
+        // Inspect actual settings and optional-proof entry at desktop and phone
+        // widths, retaining the mounted controls and their selected values.
         for (const width of [1280, 390]) {
             await page.setViewportSize({width, height: 900});
             const vue = await openPool(page, event.id, poolId);
@@ -541,7 +565,7 @@ test('preserves organizer form information and completes pool creation, attribut
         await expect(correction.locator('[name="correctedDescription"]')).toHaveValue('P8 cancelled source draft');
         await correction.getByRole('button', {name: 'Continue', exact: true}).click();
 
-        // A second actor changes saved inputs after review. Applying the captured
+        // A separate API command changes saved inputs after review. Applying the captured
         // revision must reject definitely and preserve the reviewed correction.
         expect((await financeFixtureRequest(page.request, 'POST', `${fixtureEndpoint}/settings`, {data: {sendCalculationEmails: false, roundUpShares: false, distribution: 'EQUAL', description: 'Concurrent pool settings'}})).status()).toBe(200);
         await correction.getByRole('button', {name: 'Confirm correction', exact: true}).click();
@@ -568,6 +592,10 @@ test('preserves organizer form information and completes pool creation, attribut
     }
 });
 
+/**
+ * Save allocation families separately, preserve a sibling adjustment draft and restrict participant coverage to
+ * its own payer.
+ */
 test('saves allocation forms separately, retains an additive draft during removal and keeps participant coverage restricted to its own payer', async ({page, browser, baseURL}, info) => {
     test.setTimeout(150_000);
     const participant = await browser.newContext({baseURL});
@@ -610,6 +638,7 @@ test('saves allocation forms separately, retains an additive draft during remova
             .toMatchObject({factor: '1.2500', isExempt: true});
         await allocation.getByRole('button', {name: 'Close', exact: true}).last().click();
 
+        // Removing a saved adjustment must leave the separate additive form's current draft untouched.
         await pool.getByRole('button', {name: 'Surcharges & rebates', exact: true}).click();
         const adjustments = page.getByRole('dialog');
         await adjustments.getByLabel('Participant', {exact: true}).selectOption(ownId);
@@ -694,6 +723,11 @@ test('saves allocation forms separately, retains an additive draft during remova
 });
 
 for (const width of [320]) {
+
+    /**
+     * Complete German organizer/participant form journeys with lexical drafts, saved reads and visible
+     * phone-width instructions.
+     */
     test(`completes German finance input, review and participant journeys with readable instructions at ${width}px`, async ({page, browser, baseURL}, info) => {
         test.setTimeout(150_000);
         const messages = createTranslator('de');
@@ -885,6 +919,10 @@ for (const width of [320]) {
     });
 }
 
+/**
+ * Lose one real expense's response, inspect saved history and release the draft only after explicit user
+ * acknowledgement.
+ */
 test('protects a committed organizer expense after response loss until deliberate history inspection without resubmission', async ({page, context}) => {
     test.setTimeout(90_000);
     const event = await createFrontendEventFixture(page.request);
@@ -902,13 +940,14 @@ test('protects a committed organizer expense after response loss until deliberat
     page.on('request', request => {if (request.method() === 'POST' && request.url().endsWith(endpoint)) requests++;});
     const interception = await context.newCDPSession(page);
     let pausedId: string | undefined;
+    const pause = observeFinanceResponsePause(interception, request => {pausedId = request.requestId;});
     try {
-        const paused = new Promise<TestPausedNetworkRequest>(resolve => interception.once('Fetch.requestPaused', resolve));
+
+        // Pause only response delivery; an independent admitted read below must find the single saved expense.
         await interception.send('Fetch.enable', {patterns: [{urlPattern: new URL(endpoint, page.url()).href, requestStage: 'Response'}]});
         const submit = expense.getByRole('button', {name: 'Add expense', exact: true});
         await submit.click();
-        const committed = await paused;
-        pausedId = committed.requestId;
+        const committed = await pause.waitForPause();
         expect(committed.responseStatusCode).toBe(200);
         await expect(submit).toBeDisabled();
         expect((await readFinance(page.request, event.id, true)).invoices.filter(invoice => invoice.description === 'P8 committed response lost')).toHaveLength(1);
@@ -918,6 +957,8 @@ test('protects a committed organizer expense after response loss until deliberat
         await expect(submit).toBeDisabled();
         await expense.locator('form').evaluate(form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})));
         expect(requests).toBe(1);
+
+        // Reading history does not itself permit another upload or discard the retained uncertain draft.
         await expense.getByRole('button', {name: 'Check invoice history', exact: true}).click();
         await expect(submit).toBeDisabled();
         await expect(expense.locator('[name="description"]')).toHaveValue('P8 committed response lost');
@@ -928,6 +969,7 @@ test('protects a committed organizer expense after response loss until deliberat
         expect(requests).toBe(1);
         expect((await readFinance(page.request, event.id, true)).invoices.filter(invoice => invoice.description === 'P8 committed response lost')).toHaveLength(1);
     } finally {
+        pause.dispose();
         if (pausedId) await interception.send('Fetch.continueResponse', {requestId: pausedId}).catch(() => undefined);
         await interception.send('Fetch.disable').catch(() => undefined);
         await interception.detach().catch(() => undefined);

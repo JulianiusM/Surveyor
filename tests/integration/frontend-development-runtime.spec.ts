@@ -1,3 +1,10 @@
+/**
+ * Integrates public static/manifest delivery and the frontend ownership plugin with actual Express and Vite APIs.
+ * Named temporary trees provide controlled public files, private neighbors, junctions and compressed sidecars;
+ * cases inspect real HTTP/build results and installed-mode initialization without starting application persistence.
+ * These component fixtures do not establish browser hydration or full source-server workflows, which have separate coverage.
+ */
+
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import http from 'node:http';
@@ -11,11 +18,16 @@ import {createFrontendAssets} from '../../src/backend/modules/frontendAssets';
 import {frontendBoundary} from '../../src/backend/modules/frontendBoundary';
 import {createPublicAssets} from '../../src/backend/modules/publicAssets';
 
+/** Restore per-case environment choices after their owned Vite/listener cleanup has run. */
 afterEach(() => { vi.unstubAllEnvs(); });
 
 const frontendFixtureBindAttempts = 8;
 
-/** Bind this actual fixture server without a reservation race or closing an initialized Vite owner. */
+/**
+ * Bind the supplied fixture server in the dynamic port range and return its Fetch-reachable origin.
+ * Retry only unbound EADDRINUSE failures up to the fixture limit; other failures propagate without
+ * closing/rebinding an initialized Vite owner. An inert consumed 404 verifies transport before tested requests.
+ */
 async function listenFrontendFixture(server: http.Server): Promise<string> {
 
     // The protocol's dynamic/private range avoids Fetch's restricted service ports.
@@ -57,7 +69,8 @@ async function listenFrontendFixture(server: http.Server): Promise<string> {
     return origin;
 }
 
-/** Remove only a fixture's canonical, directly owned temporary directory. */
+/** Resolve the supplied named fixture and temporary-root parent before recursive removal.
+ * An unexpected parent or prefix refuses cleanup; callers close their own Vite/listener before invoking it. */
 async function removeBoundaryFixture(directory: string, prefix: string): Promise<void> {
 
     // Resolve both parents before recursive removal. A junction or an unexpected
@@ -70,7 +83,13 @@ async function removeBoundaryFixture(directory: string, prefix: string): Promise
     await fs.rm(target, {recursive: true, force: true});
 }
 
+/** Register installed-file, source-HTTP/build ownership and representation-negotiation stories on isolated real owners. */
 describe('frontend public asset delivery', () => {
+
+    /**
+     * Mount both production static owners over a synthetic installed tree containing real private-target junctions.
+     * Require the ordinary public file while rejecting linked private bytes, sidecars, dependency paths and an aliased root.
+     */
     it('confines installed frontend and general static files to the public tree', async function confinesInstalledPublicFiles() {
         const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-public-boundary-'));
         const publicRoot = path.join(directory, 'public');
@@ -113,6 +132,10 @@ describe('frontend public asset delivery', () => {
         }
     });
 
+    /**
+     * Run the actual boundary plugin in Vite middleware over public and private fixture sources, including a junction.
+     * Require normal/absolute public URLs in a path with spaces while rejecting encoded, private, dependency and editor escapes.
+     */
     it('denies private files and dependency directories before real Vite HTTP transforms', async function deniesPrivateHttpFiles() {
         const {createServer} = await import('vite');
         const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-http-boundary with spaces-'));
@@ -166,6 +189,10 @@ describe('frontend public asset delivery', () => {
         }
     });
 
+    /**
+     * Build real source imports without writing output: the explicit shared media owner is public, private imports are refused.
+     * Repeat through a public-folder junction to ensure filesystem aliasing cannot grant browser graph ownership.
+     */
     it('rejects private sources and dependency paths in the actual browser build graph', async function rejectsPrivateBrowserImports() {
         const {build} = await import('vite');
         const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-browser-boundary-'));
@@ -201,6 +228,11 @@ describe('frontend public asset delivery', () => {
         } finally { await removeBoundaryFixture(directory, 'surveyor-browser-boundary-'); }
     });
 
+    /**
+     * Serve authored manifest files, compressed sidecars and a real font through the installed frontend middleware.
+     * Check decoded content plus representation headers for weighted/tied encodings, HEAD/revalidation and identity/encoded Range.
+     * Unlisted/missing files and invalid manifest escapes retain their separate fallback, refusal and construction contracts.
+     */
     it('negotiates prepared encodings and retains original, HEAD, Range and missing-asset delivery', async function servesPreparedEncodings() {
         const fontBytes = await fs.readFile('node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2');
         const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-frontend-assets-'));
@@ -310,6 +342,8 @@ describe('frontend public asset delivery', () => {
             expect(weighted.headers.get('content-encoding')).toBe('gzip');
             expect(await weighted.text()).toBe(source);
 
+
+            // Manifest eligibility controls sidecars independently of ordinary public-file presence.
             const unlisted = await fetch(`${origin}/assets/unlisted.js`, {headers: {'Accept-Encoding': 'br'}});
             expect(unlisted.headers.get('content-encoding')).toBeNull();
             expect(await unlisted.text()).toBe(source);
@@ -317,6 +351,8 @@ describe('frontend public asset delivery', () => {
             expect((await fetch(`${origin}/assets/entry-hash.js`, {
                 headers: {'Accept-Encoding': 'identity;q=0, br;q=0, gzip;q=0'},
             })).status).toBe(406);
+
+            // Reject escaping manifest input when constructing the owner, before any file delivery.
             for (const file of ['../outside.js', 'C:/outside.js']) {
                 await fs.writeFile(path.join(directory, '.vite/manifest.json'), JSON.stringify({entry: {file}}));
                 expect(() => createFrontendAssets(directory)).toThrow('Invalid frontend asset manifest path');
@@ -335,8 +371,14 @@ describe('frontend public asset delivery', () => {
 
 // Public source transport, real SSR and actual hydration share the managed
 // source-browser server. This database-free case protects installed mode.
+
+/** Register the installed-release control independently of the temporary public/source fixture servers above. */
 describe('Express-integrated frontend development', () => {
+
+    /** Production mode must refuse source Vite initialization even when the development opt-in variable is present. */
     it('does not initialize Vite in an installed production release', async () => {
+
+        // An unbound inert server is sufficient because the production guard must return before Vite creation.
         vi.stubEnv('NODE_ENV', 'production');
         vi.stubEnv('SURVEYOR_FRONTEND_DEV', '1');
         const server = http.createServer();

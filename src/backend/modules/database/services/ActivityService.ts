@@ -1,4 +1,5 @@
-import type {ItemAssignmentCount, DatabaseManagerAction} from '../../../../types/UtilTypes';
+import type {ItemAssignmentCount} from '../../../../types/shared/UtilityTypes';
+import type {DatabaseManagerAction} from '../../../../types/server/UtilTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -16,17 +17,21 @@ import type {ItemAssignmentCount, DatabaseManagerAction} from '../../../../types
  * limitations under the License.
  */
 
-import type {
-    AssignmentCandidate, ActivityCreationCompletion, ActivityPropertyPatch, ActivityRoleAssignmentReference,
-    ActivityAssignmentRoleReference, ActivitySlotPosition, ActivityCountString, ActivityParticipantRoleIds,
-    ActivityAssignedQuantityRow, ActivityRoleCapacityRow,
-} from '../../../../types/ActivityTypes';
-import type {CivilDateWindow} from '../../../../types/CivilDateTypes';
+/**
+ * Owns persistence and source evidence for the Activity root/slot/role/assignment graph and shared text.
+ * Controllers and feature operations retain eligibility, warning, allocation, information and admission
+ * decisions. Read snapshots and parent-before-child locks expose current evidence on one manager;
+ * loaded graph checks reject foreign roots without inventing policy. Requirement and recommendation
+ * collections remain with their separate DBAL owners, while this owner supplies their common graph.
+ */
+
+import type {AssignmentCandidate, ActivityCreationCompletion, ActivityPropertyPatch, ActivityRoleAssignmentReference, ActivityAssignmentRoleReference, ActivitySlotPosition, ActivityCountString, ActivityParticipantRoleIds, ActivityAssignedQuantityRow, ActivityRoleCapacityRow} from '../../../../types/server/ActivityTypes';
+import type {CivilDateWindow} from '../../../../types/shared/CivilDateTypes';
 
 import {Between, EntityManager, Equal, In, Not, Raw} from 'typeorm';
 
 import {toParticipantKey} from '../../../../common/activity/requirements';
-import {generateUniqueId, sameUuid, uuidKey} from '../../lib/util';
+import {generateUniqueId, sameUuid, uuidKey} from '../../lib/identity/uuid';
 import {sqlUuidEqual} from '../utils/textComparison';
 import {AppDataSource} from '../dataSource';
 import {ActivityAssignment} from '../entities/activity/ActivityAssignment';
@@ -40,7 +45,8 @@ import {EventRegistration} from '../entities/event/EventRegistration';
 import {Event} from '../entities/event/Event';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import * as entityAdminService from './EntityAdminService';
-import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
+import {preparedRootReference} from './EntityLifecycleService';
+import {RootIdentityScopeError} from '../errors';
 import { profileReference } from './UserService';
 
 /** Validate only the assignment graph already loaded by a concrete projection or locked source read. */
@@ -58,7 +64,7 @@ function assertActivityAssignmentReferences(assignment: ActivityAssignment | nul
 
 /**
  * Transaction ownership stays at the database boundary; the named callback belongs to
- * the controller and performs decisions between these reads and writes. A supplied manager
+ * the caller and performs decisions between these reads and writes. A supplied manager
  * must be reused by every operation so validation never observes a different transaction.
  */
 export async function withActivityTransaction<T>(work: DatabaseManagerAction<T>): Promise<T> {
@@ -76,7 +82,7 @@ export async function withActivityReadSnapshot<T>(work: DatabaseManagerAction<T>
  * Serialize linked-plan writers through their event before acquiring child locks, matching
  * event reassociation's parent-before-child order. Lock sibling roots and commitment rows too:
  * ordinary repository deletion remains simple and waits on these same database row locks.
- * A changed discovery relationship is returned for the controller to reject, never interpreted here.
+ * A changed discovery relationship is returned for the shared context feature to reject, never interpreted here.
  */
 export async function lockActivityContext(manager: EntityManager, planId: string) {
     const repo = manager.getRepository(ActivityPlan);
@@ -92,7 +98,7 @@ export async function lockActivityContext(manager: EntityManager, planId: string
     }
     const plan = await lockActivityPlan(manager, planId);
 
-    // Rejecting a concurrent reassociation is the controller's responsibility. Avoid taking
+    // Rejecting a concurrent reassociation belongs to the shared context feature. Avoid taking
     // locks in its new event before that decision, which would invert the parent lock order.
     if (plan && ((plan.eventId ?? null) === initialEventId || sameUuid(plan.eventId, initialEventId))) {
         await manager.getRepository(ActivitySlot).find({
@@ -120,7 +126,7 @@ export async function getLinkedActivityPlans(eventId: string, planId: string, ma
     });
 }
 
-/** Batched assignment data for controller-owned collision projections; no eligibility decisions. */
+/** Batched assignment data for feature-owned linked-plan collision projections; no eligibility decisions. */
 export async function getAssignmentsForPlans(planIds: string[], manager: EntityManager = AppDataSource.manager) {
     if (!planIds.length) return [];
     const assignments = await manager.getRepository(ActivityAssignment).find({
@@ -136,7 +142,7 @@ export async function lockActivityPlan(manager: EntityManager, planId: string): 
     return manager.getRepository(ActivityPlan).findOne({where: {id: preparedRootReference(planId)}, lock: {mode: 'pessimistic_write'}});
 }
 
-/** Lock the requested child rows after their plan root; absence is returned for controller interpretation. */
+/** Lock requested child rows after their plan root; absence is returned for the calling feature's interpretation. */
 export async function getLockedActivitySlots(manager: EntityManager, ids: string[]): Promise<ActivitySlot[]> {
     if (!ids.length) return [];
     return manager.getRepository(ActivitySlot).find({where: {id: In(ids)}, lock: {mode: 'pessimistic_write'}});
@@ -189,7 +195,7 @@ export async function saveActivityAssignmentRole(
     await roleRepo.save(roleRepo.create({assignment: {id: assignmentId}, role: {id: roleId}}));
 }
 
-/** Apply the controller's complete write set without interpreting recommendation rules. */
+/** Apply the recommendation feature's complete write set without interpreting its business rules. */
 export async function writeAssignmentChanges(
     manager: EntityManager, planId: string, removals: number[], additions: ActivityRoleAssignmentReference[],
 ): Promise<void> {
@@ -269,11 +275,12 @@ export async function ensureAssignment(
     return (await repo.save(ass)).id
 }
 
+/** Read this plan's named roles on the supplied manager, excluding the reserved default role by stored title. */
 export async function getAllRoles(planId: string, manager: EntityManager = AppDataSource.manager) {
     return manager.getRepository(ActivityRole).findBy({entity: preparedRootReference(planId), title: Not('default')});
 }
 
-/** Replace the supplied assignments' role links with a controller-validated set of IDs. */
+/** Replace supplied assignments' role links with the slot feature's validated set of IDs. */
 export async function replaceActivityAssignmentRoles(
     manager: EntityManager, assignmentIds: number[], entries: ActivityAssignmentRoleReference[],
 ): Promise<void> {
@@ -387,6 +394,7 @@ export async function deleteActivityPlan(id: string, manager: EntityManager = Ap
     await manager.getRepository(ActivityPlan).delete({id});
 }
 
+/** Discover owned plans with parent/owner relations; administration and participation use their separate predicates. */
 export async function getActivityPlansByProfileId(profileId: string) {
     return await AppDataSource.getRepository(ActivityPlan).find({
         where: {owner: {id: profileId}},
@@ -397,6 +405,7 @@ export async function getActivityPlansByProfileId(profileId: string) {
     });
 }
 
+/** Resolve the shared saved-assignment participation query for overview discovery. */
 export async function getActivityPlansByParticipant(profileId: string) {
     return getActivityParticipationQuery(profileId).getMany();
 }
@@ -422,6 +431,7 @@ export function getActivityParticipationQuery(profileId: string, manager: Entity
         );
 }
 
+/** Store the caller-selected description through the same sparse root writer used by other admitted properties. */
 export async function updateActivityPlanDescription(
     planId: string,
     description: string
@@ -438,7 +448,7 @@ export async function updateActivityPlanProperties(
     await manager.getRepository(ActivityPlan).update(planId, patch);
 }
 
-/** Read only: the controller decides whether an excluded slot makes a proposed range invalid. */
+/** Read only: the slot/property feature decides whether an excluded slot makes a proposed range invalid. */
 export async function hasActivitySlotsOutsideRange(
     manager: EntityManager, planId: string, startDate: string, endDate: string,
 ): Promise<boolean> {
@@ -455,6 +465,7 @@ export async function getActivityPlanTextFields(planId: string, manager: EntityM
     });
 }
 
+/** Read one nullable shared text field with its owning root for the caller's scope and method checks. */
 export async function getActivityPlanTextFieldById(id: string) {
     return await AppDataSource.getRepository(ActivityPlanTextField).findOne({
         where: {id},
@@ -464,6 +475,7 @@ export async function getActivityPlanTextFieldById(id: string) {
     });
 }
 
+/** Generate and save one shared text field under the admitted plan, returning the stored field for projection. */
 export async function createActivityPlanTextField(planId: string, title: string, text: string) {
     const repo = AppDataSource.getRepository(ActivityPlanTextField);
     const field = repo.create({
@@ -476,6 +488,7 @@ export async function createActivityPlanTextField(planId: string, title: string,
     return field;
 }
 
+/** Update text and, only when supplied, title; omission preserves the current title and actor policy remains caller-owned. */
 export async function updateActivityPlanTextField(id: string, text: string, title?: string) {
     const repo = AppDataSource.getRepository(ActivityPlanTextField);
     const updates: Partial<ActivityPlanTextField> = {text};
@@ -483,14 +496,17 @@ export async function updateActivityPlanTextField(id: string, text: string, titl
     await repo.update(id, updates);
 }
 
+/** Delete the already admitted shared field without changing any other plan content. */
 export async function deleteActivityPlanTextField(id: string) {
     await AppDataSource.getRepository(ActivityPlanTextField).delete(id);
 }
 
+/** Persist only the selected header reference; upload validation and filesystem cleanup belong to the image operation. */
 export async function updateHeaderImage(id: string, headerImg?: string | null) {
     await AppDataSource.getRepository(ActivityPlan).update(id, {headerImg});
 }
 
+/** Discover plans through the shared ownership/administrator predicate, independently of effective action grants. */
 export async function getManagedPlans(profileId: string) {
 
     // Ownership and explicit administration assignments define overview membership.
@@ -502,12 +518,13 @@ export async function getManagedPlans(profileId: string) {
 // Slot CRUD
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Adapt one admitted slot to the common batch persistence path and its established standalone transaction. */
 export async function addActivitySlot(planId: string, slot: Partial<ActivitySlot>, profileId: string) {
     await addActivitySlots(planId, [slot], profileId);
 }
 
 /** Save supplied slot records for one plan and creator through one manager.
- * Preserve supplied identifiers, dates and positions; the controller owns their
+ * Preserve supplied identifiers, dates and positions; the calling feature owns their
  * validation and the caller may already own the surrounding transaction. */
 export async function addActivitySlots(planId: string, slots: Partial<ActivitySlot>[], profileId: string, manager?: EntityManager) {
 
@@ -571,6 +588,7 @@ export async function getActivitySlotsFlat(planId: string, manager: EntityManage
     })) as (ActivitySlot & ItemAssignmentCount)[];
 }
 
+/** Group the scoped ordered slot/count projection by saved day, preserving query order within each group. */
 export async function getActivitySlots(planId: string, window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>) {
 
     // Group stored slots by day while preserving their existing query order.
@@ -588,6 +606,7 @@ export async function getActivitySlots(planId: string, window?: Pick<CivilDateWi
     return grouped;
 }
 
+/** Read a nullable slot on the selected manager; callers separately establish its root scope and current authority. */
 export async function getActivitySlotById(slotId: string, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(ActivitySlot).findOneBy({id: slotId});
 }
@@ -619,6 +638,7 @@ export async function updateActivitySlot(slotId: string, fields: Partial<Activit
     return result.affected === 1 || repo.existsBy({id: slotId});
 }
 
+/** Delete the admitted slot through the default manager, retaining its existing foreign-key dependent cleanup. */
 export async function deleteActivitySlot(slotId: string) {
     await AppDataSource.getRepository(ActivitySlot).delete(slotId);
 }
@@ -637,6 +657,7 @@ export async function reorderActivitySlots(planId: string, order: ActivitySlotPo
     );
 }
 
+/** Read the maximum stored position for this plan/day, using zero only when no position exists. */
 export async function getLastActivitySlotNumber(planId: string, date: string) {
     return (await AppDataSource.getRepository(ActivitySlot).maximum("pos", {
         entity: preparedRootReference(planId),
@@ -648,6 +669,7 @@ export async function getLastActivitySlotNumber(planId: string, date: string) {
 // Role-based assignment wrappers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Return this Profile's saved slot IDs within the plan and optional civil-day window, preserving stored memberships. */
 export async function getActivitySlotAssignments(planId: string, profileId: string,
     window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>) {
     const assignments = await AppDataSource.getRepository(ActivityAssignment).find({
@@ -816,6 +838,7 @@ export async function getParticipantRolesForPlan(planId: string, manager: Entity
     }));
 }
 
+/** Delete the already selected signup on the supplied manager and return native deletion evidence to its feature owner. */
 export async function deleteActivitySlotAssignment(assignId: number, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(ActivityAssignment).delete(assignId);
 }

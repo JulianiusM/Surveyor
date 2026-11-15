@@ -14,17 +14,18 @@
  * limitations under the License.
  */
 
-import type {
-    ProofMaintenanceLockOperation, InvoicePoolLockAction, InvoicePoolDistribution, InvoicePoolSubmissionState,
-    ProjectedInvoiceShare, InvoiceProofOperation, InvoiceFilePathRow, InvoiceFileIdentityRow,
-    InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow,
-    InvoiceTakeoverRow, InvoicePendingTakeoverRow,
-} from '../../../../types/InvoicePoolTypes';
+/** Persist invoice pools, their financial rows and proof ownership records without deciding feature admission.
+ * Feature callbacks retain business transitions and filesystem work; this owner supplies declared snapshots,
+ * Event-before-pool locks and raw relation operations. Supplied managers retain commit ownership, while the
+ * standalone wrappers open their stated transaction or advisory-lock connection. Stored aggregate refresh
+ * reuses the shared money helpers and does not apply a new participant calculation. */
 
-import type {DeferredDatabaseAction} from '../../../../types/UtilTypes';
+import type {ProofMaintenanceLockOperation, InvoicePoolLockAction, InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare, InvoiceProofOperation, InvoiceFilePathRow, InvoiceFileIdentityRow, InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow, InvoiceTakeoverRow, InvoicePendingTakeoverRow} from '../../../../types/server/InvoicePoolTypes';
+
+import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
 import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial} from 'typeorm';
 
-import { formatAmount, invoiceCostTotals, toAmount } from '../../lib/util';
+import {formatAmount, invoiceCostTotals, toAmount} from '../../../../common/lib/invoiceCosts';
 
 import {AppDataSource} from '../dataSource';
 import {Event} from '../entities/event/Event';
@@ -68,7 +69,7 @@ async function loadPool(poolId: string) {
 
 /**
  * Own the transaction and root lock without interpreting missing rows or deciding business policy.
- * The named controller-layer operation reads and writes through this module using the same manager.
+ * The named feature operation reads and writes through this module using the same manager.
  */
 export async function withLockedPool<T>(
     poolId: string,
@@ -93,16 +94,19 @@ export async function withLockedPool<T>(
     return AppDataSource.transaction("READ COMMITTED", runLocked);
 }
 
+/** Hold one pool row for the supplied transaction; the feature interprets a missing root. */
 async function lockPool(manager: EntityManager, poolId: string): Promise<EventInvoicePool | null> {
     return manager.getRepository(EventInvoicePool).findOne({
         where: {id: poolId}, lock: {mode: "pessimistic_write"},
     });
 }
 
+/** Persist the feature-selected pool state without opening a separate transaction or refreshing derived rows. */
 export async function savePool(pool: EventInvoicePool, manager: EntityManager): Promise<void> {
     await manager.getRepository(EventInvoicePool).save(pool);
 }
 
+/** Insert or update the supplied invoice values on the feature's manager and return its saved ORM row. */
 export async function saveInvoice(values: DeepPartial<EventInvoice>, manager: EntityManager): Promise<EventInvoice> {
     const repo = manager.getRepository(EventInvoice);
     return repo.save(repo.create(values));
@@ -214,6 +218,7 @@ export async function withProofMaintenanceLock<Result>(operation: DeferredDataba
     }
 }
 
+/** Persist an already selected share transition; settlement policy and aggregate refresh remain with the caller. */
 export async function saveShare(share: EventInvoiceShare, manager: EntityManager): Promise<void> {
     await manager.getRepository(EventInvoiceShare).save(share);
 }
@@ -272,6 +277,7 @@ export async function replaceSurcharges(poolId: string, values: InvoiceSurcharge
     if (rows.length) await repo.save(rows);
 }
 
+/** Delete the caller-selected takeover rows on its transaction, doing nothing for an empty selection. */
 export async function deleteTakeovers(ids: number[], manager: EntityManager): Promise<void> {
     if (ids.length) await manager.getRepository(EventPoolTakeover).delete(ids);
 }
@@ -298,19 +304,23 @@ export async function replaceTakeovers(poolId: string, values: InvoicePendingTak
     await insertTakeovers(poolId, rows, manager);
 }
 
+/** Insert the admitted participant adjustment using shared decimal formatting; return the saved row and generated ID. */
 export async function saveSurcharge(poolId: string, registrationId: number, amount: number, note: string, subtractFromPool: boolean, manager: EntityManager) {
     const repo = manager.getRepository(EventInvoiceSurcharge);
     return repo.save(repo.create({pool: {id: poolId}, registration: {id: registrationId}, amount: formatAmount(amount), note, subtractFromPool}));
 }
 
+/** Delete the caller-selected adjustment IDs on its transaction without recalculating saved shares. */
 export async function deleteSurcharges(ids: number[], manager: EntityManager): Promise<void> {
     if (ids.length) await manager.getRepository(EventInvoiceSurcharge).delete(ids);
 }
 
+/** Read one adjustment only within its supplied pool; return null for the feature's absence decision. */
 export async function getSurcharge(poolId: string, surchargeId: number, manager: EntityManager) {
     return manager.getRepository(EventInvoiceSurcharge).findOneBy({id: surchargeId, pool: {id: poolId}});
 }
 
+/** Delete the selected adjustment within its pool after the caller's locked admission. */
 export async function deleteSurcharge(poolId: string, surchargeId: number, manager: EntityManager): Promise<void> {
     await manager.getRepository(EventInvoiceSurcharge).delete({id: surchargeId, pool: {id: poolId}});
 }
@@ -338,6 +348,7 @@ export async function getExpiredInvoices(cutoffDate: string): Promise<EventInvoi
         .where({pool: {event: {endDate: LessThanOrEqual(cutoffDate)}}}).getMany();
 }
 
+/** Remove the retention owner's selected invoice IDs; proof-file retirement remains a separate feature operation. */
 export async function deleteInvoices(ids: number[], manager: EntityManager): Promise<void> {
     if (ids.length) await manager.getRepository(EventInvoice).delete(ids);
 }
@@ -457,10 +468,12 @@ export async function createPool(
         return saved.id;
     }
 
-    // The returned identifier belongs to a fully committed creation, including its assignment collection.
+    // Standalone creation commits before returning; a supplied manager keeps commit
+    // ownership with its caller after both root and assignment writes complete.
     return manager ? persistCreation(manager) : AppDataSource.transaction("READ COMMITTED", persistCreation);
 }
 
+/** Read pending takeover pairs with their registration relations in stable row order; applied evidence is separate. */
 export async function getTakeovers(poolId: string, manager: EntityManager = AppDataSource.manager) {
     return manager.getRepository(EventPoolTakeover).find({
         where: {pool: {id: poolId}},
@@ -520,14 +533,17 @@ export async function refreshPoolTotals(manager: EntityManager, poolId: string) 
     await poolRepo.save(pool);
 }
 
+/** Load the complete pool graph through the existing repeatable-read snapshot for feature-level ownership checks. */
 export async function getPoolWithInvoices(poolId: string) {
     return loadPool(poolId);
 }
 
+/** Return this pool's APPROVED invoice rows only, without choosing disclosure or advancing their status. */
 export async function getApprovedInvoices(poolId: string) {
     return AppDataSource.getRepository(EventInvoice).find({where: {pool: {id: poolId}, status: "APPROVED"}});
 }
 
+/** Read a pool-scoped invoice with participant and recorder contacts for the caller's admission or notification. */
 export async function getInvoiceWithRegistration(poolId: string, invoiceId: number, manager: EntityManager = AppDataSource.manager) {
     return manager.getRepository(EventInvoice).findOne({
         where: {id: invoiceId, pool: {id: poolId}},
@@ -547,6 +563,7 @@ export async function getPoolInformationReferences(poolId: string, manager: Enti
         .getRawMany<Pick<EventInvoicePool, 'id' | 'eventId'>>();
 }
 
+/** Read a pool-scoped saved share and payer contacts without interpreting balance or payment authority. */
 export async function getShareWithRegistration(poolId: string, shareId: number, manager: EntityManager = AppDataSource.manager) {
     return manager.getRepository(EventInvoiceShare).findOne({
         where: {id: shareId, pool: {id: poolId}},

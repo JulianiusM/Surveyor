@@ -1,7 +1,19 @@
-import {Column, Entity, Index} from 'typeorm';
-import {PermissionResourceRecord} from '../abstract/PermissionResourceRecord';
+/**
+ * Maps generic permission-offer definitions used by prepared link management and later qualified application.
+ * The actual resource, issuer evidence, token and remaining budget describe the fixed offer.
+ * Permission-link operations own current authority, token disclosure, expiry and atomic consumption;
+ * these offers remain distinct from Event registration bypass credentials.
+ */
 
-/** A fixed offer definition and current budget; it contains no claimant history. */
+import {Column, Entity, Index} from 'typeorm';
+import {PermissionResourceRecord} from '../abstract/permissions';
+
+/**
+ * Stores a resource-owned tracked UUID definition with a unique exact token and issuer Profile value.
+ * Issuer attribution deliberately has no creator-lifetime foreign key. Null remainingUses means
+ * Unlimited, while zero preserves an exhausted finite offer; expiry and revocation are separate
+ * current fields and no claimant history is stored.
+ */
 @Entity('permission_links')
 @Index('uk_permission_link_token', ['token'], {unique: true})
 @Index('idx_permission_link_resource', ['resourceType', 'resourceId'])

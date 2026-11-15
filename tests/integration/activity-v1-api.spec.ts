@@ -1,5 +1,18 @@
-import {getRecommendations} from '../../src/backend/modules/activity/recommendations';
-import {invalidateEventContext, projectActivityAssignees} from '../../src/backend/modules/activity/autoAssignment';
+
+/**
+ * Exercises versioned Activity controller operations against real ORM identities, grants and recommendation history.
+ * Cases protect generated projections, scoped comparison tokens, shared slot/text/requirements rules, queued generation
+ * and finite precommit completion evidence; one deletion story also crosses the actual HTTP route. Migration/trigger
+ * stories use the guarded schema explicitly. Direct actor fixtures do not establish login or browser interaction.
+ */
+
+import type {
+    ActivityCreateInputContract,
+    ActivityRecommendationReviewContract,
+    ActivityRequirementsInputContract,
+} from '../../src/types/shared/ApiSchemas';
+import {getRecommendations} from '../../src/backend/modules/activity/recommendations/recommendations';
+import {invalidateEventContext, projectActivityAssignees} from '../../src/backend/modules/activity/allocation/autoAssignment';
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
@@ -30,12 +43,12 @@ import {
 } from '../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger';
 import {ActivitySlotRole} from '../../src/backend/modules/database/entities/activity/ActivitySlotRole';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import type {components} from '../../src/types/api/v1';
-import type {PreparedApiJsonResponse} from '../../src/types/ApiTypes';
-import type {ApiActor} from '../../src/types/ApiServerTypes';
 
-import type {RecommendationGenerationOutcome} from '../../src/types/ActivityTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {PreparedApiJsonResponse} from '../../src/types/shared/ApiTypes';
+import type {ApiActor} from '../../src/types/server/ApiServerTypes';
+
+import type {RecommendationGenerationOutcome} from '../../src/types/server/ActivityTypes';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -46,37 +59,48 @@ let owner: Profile;
 let participant: Profile;
 let other: Profile;
 
+/** Supply a saved account/Profile as direct controller input without simulating Session or HTTP authentication. */
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
 
-function creation(eventId: string | null = null): components['schemas']['ActivityCreateInput'] {
+/** Build a fresh typed creation draft with fixed civil dates, one independently identified slot and optional Event linkage. */
+function creation(eventId: string | null = null): ActivityCreateInputContract {
     return {title: 'Camp duties', description: 'A saved description\nwith instructions', startDate: '2027-06-01', endDate: '2027-06-03', eventId,
         defaultPermissions: {public: PERM.ACCESS_VIEW, guest: 0, authenticated: 0, participant: 0},
         slots: [{id: randomUUID(), day: '2027-06-02', position: 0, title: 'Kitchen', description: 'Clean the kitchen',
             startTime: '09:00', endTime: '10:00', maxAssignees: 2}]};
 }
 
+/** Create through the versioned native operation and return its saved root/first slot, retaining actual admission/default writes. */
 async function fixture(eventId: string | null = null) {
     const {id} = await nativeActivity.createActivityPlan(creation(eventId), undefined, actor(owner));
     const slot = (await activityService.getActivitySlotsFlat(id))[0];
     return {id, slot};
 }
 
+/** Initialize this file's guarded schema and persist three independent organizer/participant account Profiles. */
 async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Activity organizer'});
     participant = await persistIntegrationProfile({name: 'Duty participant'});
     other = await persistIntegrationProfile({name: 'Other participant'});
 }
+
+// Track setup through settlement; case drain hooks fence later schema reuse without changing their framework budgets.
 beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 300_000);
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
+
+/** Drain registered database work before closing the datasource; native failures keep their original test verdict. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
+/** Register persisted versioned workflows with independent roots, shared saved actors and actual feature/DBAL owners. */
 describe('versioned Activity production operations', () => {
 
+    /** Exercise case aliases across role mappings, actor references, comparisons and assignment/recommendation projections.
+     * Stored references must agree physically while foreign-root and revoked-grant writes remain refused. */
     it('keeps UUID aliases coherent with canonical storage for roles, self membership, baselines and organizer removal', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         const member = await persistIntegrationProfile({name: 'Mixed identity participant'});
@@ -101,6 +125,8 @@ describe('versioned Activity production operations', () => {
         expect(roleMap).toContainEqual({participantKey: 'profile:' + member.id, roleIds: [role.id]});
         const view = (await nativeActivity.readActivityPlan(id.toUpperCase(), actor(member))).data;
         expect(view.slots[0]).toMatchObject({selfAssigned: true, roles: [expect.objectContaining({id: String(role.id), self: true})]});
+
+        // Saved recommendation and committed assignment projections must select the same loaded reference spelling.
         await recommendationService.saveRecommendations(id, [{itemId: slot.id.toUpperCase(), profileId: member.id.toUpperCase(),
             status: 'PENDING', operation: 'ASSIGN', manual: false}]);
         const review = await nativeActivity.readActivityRecommendations(id.toUpperCase(), actor(owner));
@@ -118,6 +144,8 @@ describe('versioned Activity production operations', () => {
         const assignment = (await activityService.getActivitySlotAssigneeRows(id))[0];
         await nativeActivity.removeActivityAssignment(id.toUpperCase(), String(assignment.id), actor(owner));
         expect(await activityService.getActivitySlotAssignments(id, member.id)).toEqual([]);
+
+        // Case-insensitive identity does not relax root containment or current method authority.
         const foreign = await fixture();
         await expect(nativeActivity.readActivitySlotBaseline(foreign.id.toUpperCase(), slot.id, actor(owner))).rejects.toMatchObject({status: 404});
         await adminService.addAdmin('activity', id, other.id, PERM.ITEM_EDIT_DESC);
@@ -126,6 +154,8 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.patchActivitySlot(id, slot.id.toUpperCase(), {description: 'Revoked'}, actor(other), delegated.editToken)).rejects.toMatchObject({status: 403});
     }));
 
+    /** Apply partial orders and repeated aliases using current tokens, preserving omitted slots and native repeated-position behavior.
+     * Foreign/stale refusals must leave the last valid token usable once, after which its changed baseline becomes stale. */
     it('resolves UUID aliases in partial Activity orders while retaining duplicate positions and foreign rejection', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivitySlot(id, {day: '2027-06-03', title: 'Second duty', description: '',
@@ -154,6 +184,8 @@ describe('versioned Activity production operations', () => {
         expect((await activityService.getActivitySlotById(slot.id))?.pos).toBe(10);
     }));
 
+    /** Distinguish mapping IDs from role IDs, retain unchanged quota rows and remove selected/all slot-role links through real edits.
+     * Reusable plan roles and existing signup-role history have separate lifetimes and must survive configuration removal. */
     it('retains selected role mappings and quotas while allowing every slot role to be removed', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivityRole(id, {name: 'Retained coordinator'}, actor(owner));
@@ -171,9 +203,24 @@ describe('versioned Activity production operations', () => {
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true, role: roles[0].title}, actor(participant));
         const assignments = await activityService.getActivitySlotAssigneeRows(id);
 
+
+        /** Submit these roles from a fresh baseline and require both role reads to share the actual held plan runner. */
         async function saveRoles(values: number[]): Promise<void> {
             const baseline = await nativeActivity.readActivitySlotBaseline(id, slot.id, actor(owner));
-            await nativeActivity.patchActivitySlot(id, slot.id, {roles: values.map(String)}, actor(owner), baseline.editToken);
+            const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+            try {
+                await nativeActivity.patchActivitySlot(id, slot.id, {roles: values.map(String)}, actor(owner), baseline.editToken);
+
+                // Observe real SQL and runner identities without replacing the metadata-backed role or transaction owners.
+                const heldRunner = queries.mock.calls.find(([sql]) => sql.includes('activity_plans') && /\bFOR UPDATE\s*$/iu.test(sql))?.[2];
+                const roleReads = queries.mock.calls.filter(([sql]) => sql.includes('FROM `activity_slot_role` `sr`')
+                    || sql.includes('FROM `activity_assignment_roles` `assignmentRole`'));
+                expect(heldRunner).toBeDefined();
+                expect(roleReads).toHaveLength(2);
+                for (const [, , runner] of roleReads) expect(runner).toBe(heldRunner);
+            } finally {
+                queries.mockRestore();
+            }
         }
         await saveRoles(selected);
         expect(await repository.find({where: {item: {id: slot.id}}, order: {id: 'ASC'}})).toEqual(original);
@@ -194,6 +241,8 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.updateActivitySlot(randomUUID(), {})).toBe(false);
     }));
 
+    /** Hold scheduled draining to inspect alias coalescing/stale job identity, then observe actual queued generation to completion.
+     * The executor may use its compiled worker or source fallback; this case checks job scope/schema and terminal state, not thread selection. */
     it('shares one admitted job across UUID aliases and invalidates the same record after real configuration reads', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'UUID job admission Event');
         await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
@@ -221,9 +270,11 @@ describe('versioned Activity production operations', () => {
             vi.useRealTimers();
         }
 
-        // The held stale job has fully drained; a fresh admitted job now exercises
-        // the actual worker and the original scoped/schema/COMPLETE observations.
+        // Drain the held stale job before a new admitted calculation runs through
+        // the coordinator/executor and publishes its scoped COMPLETE result.
         const queued = await nativeActivity.generateActivityRecommendations(id, actor(owner));
+
+        /** Poll the admitted job to its actual terminal state within the existing observation bound, propagating noncompletion. */
         const completion = (async function observeOwnedGeneration() {
             for (let attempt = 0; attempt < 100; attempt += 1) {
                 const current = await nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(owner));
@@ -242,12 +293,14 @@ describe('versioned Activity production operations', () => {
             expect((await completion).job.status).toBe('COMPLETE');
         } finally {
 
-            // An earlier schema/authority assertion cannot leave this real worker
-            // writing while another fixture restores schema or closes its pool.
+            // Await the observed generation outcome even when an earlier assertion
+            // rejects, before this case returns to shared fixture teardown.
             await completion.catch(() => undefined);
         }
     }));
 
+    /** Reject another actor's direct delete, then delete the owner's populated root through the real versioned HTTP router.
+     * Reloaded root, slots, text and memberships must be absent; the synthetic Session seed is not a login-workflow test. */
     it('deletes an owned plan with assignments and shared text through the HTTP adapter', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant));
@@ -256,11 +309,15 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.deleteActivityPlan(id, actor(other))).rejects.toMatchObject({status: 403});
         expect(await activityService.getActivityPlanById(id)).not.toBeNull();
 
+
+        // The local HTTP fixture supplies server-owned Session/context evidence around the actual deletion adapter.
         const context = 'activity-delete-context-123456789012345';
         const csrf = 'activity-delete-csrf-123456789012345678';
         const app = express();
         app.use(express.json());
         app.use(session({secret: 'activity-delete-http-fixture', resave: false, saveUninitialized: false}));
+
+        /** Persist the saved organizer and fixed transport tokens through the fixture's ordinary Session middleware. */
         app.post('/seed', function seedOwner(req, res) {
             req.session.profile = owner;
             req.session.auth = {user: owner.user!};
@@ -288,12 +345,16 @@ describe('versioned Activity production operations', () => {
         } finally {
             await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         }
+
+        // Durable cascade evidence is read after HTTP completion and listener shutdown.
         expect(await activityService.getActivityPlanById(id)).toBeNull();
         expect(await activityService.getActivitySlotsFlat(id)).toEqual([]);
         expect(await activityService.getActivityPlanTextFields(id)).toEqual([]);
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([]);
     }));
 
+    /** Populate every role-dependent family, rehearse repeated down/up and compare actual FK actions and saved rows.
+     * The restrictive predecessor must block real root deletion; restored cascades must permit it without losing rows during conversion. */
     it('migrates role-dependent cascades reversibly while retaining saved rows', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Deletion migration event');
         await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
@@ -312,11 +373,13 @@ describe('versioned Activity production operations', () => {
         const tables = ['activity_assignment_roles', 'activity_slot_role', 'activity_plan_requirements', 'activity_plan_requirement_overrides'];
         const migration = new CascadeActivityRoleDependents1792886400000();
         const runner = AppDataSource.createQueryRunner();
-        await runner.connect();
+        let connected = false;
         try {
+            await runner.connect();
+            connected = true;
 
-            // The old constraint reproduces the HAR failure even though every
-            // row also has a cascading assignment, slot or plan parent.
+            // A restrictive role FK blocks root cascade deletion even when the
+            // same row has a cascading assignment, slot or plan parent.
             const savedRows = [];
             for (const table of tables) {
                 const rows = await runner.query(`SELECT * FROM \`${table}\` WHERE role_id = ?`, [role.id]);
@@ -330,6 +393,8 @@ describe('versioned Activity production operations', () => {
             }
             await expect(nativeActivity.deleteActivityPlan(id, actor(owner))).rejects.toMatchObject({driverError: {code: 'ER_ROW_IS_REFERENCED_2'}});
 
+
+            // Reapply the reviewed cascade definition before proving row preservation and actual dependent deletion.
             await migration.up(runner);
             await migration.up(runner);
             for (const [index, table] of tables.entries()) {
@@ -342,11 +407,13 @@ describe('versioned Activity production operations', () => {
                 expect(await runner.query(`SELECT * FROM \`${table}\` WHERE role_id = ?`, [role.id])).toEqual([]);
             }
         } finally {
-            await migration.up(runner);
-            await runner.release();
+            try { if (connected) await migration.up(runner); }
+            finally { await runner.release(); }
         }
     }), 120_000);
 
+    /** Project a DST-adjacent civil-date range into explicit week/day literals while retaining stored slot dates and assignments.
+     * The versioned week contract remains separate from the existing native grouped-slot view. */
     it('projects civil weeks without changing the saved dates, assignments or native view', withIntegrationDatabaseFixture(async () => {
         const input = creation();
         input.startDate = '2027-03-27';
@@ -365,6 +432,8 @@ describe('versioned Activity production operations', () => {
         ]);
         expect(view).toMatchObject({startDate: input.startDate, endDate: input.endDate});
         expect(view.slots[0]).toMatchObject({id: slot.id, day: '2027-03-28', assignedCount: 1});
+
+        // Presentation must not rewrite the persisted civil dates or add versioned weeks to the native payload.
         const stored = (await activityService.getActivityPlanById(id))!;
         expect(stored).toMatchObject({startDate: input.startDate, endDate: input.endDate});
         expect((await activityService.getActivitySlotsFlat(id))[0].day).toBe('2027-03-28');
@@ -375,13 +444,15 @@ describe('versioned Activity production operations', () => {
         expect(native.slots['2027-03-28'][0].id).toBe(slot.id);
     }));
 
+    /** Save a current participant's explicit zero override and compare generated/private versus native requirement projections.
+     * Alias identity must retain that row, while duplicate/ineligible overrides and insufficient method grants remain refused. */
     it('projects private requirements and preserves zero overrides through the shared settings owner', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Requirement transport camp');
         const member = await persistIntegrationProfile({name: 'Duty participant'});
         await eventService.register(eventId, '2027-06-01', '2027-06-03', member.id);
         const {id} = await fixture(eventId);
         await AppDataSource.getRepository(Profile).update(member.id, {id: member.id.toUpperCase()});
-        const input: components['schemas']['ActivityRequirementsInput'] = {
+        const input: ActivityRequirementsInputContract = {
             assignmentMode: 'REQUIRED', generalRequiredShifts: 2, roundingMode: 'FLOOR', bindingDeadline: null,
             allowOverfillAfterFull: false, allowExternalAssignees: false, allowArrivalDayEvening: true,
             allowDepartureDayMorning: true, roleRequirements: [],
@@ -398,6 +469,8 @@ describe('versioned Activity production operations', () => {
         expect(data.calculationContext.participants).toContainEqual(expect.objectContaining({profileId: member.id}));
         expect(data.overrideTargets).toContainEqual(expect.objectContaining({profileId: member.id,
             label: member.name, nameIsFallback: false}));
+
+        // Shared saved identities survive API string conversion without exposing native-only fields or credentials.
         const nativeRequirements = await nativeActivity.getRequirements(id);
         expect(data.overrides[0].id).toBe(String(nativeRequirements.overrides[0].id));
         const nativeTarget = nativeRequirements.overrideTargets.find(target => target.profileId === member.id);
@@ -420,6 +493,8 @@ describe('versioned Activity production operations', () => {
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.capabilities.manageRecommendations).toBe(true);
     }));
 
+    /** Compare an actually empty saved name with literal names identical to authored fallback text.
+     * Only versioned display projections carry fallback provenance; requirement inputs and native payloads keep their existing values. */
     it('identifies authored participant fallbacks without changing literal names or native payloads', withIntegrationDatabaseFixture(async () => {
 
         // Ordinary user creation normalizes an empty name to its username.
@@ -466,6 +541,8 @@ describe('versioned Activity production operations', () => {
         expect((await activityService.getActivitySlotAssigneeRows(id).then(projectActivityAssignees))[slot.id]).toHaveLength(3);
     }));
 
+    /** Compare a read-only recovery snapshot with explicit workspace entry after its saved recommendation is already satisfied.
+     * Only deliberate entry reconciles APPLIED history; private grants and generation-mode refusal remain independent. */
     it('keeps recovery snapshots read-only while explicit entry retains native recommendation maintenance', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
@@ -480,6 +557,8 @@ describe('versioned Activity production operations', () => {
         expect(snapshot.recommendations[0]).not.toHaveProperty('entity');
         expect(snapshot.recommendations[0].profile).toEqual({id: participant.id, name: participant.name});
 
+
+        // The explicit entry flag alone requests the existing maintenance transition.
         const entered = await nativeActivity.readActivityRecommendations(id, actor(owner), true);
         expect(entered.recommendations).toEqual([]);
         expect((await recommendationService.getRecommendations(id))[0].status).toBe('APPLIED');
@@ -487,13 +566,15 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.generateActivityRecommendations(id, actor(owner))).rejects.toMatchObject({status: 409});
     }));
 
+    /** Review one generated rejection plus one new manual approval through preview and actual application.
+     * Saved provenance overrides the submitted manual flag, and only the approved reviewed participant receives an assignment. */
     it('retains generated provenance and applies only the submitted reviewed manual batch', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
             status: 'PENDING', operation: 'ASSIGN', manual: false}]);
         const loaded = await nativeActivity.readActivityRecommendations(id, actor(owner));
         const generated = loaded.recommendations[0];
-        const review: components['schemas']['ActivityRecommendationReview'] = {recommendations: [
+        const review: ActivityRecommendationReviewContract = {recommendations: [
                 {id: generated.id, itemId: slot.id, profileId: participant.id, status: 'REJECTED', operation: 'ASSIGN', manual: true},
                 {itemId: slot.id, profileId: other.id, status: 'APPROVED', operation: 'ASSIGN', manual: true},
             ]};
@@ -507,6 +588,8 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivitySlotAssignments(id, other.id)).toEqual([slot.id]);
     }));
 
+    /** Reject the application's precommit completion callback and reload assignment/history evidence.
+     * The original approved row must remain unapplied and no assignment may survive that transaction rejection. */
     it('rolls back assignments and applied history when completion preparation fails', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
@@ -514,6 +597,8 @@ describe('versioned Activity production operations', () => {
         const saved = (await recommendationService.getRecommendations(id))[0];
         const input = {recommendations: [{id: saved.id, itemId: slot.id, profileId: participant.id,
                 status: 'APPROVED' as const, operation: 'ASSIGN' as const, manual: true}]};
+
+        /** Fail only result preparation while the real application transaction still owns its writes. */
         await expect(nativeActivity.applyActivityRecommendations(id, input, actor(owner), function rejectCompletion() {
             throw new Error('Synthetic response preparation failure');
         })).rejects.toThrow('Synthetic response preparation failure');
@@ -521,6 +606,8 @@ describe('versioned Activity production operations', () => {
         expect((await recommendationService.getRecommendations(id))[0]).toMatchObject({id: saved.id, status: 'APPROVED'});
     }));
 
+    /** Fail only new generated inserts with a real trigger after preparing all finite application response variants.
+     * Applied assignment/history remain successful and select the already prepared failed-generation outcome, without replay. */
     it('returns a prepared applied success when real follow-up generation persistence fails', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Generation failure camp');
         for (const profile of [participant, other]) await eventService.register(eventId, '2027-06-01', '2027-06-03', profile.id);
@@ -545,6 +632,8 @@ describe('versioned Activity production operations', () => {
             triggerCreated = true;
             const result = await nativeActivity.applyActivityRecommendations(id, {recommendations: [{id: saved.id,
                     itemId: slot.id, profileId: participant.id, status: 'APPROVED', operation: 'ASSIGN', manual: true}]}, actor(owner),
+
+                /** Validate and serialize every finite outcome while application completion can still reject before commit. */
                 function prepareApplication(variants) {
                     prepared = prepareValidatedJsonVariants(request, 'applyActivityRecommendations', 200, variants);
                 });
@@ -559,6 +648,8 @@ describe('versioned Activity production operations', () => {
         }
     }));
 
+    /** Remove every slot from a linked plan and retain its root-level assignment-manager Rules destination.
+     * Standalone and item-only grant controls must not acquire that separate workspace capability. */
     it('retains the native linked Rules destination for assignment managers with no slots', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Empty linked schedule');
         const {id, slot} = await fixture(eventId);
@@ -576,6 +667,8 @@ describe('versioned Activity production operations', () => {
         expect((await nativeActivity.readActivityPlan(itemOnly.id, actor(other))).data.capabilities.rulesWorkspace).toBe(false);
     }));
 
+    /** Toggle a standalone automatic archival schedule with the owner and reject unrelated actors or Event-linked schedules.
+     * Pausing changes only the scheduling flag, without archiving the root or creating a child-owned parent schedule. */
     it('pauses/resumes only standalone schedules through the existing lifecycle owner', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         expect(await nativeActivity.readActivitySettings(id, actor(owner))).toMatchObject({capabilities: {manageAutomation: true}, archive: {hasAutomaticSchedule: true}});
@@ -591,6 +684,8 @@ describe('versioned Activity production operations', () => {
         expect((await activityService.getActivityPlanById(linked.id))?.autoArchivePaused).toBe(false);
     }));
 
+    /** Compare owner export authority with an independently admitted date-only editor, then add that editor's export grant.
+     * The next settings projection must observe the changed capability without broadening editable metadata fields. */
     it('projects fresh export authority and retains a date-only settings editor', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         expect((await nativeActivity.readActivitySettings(id, actor(owner))).capabilities.export).toBe(true);
@@ -602,6 +697,8 @@ describe('versioned Activity production operations', () => {
         expect((await nativeActivity.readActivitySettings(id, actor(other))).capabilities.export).toBe(true);
     }));
 
+    /** Compare the native method's existing assignment-management grant with the browser's additional metadata admission.
+     * A successful direct role creation must not silently grant the narrower browser presentation capability. */
     it('projects native role-creation browser admission independently of the unchanged server method', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_ASSIGNMENTS);
@@ -614,6 +711,8 @@ describe('versioned Activity production operations', () => {
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.capabilities.roleCreationAdmission).toBe(true);
     }));
 
+    /** Project independently visible title/capacity controls under broader modal metadata permission, then change the item grant.
+     * The inline admission flag must follow its own declared permission instead of deriving authority from field visibility. */
     it('keeps inline title/capacity admission separate from visible fields and the broader modal fallback', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         await adminService.addAdmin('activity', id, other.id, PERM.EDIT_TITLE | PERM.EDIT_CAPACITY | PERM.ITEM_EDIT_META);
@@ -623,6 +722,8 @@ describe('versioned Activity production operations', () => {
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.slots[0].capabilities.inlineMetadataAdmission).toBe(true);
     }));
 
+    /** Create a real plan with defaults, then derive an independent editable duplicate that omits assignments and header evidence.
+     * Retain permissive saved edit values, reject invalid copied creation before persistence and allow deliberate local correction. */
     it('creates native root/slot content, sharing and a fresh duplicate without assignments or history', withIntegrationDatabaseFixture(async () => {
         const input = creation();
         const {id} = await nativeActivity.createActivityPlan(input, undefined, actor(owner));
@@ -648,7 +749,7 @@ describe('versioned Activity production operations', () => {
         const editable = await nativeActivity.readActivityDuplicate(id, actor(owner));
         expect(editable.slots[0]).toMatchObject({title: '', maxAssignees: -2});
         expect(contractValidator('ActivityDuplicate')(editable)).toBe(true);
-        const copiedInput: components['schemas']['ActivityCreateInput'] = {title: editable.title, description: editable.description ?? '',
+        const copiedInput: ActivityCreateInputContract = {title: editable.title, description: editable.description ?? '',
             startDate: editable.startDate, endDate: editable.endDate, eventId: editable.eventId,
             slots: editable.slots, defaultPermissions: editable.defaultPermissions};
         expect(contractValidator('ActivityCreateInput')(copiedInput)).toBe(false);
@@ -673,6 +774,8 @@ describe('versioned Activity production operations', () => {
         }
     }));
 
+    /** Reject missing identity, unauthorized Event attachment and failed creation-result preparation before a root survives.
+     * Compare real root counts across these distinct failures rather than treating a rejected promise alone as rollback evidence. */
     it('rejects unauthorized creation/event attachment and rolls back a failed precommit response', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(ActivityPlan).count();
         await expect(nativeActivity.createActivityPlan(creation(), undefined, {})).rejects.toMatchObject({status: 401});
@@ -684,6 +787,8 @@ describe('versioned Activity production operations', () => {
         expect(await AppDataSource.getRepository(ActivityPlan).count()).toBe(before);
     }));
 
+    /** Compare a public detail projection with the owner's full participant/role view on the same populated schedule.
+     * Protected identities and removable handles stay absent without their grants, while authorized role IDs remain canonical. */
     it('omits participant names, attendance and removable handles without the corresponding grant', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant));
@@ -700,6 +805,8 @@ describe('versioned Activity production operations', () => {
         expect(JSON.stringify(hidden)).not.toContain(participant.name);
         expect(JSON.stringify(hidden)).not.toContain(participant.id);
 
+
+        // Authorized detail and edit-baseline projections independently expose their declared role/participant references.
         const visible = (await nativeActivity.readActivityPlan(id, actor(owner))).data;
         expect(visible.participants).toContainEqual(expect.objectContaining({name: participant.name, assignedShifts: 1}));
         expect(visible.slots[0].roles[0].assigneeName).toBe(participant.name);
@@ -711,6 +818,8 @@ describe('versioned Activity production operations', () => {
         expect(contractValidator('ActivityView')(visible)).toBe(true);
     }));
 
+    /** Grant only root/slot description editing on a restricted linked plan, keeping page-detail admission denied.
+     * Narrow baselines permit their own current writes, reject stale tokens and refuse fields outside the independent grant. */
     it('keeps page admission separate from method-only metadata and slot descriptions with stale-write rejection', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Restricted camp');
         const {id, slot} = await fixture(eventId);
@@ -730,6 +839,8 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivitySlotById(slot.id)).toMatchObject({title: 'Kitchen', description: 'Delegated kitchen instructions'});
     }));
 
+    /** Read a publicly granted slot-description baseline without detail authority and compare two captured anonymous contexts.
+     * Only the context that owns that baseline token may save its permitted field; no full plan is disclosed. */
     it('binds public field baselines to the captured context without disclosing the full linked plan', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Public editors');
         const {id, slot} = await fixture(eventId);
@@ -745,6 +856,8 @@ describe('versioned Activity production operations', () => {
         expect((await activityService.getActivitySlotById(slot.id))?.description).toBe('Public edit');
     }));
 
+    /** Fill a named role, reject its second occupant and distinguish sole-role membership from an independent ordinary signup.
+     * Releasing the role or the entire slot must remove only the corresponding real assignment relationships. */
     it('preserves named-role versus whole-slot membership and independent role quotas', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivityRole(id, {name: 'Coordinator'}, actor(owner));
@@ -766,6 +879,8 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([]);
     }));
 
+    /** Race two actual named-role commands for one quota and require one success plus one conflict.
+     * Separately install the retained SQL trigger and bypass feature admission to verify the database integrity backstop. */
     it('serializes competing named-role signups and retains the separate SQL integrity constraint', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivityRole(id, {name: 'Single coordinator'}, actor(owner));
@@ -780,8 +895,10 @@ describe('versioned Activity production operations', () => {
         // retained trigger explicitly to prove persistence still has its backstop.
         expect(await AppDataSource.query("SHOW TRIGGERS WHERE `Trigger` = 'trg_check_slot_role_limit'")).toEqual([]);
         const runner = AppDataSource.createQueryRunner();
-        await runner.connect();
+        let connected = false;
         try {
+            await runner.connect();
+            connected = true;
             await new UpdateCheckSlotRoleTrigger1785689525000().up(runner);
             const loser = results[0].status === 'rejected' ? participant : other;
             await expect(activityService.withActivityTransaction(manager =>
@@ -789,20 +906,26 @@ describe('versioned Activity production operations', () => {
                 .rejects.toThrow('Role capacity reached for this slot');
             expect(await activityService.getActivitySlotAssignments(id, loser.id)).toEqual([]);
         } finally {
-            await runner.query('DROP TRIGGER IF EXISTS trg_check_slot_role_limit');
-            await runner.release();
+            try { if (connected) await runner.query('DROP TRIGGER IF EXISTS trg_check_slot_role_limit'); }
+            finally { await runner.release(); }
         }
     }));
 
+    /** Change registration, external-assignee, occupancy, overfill and binding-deadline inputs on a real linked schedule.
+     * Each command/preview must follow the existing feature's current rule, including warned overfill and deadline refusal. */
     it('keeps external signup, capacity, overfill and deadline decisions with existing server owners', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Participant camp');
         const {id, slot} = await fixture(eventId);
         await expect(nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant))).rejects.toMatchObject({status: 403});
+
+        // Registration admits the first signup; opting outsiders in later still does not waive a full slot's hard cap.
         await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
         await activityService.updateActivitySlot(slot.id, {maxAssignees: 1});
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant));
         await AppDataSource.getRepository(ActivityPlan).update(id, {allowExternalAssignees: true});
         await expect(nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(other))).rejects.toMatchObject({status: 409});
+
+        // Explicit overfill changes capacity admission to a warning, while a later binding deadline freezes participant changes.
         await AppDataSource.getRepository(ActivityPlan).update(id, {allowOverfillAfterFull: true});
         expect((await nativeActivity.previewActivityAssignment(id, slot.id, {}, actor(other))).warnings).toContainEqual({type: 'over_capacity'});
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(other));
@@ -811,6 +934,8 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.setActivityAssignment(id, slot.id, {assigned: false}, actor(participant))).rejects.toMatchObject({status: 403});
     }));
 
+    /** Preview a collision with a private sibling, change its committed time and reject the old warning-confirmation digest.
+     * A fresh review may apply while preserving both assignments and withholding protected sibling identifiers/details. */
     it('requires a fresh exact warning review after a sibling commitment changes and hides private sibling details', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Interlinked camp');
         await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
@@ -818,11 +943,15 @@ describe('versioned Activity production operations', () => {
         const second = await fixture(eventId);
         await nativeActivity.setActivityAssignment(second.id, second.slot.id, {assigned: true}, actor(participant));
         await adminService.updatePerms('activity', second.id, {public: 0, participant: 0, authenticated: 0, guest: 0});
+
+        // Collision existence remains visible, but the inaccessible sibling's identifying details must be omitted.
         const preview = await nativeActivity.previewActivityAssignment(first.id, first.slot.id, {}, actor(participant));
         expect(preview.warnings).toContainEqual(expect.objectContaining({type: 'overlap', overlapDetails: [], conflicts: []}));
         expect(preview.overlapConfirmation).toBeTruthy();
         expect(JSON.stringify(preview)).not.toContain(second.id);
         expect(JSON.stringify(preview)).not.toContain(second.slot.id);
+
+        // Any changed committed collision context requires a new exact review before assignment writes.
         await activityService.updateActivitySlot(second.slot.id, {startTime: '09:15', endTime: '10:00'});
         await expect(nativeActivity.setActivityAssignment(first.id, first.slot.id, {assigned: true, overlapConfirmation: preview.overlapConfirmation}, actor(participant))).rejects.toMatchObject({status: 409});
         expect(await activityService.getActivitySlotAssignments(first.id, participant.id)).toEqual([]);
@@ -832,12 +961,16 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivitySlotAssignments(second.id, participant.id)).toEqual([second.slot.id]);
     }));
 
+    /** Use a participant's shared-text edit grant through UUID aliases while rejecting a foreign root, title editing and stale evidence.
+     * The owning organizer may still remove the field through its actual scoped operation. */
     it('keeps participant text grants across UUID aliases while rejecting foreign and stale fields', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         await nativeActivity.createActivityTextField(id, {title: 'Instructions', text: 'Bring water'}, actor(owner));
         const textFields = (await nativeActivity.readActivityPlan(id, actor(participant))).data.textFields;
         expect(textFields).toHaveLength(1);
         const field = textFields![0]!;
+
+        // Root containment and independent title authority are checked before an alias-based text save can succeed.
         const foreign = await fixture();
         await expect(nativeActivity.patchActivityTextField(foreign.id.toUpperCase(), field.id.toUpperCase(), {text: 'Foreign'}, actor(owner), field.editToken))
             .rejects.toMatchObject({status: 404});
@@ -849,6 +982,8 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivityPlanTextFieldById(field.id)).toBeNull();
     }));
 
+    /** Submit another plan's real slot, text and assignment handles to scoped deletion commands and require absence refusals.
+     * The untouched owner plan's printable schedule must still contain its saved slot and private information field. */
     it('rejects cross-plan slot/text/assignment identifiers and preserves printable schedule ownership', withIntegrationDatabaseFixture(async () => {
         const first = await fixture();
         const second = await fixture();

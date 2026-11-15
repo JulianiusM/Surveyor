@@ -161,10 +161,14 @@ run complete Vitest, every client-browser and built E2E file, the separate disab
 source-browser integration and executable tooling. Independent stages continue after assertion failures; a failed
 prerequisite stops dependent work. Each browser lifetime retains separate reports, screenshots and traces.
 
-The complete runner overlaps independent work within seven framework-worker reservations. Database-free Vitest uses
-two workers; each integration partition uses one worker and serializes its own files. Required Node files and
-advisory Node/content checks share one sequential lane. A separate browser reservation starts alongside those
-lanes rather than waiting for a schema lane. One browser worker runs client, built, disabled-login,
+The complete runner overlaps independent work within four framework-worker reservations. Database-free Vitest uses
+one worker by default; `SURVEYOR_DATABASE_FREE_WORKERS` accepts one, two or three. Each integration partition uses
+one worker and serializes its own files. Required Node files and
+advisory Node/content checks share one sequential lane. The exact `tests/unit/frontend-generation.spec.ts` owner
+runs once afterward in the same database-free project, after other Vitest shards and the Node/content lane drain,
+including after failures. It retains the configured database-free worker count and separate cache, coverage and
+blob reports; report replay includes this trailing shard. The browser lane shares these reservations and starts
+when capacity is available. One browser worker runs client, built, disabled-login,
 advisory browser and source-browser phases in order. Source serving waits for every Vitest, report-replay and
 content cache writer to finish. All admitted children settle before the aggregate closes, including after failures.
 
@@ -227,7 +231,7 @@ tests/frontend/**/*.spec.ts
 tests/integration/**/*.spec.ts
 ```
 
-The configuration uses the Node environment and loads `tests/support/env.ts`. The `database-free` project runs
+The configuration uses the Node environment and loads `tests/env.load.ts`. The `database-free` project runs
 isolated unit/client files and scoped server-component integration with bounded workers. Windows uses separate
 processes after observed native threaded-worker exits without a test result; Linux CI retains threads. The same
 concurrency bound, fresh file isolation and UTC environment apply to both pools; the native exit's precise cause
@@ -299,7 +303,7 @@ A current factory-backed pattern is:
 
 ```typescript
 import {describe, expect, it} from 'vitest';
-import {buildDateTotals} from '../../src/backend/modules/lib/util';
+import {buildDateTotals} from '../../src/backend/modules/lib/calendar';
 import {createDateTotalsCase} from '../factories/dateTotalsFactory';
 
 describe('event registration date totals', () => {
@@ -535,9 +539,9 @@ workflow own that sequence and reporting; this exception does not change other t
 | Directory | Contract |
 |---|---|
 | `tests/factories/` | Build valid production-shaped inputs, entities, expected projections, and E2E form data. |
-| `tests/keywords/` | Reusable workflow and assertion functions shared by specs. |
+| `tests/keywords/` | Feature workflows and shared identity, resource, presentation and HTTP subdomains. |
 | `tests/fixtures/` | Static fixture assets or seed material. |
-| `tests/support/` | Runner environment loading and integration database lifecycle. |
+| `tests/support/` | Runner setup and separate guarded integration/built-E2E database lifetimes. |
 
 Use a factory when several tests share a non-trivial valid shape. Keep overrides explicit so the important difference is visible in the spec. Use a keyword when several tests repeat a meaningful public workflow, not merely to hide all arrange/act/assert details.
 

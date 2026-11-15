@@ -1,15 +1,25 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
+
+/** Exercise Overview, Help and Event-picker read/navigation lifetimes through mounted production owners.
+ * Held HTTP/discovery results, query observers and clocks distinguish current authority, retained drafts,
+ * typed resource identity and write acknowledgement from later delivery; no fixture proves database effects. */
+
 import type {
-    TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNavigationPhase,
-    TestFrontendRefreshNavigationKind, TestFrontendRefreshNavigationStage,
-    FrontendRefreshNavigationWritesPathMethod, FrontendRefreshNavigationAuthorityItemsSelected,
-    FrontendRefreshNavigationOptions as Options,
-} from '../../src/types/TestFrontendTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
-import type {EntityCardWithActions, OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/UserTypes';
+    EntityCardContract,
+    EventPickerOptionContract,
+    EventPickerOptionsContract,
+    HelpPageDataContract,
+    OverviewCardContract,
+    OverviewRegionContract,
+    PackingListViewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNavigationPhase, TestFrontendRefreshNavigationKind, TestFrontendRefreshNavigationStage, FrontendRefreshNavigationWritesPathMethod, FrontendRefreshNavigationAuthorityItemsSelected, FrontendRefreshNavigationOptions as Options} from '../../src/types/tests/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendEventPickerSource} from '../../src/types/browser/FrontendUiTypes';
+import type {EntityCardWithActions, OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/server/UserTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -20,20 +30,20 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey, useFrontend} from '../../src/frontend/app/context';
-import {helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
-import {refetchFreshQueries} from '../../src/frontend/app/queryCache';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
-import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
+import {helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queries/queryKeys';
+import {refetchFreshQueries} from '../../src/frontend/app/queries/queryCache';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
+import {ObsoleteRequestError} from '../../src/frontend/app/transport/errors';
 import {useHelpApi} from '../../src/frontend/features/help/api';
 import {useOverviewApi} from '../../src/frontend/features/overview/api';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
 import PackingPage from '../../src/frontend/features/packing/PackingPage.vue';
-import EventPicker from '../../src/frontend/components/EventPicker.vue';
+import EventPicker from '../../src/frontend/components/forms/EventPicker.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
 import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
-import OverviewCard from '../../src/frontend/components/EntityCard.vue';
-import AppNavigationDropdown from '../../src/frontend/components/AppNavigationDropdown.vue';
-import ActionButton from '../../src/frontend/components/ActionButton.vue';
+import OverviewCard from '../../src/frontend/components/entity/EntityCard.vue';
+import AppNavigationDropdown from '../../src/frontend/components/shell/AppNavigationDropdown.vue';
+import ActionButton from '../../src/frontend/components/feedback/ActionButton.vue';
 import App from '../../src/frontend/app/App.vue';
 
 beforeAll(() => prepareFrontendInputContracts([
@@ -55,14 +65,14 @@ beforeAll(() => prepareFrontendInputContracts([
 const profileId = '11111111-1111-4111-8111-111111111111';
 const eventId = '22222222-2222-4222-8222-222222222222';
 const otherId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'refresh-context-1234567890', csrfToken: 'refresh-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: profileId, name: 'Owner'}, profiles: [{id: profileId, name: 'Owner'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const event: components['schemas']['EventPickerOption'] = {id: eventId, title: 'Authorized camp',
+const event: EventPickerOptionContract = {id: eventId, title: 'Authorized camp',
     startDate: '2026-10-07', endDate: '2026-10-08', archived: true, description: null, deadlinePassed: false};
 const card: EntityCardWithActions = {
     id: otherId, type: 'survey', title: 'Latest survey', description: null, url: '/survey/' + otherId,
@@ -70,7 +80,7 @@ const card: EntityCardWithActions = {
     archived: false, inheritedArchived: false, visibility: 'default', overviewHidden: false,
     capabilities: {archive: false, restore: false, duplicate: false, remove: false},
 };
-const packing: components['schemas']['PackingListView'] = {
+const packing: PackingListViewContract = {
     entityType: 'packing', id: eventId, title: 'Shared equipment', description: null,
     headerUrl: null, headerVersion: null, orderToken: '"order"', currentEventId: null, currentEventUrl: null,
     archived: false, inheritedArchived: false,
@@ -87,24 +97,28 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Encode the selected controlled JSON/status with the current fixture actor's response evidence. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': session.context}});
 }
 
+/** Hold external delivery independently of production cancellation until the case releases its outcome. */
 function deferred<T>() {
     let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(finish => { resolve = finish; });
     return {promise, resolve};
 }
 
+/** Bind a controlled discovery reader to actor/locale/filter/page cache keys; the real picker owns admission. */
 function pickerSource(search: FrontendEventPickerSource['search']): FrontendEventPickerSource {
     return {search,
         pageKey: (actor, locale, filters, query) => ['selection-fixture', actor, locale, filters, query],
         filterKey: (actor, locale, filters) => ['selection-fixture', actor, locale, filters]};
 }
 
-function region(request: Request): components['schemas']['OverviewRegion'] {
+/** Project the requested page/search/event filter into a bounded two-card fixture, without a server lookup. */
+function region(request: Request): OverviewRegionContract {
     const query = new URL(request.url).searchParams;
     const page = Number(query.get('page') ?? 1);
     return {collection: 'owner', region: 'main', q: query.get('q') ?? '', type: 'all', availableTypes: ['survey'],
@@ -126,7 +140,8 @@ function readFailure(status: number, representation: TestFrontendRefreshNavigati
     return new Response(JSON.stringify(body), {status, headers});
 }
 
-function eventRegion(request: Request): components['schemas']['OverviewRegion'] {
+/** Vary root versus grouped-parent membership using the requested Event filter, preserving the base page fixture. */
+function eventRegion(request: Request): OverviewRegionContract {
     const view = region(request);
     const parent = {...card, id: eventId, type: 'event' as const, title: 'Camp', url: '/event/' + eventId,
         children: {matching: 1, total: 1}};
@@ -142,8 +157,10 @@ function filterChoices(element: ParentNode) {
         selected: button.getAttribute('aria-pressed')}));
 }
 
-/** Replace the external HTTP/discovery boundary only. Router, query cancellation, command
- * lifecycle and rendered controls remain their production implementations. */
+/** Mount the selected owner with a local router/query context and controlled HTTP/discovery boundary.
+ * Optional preparation starts joined reads before mounting; reactive props and prior history expose
+ * disposal/reuse. AppDialog alone is a slot container, so this helper establishes no modal focus behavior.
+ * Registered teardown unmounts components before canceling reads and disposing the context lifetime. */
 async function mounted(component: Component, props: Record<string, unknown>,
     handler: TestValueCallback<Request, Promise<Response>> = async request => json(region(request)),
     path = '/users/dashboard', previous = '/before', shell?: Component, prepare?: TestValueConsumer<ReturnType<typeof createFrontendContext>>) {
@@ -172,6 +189,8 @@ async function mounted(component: Component, props: Record<string, unknown>,
         context.start()();
     });
     await flushPromises();
+
+    /** Publish caller-owned prop changes through the mounted owner, then wait for Vue's render turn. */
     async function update(values: Record<string, unknown>): Promise<void> {
         Object.assign(componentProps, values);
         await nextTick();
@@ -183,7 +202,7 @@ describe('Overview Packing lifecycle actions', () => {
     it('opens hidden regions from initial and same-page query navigation without losing their filters', async () => {
         const {wrapper, router, request} = await mounted(OverviewPage, {}, async request => {
             const query = new URL(request.url).searchParams;
-            const value: components['schemas']['OverviewRegion'] = {
+            const value: OverviewRegionContract = {
                 collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegionName,
                 q: query.get('q') ?? '', type: 'all', availableTypes: [],
                 page: 1, childPage: 1, eventId: query.get('eventId'), pageSize: 24,
@@ -252,7 +271,7 @@ describe('Overview Packing lifecycle actions', () => {
         const confirmation = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
         vi.stubGlobal('confirm', confirmation);
         let writes = 0;
-        const packingCard: components['schemas']['OverviewCard'] = {...card, type: 'packing',
+        const packingCard: OverviewCardContract = {...card, type: 'packing',
             url: `/packing/${card.id}`, inheritedArchived: action.inherited,
             capabilities: {...card.capabilities, archive: !action.restore, restore: action.restore}};
         const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
@@ -312,6 +331,9 @@ describe('Overview contextual menu progress', () => {
             let freshRead = false;
             let recovery = false;
             const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
+
+                /** Capture one typed command, then hold its follow-up read separately; explicit recovery
+                 * returns the ordinary region without replaying the acknowledged gesture. */
                 async function deliverCardGesture(captured): Promise<Response> {
                     if (captured.method !== 'GET') {
                         writes++;
@@ -470,7 +492,7 @@ describe('Overview independent schedule controls', () => {
 
     it('does not invent independent schedules for any of the four unscheduled card families', async () => {
         const types = ['packing', 'drivers', 'survey', 'activity'] as const;
-        const unscheduled: components['schemas']['OverviewCard'][] = types.map(type => ({...card, type,
+        const unscheduled: OverviewCardContract[] = types.map(type => ({...card, type,
             url: `/${type}/${card.id}`, automation: undefined, capabilities: {...card.capabilities, archive: true}}));
         const {wrapper, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
             async request => json({...region(request), availableTypes: [...types], items: unscheduled,
@@ -635,7 +657,7 @@ describe('visible resource recovery', () => {
     it('rechecks a cached missing Help topic on cold Back in the reused route component', async function admitsHelpBack() {
         let missing = true;
         let rejectedTopicReads = 0;
-        const article: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Readmitted guide',
+        const article: HelpPageDataContract = {locale: 'en', title: 'Readmitted guide',
             content: '<p>A readmitted task.</p>', docsList: [], docsGroups: [], currentDoc: 'fixture', toc: []};
         async function readHelpTopic(request: Request): Promise<Response> {
             if (new URL(request.url).searchParams.get('doc') === 'missing') {
@@ -664,6 +686,9 @@ describe('visible resource recovery', () => {
         const held = deferred<Response>();
         let reads = 0;
         let pending: Promise<unknown> | undefined;
+
+        /** Keep the resource result shared by the preexisting query and mounted observer while allowing
+         * session rereads to complete; joining must not manufacture a second resource dispatch. */
         async function readJoinedRegion(request: Request): Promise<Response> {
             if (new URL(request.url).pathname === '/api/v1/session') return json(session);
             reads++;
@@ -749,6 +774,9 @@ describe('visible resource recovery', () => {
         const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
         const bootstrap = deferred<Response>();
         let recovered = false;
+
+        /** Hold session resumption independently of the admitted detail; recovery toggles only the
+         * session result so the real barrier/cooldown owns whether another detail read can dispatch. */
         async function readPacking(request: Request): Promise<Response> {
             if (new URL(request.url).pathname === '/api/v1/session') return recovered ? json(session) : bootstrap.promise;
             return json(packing);
@@ -862,6 +890,9 @@ describe('visible resource recovery', () => {
         let machineSignal: AbortSignal | undefined;
         let translatedSignal: AbortSignal | undefined;
         let reads = 0;
+
+        /** Capture machine and translated read signals on separate held deliveries, while one same-actor
+         * preference acknowledgement supplies German; the context chooses which query family retires. */
         async function readSelectedProjection(request: Request): Promise<Response> {
             const path = new URL(request.url).pathname;
             if (path === '/api/v1/locale') return json({...session, locale: 'de'});
@@ -932,11 +963,14 @@ describe('visible resource recovery', () => {
 
     it('preserves admitted picker reads during bootstrap and keeps terminal discovery explicitly recoverable',
         async function preservesPickerReadLifetime() {
-            const options = deferred<components['schemas']['EventPickerOptions']>();
+            const options = deferred<EventPickerOptionsContract>();
             const bootstrap = deferred<Response>();
             let signal: AbortSignal | undefined;
             let denied = false;
             let sessionReads = 0;
+
+            /** Hold the first admitted option read and expose its signal; later calls can reject or recover
+             * without changing the picker owner, letting session resume and deliberate Retry differ. */
             const search = vi.fn<FrontendEventPickerSource['search']>(async function readAdmittedOptions(_query, _scope, currentSignal) {
                 signal = currentSignal;
                 if (search.mock.calls.length === 1) return options.promise;
@@ -1284,7 +1318,7 @@ describe('visible resource recovery', () => {
     ])('adopts the native canonical search after successful submission when the URL q remains $query', async value => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
         let initial = true;
-        let confirmed!: components['schemas']['OverviewRegion'];
+        let confirmed!: OverviewRegionContract;
         async function read(request: Request): Promise<Response> {
             const result = region(request);
             if (initial) { initial = false; return json(result); }
@@ -1355,7 +1389,7 @@ describe('visible resource recovery', () => {
             type: undefined, page: undefined, childPage: undefined, eventId: undefined};
         const rawKey = overviewKeys.region(session.context, 'en', parameters);
         const canonicalKey = overviewKeys.region(session.context, 'en', {...parameters, q: 'fixture'});
-        const projection = context.queryClient.getQueryData<components['schemas']['OverviewRegion']>(rawKey)!;
+        const projection = context.queryClient.getQueryData<OverviewRegionContract>(rawKey)!;
 
         // Normal navigation writes these equivalent observations. Exercise the
         // actual cache transition without assuming cross-key object identity or
@@ -1505,7 +1539,7 @@ describe('visible resource recovery', () => {
 
 describe('selected-event authority', () => {
     it('renders a title-only admitted choice without inferred calendar or archive facts', async () => {
-        const titleOnly: components['schemas']['EventPickerOption'] = {id: eventId, title: 'Title-only choice'};
+        const titleOnly: EventPickerOptionContract = {id: eventId, title: 'Title-only choice'};
         const search = vi.fn<FrontendEventPickerSource['search']>(async () => ({items: [titleOnly], selected: titleOnly,
             nextCursor: null, supportsDetailFilters: false}));
         const {wrapper} = await mounted(EventPicker,
@@ -1547,7 +1581,7 @@ describe('selected-event authority', () => {
     });
 
     it('does not restore a retired selection when its old discovery resolves after a new selection', async () => {
-        const first = deferred<components['schemas']['EventPickerOptions']>();
+        const first = deferred<EventPickerOptionsContract>();
         const next = {...event, id: otherId, title: 'Current camp'};
         const search = vi.fn(async (query: Parameters<FrontendEventPickerSource['search']>[0]) =>
             query.selectedId === eventId ? first.promise : {items: [], selected: next, nextCursor: null});
@@ -1588,9 +1622,8 @@ describe('native overview search and history', () => {
         expect(reads).toBe(3);
     });
 
-// Each status and unusable format reaches this actual consumer once. The
-    // transport suite owns complete wire classification; repeating their full
-    // Cartesian product here does not exercise a different projection lifetime.
+    // The selected unusable 401 HTML response exercises this consumer's retained
+    // projection lifetime. The transport suite owns broader wire classification.
     it.each(([
         {status: 401, representation: 'html'},
         {status: 403, representation: 'malformed'},
@@ -1739,7 +1772,7 @@ describe('native overview search and history', () => {
         expect(wrapper.get('[data-last-successful-refresh] time').attributes('datetime')).toBe(recoveredTime.toISOString());
     });
 
-it.each([400])('recovers an unusable %s read through the mounted observer within the approved interval', async status => {
+    it.each([400])('recovers an unusable %s read through the mounted observer within the approved interval', async status => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         let unavailable = false;
         const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async current => {
@@ -1796,7 +1829,7 @@ it.each([400])('recovers an unusable %s read through the mounted observer within
         expect(request).toHaveBeenCalledTimes(3);
     });
 
-it.each([403])('retires denied region filter variants before a later navigation read (%s)', async status => {
+    it.each([403])('retires denied region filter variants before a later navigation read (%s)', async status => {
         const held = deferred<Response>();
         let denied = false;
         let destination!: Request;
@@ -1856,8 +1889,8 @@ it.each([403])('retires denied region filter variants before a later navigation 
 
     it('cancels a held region target on denial and restores the current observer only through a fresh read', async () => {
         const held = deferred<Response>();
-        const unrelatedRead = deferred<components['schemas']['OverviewRegion']>();
-        const translatedRead = deferred<components['schemas']['OverviewRegion']>();
+        const unrelatedRead = deferred<OverviewRegionContract>();
+        const translatedRead = deferred<OverviewRegionContract>();
         let target!: Request;
         let denied = false;
         const {wrapper, context, router} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async request => {
@@ -2169,7 +2202,7 @@ it.each([403])('retires denied region filter variants before a later navigation 
         expect(request).toHaveBeenCalledTimes(2);
     });
 
-it('resumes a cancelled read when quick typing returns to the original search', async () => {
+    it('resumes a cancelled read when quick typing returns to the original search', async () => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         const {wrapper, router, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'});
         const input = wrapper.get('input[type="search"]');
@@ -2273,7 +2306,7 @@ it('resumes a cancelled read when quick typing returns to the original search', 
 
 describe('shared native disclosure interaction', () => {
     it('keeps a readable card navigable without fabricating lifecycle or parent archive context', async () => {
-        const ordinary: components['schemas']['EntityCard'] = {...card};
+        const ordinary: EntityCardContract = {...card};
         delete ordinary.capabilities;
         delete ordinary.archived;
         delete ordinary.inheritedArchived;
@@ -2338,7 +2371,7 @@ describe('mixed-family Overview integration', () => {
 
     /** Supply one bounded response from HTTP, keeping the mounted production
      * card grid, generated decoders and independently owned feature APIs intact. */
-    function mixedRegion(request: Request, items: components['schemas']['OverviewCard'][]) {
+    function mixedRegion(request: Request, items: OverviewCardContract[]) {
         return {...region(request), availableTypes: families.map(family => family.type), pageSize: 12,
             totalEntities: 5, regionEntities: items.length, matchingEntities: items.length,
             totalCards: items.length, hasNext: false, items};
@@ -2643,7 +2676,7 @@ describe('mixed-family Overview integration', () => {
 
         /** Use the visible card action rather than invoke component internals;
          * the real disclosure, command lock and confirmation stay adopted. */
-        async function choose(label: string, type: components['schemas']['OverviewCard']['type']): Promise<void> {
+        async function choose(label: string, type: OverviewCardContract['type']): Promise<void> {
             const rendered = wrapper.get(`article[data-type="${type}"]`);
             const action = rendered.findAll('button').find(button => button.text() === label)!;
             expect(action, label).toBeDefined();
@@ -2836,7 +2869,7 @@ describe('mixed-family Overview integration', () => {
     it('dispatches every typed deletion and its exact success key in one mixed region', async () => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const cards = mixedCards().map(item => ({...item, headerUrl: null, headerVersion: null}));
-        const deleted = new Set<components['schemas']['OverviewCard']['type']>();
+        const deleted = new Set<OverviewCardContract['type']>();
         const writes: string[] = [];
         const keys = ['event.deleted', 'packing.deleted', 'drivers.deleted', 'survey.deleted', 'activity.deleted'] as const;
         const {wrapper, root, router, context, request} = await mounted(OverviewRegion,
@@ -2873,6 +2906,8 @@ describe('mixed-family Overview integration', () => {
             url: `/${family.type}/${otherId}`, capabilities: {...card.capabilities, remove: true}};
         const writes: string[] = [];
 
+        /** Acknowledge the captured DELETE while leaving the read representation controlled; the held
+         * router guard, rather than storage simulation, isolates failed destination delivery and its Retry. */
         async function serveDeletion(request: Request): Promise<Response> {
             if (request.method === 'DELETE') {
                 writes.push(new URL(request.url).pathname);

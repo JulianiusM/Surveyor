@@ -1,11 +1,26 @@
-import type {ActivityNativeCalendarCalendarComparisonsZoneStartDate} from '../../src/types/TestDomainTypes';
+/**
+ * Compares shared civil-calendar arithmetic with actual Activity/Event presentation across real Node timezone
+ * settings.
+ * One isolated child loads production modules and evaluates UTC, Berlin and Los Angeles dates around DST, an ordinary
+ * period and an early-year boundary.
+ * Independently stated week/day/label results distinguish civil dates from instant timestamps, and observed offsets
+ * establish that multiple effective zones were exercised.
+ * The bounded child owns timezone changes without mutating Vitest workers or opening a database; this suite does not
+ * render a Vue component or initialize HTTP.
+ */
+
+import type {ActivityNativeCalendarCalendarComparisonsZoneStartDate} from '../../src/types/tests/TestDomainTypes';
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {describe, expect, it} from 'vitest';
 
-/** Run the shared civil calendar and actual Vue presentation in an
- * isolated Node process. Its timezone changes never modify Vitest's workers,
- * disposable database setup or another suite's established UTC contract. */
+/**
+ * Run real shared calendar and Activity/Event presentation modules once in an isolated ts-node child.
+ * The embedded script varies only the child's TZ and returns observed civil weeks, labels, timestamps and effective
+ * offsets for independent expectations.
+ * Propagate launch/nonzero failures and decode successful JSON; the existing child budget bounds a stuck comparison
+ * without changing worker timezone or opening persistence.
+ */
 function calendarComparisons() {
     const script = `
         const {addCivilDays, civilDateWeeks} = require('./src/common/lib/civilDate');
@@ -45,10 +60,21 @@ function calendarComparisons() {
     return JSON.parse(result.stdout) as Array<ActivityNativeCalendarCalendarComparisonsZoneStartDate>;
 }
 
+/**
+ * Compare real timezone-sensitive presentation with independently stated civil weeks and labels from one
+ * isolated source-module child.
+ */
 describe('civil calendar and timestamp presentation', () => {
+
+    /**
+     * Inspect twelve zone/date observations, literal clipped Monday weeks and localized labels, then
+     * distinguish civil dates from viewer-zone timestamps.
+     */
     it('keeps common weeks and Vue creation identical across real timezone/DST transitions and instant boundaries', () => {
         const results = calendarComparisons();
         expect(results).toHaveLength(12);
+
+        // Keep expected grouping independent of production stepping, including both DST windows and an early-year Monday boundary.
         const expectedWeeks = {
             '2027-03-20': [
                 {start: '2027-03-15', days: ['2027-03-20', '2027-03-21']},
@@ -63,6 +89,8 @@ describe('civil calendar and timestamp presentation', () => {
             '2030-06-01': [{start: '2030-05-27', days: ['2030-06-01', '2030-06-02']}],
             '1000-01-01': [{start: '0999-12-30', days: ['1000-01-01', '1000-01-02']}],
         };
+
+        // Check shared arithmetic and browser presentation against the same literal civil oracle in every effective child timezone.
         for (const result of results) {
             expect(result.projection.length, result.zone + ' ' + result.startDate).toBeGreaterThan(0);
             expect(result.projection, result.zone + ' ' + result.startDate + ' ' + result.endDate)

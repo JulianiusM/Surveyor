@@ -1,4 +1,12 @@
-import type {UtilityIdentityRow, EntityType} from '../../../../types/UtilTypes';
+/**
+ * Owns polymorphic root identity, Event relationship and lifecycle persistence across the closed root inventory.
+ * Shared schema metadata drives bounded reads, physical-key preparation and deterministic parent/root
+ * locks. Callbacks interpret nullable facts and decide authorization; this DBAL preserves their selected
+ * transaction, snapshot and receipt boundaries without choosing HTTP errors or effective permission policy.
+ */
+
+import {RootIdentityScopeError} from '../errors';
+import type {UtilityIdentityRow, EntityType} from '../../../../types/shared/UtilityTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -7,21 +15,17 @@ import type {UtilityIdentityRow, EntityType} from '../../../../types/UtilTypes';
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {
-    ArchiveTargetAction, ArchiveTransactionEntry, ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry,
-    ArchiveTarget, LockedArchiveContext, LockedEventChildOperation, LockedRootOperation, RootLifecycleDescriptor,
-    RootEventReference, LockedRootReference, RootEndDateRow,
-} from '../../../../types/ArchiveTypes';
+import type {ArchiveTargetAction, ArchiveTransactionEntry, ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext, LockedEventChildOperation, LockedRootOperation, RootLifecycleDescriptor, RootEventReference, LockedRootReference, RootEndDateRow} from '../../../../types/server/ArchiveTypes';
 import {
     EntityManager, EntityTarget, Equal, In, IsNull, LessThanOrEqual, MoreThan, Raw, Repository,
     type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder,
 } from 'typeorm';
 
 import {archiveKey} from '../../archive/policy';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
 import {AppDataSource} from '../dataSource';
 import settings from '../../settings';
-import {BaseEntity} from '../entities/abstract/BaseEntity';
+import {BaseEntity} from '../entities/abstract/resources';
 import {ActivityPlan} from '../entities/activity/ActivityPlan';
 import {DriversList} from '../entities/drivers/DriversList';
 import {Event} from '../entities/event/Event';
@@ -197,6 +201,7 @@ export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: Sel
     }
 }
 
+/** Build the small raw lifecycle projection for one root table, using NULL/zero companions for schema fields that do not exist there. */
 function archiveTargetQuery(manager: EntityManager, type: EntityType) {
     const descriptor = getRootDescriptor(type);
 
@@ -212,13 +217,6 @@ function archiveTargetQuery(manager: EntityManager, type: EntityType) {
         .addSelect(descriptor.dated ? 'root.end_date' : 'NULL', 'endDate');
 }
 
-/** Ambiguous application identity cannot supply one resource's source or writable facts. */
-export class RootIdentityScopeError extends Error {
-    constructor() {
-        super('Stored root identity is inconsistent or ambiguous');
-        this.name = 'RootIdentityScopeError';
-    }
-}
 
 /** Resolve only physical root keys on a plain snapshot, refusing singular logical ambiguity. */
 export async function resolveRootIdentityIds(manager: EntityManager, type: EntityType, ids: readonly string[]): Promise<readonly string[]> {
@@ -247,6 +245,7 @@ export async function resolveRootIdentityIds(manager: EntityManager, type: Entit
     return [...targets.values()];
 }
 
+/** Resolve logical IDs and read their physical rows on the supplied snapshot; empty/missing scopes stay empty and lost/ambiguous resolved rows reject. */
 async function loadArchiveTargets(manager: EntityManager, type: EntityType, ids: string[]): Promise<ArchiveTarget[]> {
 
     // Apart from avoiding a query, this prevents generating an invalid IN () clause
@@ -263,6 +262,7 @@ async function loadArchiveTargets(manager: EntityManager, type: EntityType, ids:
     return rows;
 }
 
+/** Read one validated physical root key under the caller's transaction write lock, rejecting a mismatched identity and preserving actual absence as null. */
 export async function lockTarget(manager: EntityManager, ref: ArchiveReference): Promise<ArchiveTarget | null> {
     if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id)) throw new TypeError('A complete Root UUID is required');
 
@@ -462,7 +462,7 @@ export async function getArchiveSnapshot(refs: ArchiveReference[], manager?: Ent
     return manager ? readSnapshot(manager) : AppDataSource.transaction('REPEATABLE READ', readSnapshot);
 }
 
-/** Archive eligible dated roots in bounded batches using the controller's single
+/** Archive eligible dated roots in bounded batches using the feature's single
  * UTC cutoff/timestamp. Candidate discovery stays outside individual writes; each
  * candidate holds its primary-row lock in a short READ COMMITTED transaction and
  * rechecks all eligibility predicates before persistence/counting.
@@ -471,7 +471,7 @@ export async function getArchiveSnapshot(refs: ArchiveReference[], manager?: Ent
  */
 export async function archiveExpiredEntities(cutoff: string, now: Date): Promise<number> {
 
-    // The controller supplies one validated cutoff and timestamp. SQL retains every
+    // The feature supplies one validated cutoff and timestamp. SQL retains every
     // predicate in the write so concurrent changes cannot satisfy an earlier stale read.
     let archived = 0;
     for (const type of ['event', 'activity'] as const) {
@@ -505,6 +505,8 @@ export async function archiveExpiredEntities(cutoff: string, now: Date): Promise
             // atomically so concurrent restoration, date edits, linking or another
             // process's sweep cannot archive an ineligible root or count it twice.
             for (const root of rows) {
+
+                /** Lock this captured candidate's primary row, recheck eligibility in the conditional write and return only its affected-row receipt. */
                 async function archiveCandidate(manager: EntityManager): Promise<number> {
 
                     // Restoration and property writers acquire the primary root lock before

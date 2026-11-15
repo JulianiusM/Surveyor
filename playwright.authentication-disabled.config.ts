@@ -1,3 +1,10 @@
+/**
+ * Configures the built-application system witness with both local and OIDC login disabled.
+ * It reuses the ordinary guarded E2E initializer, HTTP/session setup and report contracts while selecting
+ * one opposite-authentication workflow and a separate sequential server lifetime. This runner must not
+ * reset a schema concurrently with the normal E2E owner and does not replace application admission logic.
+ */
+
 import {defineConfig, type ReporterDescription} from '@playwright/test';
 import base from './playwright.config';
 

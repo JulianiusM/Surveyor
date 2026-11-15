@@ -81,7 +81,8 @@
   "tooling": [
     "scripts/tests/release-publication.test.mjs",
     "scripts/tests/test-suites.test.mjs",
-    "scripts/tests/development-policy-check.test.mjs"
+    "scripts/tests/development-policy-check.test.mjs",
+    "scripts/tests/typeorm-index-generation.test.mjs"
   ],
   "nightlyTooling": [],
   "advisoryTooling": "Documentation tests are included in complete workload execution and timing, with their own advisory verdicts outside required application acceptance.",

@@ -1,24 +1,34 @@
-import type {InvoiceReviewApiOperation} from '../../../../types/InvoicePoolTypes';
+
+/** Adapt generated Event Finance reads, reviewed commands and multipart proofs to shared controller owners.
+ * Merge the parent Event parameter, capture each operation's actor requirement, validate its declared wire
+ * shape and prepare fixed mutation receipts before entry. Independent organizer/participant routes retain
+ * distinct admission; localized GETs vary by language. Upload allocation/finalization stays with the durable
+ * proof lifecycle through rejection or uncertain commit, and routes never calculate financial values. */
+
+import type {FinanceViewContract} from '../../../../types/shared/ApiSchemas';
+import type {InvoiceReviewApiOperation} from '../../../../types/server/InvoicePoolTypes';
 import {Router} from 'express';
 import * as invoiceController from '../../../controller/eventPoolController';
 
 import {requireApiContext} from '../../../modules/api/session';
-import {ApiProblem, declaredApiProblem} from '../../../modules/api/problem';
-import {requestLocale} from '../../../modules/lib/http';
+import {ApiProblem} from '../../../modules/api/errors';
+import {declaredApiProblem} from '../../../modules/api/problem';
+import {requestLocale} from '../../../modules/lib/transport/http';
 import {
     decodeApiMultipartData, prepareValidatedJson, receiveApiUpload, sendPreparedJson, sendStoredApiBinary,
     sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
-import {asyncHandler} from '../../../modules/lib/asyncHandler';
-import {prepareFileUploader} from '../../../modules/lib/fileCommons';
-import {APIError} from '../../../modules/lib/apiError';
+import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
+import {prepareFileUploader} from '../../../modules/lib/files/fileCommons';
+import {APIError} from '../../../modules/lib/errors';
 import settings from '../../../modules/settings';
-import {allocateInvoiceProofUpload, finishInvoiceProofRequest} from '../../../modules/invoice/proofs';
-import type {components} from '../../../../types/api/v1';
+import {allocateInvoiceProofUpload, finishInvoiceProofRequest} from '../../../modules/invoice/proofs/proofs';
+
 
 const router = Router({mergeParams: true});
 const uploadProof = prepareFileUploader(settings.value.invoiceDir, true, true, allocateInvoiceProofUpload).single('proof');
 
+/** Validate pool creation and prepare its fixed acknowledgement before entering the management-owned creation flow. */
 router.post('/pools', asyncHandler(async function createPool(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'createEventFinancePool');
@@ -27,6 +37,7 @@ router.post('/pools', asyncHandler(async function createPool(req, res) {
     sendPreparedJson(req, res, reply);
 }));
 
+/** Dispatch validated pool settings once with a prevalidated receipt, leaving allocation/staleness decisions to the feature. */
 router.post('/pools/:poolId/settings', asyncHandler(async function saveSettings(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updateEventFinanceSettings');
@@ -35,6 +46,7 @@ router.post('/pools/:poolId/settings', asyncHandler(async function saveSettings(
     sendPreparedJson(req, res, reply);
 }));
 
+/** Change only the validated uncalculated submission state through its revision-checked owner; this route cannot calculate shares. */
 router.post('/pools/:poolId/submission-state', asyncHandler(async function saveSubmissionAccess(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'changeEventFinanceSubmissionState');
@@ -69,17 +81,20 @@ router.post('/pools/:poolId/invoices/organizer', asyncHandler(/** Admit organize
 /** Keep the shared JSON review transport uniform while explicit operation IDs retain their distinct generated contracts. */
 function registerInvoiceReview(path: string, operation: InvoiceReviewApiOperation,
     action: Parameters<typeof invoiceController.reviewEventFinanceInvoice>[3]): void {
-    router.post(`/pools/:poolId/invoices/:invoiceId/${path}`, asyncHandler(async function reviewInvoice(req, res) {
+    router.post(`/pools/:poolId/invoices/:invoiceId/${path}`, asyncHandler(
 
-        // Only retroactive review requires an invoice actor; existing initial review accepts the independent method grant.
-        const actor = await requireApiContext(req, res, action === 'revise' || action === 'reject');
-        validateOperationRequest(req, operation);
+        /** Capture the selected review's actor/validated input and fixed receipt before invoking its single controller operation. */
+        async function reviewInvoice(req, res) {
 
-        // Prepare the fixed receipt before any shared operation writes; sending cannot introduce a new admission failure.
-        const reply = prepareValidatedJson(req, operation, 200, {changed: true});
-        await invoiceController.reviewEventFinanceInvoice(String(req.params.eventId), String(req.params.poolId), String(req.params.invoiceId), action, req.body, actor);
-        sendPreparedJson(req, res, reply);
-    }));
+            // Only retroactive review requires an invoice actor; existing initial review accepts the independent method grant.
+            const actor = await requireApiContext(req, res, action === 'revise' || action === 'reject');
+            validateOperationRequest(req, operation);
+
+            // Prepare the fixed receipt before any shared operation writes; sending cannot introduce a new admission failure.
+            const reply = prepareValidatedJson(req, operation, 200, {changed: true});
+            await invoiceController.reviewEventFinanceInvoice(String(req.params.eventId), String(req.params.poolId), String(req.params.invoiceId), action, req.body, actor);
+            sendPreparedJson(req, res, reply);
+        }));
 }
 
 registerInvoiceReview('approve', 'approveEventFinanceInvoice', 'approve');
@@ -88,6 +103,7 @@ registerInvoiceReview('organizer-close', 'closeEventOrganizerInvoice', 'close');
 registerInvoiceReview('revise', 'reviseEventFinanceInvoice', 'revise');
 registerInvoiceReview('reject-accepted', 'rejectAcceptedEventFinanceInvoice', 'reject');
 
+/** Validate membership/factor edits and dispatch their existing assignment operation without recalculating saved shares. */
 router.post('/pools/:poolId/assignments', asyncHandler(async function saveAssignments(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updateEventFinanceAssignments');
@@ -96,6 +112,7 @@ router.post('/pools/:poolId/assignments', asyncHandler(async function saveAssign
     sendPreparedJson(req, res, reply);
 }));
 
+/** Pass the validated signed adjustment to its membership/precision owner after preparing an invariant receipt. */
 router.post('/pools/:poolId/adjustments', asyncHandler(async function addAdjustment(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'addEventFinanceAdjustment');
@@ -104,6 +121,7 @@ router.post('/pools/:poolId/adjustments', asyncHandler(async function addAdjustm
     sendPreparedJson(req, res, reply);
 }));
 
+/** Remove the named pool-scoped adjustment through the feature's idempotent operation and prevalidated receipt. */
 router.post('/pools/:poolId/adjustments/:surchargeId/remove', asyncHandler(async function removeAdjustment(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'removeEventFinanceAdjustment');
@@ -115,15 +133,18 @@ router.post('/pools/:poolId/adjustments/:surchargeId/remove', asyncHandler(async
 /** Preserve two explicit coverage contracts and admissions while sharing their identical transport lifecycle. */
 function registerTakeoverCommand(organizer: boolean): void {
     const operation = organizer ? 'updateEventOrganizerFinanceTakeovers' : 'updateEventParticipantFinanceTakeovers';
-    router.post(`/pools/:poolId/takeovers${organizer ? '/manage' : ''}`, asyncHandler(async function saveCoverage(req, res) {
-        const actor = await requireApiContext(req, res, !organizer);
-        validateOperationRequest(req, operation);
+    router.post(`/pools/:poolId/takeovers${organizer ? '/manage' : ''}`, asyncHandler(
 
-        // Both commands retain a fixed prevalidated receipt and invoke the shared operation exactly once.
-        const reply = prepareValidatedJson(req, operation, 200, {changed: true});
-        await invoiceController.updateEventFinanceTakeovers(String(req.params.eventId), String(req.params.poolId), req.body, actor, organizer);
-        sendPreparedJson(req, res, reply);
-    }));
+        /** Dispatch this registered audience's validated payer/beneficiary intent with its distinct actor requirement. */
+        async function saveCoverage(req, res) {
+            const actor = await requireApiContext(req, res, !organizer);
+            validateOperationRequest(req, operation);
+
+            // Both commands retain a fixed prevalidated receipt and invoke the shared operation exactly once.
+            const reply = prepareValidatedJson(req, operation, 200, {changed: true});
+            await invoiceController.updateEventFinanceTakeovers(String(req.params.eventId), String(req.params.poolId), req.body, actor, organizer);
+            sendPreparedJson(req, res, reply);
+        }));
 }
 
 registerTakeoverCommand(false);
@@ -141,20 +162,24 @@ router.get('/pools/:poolId/preview', asyncHandler(async function previewCalculat
 /** Share command transport while leaving first closure and recalculation as distinct generated operations. */
 function registerCalculationCommand(recalculate: boolean): void {
     const operation = recalculate ? 'recalculateEventFinancePool' : 'closeEventFinancePool';
-    router.post(`/pools/:poolId/${recalculate ? 'recalculate' : 'close'}`, asyncHandler(async function calculatePool(req, res) {
-        const actor = await requireApiContext(req, res);
-        validateOperationRequest(req, operation);
+    router.post(`/pools/:poolId/${recalculate ? 'recalculate' : 'close'}`, asyncHandler(
 
-        // Prepare the fixed receipt before entering shared persistence and its postcommit notification behavior.
-        const reply = prepareValidatedJson(req, operation, 200, {changed: true});
-        await invoiceController.calculateEventFinancePool(String(req.params.eventId), String(req.params.poolId), req.body, actor, recalculate);
-        sendPreparedJson(req, res, reply);
-    }));
+        /** Validate this close/recalculate contract and prepare its receipt before the shared reviewed commit/notification flow. */
+        async function calculatePool(req, res) {
+            const actor = await requireApiContext(req, res);
+            validateOperationRequest(req, operation);
+
+            // Prepare the fixed receipt before entering shared persistence and its postcommit notification behavior.
+            const reply = prepareValidatedJson(req, operation, 200, {changed: true});
+            await invoiceController.calculateEventFinancePool(String(req.params.eventId), String(req.params.poolId), req.body, actor, recalculate);
+            sendPreparedJson(req, res, reply);
+        }));
 }
 
 registerCalculationCommand(false);
 registerCalculationCommand(true);
 
+/** Restore saved local inputs through current management admission and return the feature's recalculation/external-change flags. */
 router.post('/pools/:poolId/rollback', asyncHandler(async function restoreCalculationInputs(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'rollbackEventFinancePool');
@@ -162,6 +187,7 @@ router.post('/pools/:poolId/rollback', asyncHandler(async function restoreCalcul
     sendValidatedJson(req, res, 'rollbackEventFinancePool', 200, result);
 }));
 
+/** Request saved-payer notices at the reviewed revision and return the queued-recipient count, without recalculating balances. */
 router.post('/pools/:poolId/notify', asyncHandler(async function requestSettlementEmails(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'notifyEventFinancePool');
@@ -169,6 +195,7 @@ router.post('/pools/:poolId/notify', asyncHandler(async function requestSettleme
     sendValidatedJson(req, res, 'notifyEventFinancePool', 200, result);
 }));
 
+/** Pass the validated payment marker to its saved-share owner with a fixed receipt; no payment processing occurs here. */
 router.post('/pools/:poolId/shares/:shareId/settlement', asyncHandler(async function recordSettlement(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'settleEventFinanceShare');
@@ -177,6 +204,7 @@ router.post('/pools/:poolId/shares/:shareId/settlement', asyncHandler(async func
     sendPreparedJson(req, res, reply);
 }));
 
+/** Deliver only the captured Profile's independently admitted participant Finance projection in the requested language. */
 router.get('/', asyncHandler(async function getEventFinance(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getEventFinance');
@@ -185,6 +213,7 @@ router.get('/', asyncHandler(async function getEventFinance(req, res) {
     sendValidatedJson(req, res, 'getEventFinance', 200, result);
 }));
 
+/** Deliver the separately admitted organizer projection; participant entry or a lone method grant cannot substitute for it. */
 router.get('/organizer', asyncHandler(async function getEventOrganizerFinance(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getEventOrganizerFinance');
@@ -193,11 +222,12 @@ router.get('/organizer', asyncHandler(async function getEventOrganizerFinance(re
     sendValidatedJson(req, res, 'getEventOrganizerFinance', 200, result);
 }));
 
+/** Read one saved share's localized explanation for the explicitly requested audience, retaining controller ownership/admission. */
 router.get('/pools/:poolId/shares/:shareId', asyncHandler(async function getEventFinanceBreakdown(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getEventFinanceBreakdown');
     const result = await invoiceController.readEventFinanceBreakdown(String(req.params.eventId), String(req.params.poolId),
-        String(req.params.shareId), actor, req.query.audience as components['schemas']['FinanceView']['audience'], requestLocale(req));
+        String(req.params.shareId), actor, req.query.audience as FinanceViewContract['audience'], requestLocale(req));
     res.vary('Accept-Language');
     sendValidatedJson(req, res, 'getEventFinanceBreakdown', 200, result);
 }));
@@ -234,6 +264,7 @@ router.post('/pools/:poolId/invoices', asyncHandler(/** Admit participant submis
         }
     }));
 
+/** Dispatch the submitter's confirmed revision-bound retraction with a fixed receipt; the controller rechecks actual ownership. */
 router.post('/pools/:poolId/invoices/:invoiceId/retract', asyncHandler(async function retractInvoice(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'retractEventInvoice');
@@ -242,6 +273,7 @@ router.post('/pools/:poolId/invoices/:invoiceId/retract', asyncHandler(async fun
     sendPreparedJson(req, res, reply);
 }));
 
+/** Close the captured participant's own accepted invoice through the owner that explicitly forbids organizer override. */
 router.post('/pools/:poolId/invoices/:invoiceId/close', asyncHandler(async function closeInvoice(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'closeEventInvoice');
@@ -250,6 +282,7 @@ router.post('/pools/:poolId/invoices/:invoiceId/close', asyncHandler(async funct
     sendPreparedJson(req, res, reply);
 }));
 
+/** Resolve an independently admitted invoice proof and send it through the configured-root binary transport, never JSON. */
 router.get('/pools/:poolId/invoices/:invoiceId/proof', asyncHandler(async function getEventInvoiceProof(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getEventInvoiceProof');

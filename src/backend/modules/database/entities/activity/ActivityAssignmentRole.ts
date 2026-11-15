@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-/** Persist a role held on one saved Activity assignment.
- * Unique assignment/role pairs and cascading lifetimes prevent duplicate links; feature operations enforce offered roles and capacity. */
+/**
+ * Maps the role links of committed Activity assignments for schedule presentation and workload calculations.
+ * A role held by a participant is separate from the role offered by a slot and from a proposed recommendation.
+ * Feature operations check offering and capacity; this mapping supplies uniqueness and dependent lifetimes.
+ */
 
 import {Entity, JoinColumn, ManyToOne, RelationId, Unique} from 'typeorm';
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {ActivityAssignment} from './ActivityAssignment';
 import {ActivityRole} from './ActivityRole';
 
+/**
+ * Stores one numeric link between an actual assignment and plan role, unique for that pair.
+ * Both foreign keys cascade deletion and updates, including role removal during root cleanup.
+ * The relation grants no authority to create roles, edit offers or assign other Profiles.
+ */
 @Unique("unique_act_ass_role_map", ["assignment", "role"])
 @Entity("activity_assignment_roles", {schema: "surveyor"})
 export class ActivityAssignmentRole extends NumericBase {

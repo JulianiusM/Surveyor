@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-/** Persist one Profile's shared packing responsibility with its actual item and list relations.
- * This row is separate from a browser's personal Packed checklist; feature transactions enforce containment and contribution rules. */
+/**
+ * Maps shared Packing responsibilities used by list counters and participant contribution controls.
+ * Each assignment attributes an actual list/item pair to a Profile. This persisted responsibility
+ * is separate from the browser's personal Packed checklist; feature transactions own admission.
+ */
 
 import {Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/resources';
 import {PackingItem} from './PackingItem';
 import {PackingList} from './PackingList';
 
+/**
+ * Stores a numeric Profile assignment with UUID item and containing-list foreign keys.
+ * Profile, item and root deletion retain their existing cascades. The row records shared
+ * responsibility rather than whether this browser has marked an item packed.
+ */
 @Entity("packing_assignments", {schema: "surveyor"})
 export class PackingAssignment extends DefaultNumericEntityItemAssignment {
     @RelationId((a: PackingAssignment) => a.entity)

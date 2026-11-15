@@ -1,10 +1,23 @@
-import type {TestFrontendLocalizationRich, TestFrontendLocalizationCall} from '../../src/types/TestFrontendTypes';
+/**
+ * Exercises the single browser/server translator against generated language/message contracts and authored catalogs.
+ * Cases protect independent request locale, regional fallback, complete plurals, Profile completion wording and
+ * rich-node versus plain-notice admission.
+ * Literal user text must remain uninterpreted, while malformed runtime keys/parameters and option injection are
+ * rejected by production guards.
+ * These are actual translator calls without a mounted component, mail transport or mutable locale singleton; catalog
+ * discovery is shared rather than copied into a test translator.
+ */
+
+import type {TestFrontendLocalizationRich, TestFrontendLocalizationCall} from '../../src/types/tests/TestFrontendTypes';
 import {describe, expect, it} from 'vitest';
 import {
     assertRichMessageNodes, createTranslator, isPlainMessageKey, localeManifest, resolveLocale,
 } from '../../src/common/localization/translator';
 
+/** Exercise the actual shared translator with independent locale contexts and generated runtime contracts. */
 describe('shared request-bound localization', () => {
+
+    /** Compare retained completion keys in two catalogs without driving their Profile/account workflows. */
     it('declares and independently translates every retained Profile workflow completion in English and German', () => {
         const english = createTranslator('en');
         const german = createTranslator('de');
@@ -23,6 +36,8 @@ describe('shared request-bound localization', () => {
             expect(german.t(key), key).not.toBe(english.t(key));
         }
     });
+
+    /** Validate named rich nodes and deliberately cross the runtime boundary with plain keys or bad parameters. */
     it('requires declared nodes and prevents node messages from becoming plain notices', () => {
         expect(isPlainMessageKey('common.save')).toBe(true);
         expect(isPlainMessageKey('activity.recommendations.scheduleHint')).toBe(false);
@@ -34,6 +49,8 @@ describe('shared request-bound localization', () => {
         expect(() => rich('common.save', {})).toThrow('no authored nodes');
         expect(() => rich('activity.progressComplete', {assigned: '{done}', required: 2})).toThrow('Invalid translation parameter');
     });
+
+    /** Inspect shared manifest languages and resolve supported regional, unsupported and malformed hints. */
     it('discovers the same frontend languages for browser and server and resolves regional fallback', () => {
         expect(localeManifest.map(locale => locale.locale)).toEqual(expect.arrayContaining(['de', 'en']));
         expect(resolveLocale('DE-de')).toBe('de');
@@ -43,6 +60,10 @@ describe('shared request-bound localization', () => {
         expect(resolveLocale('invalid locale')).toBe('en');
     });
 
+    /**
+     * Interleave fixed translation contexts and an API message without changing a global locale or sending
+     * mail.
+     */
     it('keeps concurrent request and email translations bound to their own locale', async () => {
         const english = createTranslator('en');
         const german = createTranslator('de');
@@ -54,6 +75,7 @@ describe('shared request-bound localization', () => {
             .toBe('Für diesen Gegenstand liegen bereits genügend Zusagen vor.');
     });
 
+    /** Compare singular/plural values and fallback grammar while preserving the established English caption. */
     it('selects complete plural forms using the resolved catalog language', () => {
         expect(createTranslator('de').t('packing.placeCount', {count: 1})).toBe('1 Platz');
         expect(createTranslator('de').t('packing.placeCount', {count: 0})).toBe('0 Plätze');
@@ -66,12 +88,17 @@ describe('shared request-bound localization', () => {
         expect(createTranslator('en').t('overview.matching', {count: 1})).toBe('1 matching entities');
     });
 
+    /** Interpolate markup-like scalar text literally so translation does not reinterpret or escape caller text. */
     it('leaves user text uninterpreted and never returns HTML-escaped plain text', () => {
         const {t} = createTranslator('en');
         const name = '<img src=x> {{count}} $t(common.save) {helpLink} & "guest"';
         expect(t('app.activeProfile', {name})).toBe(`Active profile: ${name}`);
     });
 
+    /**
+     * Cast past static typing to reject unknown keys, missing/wrong parameters and injected translation
+     * options.
+     */
     it('rejects malformed JavaScript callers and prevents translation option injection', () => {
         const {t} = createTranslator('de');
         const call = t as TestFrontendLocalizationCall;

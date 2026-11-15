@@ -1,13 +1,24 @@
+
+/**
+ * Exercises prepared normalized information projection through real resource, participant and financial rows.
+ * Packing and Drivers distinguish occupancy from visible identities and actual counterpart relationships;
+ * Activity separately selects shared text, workload, attendance enrichment and eligible roster candidates.
+ * Event cases separate own registration, directory, contacts, complete summaries, attachment cards and exports.
+ * Retained-own finance/proof entry remains independent from ordinary Event Read and recorder attribution;
+ * contact permission must remove every email family before transport. Generated validators check the actual
+ * view assemblers and protected fields are asserted absent. Canonical fixture writers and tracked schema hooks
+ * retain production source boundaries without activating normalized routes, converting policy or serving proof bytes.
+ */
+
+import type {FinanceViewContract} from '../../src/types/shared/ApiSchemas';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import {readPermissionEventView, readPermissionEventParticipantsView} from '../../src/backend/modules/event/reading';
+import {readPermissionEventView, readPermissionEventParticipantsView} from '../../src/backend/modules/event/reading/reading';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {
-    PermissionCell, PermissionHeaderTarget, PermissionResourceReference,
-} from '../../src/types/PermissionTypes';
+import type {PermissionCell, PermissionHeaderTarget, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {components} from '../../src/types/api/v1';
+
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
@@ -31,21 +42,21 @@ import {ActivityPlanTextField} from '../../src/backend/modules/database/entities
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionListContent, readPermissionListView} from '../../src/backend/modules/lists/reading';
-import {readPermissionDescription, readPermissionRootMetadata} from '../../src/backend/modules/permissions/metadata';
+import {readPermissionDescription, readPermissionRootMetadata} from '../../src/backend/modules/permissions/delivery/metadata';
 import {
     readPermissionActivityContent, readPermissionActivityExport, readPermissionActivityText, readPermissionActivityView,
-} from '../../src/backend/modules/activity/reading';
+} from '../../src/backend/modules/activity/reading/reading';
 import {
     readPermissionEventAttachmentCards, readPermissionEventThingsToDo, readPermissionEventContent, readPermissionEventInformation,
     readPermissionEventParticipantExport,
-} from '../../src/backend/modules/event/reading';
+} from '../../src/backend/modules/event/reading/reading';
 import {
     projectPermissionInvoiceFinanceInformation, readPermissionOwnInvoice, readPermissionOwnInvoiceProof,
     readPermissionEventFinance,
-} from '../../src/backend/modules/invoice/reading';
-import {withPermissionActorRead} from '../../src/backend/modules/permissions/reading';
+} from '../../src/backend/modules/invoice/reading/reading';
+import {withPermissionActorRead} from '../../src/backend/modules/permissions/reading/reading';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -55,11 +66,21 @@ import {
 const reading: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const descriptions: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
 
+/**
+ * Project the persisted Profile and its real User relation into the prepared information reader's Session input.
+ * Keep the exact actor identity used by current control checks and context-specific disclosure.
+ * This fixture projection creates neither a cookie/store row nor an evaluated permission result.
+ */
 function session(profile: Profile) {
     return {profile, auth: {user: profile.user!}};
 }
 
-/** Actual resource rows are separate from policy definitions and carry no fabricated default grants. */
+/**
+ * Persist an actual root of type with owner attribution, private title/description and fixture dates.
+ * An optional eventId supplies the genuine root relationship; the return value retains its universal
+ * resource identity for canonical grants and prepared readers. The helper installs no legacy defaults
+ * or fabricated roster, inheritance or financial eligibility evidence.
+ */
 async function resource(type: PermissionResourceReference['resourceType'], owner: Profile, eventId?: string) {
     const row = await getRootRepository(AppDataSource.manager, type).save({id: randomUUID(), owner: {id: owner.id},
         title: `${type} content`, description: 'Private root description', startDate: '2027-06-01', endDate: '2027-06-03',
@@ -67,18 +88,56 @@ async function resource(type: PermissionResourceReference['resourceType'], owner
     return {resourceType: type, resourceId: row.id} satisfies PermissionResourceReference;
 }
 
-/** Fixture grants use the real shared canonical writer and its actual identity/root transaction. */
+/**
+ * Persist the supplied personal or audience cells through the canonical/compiled policy writer.
+ * Declare a personal target's Profile before shared source locking and reuse that exact held manager.
+ * Await the real write and propagate its failure; later information readers still perform current
+ * actor/source admission and independent permission selection instead of consuming a fixture mock.
+ */
 async function write(reference: PermissionResourceReference, target: PermissionHeaderTarget, cells: readonly PermissionCell[]) {
-    await withLockedPermissionWrite(reference, target.kind === 'personal' ? [target.profileId] : [], manager =>
-        writePermissionDecisions(manager, reference, target, cells));
+    await withLockedPermissionWrite(reference, target.kind === 'personal' ? [target.profileId] : [],
+
+        /**
+         * Persist the supplied cells through their canonical/compiled writer on this held manager.
+         * The enclosing helper declares a personal target before coordination and awaits this returned promise.
+         * Write errors remain real fixture failures; this callback does not supply a precomputed information or authority result.
+         */
+        manager =>
+            writePermissionDecisions(manager, reference, target, cells));
 }
 
+/**
+ * Register prepared normalized source-information projections over actual feature, identity and permission rows.
+ * Cases distinguish readable content from participant/contact/text/export families, private parent links,
+ * qualified Event attachments and retained-own invoice/proof access without borrowing unrelated grants.
+ * The group does not activate route authorization; each tracked case creates its own witnesses under the guarded database hooks.
+ */
 describe('permission-scoped source information', () => {
-    beforeAll(async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); }, 300_000);
+    beforeAll(
+
+        /**
+         * Initialize the guarded disposable schema through the existing tracked integration fixture owner.
+         * Await real metadata-backed setup under the unchanged hook budget before each scenario creates
+         * its own roots, relationships and explicit policy cells. This hook seeds no permission or DTO result.
+         */
+        async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); }, 300_000);
     beforeEach(drainIntegrationDatabaseFixtures);
     afterEach(drainIntegrationDatabaseFixtures);
-    afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+    afterAll(
 
+        /**
+         * Drain registered information scenarios before closing this file's integration datasource.
+         * Each callback owns its actual fixture writes and cleanup while its original case retains the outcome.
+         * This hook performs no normalized permission activation, installed-data conversion or byte delivery.
+         */
+        async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+
+    /**
+     * Compare registered and unregistered readers of actual linked Packing items with duplicate assignments and equal hidden names.
+     * Occupancy counts retain every assignment while hidden roster counts deduplicate Profiles and only
+     * the viewer's visible identity is returned. Required-by-all rows omit their participant roster, the
+     * actual generated page omits controls/private context, and a named same-pair Event grant later admits the helper.
+     */
     it('admits linked Packing contents only for qualified recipients and keeps hidden roster identities out of the payload', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -102,6 +161,7 @@ describe('permission-scoped source information', () => {
             profile: {id: owner.id}, title: 'Everyone item', requiredByAll: true, maxAssignees: 5, pos: 1});
         await AppDataSource.getRepository(PackingAssignment).save({entity: {id: root.resourceId}, item: {id: everyone.id}, profile: {id: hiddenA.id}});
 
+        // Compare the unqualified helper with the real registrant before inspecting occupancy and permitted local identities.
         await expect(readPermissionListContent('packing', root.resourceId, session(outsider))).rejects.toMatchObject({status: 403});
         const content = await readPermissionListContent('packing', root.resourceId, session(viewer));
         expect(Object.hasOwn(content, 'description')).toBe(false);
@@ -132,6 +192,12 @@ describe('permission-scoped source information', () => {
         expect((await readPermissionListContent('packing', root.resourceId, session(outsider))).items).toHaveLength(2);
     }));
 
+    /**
+     * Read one actual ride as passenger, driver and unrelated explicitly admitted viewer while parent Event Read is denied.
+     * A passenger sees the real driver and self; the driver sees actual passenger rows, including duplicates;
+     * the unrelated viewer sees only occupancy and hidden counts. Source and generated views must omit
+     * private peer identity, unauthorized driver name and protected parent/control fields.
+     */
     it('uses actual Drivers counterpart relationships without exposing peer passengers or a private parent', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const driver = await persistIntegrationProfile({name: 'Actual driver'});
@@ -146,6 +212,8 @@ describe('permission-scoped source information', () => {
             title: 'Stored offer title', description: 'Offer logistics', maxAssignees: 2});
         await AppDataSource.getRepository(DriversAssignment).save([passenger, peer, peer].map(profile =>
             ({entity: {id: root.resourceId}, item: {id: offer.id}, profile: {id: profile.id}})));
+
+        // Read the same offer as passenger, driver and unrelated viewer; each roster follows its actual counterpart relationship.
         const passengerView = await readPermissionListContent('drivers', root.resourceId, session(passenger));
         expect(passengerView.items[0]).toMatchObject({title: 'Stored offer title', assignedCount: 3, selfAssigned: true,
             participants: {rows: [{profileId: driver.id, name: driver.name, role: 'driver'},
@@ -162,6 +230,7 @@ describe('permission-scoped source information', () => {
         expect(outsiderView.items[0]!.participants).toEqual({rows: [], hiddenCount: 3});
         expect(outsiderView.counters).toEqual({open: 0, empty: 0});
 
+        // Validate the real Drivers view after filtering identity, retaining capacity while omitting private parent and control fields.
         const ordinaryView = await readPermissionListView('drivers', root.resourceId, session(outsider));
         expect(contractValidator('DriversListView')(ordinaryView)).toBe(true);
         expect(ordinaryView.items[0]).toMatchObject({assignedCount: 3, assignees: [], hiddenParticipantCount: 3});
@@ -172,6 +241,12 @@ describe('permission-scoped source information', () => {
         expect(JSON.stringify(ordinaryView)).not.toContain(peer.name);
     }));
 
+    /**
+     * Give the viewer ordinary Read and description editing while explicitly denying description disclosure.
+     * Metadata and list projection must omit the protected field, and the dedicated reader must refuse.
+     * Grant description Read, persist a null description and retain that admitted empty value explicitly;
+     * finally revoke ordinary Read to prove a specialized information grant cannot replace entry authority.
+     */
     it('omits denied root descriptions and distinguishes admitted empty values from missing information', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -179,10 +254,14 @@ describe('permission-scoped source information', () => {
         const target = {kind: 'personal' as const, profileId: viewer.id};
         await write(root, target, [reading, {...descriptions, value: 'deny'},
             {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'}]);
+
+        // Description editing does not disclose prose: content and metadata omit it while the dedicated reader rejects.
         expect(Object.hasOwn(await readPermissionListContent('packing', root.resourceId, session(viewer)), 'description')).toBe(false);
         const request = {resource: root, session: session(viewer)};
         expect(await readPermissionRootMetadata(request)).toEqual({resource: root, title: 'packing content'});
         await expect(readPermissionDescription(request)).rejects.toMatchObject({status: 403});
+
+        // Grant description Read explicitly and distinguish its saved nonempty value from a later admitted null.
         await write(root, target, [descriptions]);
         expect(await readPermissionDescription(request)).toEqual({description: 'Private root description'});
         expect((await readPermissionListContent('packing', root.resourceId, session(viewer))).description).toBe('Private root description');
@@ -191,10 +270,17 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(empty, 'description')).toBe(true);
         expect(empty.description).toBeNull();
         expect(await readPermissionDescription(request)).toEqual({description: null});
+
+        // Revoke ordinary root entry after allowing description disclosure; specialized Read alone cannot admit the dedicated reader.
         await write(root, target, [{...reading, value: 'deny'}]);
         await expect(readPermissionDescription(request)).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Persist a real Activity text field and grant the viewer ordinary Read plus text editing/management.
+     * Those powers must not disclose even field metadata until independent shared-text Read is granted.
+     * A second actor holding only shared-text Read still fails ordinary resource entry, preserving both gates.
+     */
     it('withholds all Activity shared-text metadata without its independent Read, including from text authors', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -206,6 +292,8 @@ describe('permission-scoped source information', () => {
         await write(root, target, [reading,
             {capability: 'activity.sharedText.edit', responsibility: 'use', value: 'allow'},
             {capability: 'activity.sharedText.manage', responsibility: 'use', value: 'allow'}]);
+
+        // Keep edit/manage powers separate from text disclosure, then add shared-text Read and challenge an actor lacking entry.
         expect(await readPermissionActivityText(root.resourceId, session(viewer))).toEqual({});
         await write(root, target, [{capability: 'activity.sharedText.read', responsibility: 'use', value: 'allow'}]);
         expect(await readPermissionActivityText(root.resourceId, session(viewer)))
@@ -214,6 +302,12 @@ describe('permission-scoped source information', () => {
         await expect(readPermissionActivityText(root.resourceId, session(outsider))).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Use two real registrations with different saved dietary details to compare own, contact-only and complete-summary projections.
+     * Ordinary Event Read retains the viewer's registration and safe fullness without exposing hidden people
+     * or exact counts. Contacts add names/emails independently from attendance/dietary; complete summaries
+     * use all admitted source rows. Export additionally requires directory authority and still omits denied specialized families.
+     */
     it('separates Event contextual identities and complete information families from directory and export grants', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -230,6 +324,8 @@ describe('permission-scoped source information', () => {
             {registration: {id: registrations[1]!.id}, choice: 'ALLERGIES', additionalInfo: 'nuts; nuts; sesame'},
             {registration: {id: registrations[1]!.id}, choice: 'COMMENT', additionalInfo: 'Saved private food note'},
         ]);
+
+        // Observe retained own attendance and diet while another saved participant and complete summaries remain protected.
         const own = await readPermissionEventInformation(event.resourceId, session(viewer));
         expect(own.participants).toMatchObject({hiddenCount: 1, rows: [{profileId: viewer.id,
             attendance: {arrivalDate: '2027-06-01', departureDate: '2027-06-02'}, dietaryChoices: [{choice: 'MEAT', additionalInfo: null}]}]});
@@ -245,6 +341,8 @@ describe('permission-scoped source information', () => {
         expect(ownRoster.hiddenParticipantCount).toBe(1);
         for (const family of ['totals', 'dateTotals', 'allergies', 'comments']) expect(Object.hasOwn(ownRoster, family)).toBe(false);
         expect(Number.isFinite(Date.parse(ownRoster.generatedAt))).toBe(true);
+
+        // Persist ordinary Event facts and a full-capacity source; safe fullness and own registration need no private exact count.
         await AppDataSource.getRepository(Event).update(event.resourceId, {maxParticipants: 2, location: 'Actual Event location',
             bindingDeadline: '2027-05-01T12:00:00Z', timezone: 'Europe/Berlin', requireDietaryInfo: true});
         const page = await readPermissionEventContent(event.resourceId, session(viewer));
@@ -268,6 +366,8 @@ describe('permission-scoped source information', () => {
             expect(Object.hasOwn(ordinaryView, field)).toBe(false);
         }
         expect(JSON.stringify(ordinaryView)).not.toContain(hidden.name);
+
+        // Allow anonymous entry independently from the later contact grant and its contextual participant identity.
         await write(event, {kind: 'audience', audience: 'everyone'}, [reading]);
         const anonymousPage = await readPermissionEventContent(event.resourceId, {});
         expect(anonymousPage).toMatchObject({isFull: true, registration: null});
@@ -285,6 +385,8 @@ describe('permission-scoped source information', () => {
             profileId: hidden.id, name: hidden.name, email: hidden.user!.email});
         expect((await readPermissionEventView(event.resourceId, session(viewer))).information)
             .toEqual({participants: true, attachments: false});
+
+        // Exchange contact disclosure for attendance/dietary summaries calculated from the full canonical source roster.
         await write(event, target, [{capability: 'event.attendance.read', responsibility: 'use', value: 'allow'},
             {capability: 'event.dietary.read', responsibility: 'use', value: 'allow'},
             {capability: 'event.contacts.read', responsibility: 'use', value: 'deny'}]);
@@ -298,11 +400,14 @@ describe('permission-scoped source information', () => {
         const informationRoster = await readPermissionEventParticipantsView(event.resourceId, session(viewer));
         expect(contractValidator('EventParticipants')(informationRoster)).toBe(true);
         expect(informationRoster.dateTotals).toEqual([{date: '2027-06-01', count: 2}, {date: '2027-06-02', count: 2}, {date: '2027-06-03', count: 0}]);
-        expect(informationRoster.totals).toEqual([{key: 'JUST_MEAT', count: 1}, {key: 'MEAT_OR_FISH', count: 1},
-            {key: 'ALLERGIES', count: 1}, {key: 'COMMENT', count: 1}]);
+        expect([...informationRoster.totals!].sort((left, right) => left.key.localeCompare(right.key))).toEqual([
+            {key: 'ALLERGIES', count: 1}, {key: 'COMMENT', count: 1},
+            {key: 'JUST_MEAT', count: 1}, {key: 'MEAT_OR_FISH', count: 1}]);
         expect(informationRoster.allergies).toEqual(['nuts', 'sesame']);
         expect(informationRoster.comments).toEqual(['Saved private food note']);
         expect(informationRoster.participants.every(person => !Object.hasOwn(person, 'email'))).toBe(true);
+
+        // Challenge export without directory Read, then permit general participants while denying specialized information families.
         await write(event, target, [{capability: 'resource.export', responsibility: 'use', value: 'allow'}]);
         await expect(readPermissionEventParticipantExport(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
         await write(event, target, [{capability: 'participants.read', responsibility: 'use', value: 'allow'},
@@ -319,6 +424,12 @@ describe('permission-scoped source information', () => {
         expect(exportedOther).toEqual({registrationId: registrations[1]!.id, profileId: hidden.id, name: hidden.name});
     }));
 
+    /**
+     * Create real slot ownership, duplicate commitments, stay requirements and an individual workload override under a private Event.
+     * Independent Event attendance may enrich already visible Activity rows while hidden and Event-only
+     * identities stay absent. Revoke attendance and preserve occupancy/workload through export and the real
+     * view; later Activity roster and Event directory grants qualify their respective candidates independently.
+     */
     it('enriches only visible Activity commitments with actual Event attendance without requiring Event page Read', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -344,6 +455,8 @@ describe('permission-scoped source information', () => {
             ...[viewer, peer, peer].map(profile => ({entity: {id: plan.resourceId}, item: {id: slots[0]!.id}, profile: {id: profile.id}})),
             {entity: {id: plan.resourceId}, item: {id: slots[1]!.id}, profile: {id: peer.id}},
         ]);
+
+        // Parent entry stays denied while independent Event attendance enriches already visible Activity commitments and workload.
         await expect(readPermissionEventInformation(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
         const content = await readPermissionActivityContent(plan.resourceId, session(viewer));
         expect(content.slots[0]).toMatchObject({assignedCount: 3, participants: {hiddenCount: 1, rows: [
@@ -357,6 +470,8 @@ describe('permission-scoped source information', () => {
         expect(JSON.stringify(content)).not.toContain(eventOnly.id);
         expect(JSON.stringify(content)).not.toContain(eventOnly.name);
         expect(JSON.stringify(content)).not.toContain(event.resourceId);
+
+        // Remove attendance disclosure without changing actual occupancy or workload inputs used by the Activity export.
         await write(event, target, [{capability: 'event.attendance.read', responsibility: 'use', value: 'deny'}]);
         const exported = await readPermissionActivityExport(plan.resourceId, session(viewer));
         expect(exported.slots[0]!.participants.rows.every(row => !Object.hasOwn(row, 'attendance'))).toBe(true);
@@ -378,6 +493,8 @@ describe('permission-scoped source information', () => {
         expect(JSON.stringify(ordinaryView)).not.toContain('assignmentId');
         expect(JSON.stringify(ordinaryView)).not.toContain('editToken');
         expect(JSON.stringify(ordinaryView)).not.toContain(eventOnly.name);
+
+        // First reveal actual Activity assignees, then separately qualify Event-only candidates through Event directory authority.
         await write(plan, target, [{capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
         const readableRoster = await readPermissionActivityContent(plan.resourceId, session(viewer));
         expect(readableRoster.participants).toMatchObject({hiddenCount: 0});
@@ -395,6 +512,12 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(qualifiedCandidate, 'attendanceDays')).toBe(false);
     }));
 
+    /**
+     * Give an unregistered viewer separate Event Read, card-display Read and one actual linked child's Read.
+     * Only that child may produce a card; unreadable siblings and a readable foreign child remain absent.
+     * The generated Things-to-do view preserves those omissions, description disclosure stays independent,
+     * and removing either Event entry or card authority rejects the entire collection read.
+     */
     it('authorizes actual Event attachment collections under all three gates before producing cards', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -419,6 +542,8 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(ordinaryThings.items[0]!, 'capabilities')).toBe(false);
         expect(Object.hasOwn(ordinaryThings.items[0]!, 'inheritedArchived')).toBe(false);
         expect(JSON.stringify(ordinaryThings)).not.toContain(hidden.resourceId);
+
+        // Add only the readable child description, then remove each Event collection gate and require whole-read rejection.
         await write(readable, target, [descriptions]);
         expect((await readPermissionEventAttachmentCards(event.resourceId, session(viewer)))[0]!.description).toBe('Private root description');
         await write(event, target, [{capability: 'event.attachments.read', responsibility: 'use', value: 'deny'}]);
@@ -427,6 +552,12 @@ describe('permission-scoped source information', () => {
         await expect(readPermissionEventAttachmentCards(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Save a real own registration, pool and invoice attributed to a different recorder, using mixed UUID spellings.
+     * Deny ordinary Event Read and retain only the actual invoice recipient's financial entry while withholding all
+     * contact families and internal proof paths. Independent contact Read restores emails; foreign Event
+     * projection, recorder-only access, a missing proof and mismatched parent remain distinct refusals.
+     */
     it('retains actual own invoices and guarded proofs while independently omitting Event contacts', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -447,36 +578,56 @@ describe('permission-scoped source information', () => {
         const target = {kind: 'personal' as const, profileId: viewer.id};
         await write(event, target, [{...reading, value: 'deny'}]);
 
-        /** Exercise the internal information adapter's admitted-finance input, not a new organizer entry route.
-         * Actual source identities and saved amounts are loaded on its one held manager; the adapter must
-         * retain financial data while removing every contact family before transport or client search. */
+        /**
+         * Build an organizer-shaped finance input from actual saved pool, invoice and registration rows on one held actor snapshot.
+         * The optional targetEventId challenges the projection adapter's source-identity validation; it does not
+         * create organizer entry authority. Pass those actual financial values and initially present contact
+         * families to the internal permission projection, which must preserve amounts while omitting denied
+         * emails from participants, invoice contacts and coverage choices. Query or projection failures propagate.
+         */
         async function financeProjection(targetEventId = event.resourceId) {
-            return withPermissionActorRead(session(viewer), async (manager, recipient) => {
-                const savedPool = await manager.getRepository(EventInvoicePool).findOneByOrFail({id: pool.id});
-                const savedInvoice = await manager.getRepository(EventInvoice).findOneByOrFail({id: invoice.id});
-                const savedRegistration = await manager.getRepository(EventRegistration).findOneOrFail({where: {id: registration.id},
-                    relations: {profile: {user: true, guest: true}}});
-                const person = {id: String(savedRegistration.id), name: savedRegistration.profile.name,
-                    email: savedRegistration.profile.user?.email || savedRegistration.profile.guest?.email || null};
-                const view: components['schemas']['FinanceView'] = {audience: 'organizer', registrationId: person.id,
-                    participants: [person], shares: [], pools: [{id: savedPool.id, name: savedPool.name,
-                        description: savedPool.description ?? null, status: savedPool.status,
-                        isDefault: Boolean(savedPool.isDefault), needsRecalculation: Boolean(savedPool.needsRecalculation),
-                        hasPendingTakeovers: false, coverageKnown: false, coverageGroups: [], pendingCoverageGroups: [],
-                        assignedCount: 1, assignAll: Boolean(savedPool.assignAll), revision: savedPool.calculationRevision,
-                        canSubmit: savedPool.status === 'OPEN' && Boolean(savedPool.assignAll),
-                        summary: null, calculation: null, exampleCalculation: null, coverageChoices: [person]}],
-                    invoices: [{id: String(savedInvoice.id), poolId: savedPool.id, poolName: savedPool.name,
-                        revision: savedPool.calculationRevision, status: savedInvoice.status, amount: savedInvoice.amount,
-                        description: savedInvoice.description ?? null, correctedAmount: savedInvoice.correctedAmount ?? null,
-                        correctedDescription: savedInvoice.correctedDescription ?? null, rejectionReason: savedInvoice.rejectionReason ?? null,
-                        createdAt: savedInvoice.track.createdAt.toISOString(), organizerRecorded: Boolean(savedInvoice.recordedByProfileId),
-                        recordedByName: savedInvoice.recordedByName ?? null, participantName: person.name, participantEmail: person.email,
-                        proofOriginalName: savedInvoice.proofOriginalName ?? null, proofUrl: null,
-                        canRetract: savedInvoice.status === 'NEW', canClose: savedInvoice.status === 'APPROVED'}]};
-                return projectPermissionInvoiceFinanceInformation(manager, targetEventId, recipient, view);
-            });
+            return withPermissionActorRead(session(viewer),
+
+                /**
+                 * Load the actual saved pool, invoice and registration graph using this admitted actor snapshot manager.
+                 * Build a generated organizer-shaped finance input from those rows, initially including participant, invoice
+                 * and coverage-choice emails, then invoke the internal Event contact projection on the same manager.
+                 * The target Event is validated by that adapter; this input does not establish organizer route admission.
+                 */
+                async (manager, recipient) => {
+
+                    // Load the saved graph on this admitted manager before assembling the adapter's finance input.
+                    const savedPool = await manager.getRepository(EventInvoicePool).findOneByOrFail({id: pool.id});
+                    const savedInvoice = await manager.getRepository(EventInvoice).findOneByOrFail({id: invoice.id});
+                    const savedRegistration = await manager.getRepository(EventRegistration).findOneOrFail({where: {id: registration.id},
+                        relations: {profile: {user: true, guest: true}}});
+
+                    // Start with actual accounting values and every contact family so omission is independently observable.
+                    const person = {id: String(savedRegistration.id), name: savedRegistration.profile.name,
+                        email: savedRegistration.profile.user?.email || savedRegistration.profile.guest?.email || null};
+                    const view: FinanceViewContract = {audience: 'organizer', registrationId: person.id,
+                        participants: [person], shares: [], pools: [{id: savedPool.id, name: savedPool.name,
+                            description: savedPool.description ?? null, status: savedPool.status,
+                            isDefault: Boolean(savedPool.isDefault), needsRecalculation: Boolean(savedPool.needsRecalculation),
+                            hasPendingTakeovers: false, coverageKnown: false, coverageGroups: [], pendingCoverageGroups: [],
+                            assignedCount: 1, assignAll: Boolean(savedPool.assignAll), revision: savedPool.calculationRevision,
+                            canSubmit: savedPool.status === 'OPEN' && Boolean(savedPool.assignAll),
+                            summary: null, calculation: null, exampleCalculation: null, coverageChoices: [person]}],
+                        invoices: [{id: String(savedInvoice.id), poolId: savedPool.id, poolName: savedPool.name,
+                            revision: savedPool.calculationRevision, status: savedInvoice.status, amount: savedInvoice.amount,
+                            description: savedInvoice.description ?? null, correctedAmount: savedInvoice.correctedAmount ?? null,
+                            correctedDescription: savedInvoice.correctedDescription ?? null, rejectionReason: savedInvoice.rejectionReason ?? null,
+                            createdAt: savedInvoice.track.createdAt.toISOString(), organizerRecorded: Boolean(savedInvoice.recordedByProfileId),
+                            recordedByName: savedInvoice.recordedByName ?? null, participantName: person.name, participantEmail: person.email,
+                            proofOriginalName: savedInvoice.proofOriginalName ?? null, proofUrl: null,
+                            canRetract: savedInvoice.status === 'NEW', canClose: savedInvoice.status === 'APPROVED'}]};
+
+                    // The internal adapter validates Event containment and filters contacts without admitting an organizer route.
+                    return projectPermissionInvoiceFinanceInformation(manager, targetEventId, recipient, view);
+                });
         }
+
+        // Compare retained-own invoice entry and the same-snapshot finance projection while ordinary Event Read remains denied.
         const content = await readPermissionOwnInvoice(event.resourceId, pool.id.toLowerCase(), invoice.id, session(viewer));
         expect(content).toMatchObject({amount: '12.34', participant: {registrationId: registration.id, name: viewer.name}});
         expect(Object.hasOwn(content.participant, 'email')).toBe(false);
@@ -499,6 +650,7 @@ describe('permission-scoped source information', () => {
         expect(JSON.stringify(finance)).not.toContain(viewer.user!.email);
         await expect(readPermissionEventFinance(event.resourceId, session(outsider))).rejects.toMatchObject({code: 'FORBIDDEN'});
 
+        // Grant contacts independently and require every supported email family, while foreign Event source validation still rejects.
         await write(event, target, [{capability: 'event.contacts.read', responsibility: 'use', value: 'allow'}]);
         expect((await readPermissionOwnInvoice(event.resourceId, pool.id.toLowerCase(), invoice.id, session(viewer))).participant.email).toBe(viewer.user!.email);
         const contacts = await financeProjection();

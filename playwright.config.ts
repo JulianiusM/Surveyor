@@ -1,3 +1,10 @@
+/**
+ * Configures system tests against the fully built Surveyor application and its guarded E2E database.
+ * Playwright owns one initializer/server lifetime, browser actors and diagnostic reports; fixtures exercise
+ * the real HTTP/session/rendering/persistence path. Mail is redirected to a refused local socket and actor
+ * limits retain explicit test-sized budgets. Client-only and source-runtime checks use separate runners.
+ */
+
 import type {ReporterDescription} from '@playwright/test';
 import {defineConfig, devices} from '@playwright/test';
 import * as dotenv from 'dotenv';

@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-/** Persist a Profile's passenger place on one ride offer with its containing Drivers list.
- * Both relations support containment and deletion; the ride feature owns joining, leaving and capacity decisions. */
+/**
+ * Maps committed passenger places used by Drivers list viewing and joining/leaving workflows.
+ * Each place belongs to a real ride offer and its containing list, attributed to one Profile.
+ * Drivers operations and transactions retain passenger capacity, containment and permission checks.
+ */
 
 import {Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/resources';
 import {DriversItem} from './DriversItem';
 import {DriversList} from './DriversList';
 
+/**
+ * Stores a numeric Profile assignment referencing the UUID offer and Drivers-list root.
+ * Deleting a Profile, offer or list cascades the dependent place. The provider's separate item
+ * ownership does not itself create one of these passenger assignments.
+ */
 @Entity("drivers_assignments", {schema: "surveyor"})
 export class DriversAssignment extends DefaultNumericEntityItemAssignment {
     @RelationId((a: DriversAssignment) => a.item)

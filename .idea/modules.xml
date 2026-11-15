@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Registers the single Surveyor.iml web module with WebStorm's project module manager.
+  The project-relative file URL and filepath point to the same adjacent module definition.
+  That definition owns IDE content exclusions and library references; this registration
+  does not create another application module or change the build's source layout.
+-->
+
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>

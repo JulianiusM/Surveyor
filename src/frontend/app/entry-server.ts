@@ -1,9 +1,24 @@
-import {renderToString} from 'vue/server-renderer';
-import type {FrontendBootstrap, FrontendRenderResult} from '../../types/FrontendTypes';
-import {createFrontendApp} from './createApp';
-import {serializeBootstrap} from './serializeBootstrap';
+/**
+ * Owns the Vue server-rendering entry invoked by the existing Express document renderer.
+ * One request-local app/router/context renders the supplied already admitted bootstrap at its URL,
+ * selects the same startup/static-outcome presentation policy as the browser and returns HTML, title,
+ * serialized hydration state and matched compiler names for public asset hints. It calls no internal
+ * HTTP API to reauthorize those projections, and finally disposes request-local reactive/query owners
+ * through the server context cleanup even when routing, component rendering or serialization fails.
+ */
 
-/** Express supplies the already-authorized session/help projection; SSR never calls its own HTTP server. */
+import {renderToString} from 'vue/server-renderer';
+import type {FrontendBootstrap, FrontendRenderResult} from '../../types/shared/FrontendTypes';
+import {createFrontendApp} from './createApp';
+import {serializeBootstrap} from './hydration/serializeBootstrap';
+
+/**
+ * Render url with the supplied admitted FrontendBootstrap in an isolated server application.
+ * Preserve the bootstrap projection while binding initialUrl, resolve lazy routing and Vue SSR, then
+ * return the shared result with safe serialized state, title, initialization flag and unique matched
+ * component names. Routing/render/codec failures reject to the Express caller; finally invokes the
+ * SSR context's disposal function and never starts browser polling or a second authorization request.
+ */
 export async function render(url: string, bootstrap: FrontendBootstrap): Promise<FrontendRenderResult> {
 
     // The renderer already supplies the request-safe declaration. Preserve its complete

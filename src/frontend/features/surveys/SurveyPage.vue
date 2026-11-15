@@ -1,28 +1,43 @@
 <script setup lang="ts">
-import type {SurveyCombinationDraft, SurveyPendingAction} from '../../../types/FrontendSurveyTypes';
-import type {components} from '../../../types/api/v1';
-import type {SurveyAnswer} from '../../../types/SurveyTypes';
-import type {FrontendRead} from '../../../types/FrontendUiTypes';
+
+/**
+ * Owns the admitted Survey detail journey: recurring columns, the active profile's ballot draft, named results and owner Settings.
+ * Read through shared list delivery/recovery while keeping personal answer baselines and the separate
+ * new-combination draft local. Background reads update untouched answers, add No defaults for new
+ * columns and remove foreign/deleted columns without replacing genuine edits; withdrawn personal
+ * source or denied access releases that private draft immediately. Ballot replacement and combination
+ * creation share one command but distinct initiating controls. Settings denial preserves independent
+ * participation, and unknown combination creation requires explicit current-collection review rather
+ * than inferred row identity or an automatic repeat.
+ */
+
+
+
+import type {SurveyViewContract} from '../../../types/shared/ApiSchemas';
+import type {SurveyCombinationDraft, SurveyPendingAction} from '../../../types/browser/FrontendSurveyTypes';
+
+import type {SurveyAnswer} from '../../../types/shared/SurveyTypes';
+import type {FrontendRead} from '../../../types/browser/FrontendUiTypes';
 import {computed, onBeforeUnmount, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
-import {evictQueryFamilies, observeQueryReads, retireQueryFamily} from '../../app/queryCache';
-import {overviewKeys, surveyKeys} from '../../app/queryKeys';
-import {useListCommands, useListDetail} from '../../composables/listDetail';
-import {usePageTitle} from '../../composables/pageTitle';
+import {evictQueryFamilies, observeQueryReads, retireQueryFamily} from '../../app/queries/queryCache';
+import {overviewKeys, surveyKeys} from '../../app/queries/queryKeys';
+import {useListCommands, useListDetail} from '../../composables/entity/listDetail';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {useSurveysApi} from './api';
 import {combinationIdentity} from './presentation';
-import EntityHeader from '../../components/EntityHeader.vue';
-import EntityDescription from '../../components/EntityDescription.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import EntityDetailReadState from '../../components/EntityDetailReadState.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import SurveyBallot from './SurveyBallot.vue';
-import SurveyResults from './SurveyResults.vue';
-import SurveyCombinationHeaders from './SurveyCombinationHeaders.vue';
-import CombinationFields from './CombinationFields.vue';
+import EntityHeader from '../../components/entity/EntityHeader.vue';
+import EntityDescription from '../../components/entity/EntityDescription.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import EntityDetailReadState from '../../components/entity/EntityDetailReadState.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import SurveyBallot from './voting/SurveyBallot.vue';
+import SurveyResults from './voting/SurveyResults.vue';
+import SurveyCombinationHeaders from './combinations/SurveyCombinationHeaders.vue';
+import CombinationFields from './combinations/CombinationFields.vue';
 import SurveySettings from './SurveySettings.vue';
 
 const context = useFrontend();
@@ -56,7 +71,7 @@ const combinationAction = useActionState({eligible: () => !!data.value?.capabili
     pending: () => command.pending.value && pendingControl.value === 'combination', blocked: () => blocked.value});
 usePageTitle(() => messages.value.t('survey.documentTitle', {title: data.value?.title ?? messages.value.t('app.survey')}), true);
 watch(data, value => receiveBallot(value), {immediate: true});
-const stopReads = observeQueryReads<FrontendRead<components['schemas']['SurveyView']>>(context.queryClient, () => key.value, result => {
+const stopReads = observeQueryReads<FrontendRead<SurveyViewContract>>(context.queryClient, () => key.value, result => {
 
     // Equal successful responses can refresh untouched personal values too.
     // Reads concurrent with a command cannot replace its confirmed baseline;
@@ -66,10 +81,14 @@ const stopReads = observeQueryReads<FrontendRead<components['schemas']['SurveyVi
 onBeforeUnmount(stopReads);
 watch([surveyId, context.epoch], resetDrafts, {flush: 'sync'});
 
-/** Background reads update untouched radio values while preserving a personal
- * unsaved selection. New combinations appear as No in both DOM and payload;
- * removed columns release their obsolete draft instead of submitting foreign IDs. */
-function receiveBallot(value: components['schemas']['SurveyView'] | null | undefined, confirmedRead = false): void {
+/**
+ * Merge a supplied admitted Survey projection into personal answer state, optionally accepting the causal confirmed/recovery read.
+ * Withdrawn ownAnswers/profileName clears personal values immediately, while omitted action metadata
+ * alone does not. Ordinary reads during command/recovery cannot replace its baseline. For current
+ * columns, default missing answers to No, update only untouched/new local values, remove deleted
+ * columns and advance the saved personal baseline independently of retained deliberate selections.
+ */
+function receiveBallot(value: SurveyViewContract | null | undefined, confirmedRead = false): void {
     if (!value) return;
 
     // Personal source withdrawal releases those values, while action metadata
@@ -93,8 +112,12 @@ function receiveBallot(value: components['schemas']['SurveyView'] | null | undef
     baseline.value = current;
 }
 
-/** Accepted route/actor changes release old personal values and uncertainty.
- * A canceled departure never reaches this watcher or clears the open ballot. */
+/**
+ * Release Survey-local editor, personal ballot and new-combination state after committed resource or actor-epoch change.
+ * Acknowledge settled shared command state, clear answer baseline and restore MON/first-week defaults.
+ * The departure owner has already guarded the actual transition; cancelled navigation does not
+ * reach this watcher or discard the existing draft, and pending command settlement keeps its own lifetime.
+ */
 function resetDrafts(): void {
 
     // Scope change follows the root departure decision, so these personal
@@ -106,8 +129,12 @@ function resetDrafts(): void {
     Object.assign(combination, {weekday: 'MON', nthWeek: '1'});
 }
 
-/** A validated detail denial releases personal/server values immediately.
- * Settings and overview caches retire through the existing query owner. */
+/**
+ * Close private Settings and erase personal answers/baseline immediately after the shared detail owner validates denial.
+ * Retire the actual Survey resource query family and evict actor Overview aliases asynchronously
+ * through existing cache owners. Denial presentation stays with the read owner; no broader Profile
+ * identity is inferred, and the independent new-combination selection is not represented as personal saved data.
+ */
 function revokeAccess(failure: Error): void {
 
     // Close private presentation before asynchronous cache retirement starts.
@@ -119,8 +146,12 @@ function revokeAccess(failure: Error): void {
     void evictQueryFamilies(context.queryClient, [overviewKeys.all(actor)]);
 }
 
-/** Losing owner settings does not itself revoke participation. Retire only the
- * editors, then ask the detail owner for the actor's remaining admission. */
+/**
+ * Close the owner Settings presentation and retire only this Survey's selected editor query family.
+ * Use the shared Settings-retirement owner to await cancellation then recheck actor/resource before
+ * refreshing independently admitted detail. Losing owner capability alone does not revoke ballot
+ * participation or named-results access, and no Settings mutation is repeated during recovery.
+ */
 async function settingsAccessLost(): Promise<void> {
     editorOpen.value = false;
     const actor = context.session.value?.context;
@@ -128,8 +159,12 @@ async function settingsAccessLost(): Promise<void> {
         families: [surveyKeys.editors(actor, surveyId.value)]});
 }
 
-/** Explicit recovery can read after denial. Only a successful new GET restores
- * personal state; a retained cache snapshot cannot acknowledge an unknown write. */
+/**
+ * Read a genuinely fresh current detail response through the shared list reader, then merge its admitted personal answers.
+ * The reader fences visit/actor/cancellation; only an active nondenied completion may use the
+ * confirmedRead path while command recovery is pending. Retained cache/placeholder state cannot
+ * acknowledge unknown delivery or restore personal authority without that actual GET.
+ */
 async function refreshBallot(): Promise<void> {
 
     // readFresh enforces the current visit and actual network receipt before
@@ -138,9 +173,13 @@ async function refreshBallot(): Promise<void> {
     if (isActive() && !denied.value) receiveBallot(data.value, true);
 }
 
-/** Submit exactly the radio values shown for the currently admitted columns.
- * The existing backend replaces this profile's ballot with its legacy operation;
- * confirmation releases the submitted draft before the owning follow-up read. */
+/**
+ * Capture exactly the visible admitted combination IDs and current radio choices, defaulting absent choices to No.
+ * Require actual ballot action/source admission and retain only that form's pending presentation.
+ * Execute the legacy full personal-ballot replacement once; current mutation confirmation releases
+ * its submitted local baseline before the causal saved read supplies shared results/authority.
+ * Finally clear initiating presentation without replaying the write or discarding a newer actor's draft.
+ */
 async function submitBallot(): Promise<void> {
     if (!ballotAction.isAvailable() || !data.value) return;
     const submitted = Object.fromEntries(data.value.combinations.map(item => [item.id, answers[item.id] ?? 'no']));
@@ -157,8 +196,14 @@ async function submitBallot(): Promise<void> {
     } finally { pendingControl.value = null; }
 }
 
-/** Every admitted profile can add a recurring combination. Unknown creation
- * needs explicit review because a resource read cannot identify the new row. */
+/**
+ * Create the captured recurring weekday/week choice once when the current capability/action permits it.
+ * A matching admitted pair is a local informational no-op that preserves both drafts. Otherwise
+ * copy both values before command dispatch, use explicit unknown-creation review and map the known
+ * concurrent-duplicate rejection to informational wording. Reset only a truthy confirmed creation
+ * to MON/first-week defaults; rejection/unknown delivery preserves selection and finally releases
+ * only this form's pending presentation.
+ */
 async function addCombination(): Promise<void> {
     if (!combinationAction.isAvailable()) return;
 

@@ -1,10 +1,16 @@
+/**
+ * Adapts guest recovery documents and existing emailed GET capability login to the shared frontend.
+ * The identity controller owns token admission and atomic Session/notice completion; these routes
+ * render bounded denial or deliver the committed destination without a second save or command replay.
+ */
+
 import {Router, type Request} from 'express';
-import {asyncHandler} from '../modules/lib/asyncHandler';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {captureApiActor} from '../modules/api/session';
 import {renderFrontend} from '../modules/frontendRenderer';
-import type {IdentityCompletionReceipt} from '../../types/IdentityTypes';
+import type {IdentityCompletionReceipt} from '../../types/server/IdentityTypes';
 import * as userController from '../controller/userController';
-import {ExpectedError} from '../modules/lib/expectedError';
+import {ExpectedError} from '../modules/lib/errors';
 import {bootstrap, applyPresentationLocale, flashPageNotice, frontendReturn} from '../middleware/frontendDocuments';
 
 const router = Router();

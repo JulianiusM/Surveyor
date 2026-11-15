@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: complete P0 source-derived mask, schema, identity and conversion-state inventory; future verification specified, no database inspected or migration executed
-source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/modules/permissionEngine.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migration-helper.ts; contracts/api/v1/common.yaml; package.json
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/declarations.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/; contracts/api/v1/common.yaml; package.json
 next-review: next-authorized-permission-rework-phase-or-source-change
 -->
 
@@ -55,7 +55,7 @@ absent. The complete generated preset composition remains in the existing
 [permission reference](../PERMISSIONS_REFERENCE.md); it is not duplicated as another normative catalogue here.
 Creation inputs are distinct from saved existing-resource sources and must not be retroactively reapplied.
 
-[permissionEngine.ts](../../src/backend/modules/permissionEngine.ts) owns current source combination. A matching
+[Legacy evaluation](../../src/backend/modules/permissions/legacy/evaluation.ts) owns current source combination. A matching
 active Profile owner immediately receives `ALL_MASK`. Otherwise the effective mask ORs the same subject's named
 Profile row, Public row, broad Guest row when the Profile belongs to a Guest **or** User, Authenticated row when it
 belongs to a User, and Participant row when `isRegisteredForEvent` qualifies at the subject's Event. That helper
@@ -104,19 +104,20 @@ remains its existing feature-specific contract under DEC-001/DEC-005.
 | `ITEM_EDIT_META` / 1048576 / `0x100000` | Activity slot time/metadata narrow parent alternative. Packing/Drivers deliberately do not accept it for item attributes. | Supported Activity root slot-time edit only. No inferred Packing/Drivers grant. |
 
 The source paths grounding these families are the shared
-[property/method policy](../../src/backend/modules/permissionEngine.ts),
+[property/method policy](../../src/backend/modules/permissions/legacy/declarations.ts),
 [Packing controller](../../src/backend/controller/packingController.ts),
 [Drivers controller](../../src/backend/controller/driversController.ts),
 [Activity controller](../../src/backend/controller/activityController.ts),
-[Activity slot policy](../../src/backend/modules/activity/slots.ts),
-[recommendations](../../src/backend/modules/activity/recommendations.ts),
+[Activity slot policy](../../src/backend/modules/activity/participation/slots.ts),
+[recommendations](../../src/backend/modules/activity/recommendations/recommendations.ts),
 [Event linkage](../../src/backend/modules/event/linkage.ts),
 [Event controller](../../src/backend/controller/eventController.ts),
 [Invoice controller](../../src/backend/controller/eventPoolController.ts),
-[Invoice state](../../src/backend/modules/invoice/state.ts),
+[Invoice state](../../src/backend/modules/invoice/operations/state.ts),
 [archival feature](../../src/backend/modules/entityArchival.ts),
 [Activity export route](../../src/backend/routes/activity.ts) and
-[shared settings projection](../../src/backend/controller/entityAdminController.ts).
+[shared entity access/property projections](../../src/backend/controller/entity/) and
+[list settings projection](../../src/backend/controller/lists/reading.ts).
 The frontend and retained print consumers are identified separately in the caller inventory. Display-only uses
 cannot upgrade a storage bit into a semantic grant.
 
@@ -131,8 +132,8 @@ future preflight inspects those attributes rather than blindly converting them t
 | [EntityPermissions](../../src/backend/modules/database/entities/permissions/EntityPermissions.ts), `entity_permissions` | Numeric generated `id`; `entity_type varchar(32)`; `entity_id char(36)`; enum `audience` = participant/guest/authenticated/public; unsigned INT `perms`, default 0; inherited created/updated timestamps. Unique index `uk_entity_perm_audience(entityType,entityId,audience)`. | No resource/item foreign key: polymorphic type/ID integrity is not enforced by a root FK. A zero row is real saved evidence. |
 | [EntityAdminAssignment](../../src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts), `entity_admin_assignments` | Numeric generated `id`; same polymorphic type/ID and unsigned mask; Profile relation `profile_id`; nullable INT `created_by`; timestamps. Unique `uk_entity_admin_assignment_user(entityType,entityId,profile)`. | `profile_id` references Profile with DELETE/UPDATE CASCADE. `created_by` is scalar account attribution, not a declared FK or issuer dependency. No root/item FK. |
 | [Profile](../../src/backend/modules/database/entities/user/Profile.ts), `profiles` | UUID `id`, name, nullable migration token/expiry, default flag; nullable `user_id`/`guest_id`; timestamps. | User relation and one-to-one Guest relation SET NULL on deletion, CASCADE on update. Transfer moves control of the same UUID; it does not move grants to a different Profile or merge Profiles. |
-| [BaseEntity](../../src/backend/modules/database/entities/abstract/BaseEntity.ts), root tables `events`, `activity_plans`, `packing_lists`, `drivers_lists`, `surveys` | UUID root ID, actual `owner_id`, title, nullable description/header path, archival timestamp; feature fields stay in their entities. | Owner Profile relation DELETE/UPDATE CASCADE. Root ownership is not a stored policy row. Do not create owners from masks, administrators or assignments. |
-| [UuidProfileEntityItem](../../src/backend/modules/database/entities/abstract/UuidProfileEntityItem.ts), `packing_items`, `drivers_items`, `activity_slots` | UUID item ID; stored `profile_id` owner, title/description/tracking, `entity_id` containing root; actual module fields. | Profile and root relations DELETE/UPDATE CASCADE. Initial Packing/Activity items can remain ownerless. Actual owner is independent of assignees and root creator. Preserve missing ownership rather than backfill it. |
+| [BaseEntity](../../src/backend/modules/database/entities/abstract/resources.ts), root tables `events`, `activity_plans`, `packing_lists`, `drivers_lists`, `surveys` | UUID root ID, actual `owner_id`, title, nullable description/header path, archival timestamp; feature fields stay in their entities. | Owner Profile relation DELETE/UPDATE CASCADE. Root ownership is not a stored policy row. Do not create owners from masks, administrators or assignments. |
+| [UuidProfileEntityItem](../../src/backend/modules/database/entities/abstract/profiles.ts), `packing_items`, `drivers_items`, `activity_slots` | UUID item ID; stored `profile_id` owner, title/description/tracking, `entity_id` containing root; actual module fields. | Profile and root relations DELETE/UPDATE CASCADE. Initial Packing/Activity items can remain ownerless. Actual owner is independent of assignees and root creator. Preserve missing ownership rather than backfill it. |
 | [EventRegistration](../../src/backend/modules/database/entities/event/EventRegistration.ts), `event_registrations` | Numeric registration ID; Profile/Event relations; arrival/departure dates and saved dietary relations. | Genuine registration is an actual row. Helper-implied Event-owner membership is not an extra row to manufacture. Preserve numeric registration identity used by Finance. |
 | [EventRegBypassLink](../../src/backend/modules/database/entities/event/EventRegBypassLink.ts), `event_reg_links` | UUID, Profile/Event, token varchar64 (unique), `created_by`, smallint `max_uses`/`used_count`, nullable expiry/revocation/use timestamps. Unique `uk_event_token(event,token)`. | Existing Event registration capability, with Profile cascade and Event DELETE CASCADE/UPDATE RESTRICT in current entity. Preserve unchanged; its historical counters are not generic-link claim histories. |
 
@@ -228,7 +229,7 @@ or authorize notice-specific discovery/storage/sending. See the corrected plan a
 These requirements constrain later authorized migration work; no executable implementation is included in P0.
 Use [package scripts](../../package.json), [the settings wrapper](../../scripts/runMigration.ts),
 [migration datasource](../../migrationDataSource.ts), the generated DB index and existing
-[migration guards](../../src/backend/modules/database/utils/migration-helper.ts). Schema writes use explicit
+[migration guards](../../src/backend/modules/database/utils/migrations/). Schema writes use explicit
 QueryRunner SQL in the existing migration conventions. Do not call schema sync/reset for installed data, change
 applied migration records, or implement a second conversion runner.
 

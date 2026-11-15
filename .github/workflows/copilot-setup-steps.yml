@@ -1,3 +1,7 @@
+# Owns preparation of the hosted coding-agent workspace with locked dependencies, disposable test configuration and a build.
+# The recognized job identity lets the hosting service run these steps before agent work; source changes also permit manual
+# validation of this setup. The MariaDB service/config files describe test targets, while this workflow itself does not run
+# the destructive E2E initializer, verify database-account scope or grant authorization for later agent/test commands.
 name: "Copilot Setup Steps"
 
 # Automatically run the setup steps when they are changed to allow for easy validation, and

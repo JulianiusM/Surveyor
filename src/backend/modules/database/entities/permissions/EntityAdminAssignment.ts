@@ -14,13 +14,21 @@
  * limitations under the License.
  */
 
-/** Persist the active legacy Profile-specific grant mask and optional creator attribution.
- * Entity/Profile uniqueness and the shared Profile lifetime remain storage facts; the legacy permission feature interprets grants. */
+/**
+ * Maps the active legacy Profile-specific permission masks read by the existing permission engine.
+ * The typed resource reference, mask and optional creator account remain legacy evidence until
+ * lossless conversion/coherent cutover is separately authorized. Feature operations interpret grants.
+ */
 
 import {Column, Entity, Unique} from 'typeorm';
-import type {CombEntityType} from '../../../../../types/UtilTypes';
-import {NumericProfileBase} from '../abstract/NumericProfileBase';
+import type {CombEntityType} from '../../../../../types/shared/UtilityTypes';
+import {NumericProfileBase} from '../abstract/profiles';
 
+/**
+ * Stores a numeric Profile-owned grant row unique by entity type, entity ID and Profile.
+ * The shared Profile relation retains its cascade; creator attribution remains an optional scalar.
+ * This mapping neither evaluates the mask nor supplies a normalized permission fallback.
+ */
 @Entity("entity_admin_assignments")
 @Unique("uk_entity_admin_assignment_user", ["entityType", "entityId", "profile"])
 export class EntityAdminAssignment extends NumericProfileBase {

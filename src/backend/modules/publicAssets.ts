@@ -1,10 +1,23 @@
+/**
+ * Owns confined delivery of the caller-configured public filesystem tree before application Session routes.
+ * Express retains ordinary static parsing, methods, conditional/range responses and missing-file fallthrough.
+ * Before delivery, real file and implicit-index paths must remain inside the configured literal root
+ * without entering dependency trees through symlinks/junctions. Callers choose the actual public root;
+ * this owner does not classify arbitrary directories, authenticate private files or rewrite request URLs.
+ */
+
 import express from 'express';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** A public filename must resolve inside its configured public directory, including
- * the target of every symlink/junction. A public root cannot alias a private tree. */
+/**
+ * Test whether filename's current physical target stays within the configured public directory.
+ * Compare realpathSync(filename) with path.resolve(directory), deliberately retaining the configured
+ * root spelling so an aliased root cannot silently become another tree. Reject escape/absolute-relative
+ * paths and node_modules segments, returning false on filesystem failure. This is a containment check,
+ * not source existence stability, file-type validation or authorization to choose a different public root.
+ */
 export function isPublicFile(directory: string, filename: string): boolean {
     try {
 
@@ -16,13 +29,23 @@ export function isPublicFile(directory: string, filename: string): boolean {
     } catch { return false; }
 }
 
-/** Serve the public tree with Express's ordinary HTTP semantics while denying
- * filesystem aliases into private application/dependency files. Missing paths
- * still fall through to the application's existing routes or missing-asset owner. */
+/**
+ * Create Express static middleware for directory with physical containment checks on existing targets.
+ * Retain the resolved root and ordinary static handler. The returned handler checks decoded GET/HEAD
+ * paths and any implicit index before delegation, preserving existing fallthrough and native parser
+ * diagnostics. Construction reads no request and creates no Session; callers own the public-root selection.
+ */
 export function createPublicAssets(directory: string): RequestHandler {
     const root = path.resolve(directory);
     const original = express.static(root);
-    return /** Constrain actual files and implicit indexes before static delivery. */ function servePublicAsset(req, res, next): void {
+
+    /**
+     * Admit one request's existing file and implicit index before the captured Express static handler runs.
+     * Decode pathname once; malformed URI, other methods, NUL input or absent files retain ordinary static
+     * handling. Existing escaping/redirected targets receive 404 no-store, otherwise delegate without changing
+     * req.url. This checks current physical paths only; Express owns streaming and later file-change errors.
+     */
+    return function servePublicAsset(req, res, next): void {
 
         // Express remains responsible for malformed URI/method diagnostics. Decode
         // only its pathname once so encoded separators receive the same root check.

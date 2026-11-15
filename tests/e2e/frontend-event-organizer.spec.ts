@@ -1,26 +1,38 @@
+/**
+ * Exercises Event organizer child removal, retained navigation recovery and mounted roster/settings presentation.
+ * Real versioned fixture commands create attendance, links and optional linked resources; saved API projections
+ * and browser Intl formatting supply the observed identities, choice sequences and German date expectations.
+ * Geometry/DOM witnesses protect visible dietary flow, locale-preserved drafts and page-owned Refresh without writes.
+ * A controlled Overview chunk failure keeps confirmed deletion separate from later departure/discard decisions.
+ * Screenshots are optional; metrics attachments and ordinary integrated reads remain the recorded observations.
+ */
+
 import type {
-    FrontendEventOrganizerOrganizerFixtureIdTitle, FrontendEventOrganizerDietaryRead as DietaryRead,
-    FrontendEventOrganizerFixtureOptions,
-} from '../../src/types/TestFrontendTypes';
+    EventParticipantContract,
+    EventParticipantsContract,
+    EventRegistrationLinkContract,
+    EventRegistrationLinksContract,
+    EventThingsToDoContract,
+    EventViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {FrontendEventOrganizerOrganizerFixtureIdTitle, FrontendEventOrganizerDietaryRead as DietaryRead, FrontendEventOrganizerFixtureOptions} from '../../src/types/tests/TestFrontendTypes';
 import type {Dialog, Locator, Page, Request, Response, Route, TestInfo} from '@playwright/test';
-import type {components} from '../../src/types/api/v1';
-import type {Locale} from '../../src/types/LocalizationTypes';
+
+import type {Locale} from '../../src/types/shared/LocalizationTypes';
 import {expect, test} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {createE2EActivityPlan, createE2EDriversList, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {
-    createResourceViaForm, expectUsableFrontendLayout, updateEntityMetadataForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {updateEntityMetadataForE2E} from '../keywords/resources/commands';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
-/** Test-local projection of the two real roster protocols. Choice order is
- * deliberately retained; the shared backend does not order dietary relations. */
-
-/** Build attendance and three linked resources through actual native application
- * routes. The browser comparisons then read the same records in both frontends. */
+/** Create an Event with optional attendance, links and caller-selected children
+ * through actual versioned commands. Mutate only the supplied child fixture specs
+ * to bind their names, parent window and Event identity before creation. */
 async function organizerFixture(page: Page, options: FrontendEventOrganizerFixtureOptions = {}) {
     const event = await createFrontendEventFixture(page.request);
     if (options.attendance !== false) {
@@ -33,7 +45,7 @@ async function organizerFixture(page: Page, options: FrontendEventOrganizerFixtu
     if (options.dateWording) {
 
         // Only the matched presentation cases need a real nonempty deadline.
-        // Save it after attendance through the existing native metadata owner.
+        // Save it after attendance through the existing metadata API command.
         await updateEntityMetadataForE2E(page.request, 'events', event.id, {
             bindingDeadline: '2030-05-31T12:34', deadlineTz: 'Europe/Berlin',
         });
@@ -41,7 +53,7 @@ async function organizerFixture(page: Page, options: FrontendEventOrganizerFixtu
             headers: await frontendEventHeaders(page.request),
         });
         expect(detail.status()).toBe(200);
-        const saved = await detail.json() as components['schemas']['EventView'];
+        const saved = await detail.json() as EventViewContract;
         expect(saved.timezone).toBe('Europe/Berlin');
         expect(saved.bindingDeadline).toBe('2030-05-31T10:34:00.000Z');
         expect(saved.registration?.arrivalDate).toBe('2030-06-01');
@@ -50,7 +62,7 @@ async function organizerFixture(page: Page, options: FrontendEventOrganizerFixtu
     if (options.children?.length) {
 
         // Activity dates and slots use the parent window; independent membership
-        // and actual child ownership remain with each native creation operation.
+        // and actual child ownership remain with each versioned creation operation.
         for (const input of options.children) {
             input.title = input.form.title = `Event ${input.createPath.split('/')[1]} ${event.id.slice(0, 8)}`;
             input.createPath += '?eventId=' + event.id;
@@ -95,8 +107,8 @@ async function selectOrganizerLocale(page: Page, from: Locale, to: Locale): Prom
 /** Independently format admitted wire values with the browser's German Intl
  * rules. Date presentation keeps date-only values on their saved civil day; instant zones
  * remain unchanged. This test imports no production formatter. */
-async function germanEventWording(page: Page, event: components['schemas']['EventView'],
-    participant: components['schemas']['EventParticipant'], link: components['schemas']['EventRegistrationLink']) {
+async function germanEventWording(page: Page, event: EventViewContract,
+    participant: EventParticipantContract, link: EventRegistrationLinkContract) {
     return page.evaluate(function expectedGermanDates(source) {
         const full = new Intl.DateTimeFormat('de', {dateStyle: 'full', timeZone: 'UTC'});
         const short = new Intl.DateTimeFormat('de', {timeZone: 'UTC'});
@@ -116,6 +128,11 @@ async function germanEventWording(page: Page, event: components['schemas']['Even
             }).format(new Date(value)))};
     }, {event, participant, link});
 }
+
+/**
+ * Delete each linked feature child and compare one JSON command, retained document identity and remaining saved
+ * cards.
+ */
 test('deletes each organizer child through its actual JSON command and Overview destination', async ({page}) => {
     const {event, children} = await organizerFixture(page, {
         children: [createE2EPackingList(), createE2EActivityPlan(), createE2EDriversList()], attendance: false, links: false,
@@ -131,6 +148,11 @@ test('deletes each organizer child through its actual JSON command and Overview 
         await expect(row).toBeVisible();
         const documentRequests: string[] = [];
         const deletes: string[] = [];
+
+        /**
+         * Record main-frame navigation and DELETE destinations for this child attempt without altering
+         * delivery.
+         */
         function observeChildCommand(request: Request): void {
             if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentRequests.push(request.url());
             if (request.method() === 'DELETE') deletes.push(new URL(request.url()).pathname);
@@ -157,12 +179,16 @@ test('deletes each organizer child through its actual JSON command and Overview 
             const remaining = await page.request.get('/api/v1/events/' + event.id + '/things-to-do?view=admin',
                 {headers: await frontendEventHeaders(page.request)});
             expect(remaining.status()).toBe(200);
-            const projection = await remaining.json() as components['schemas']['EventThingsToDo'];
+            const projection = await remaining.json() as EventThingsToDoContract;
             expect(projection.items.map(item => item.id).sort()).toEqual(children.filter(item => !removed.includes(item.id)).map(item => item.id).sort());
         } finally { page.off('request', observeChildCommand); }
     }
 });
 
+/**
+ * Lose the destination chunk after acknowledged child deletion, then make a later dirty draft own its discard
+ * decision.
+ */
 test('protects a new attendance draft after confirmed child deletion fails its first destination delivery', async ({page}) => {
     const {event, children} = await organizerFixture(page, {children: [createE2EPackingList()], links: false});
     const child = children.find(value => value.path.startsWith('/packing/'))!;
@@ -190,6 +216,11 @@ test('protects a new attendance draft after confirmed child deletion fails its f
     // DELETE and every application read still use the prepared integrated backend.
     let failedDelivery = 0;
     const chunk = '**/OverviewPage-*.js';
+
+    /**
+     * Abort only the selected Overview chunk delivery and count failures; application commands/read results
+     * stay real.
+     */
     async function failOverviewDelivery(route: Route): Promise<void> {
         failedDelivery++;
         await route.abort('failed');
@@ -236,6 +267,11 @@ test('protects a new attendance draft after confirmed child deletion fails its f
         const retained = await arrival.elementHandle();
         const questions: string[] = [];
         let permitDeparture = false;
+
+        /**
+         * Record the actual discard prompt and answer from the case's current decision without issuing another
+         * command.
+         */
         async function answerDiscard(dialog: Dialog): Promise<void> {
             questions.push(dialog.message());
             if (permitDeparture) await dialog.accept();
@@ -261,7 +297,7 @@ test('protects a new attendance draft after confirmed child deletion fails its f
             headers: await frontendEventHeaders(page.request),
         });
         expect(saved.status()).toBe(200);
-        const projection = await saved.json() as components['schemas']['EventParticipants'];
+        const projection = await saved.json() as EventParticipantsContract;
         expect(projection.participants[0]?.arrivalDate).toBe('2030-06-01');
     } finally { await page.unroute(chunk, failOverviewDelivery); }
 });
@@ -273,13 +309,13 @@ async function metrics(surface: Locator) {
         const rectangle = element.getBoundingClientRect();
         const style = getComputedStyle(element);
 
-        // Native keeps closed modal headings inside its form/roster, whereas
-        // Vue portals them outside. Compare only the surface's visible heading.
+        // Only a visible heading belongs to this measured surface; closed modal
+        // descendants must not supply its title or typography.
         const title = [...element.querySelectorAll<HTMLElement>('.modal-title')]
             .find(candidate => candidate.checkVisibility());
         const table = element.querySelector('table');
 
-        // A closed native details can retain a descendant's rectangle. The
+        // A closed details disclosure can retain a descendant's rectangle. The
         // browser's visibility check excludes that control until disclosure.
         const inputs = [...element.querySelectorAll<HTMLInputElement>('input:not([type="hidden"])')]
             .filter(input => input.getClientRects().length && input.checkVisibility());
@@ -294,7 +330,7 @@ async function metrics(surface: Locator) {
     });
 }
 
-/** Store each independent native/frontend picture and its raw browser evidence. */
+/** Attach raw metrics for one measured surface and optionally its screenshot. */
 async function capture(page: Page, info: TestInfo, name: string, surface: Locator) {
     await surface.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
@@ -315,7 +351,7 @@ async function capture(page: Page, info: TestInfo, name: string, surface: Locato
  * substitution, preserving its participant and dietary choice sequences. */
 async function dietaryRead(response: Response): Promise<DietaryRead> {
     expect(response.status()).toBe(200);
-    const data = await response.json() as components['schemas']['EventParticipants'];
+    const data = await response.json() as EventParticipantsContract;
     expect(data.totals).toBeDefined();
     return {participants: data.participants.map(function participantChoices(row) {
             expect(row.dietary).toBeDefined();
@@ -323,9 +359,9 @@ async function dietaryRead(response: Response): Promise<DietaryRead> {
         }), totals: data.totals!};
 }
 
-/** Measure just the dietary cells and derived totals of the actual roster.
- * Record local positions for flow diagnostics; cross-frontend comparisons use
- * choice identity because independent reads may deliver different sequences. */
+/** Measure dietary cells and derived totals in the actual mounted roster.
+ * Record local positions, choice text and badge styling for response-order,
+ * visibility and non-overlap assertions without changing the document. */
 async function dietaryMetrics(roster: Locator) {
     return roster.evaluate(function measureDietary(surface) {
         const bounds = surface.getBoundingClientRect();
@@ -358,8 +394,8 @@ async function dietaryMetrics(roster: Locator) {
                 x: box.x - bounds.x, y: box.y - bounds.y, width: box.width, height: box.height, badges};
         }
 
-        // Only dietary cells and dietary totals participate in T1. Dates,
-        // notes, headings, search, actions and every other text remain exact.
+        // Collect only dietary cells and totals; dates, notes, headings and
+        // actions retain their separate caller-owned assertions.
         const rows = [];
         for (const row of surface.querySelectorAll<HTMLTableRowElement>('tbody > tr[data-id], tbody > tr[data-registration-id]')) {
             rows.push({id: row.dataset.id ?? row.dataset.registrationId!, group: measureGroup(row.cells[3]!)});
@@ -368,8 +404,8 @@ async function dietaryMetrics(roster: Locator) {
     });
 }
 
-/** Protect complete response order before allowing cross-frontend positions to
- * differ. Geometry must still follow that order, stay visible and never overlap. */
+/** Compare the complete delivered roster/choice order with rendered badges,
+ * then require their physical flow to stay visible and non-overlapping. */
 function assertDietaryRead(read: DietaryRead, rendered: Awaited<ReturnType<typeof dietaryMetrics>>): void {
     expect(rendered.rows.map(row => row.id)).toEqual(read.participants.map(row => row.id));
     for (const [index, row] of rendered.rows.entries()) {
@@ -407,22 +443,12 @@ function assertDietaryFlow(group: Awaited<ReturnType<typeof dietaryMetrics>>['to
     }
 }
 
-/** Remove only the already-asserted dietary groups from the existing exact
- * text comparison. Each unique measured substring must occur once, preventing
- * unrelated wording from disappearing behind a broad replacement or sort. */
-function remainingRosterText(text: string, dietary: Awaited<ReturnType<typeof dietaryMetrics>>): string {
-    const groups = [dietary.totals, ...dietary.rows.map(row => row.group)];
-    for (const [index, group] of groups.entries()) {
-        expect(group.text).not.toBe('');
-        const start = text.indexOf(group.text);
-        expect(start).toBeGreaterThanOrEqual(0);
-        expect(text.indexOf(group.text, start + group.text.length)).toBe(-1);
-        text = text.slice(0, start) + `[dietary group ${index}]` + text.slice(start + group.text.length);
-    }
-    return text;
-}
-
 for (const width of [390]) {
+
+    /**
+     * Observe mobile/desktop organizer surfaces and German wording while preserving mounted draft/filter nodes
+     * and read-only Refresh.
+     */
     test(`keeps organizer dialogs, roster and shared child cards usable at ${width}px`, async ({page}, info) => {
         test.setTimeout(120_000);
         await page.setViewportSize({width, height: 900});
@@ -439,9 +465,9 @@ for (const width of [390]) {
         page.request.get(`/api/v1/events/${event.id}/participants`, {headers}),
         page.request.get(`/api/v1/events/${event.id}/links`, {headers})]);
         for (const response of reads) expect(response.status()).toBe(200);
-        const detail = await reads[0]!.json() as components['schemas']['EventView'];
-        const participants = await reads[1]!.json() as components['schemas']['EventParticipants'];
-        const registrationLinks = await reads[2]!.json() as components['schemas']['EventRegistrationLinks'];
+        const detail = await reads[0]!.json() as EventViewContract;
+        const participants = await reads[1]!.json() as EventParticipantsContract;
+        const registrationLinks = await reads[2]!.json() as EventRegistrationLinksContract;
         expect(participants.participants).toHaveLength(1);
         expect(registrationLinks.items).toHaveLength(1);
         expect(detail.registration).not.toBeNull();
@@ -464,9 +490,14 @@ for (const width of [390]) {
         {
             const prefix = 'frontend';
 
-            // Observe the ordinary read before navigation: native loads its
-            // roster immediately, while Vue admits the region independently.
+            // Bind the delivered roster before navigation so its actual source
+            // order remains available for later mounted-region measurements.
             const participantsPath = `/api/v1/events/${event.id}/participants`;
+
+            /**
+             * Match only this Event's actual participant GET, excluding command responses and other page
+             * regions.
+             */
             function isParticipantsRead(response: Response): boolean {
                 return response.request().method() === 'GET' && new URL(response.url()).pathname === participantsPath;
             }
@@ -609,8 +640,7 @@ for (const width of [390]) {
                 await tokenNode?.dispose();
             }
 
-            // Administration retains native destinations for its comparator and
-            // uses the accepted Drivers route in the migrated document.
+            // Check the actual linked Drivers destination and its separate duplicate action.
             const drivers = page.getByRole('button', {name: /Event drivers lists/u});
             await drivers.click();
             const driver = children.find(child => child.path.startsWith('/drivers/'))!;

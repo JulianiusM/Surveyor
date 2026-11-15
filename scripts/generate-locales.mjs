@@ -1,4 +1,10 @@
-/** Discover release catalogs and derive one browser/server message contract. */
+/**
+ * Owns generation of the shared localization contract, bundled resources and permission-message identities.
+ * Discover authored locale catalogs, combine API-owned error parameters and explicitly selected invoice wording,
+ * then validate exact logical keys, scalar placeholders, rich nodes and language-specific plurals before output.
+ * Browser and server consume the same generated manifest/types; check mode compares bytes without publication,
+ * and ordinary generation retires only exact stale compiled permission siblings owned by this generator.
+ */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,8 +26,11 @@ const sourceHash = createHash('sha256').update(api.sourceHash);
 const pluralSuffix = /_(zero|one|two|few|many|other)$/;
 let invoiceCatalog;
 
-/** Prefer freshly generated contracts in a detached output tree; ordinary catalog-only
- * invocations retain the existing repository contract fallback. */
+/**
+ * Select the output tree's API operations manifest when accessible, otherwise use the repository API root.
+ * Detached API-then-locale preparation therefore consumes its fresh contract; a locale-only invocation can use
+ * existing repository inputs. This lookup neither generates missing contracts nor validates their contents.
+ */
 async function selectApiRoot() {
     try {
         await fs.access(path.join(outputRoot, '.generated/api/v1/operations.json'));
@@ -31,10 +40,12 @@ async function selectApiRoot() {
     }
 }
 
-/** Retire only compiled siblings of this generator's permission source.
- * Extensionless imports can choose a stale permissions.js instead of permissions.ts.
- * Validate exact lexical/real output paths and entry types before any unlink; check
- * mode reports the collision without changing outputs or unrelated files. */
+/**
+ * Detect and retire only permissions.js and its map beside this generator's typed permission-message source.
+ * Stale siblings can win extensionless module resolution over current permissions.ts. Validate exact lexical and
+ * real parent ownership plus regular file types before unlinking; absent entries are harmless and check mode
+ * reports collisions without mutation. No broader generated-directory cleanup or unrelated-file removal occurs.
+ */
 async function retireCompiledPermissionSiblings() {
     const generatedRelative = path.join('src', 'common', 'localization', 'generated');
     const generatedDirectory = path.resolve(outputRoot, generatedRelative);
@@ -74,8 +85,11 @@ async function retireCompiledPermissionSiblings() {
     for (const destination of collisions) await fs.unlink(destination);
 }
 
-/** Read keys from the authoritative permission declarations without executing their module or
- * copying a second permission inventory into the frontend. Unsupported registry structure fails visibly. */
+/**
+ * Parse PERM and DEFAULT_PERM keys from their actual authored source without importing executable permission helpers.
+ * Accept the existing literal/factory-return structure, hash its bytes into catalog versioning and return unique
+ * sorted keys. Unsupported or empty registry syntax throws rather than maintaining a parallel frontend inventory.
+ */
 async function permissionRegistryKeys() {
 
     // Parse the authoritative declarations without importing their executable
@@ -109,13 +123,20 @@ async function permissionRegistryKeys() {
 }
 const permissionKeys = await permissionRegistryKeys();
 
-/** Ignore type assertions and parentheses while inspecting an authored registry expression. */
+/**
+ * Strip transparent as/satisfies/parenthesized wrappers from an authored registry or invoice expression.
+ * Return the underlying syntax node without evaluating it; each caller still enforces its permitted literal shape.
+ */
 function unwrapRegistryExpression(node) {
     while (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
     return node;
 }
 
-/** Read the maintained invoice catalog as static data, never import or execute its module. */
+/**
+ * Read and cache the single named englishInvoiceCatalog literal from its maintained server source.
+ * Parse syntax and admit static data through invoiceLiteral, adding the exact source bytes to catalog versioning.
+ * Missing/invalid/competing declarations throw; importing the invoice implementation or evaluating initializers is unnecessary.
+ */
 async function sharedInvoiceCatalog() {
     if (invoiceCatalog) return invoiceCatalog;
     const relative = 'src/backend/modules/invoice/locales/en.ts';
@@ -135,7 +156,11 @@ async function sharedInvoiceCatalog() {
     return invoiceCatalog;
 }
 
-/** Admit string/object literal data only; getters, spreads and executable initializers are rejected. */
+/**
+ * Decode only string and ordinary named object literal syntax from an invoice catalog expression.
+ * Recursively construct null-prototype data and reject duplicate keys, getters, spreads and executable initializers.
+ * Transparent TypeScript wrappers are ignored, but no application source expression executes during extraction.
+ */
 function invoiceLiteral(expression) {
     const node = unwrapRegistryExpression(expression);
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
@@ -155,7 +180,11 @@ function invoiceLiteral(expression) {
     return result;
 }
 
-/** Insert one generated text leaf without replacing authored text or traversing a non-object parent. */
+/**
+ * Insert selected invoice text at one dotted UI target in the supplied catalog resources.
+ * Create absent object parents but reject nonobject parents and existing leaf values, preserving authored ownership.
+ * Adapt native named placeholders to common interpolation spelling; ordinary catalog validation still checks the result.
+ */
 function insertInvoiceMessage(resources, target, text) {
     const segments = target.split('.');
     let parent = resources.ui;
@@ -173,7 +202,12 @@ function insertInvoiceMessage(resources, target, text) {
     parent[name] = text.replace(/\{([A-Za-z]\w*)\}/g, '{{$1}}');
 }
 
-/** Resolve explicitly selected English invoice wording before ordinary catalog validation and flattening. */
+/**
+ * Expand one catalog's explicit invoiceMessages references before ordinary message validation and flattening.
+ * Only English may select the maintained native source; validate destination identities, source membership and
+ * plural categories/fallback while preventing collisions with existing logical messages. Mutate only this parsed
+ * catalog's resources, and reject unsupported selection instead of copying another independently authored wording set.
+ */
 async function resolveInvoiceMessages(catalog) {
     const references = catalog.invoiceMessages;
     if (references === undefined) return;
@@ -206,7 +240,11 @@ async function resolveInvoiceMessages(catalog) {
     }
 }
 
-/** Flatten one namespace without accepting arrays, unsafe names or non-text leaves. */
+/**
+ * Recursively flatten one namespace value into dotted string leaves under the supplied key and nested result map.
+ * Accept only safe authored key names, text and ordinary object nesting; arrays or other leaf shapes throw with
+ * namespace context. The result retains literal message text for later placeholder and cross-language validation.
+ */
 function flattenNamespace(value, key, nested, namespace) {
 
     // Leaf values are literal text. An object extends the same dotted logical key;
@@ -220,7 +258,11 @@ function flattenNamespace(value, key, nested, namespace) {
     }
 }
 
-/** Derive the same logical message names from every catalog's nested resources. */
+/**
+ * Flatten every supplied resource namespace into the one logical message-key map used by both runtimes.
+ * Keep UI keys unprefixed as the default namespace and retain explicit prefixes for other admitted namespaces.
+ * Namespace/key/leaf validation propagates errors; this transformation supplies no fallback or missing-message repair.
+ */
 function flattenResources(resources) {
     const result = {};
     for (const [namespace, value] of Object.entries(resources)) {
@@ -235,7 +277,11 @@ function flattenResources(resources) {
     return result;
 }
 
-/** Derive scalar and authored-node placeholders without admitting catalog HTML. */
+/**
+ * Inspect one message's literal text for supported scalar interpolations and authored rich-node placeholders.
+ * Reject empty/HTML/nested-translation/raw-interpolation forms, unmatched braces and repeated nodes; return sorted
+ * scalar names and node names for generated contract comparison. No markup is rendered or catalog code executed.
+ */
 function placeholders(text, key) {
     if (!text.trim() || /<[^>]*>|\$t\(|{{\s*-/.test(text)) throw new Error(`Unsafe or empty catalog text: ${key}`);
 
@@ -255,7 +301,11 @@ function placeholders(text, key) {
     return {parameters: [...parameters].sort(), nodes: nodes.sort()};
 }
 
-/** Resolve message parameter references inside the already generated API contract. */
+/**
+ * Resolve a parameter schema's component aliases within the already generated bundled API contract.
+ * Nonreferences return unchanged; unsupported reference prefixes throw rather than fetching another source.
+ * The resolved scalar type supplies API-message parameters, keeping that vocabulary owned by the actual wire schema.
+ */
 function resolveSchema(schema) {
     if (!schema.$ref) return schema;
     const prefix = '#/components/schemas/';
@@ -380,7 +430,11 @@ for (const catalog of catalogs) {
     if (Object.keys(catalog.groups).sort().join('\0') !== keys.join('\0')) throw new Error(`Extra or missing logical keys: ${catalog.locale}`);
 }
 
-/** Emit a UI parameter declaration using the already validated scalar vocabulary. */
+/**
+ * Format one already validated UI parameter property map as a TypeScript object shape.
+ * No parameters produce Record<string, never>; integer constraints use the runtime number representation.
+ * Names/types come from prior contract validation, so this formatter introduces no second parameter policy.
+ */
 function messageParameterShape(properties) {
     if (!Object.keys(properties).length) return 'Record<string, never>';
 
@@ -424,11 +478,11 @@ export type RichTranslator = <K extends RichMessageKey>(key: K, parameters: Mess
 export interface LocalizationContext { readonly locale: Locale; readonly t: Translator; readonly rich: RichTranslator; }
 `;
 const output = new Map([
-    ['src/types/LocalizationTypes.d.ts', declarations],
+    ['src/types/shared/LocalizationTypes.d.ts', declarations],
     ['src/common/localization/generated/resources.json', `${JSON.stringify(resources, null, 2)}\n`],
     ['src/common/localization/generated/manifest.json', `${JSON.stringify(manifest, null, 2)}\n`],
     ['src/common/localization/generated/permissions.ts', '// Generated from permission registry and locale catalogs; do not edit.\n'
-        + "import type {MessageKey} from '../../../types/LocalizationTypes';\n"
+        + "import type {MessageKey} from '../../../types/shared/LocalizationTypes';\n"
         + `export const permissionMessageKeys = ${JSON.stringify(Object.fromEntries(permissionMessages), null, 2)} as const satisfies Record<string, MessageKey>;\n`],
 ]);
 await retireCompiledPermissionSiblings();

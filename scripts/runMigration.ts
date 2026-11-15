@@ -1,15 +1,25 @@
-/** Run an explicitly selected TypeORM CLI operation with the application's initialized database settings.
- * This administrative wrapper forwards arguments and the child exit status; callers must verify a safe target before schema-changing commands. */
+/**
+ * Owns settings-aware execution of source-checkout TypeORM administrative commands.
+ * The npm typeorm entry loads the application's normal settings, maps its database values into the
+ * environment expected by migrationDataSource.ts, then forwards the selected CLI action and datasource.
+ * Command completion determines this process's exit status. The operator owns target verification and
+ * schema-change authorization; this wrapper neither selects a disposable schema nor opens the HTTP app.
+ */
 
 import settings from '../src/backend/modules/settings';
 import {spawn} from 'node:child_process';
 
-/** Load effective settings, transfer database inputs to the CLI datasource and propagate command completion. */
+/**
+ * Execute the TypeORM action selected by this invocation's command-line arguments.
+ * Initialize settings once, transfer the effective connection fields to the child environment and inherit
+ * its terminal output. Configuration/launch preparation failures exit unsuccessfully; the child exit event
+ * supplies the command's completion code. No retry, schema synchronization or rollback is added here.
+ */
 async function main() {
     try {
         if (!settings.value.initialized) await settings.read();
 
-        // Map your CSV keys to env vars expected by dataSource.ts
+        // The CLI datasource consumes these effective values instead of loading a second settings store.
         process.env.DB_TYPE = settings.value.dbType;
         process.env.DB_HOST = settings.value.dbHost || '';
         process.env.DB_PORT = String(settings.value.dbPort) || '';
@@ -17,7 +27,7 @@ async function main() {
         process.env.DB_PASSWORD = settings.value.dbPassword || '';
         process.env.DB_NAME = settings.value.dbName || '';
 
-        // Now spawn the typeorm CLI migration command
+        // Preserve the selected action and datasource arguments at the existing TypeORM command boundary.
         const cliArgs = process.argv.slice(2); // forward all args after script name
         const cmd = cliArgs.shift();
 

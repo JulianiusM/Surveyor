@@ -1,3 +1,10 @@
+<!--
+  Selects the Apache notice profile as the IDE copyright tool's default for Project Files.
+  The actual notice text and year-expression template are owned by the adjacent Apache.xml.
+  This mapping chooses the editor tool's project scope; it neither supplies a second notice
+  implementation nor adds an application build or source-rewriting hook.
+-->
+
 <component name="CopyrightManager">
   <settings default="Apache">
     <module2copyright>

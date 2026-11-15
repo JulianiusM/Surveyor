@@ -1,23 +1,45 @@
-import type {AdvancedActivityFixtureOptions, ActivitySwapFixtureSelection} from '../../src/types/TestDomainTypes';
-import type {TestNamedIdentifierRow} from '../../src/types/TestTypes';
+/**
+ * Builds real linked-Activity fixtures and drives advanced Rules/recommendation review journeys in the integrated
+ * application.
+ * Profiles register and assignments/rules are saved through existing production HTTP owners; pending recommendations
+ * remain review records rather than applied work.
+ * Swap helpers stage intentional reciprocal legs through the real editor and preserve independent pairs sharing slot
+ * directions.
+ * Readiness and presentation helpers observe hydrated saved controls and native layout; no allocator, authorization,
+ * response or persisted recommendation origin is mocked.
+ */
+
+
 import type {
-    FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays,
-} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
+    ActivityRecommendationInputContract,
+    ActivityRecommendationsContract,
+    ActivityRequirementsContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {AdvancedActivityFixtureOptions, ActivitySwapFixtureSelection} from '../../src/types/tests/TestDomainTypes';
+import type {TestNamedIdentifierRow} from '../../src/types/tests/TestTypes';
+import type {FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays} from '../../src/types/tests/TestFrontendTypes';
+
 import {
     patchActivitySlotForE2E, createActivityRoleForE2E, createActivityForE2E, assignActivityForE2E,
     captureActivityPresentation, readActivityForE2E,
 } from './frontendActivityE2EKeywords';
-import {
-    commandHeadersForE2E, createProfileForE2E, selectProfileForE2E, updateEntityMetadataForE2E,
-} from './e2eCoreKeywords';
+import {commandHeadersForE2E} from './transport/http';
+import {createProfileForE2E, selectProfileForE2E} from './identity/commands';
+import {updateEntityMetadataForE2E} from './resources/commands';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
 
-/** Create persisted inputs through the established HTTP owners: registered
- * profiles, saved rules and a pending recommendation when requested. */
+/**
+ * Create a linked Activity with real attendance, two eligible nonoverlapping slots, a second Profile and saved
+ * requirement rules.
+ * Options select the calendar period, independent slot assignments and a saved pending recommendation; ordinary input
+ * defaults retain the fixture's existing Event/plan spans.
+ * Return the freshly read plan plus Event/actors/role/day/attendance descriptors. Restore the original actor on the
+ * normal creation path; this helper has no enclosing failure-cleanup guarantee.
+ */
 export async function createAdvancedActivityForE2E(request: APIRequestContext,
     options: AdvancedActivityFixtureOptions = {}) {
     const event = await createFrontendEventFixture(request);
@@ -39,14 +61,14 @@ export async function createAdvancedActivityForE2E(request: APIRequestContext,
             startTime: index === 0 ? '16:00' : '18:00', endTime: index === 0 ? '17:00' : '19:00',
         });
     }
-    const session = await (await request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const session = await (await request.get('/api/v1/session')).json() as SessionViewContract;
     const owner = session.activeProfile!;
 
     // A second real registration makes participant override and swap choices
     // meaningful. Restore the original actor before returning the shared fixture.
     const name = `P6 participant ${randomUUID().slice(0, 8)}`;
     await createProfileForE2E(request, name);
-    const roster = await (await request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const roster = await (await request.get('/api/v1/session')).json() as SessionViewContract;
     const other = roster.profiles.find(profile => profile.name === name)!;
     expect(other).toBeTruthy();
     await selectProfileForE2E(request, other.id);
@@ -74,10 +96,15 @@ export async function createAdvancedActivityForE2E(request: APIRequestContext,
     return {...plan, view: await readActivityForE2E(request, plan.id), event, owner, other, roleId, days, attendance};
 }
 
-/** Persist pending review rows through the ordinary batch owner, which records
- * review state but applies only approved rows. Verify no assignment was applied. */
+/**
+ * Save the supplied plan's review rows through the real recommendations batch endpoint after requiring every row to be
+ * PENDING.
+ * Use current command headers, require HTTP200 and independently require applied:0 in the returned receipt.
+ * This establishes pending-state persistence without applying assignments; callers own the scene's identities and
+ * later saved-state assertions.
+ */
 export async function savePendingActivityRecommendationsForE2E(request: APIRequestContext, planId: string,
-    recommendations: components['schemas']['ActivityRecommendationInput'][]): Promise<void> {
+    recommendations: ActivityRecommendationInputContract[]): Promise<void> {
     expect(recommendations.every(row => row.status === 'PENDING')).toBe(true);
     const response = await request.post(`/api/v1/activity-plans/${planId}/recommendations/apply`, {
         headers: await commandHeadersForE2E(request), data: {recommendations},
@@ -86,9 +113,14 @@ export async function savePendingActivityRecommendationsForE2E(request: APIReque
     expect(await response.json()).toMatchObject({applied: 0});
 }
 
-/** Prepare two independent swaps sharing the same slot directions. Every profile
- * registers and joins through the normal application; no recommendation origin
- * or pair identity is manufactured in persistence. */
+/**
+ * Prepare four registered Profiles occupying two shared slots so two independent reciprocal swap pairs can be
+ * reviewed.
+ * Start from the advanced assigned fixture, expand second-slot capacity and add one real additional occupant per slot
+ * through ordinary routes.
+ * Restore the original organizer in finally while building extra occupants, then return fresh plan data and both extra
+ * identities; no recommendation pair metadata is written directly.
+ */
 export async function createActivitySwapPairsForE2E(request: APIRequestContext) {
     const plan = await createAdvancedActivityForE2E(request, {assigned: true, secondAssigned: true});
     const [first, second] = plan.view.slots;
@@ -102,7 +134,7 @@ export async function createActivitySwapPairsForE2E(request: APIRequestContext) 
         for (const slot of [first!, second!]) {
             const name = `Swap participant ${randomUUID().slice(0, 8)}`;
             await createProfileForE2E(request, name);
-            const session = await (await request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+            const session = await (await request.get('/api/v1/session')).json() as SessionViewContract;
             const profile = session.profiles.find(candidate => candidate.name === name);
             expect(profile).toBeTruthy();
             await selectProfileForE2E(request, profile!.id);
@@ -123,8 +155,14 @@ export async function createActivitySwapPairsForE2E(request: APIRequestContext) 
         extraFirst: additional[0]!, extraSecond: additional[1]!};
 }
 
-/** Stage one complete swap through the actual manual editor. Its two emitted
- * legs remain a client draft until the separate reviewed application command. */
+/**
+ * Open the selected target slot's real recommendation dialog and choose SWAP plus the supplied
+ * participant/source/counterpart identities.
+ * Click the supplied staging label once and require the dialog to close, leaving both emitted legs in the client
+ * review draft.
+ * Application to saved assignments remains a separate reviewed command; this helper neither supplies backend origin
+ * metadata nor persists the swap.
+ */
 export async function stageActivitySwapForE2E(page: Page,
     selection: ActivitySwapFixtureSelection, stageLabel = 'Stage as approved'): Promise<void> {
     await page.locator(`.slot[data-slot-id="${selection.targetSlotId}"] [data-add-recommendation]`).click();
@@ -140,8 +178,12 @@ export async function stageActivitySwapForE2E(page: Page,
     await expect(dialog).not.toBeVisible();
 }
 
-/** Open the real built route and wait for saved Rules inputs, rather than a
- * framework mount or a response that has not yet populated visible controls. */
+/**
+ * Navigate to the supplied plan path in English, await hydration and open Rules & auto-assign.
+ * Require one saved stay-rule input per supplied day, completed coverage text and a Saved dirty-state marker.
+ * These DOM witnesses establish populated review controls rather than merely mounted components or completed network
+ * delivery.
+ */
 export async function openActivityRulesForE2E(page: Page, plan: FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays): Promise<void> {
     await page.goto(`${plan.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
@@ -151,9 +193,13 @@ export async function openActivityRulesForE2E(page: Page, plan: FrontendActivity
     await expect(page.locator('[data-requirements-dirty]')).toHaveText('Saved');
 }
 
-/** Capture sticky Rules content at a consistent viewport position.
- * An element screenshot can inherit an earlier capture's scroll state. Align the
- * actual surface before capturing, keeping production positioning untouched. */
+/**
+ * Align the supplied Rules surface to the actual viewport before delegating its visible-content/pixel measurement.
+ * Await two animation frames so native scrolling/sticky layout settles, then retain the shared capture's return value
+ * and output ownership.
+ * Selectors/name/TestInfo choose what to measure and where to retain it; application positioning, styles and values
+ * remain untouched.
+ */
 export async function captureAdvancedActivityPresentation(page: Page, info: TestInfo, name: string, surface: Locator,
     selectors: string[]) {
 
@@ -164,21 +210,30 @@ export async function captureAdvancedActivityPresentation(page: Page, info: Test
     return captureActivityPresentation(page, info, name, surface, selectors);
 }
 
-/** Recovery reads observe persisted data without invoking recommendation
- * maintenance or potentially dispatching another generation job. */
-export async function readActivityRecommendationsForE2E(request: APIRequestContext, planId: string): Promise<components['schemas']['ActivityRecommendations']> {
+/**
+ * Read the selected plan's saved recommendation collection with the current admitted request headers.
+ * Require HTTP200 and return the decoded shared response without invoking a generation or maintenance command.
+ * The caller supplies independent expectations and owns resource lifetime; a type cast alone supplies no semantic
+ * validation.
+ */
+export async function readActivityRecommendationsForE2E(request: APIRequestContext, planId: string): Promise<ActivityRecommendationsContract> {
     const response = await request.get(`/api/v1/activity-plans/${planId}/recommendations`, {
         headers: await frontendEventHeaders(request),
     });
     expect(response.status()).toBe(200);
-    return response.json() as Promise<components['schemas']['ActivityRecommendations']>;
+    return response.json() as Promise<ActivityRecommendationsContract>;
 }
 
-/** Read saved requirement inputs through their independently granted method. */
-export async function readActivityRequirementsForE2E(request: APIRequestContext, planId: string): Promise<components['schemas']['ActivityRequirements']> {
+/**
+ * Read the selected plan's saved Rules inputs through their independently admitted requirements GET.
+ * Require HTTP200 before returning the decoded generated contract for persistence/recovery assertions.
+ * The server reader assembles requirement analysis; this helper performs no local analysis, rule update or
+ * recommendation generation, and callers retain value assertions.
+ */
+export async function readActivityRequirementsForE2E(request: APIRequestContext, planId: string): Promise<ActivityRequirementsContract> {
     const response = await request.get(`/api/v1/activity-plans/${planId}/requirements`, {
         headers: await frontendEventHeaders(request),
     });
     expect(response.status()).toBe(200);
-    return response.json() as Promise<components['schemas']['ActivityRequirements']>;
+    return response.json() as Promise<ActivityRequirementsContract>;
 }

@@ -1,25 +1,39 @@
 <script setup lang="ts">
-import type {SurveyCreationRow} from '../../../types/FrontendSurveyTypes';
-import type {SurveysCreation as Creation} from '../../../types/FrontendComponentTypes';
-import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+
+/**
+ * Owns Survey root creation and Duplicate as an admitted standalone draft of title, description, recurring rows and optional exact image File.
+ * The common entry owner fences source reads, while feature initialization copies saved values once
+ * and keeps stable local row keys through focused edits/background reads. Standalone submission
+ * admission is checked separately from permission to read a duplicate source. The shared creation
+ * owner collects this live draft once after current admission, classifies unknown delivery and
+ * retains only a confirmed destination for navigation recovery. No registrations, votes or shared
+ * result rows are copied, and cancelled departures retain the complete local form/chooser.
+ */
+
+
+
+import type {SurveyCreateInputContract, SurveyCreatedContract} from '../../../types/shared/ApiSchemas';
+import type {SurveyCreationRow} from '../../../types/browser/FrontendSurveyTypes';
+import type {SurveysCreation as Creation} from '../../../types/browser/FrontendComponentTypes';
+
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
-import {surveyKeys} from '../../app/queryKeys';
-import {useCreationCommand} from '../../composables/creation';
-import {usePageEntry} from '../../composables/pageEntry';
-import {usePageTitle} from '../../composables/pageTitle';
-import {useReadRetryAt} from '../../composables/feedback';
+import {surveyKeys} from '../../app/queries/queryKeys';
+import {useCreationCommand} from '../../composables/entity/creation';
+import {usePageEntry} from '../../composables/navigation/pageEntry';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {useReadRetryAt} from '../../composables/commands/feedback';
 import {useSurveysApi} from './api';
-import CombinationFields from './CombinationFields.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import PageMessage from '../../components/PageMessage.vue';
-import CreationAdmissionNotices from '../../components/CreationAdmissionNotices.vue';
-import FormField from '../../components/FormField.vue';
-import FileField from '../../components/FileField.vue';
+import CombinationFields from './combinations/CombinationFields.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import CreationAdmissionNotices from '../../components/feedback/CreationAdmissionNotices.vue';
+import FormField from '../../components/forms/FormField.vue';
+import FileField from '../../components/forms/FileField.vue';
 
 // Survey creation is standalone: its feature draft contains recurring choices,
 // title, description and bytes. The shared owner handles command admission,
@@ -41,10 +55,17 @@ const entry = usePageEntry<Creation>({
 });
 const admitted = computed(() => entry.outcome.value?.kind === 'render' && !!entry.data.value?.context);
 const retryAt = useReadRetryAt(() => entry.error.value, entry.retryAvailable);
-const submission = useCreationCommand<components['schemas']['SurveyCreated']>({
+const submission = useCreationCommand<SurveyCreatedContract>({
     dirty: () => !!image.value || baseline.value !== null && snapshot() !== baseline.value,
     eligible: () => admitted.value && baseline.value !== null,
     readEntry: readSubmissionEntry, navigateEntry: entry.navigate,
+
+    /**
+     * Select the ordinary Survey detail URL from an already confirmed creation result's returned ID.
+     * The shared confirmed-navigation owner supplies scope/origin and safe delivery/recovery.
+     * This pure selector creates no Survey, copies no ballot and cannot treat a drafted or source
+     * ID as proof that a new command saved.
+     */
     destination: result => '/survey/' + result.id,
     success: 'survey.created', unknownMessage: 'survey.leaveUnknown',
 });
@@ -54,8 +75,12 @@ watch([sourceId, context.epoch], resetCreation, {flush: 'sync'});
 watch([entry.data, sourceId], receiveCreation, {immediate: true});
 usePageTitle(() => messages.value.t('survey.createDocumentTitle'), true);
 
-/** Evaluate the seed only for its original admitted document. A later warm
- * source cannot reuse old values, identity, guest admission or creation context. */
+/**
+ * Evaluate bootstrap admission/duplicate seed only for the current original document's eligible initial data.
+ * Prefer actual duplicate saved values with local source identity, otherwise supplied create context
+ * or an existing nonrender entry envelope. Return undefined after initial-document eligibility
+ * retires, so later warm sources cannot revive old context, values or identity admission.
+ */
 function initialCreation(): Creation | undefined {
     const initial = context.initialDocumentFor(route.fullPath);
     if (!initial) return;
@@ -65,8 +90,12 @@ function initialCreation(): Creation | undefined {
     return initial.pageEntry ? {entry: initial.pageEntry, context: null} : undefined;
 }
 
-/** Duplication admits reading copied values; submission separately checks the
- * account-only create journey. Neither admission read persists a Survey. */
+/**
+ * Read the actual current create-entry decision or copied Survey source using the captured scope and AbortSignal.
+ * Without source use the standalone create-entry operation and current return URL; with source
+ * read only authorized duplicate values and wrap that read as render context. Neither read
+ * persists a Survey, and permission to duplicate-read does not replace separate submission admission.
+ */
 async function readCreation(scope: FrontendRequestScope, signal: AbortSignal): Promise<Creation> {
     const source = sourceId.value;
     if (!source) return api.createEntry(scope, signal, route.fullPath);
@@ -74,8 +103,12 @@ async function readCreation(scope: FrontendRequestScope, signal: AbortSignal): P
     return {entry: {kind: 'render'}, context: {}, values, sourceId: source};
 }
 
-/** Initialize once from an admitted source, then keep the focused form and File
- * selection through ordinary background reads. New rows own stable local keys. */
+/**
+ * Initialize local fields/recurring rows once from an admitted matching source while no baseline exists.
+ * Copy saved title/description and actual recurring pairs, or start one MON/first-week row when
+ * none were supplied; assign monotonic local DOM keys and record the logical snapshot.
+ * Later background reads leave the focused independent draft and exact image File untouched.
+ */
 function receiveCreation(): void {
     if (baseline.value !== null || !admitted.value || (entry.data.value?.sourceId ?? null) !== sourceId.value) return;
     const copy = entry.data.value?.values;
@@ -89,8 +122,12 @@ function receiveCreation(): void {
     baseline.value = snapshot();
 }
 
-/** Dirty comparison includes entered values and row order, while stable DOM
- * keys remain an implementation detail rather than a user-owned form value. */
+/**
+ * Serialize title/description and recurring pair values in current row order for dirty comparison.
+ * Exclude stable DOM keys because they identify controls rather than submitted form values.
+ * The same logical fields are later collected for creation, so adding/removing an untouched row
+ * can return to the original draft without treating key allocation as a user edit.
+ */
 function snapshot(): string {
 
     // Serialize the same recurring fields collected for creation. Adding then
@@ -99,8 +136,12 @@ function snapshot(): string {
     return JSON.stringify({fields, combinations});
 }
 
-/** Only committed source/actor changes release this local draft and chooser.
- * Failed or canceled navigation retains its complete visible input. */
+/**
+ * Release the old creation state after a committed source-ID or actor-epoch change.
+ * Reset the shared creation presentation, baseline, exact image File, fields and local rows.
+ * Failed/cancelled route delivery does not reach this watcher and must preserve the complete
+ * visible draft; this reset itself dispatches no creation or admission read.
+ */
 function resetCreation(): void {
     submission.reset();
     baseline.value = null;
@@ -109,27 +150,62 @@ function resetCreation(): void {
     fields.description = '';
     rows.value = [];
 }
+
+/**
+ * Append one new MON/first-week recurring draft row with a stable monotonic local key when creation is not blocked.
+ * The template adds current read-admission disabling, while this operation preserves command/
+ * preflight locks. Adding is local only, does not alter existing row keys/selections and leaves
+ * structural/server validation for the eventual explicit creation operation.
+ */
 function addRow(): void { if (!blocked.value) rows.value.push({key: rowKey++, weekday: 'MON', nthWeek: '1'}); }
 
-/** Keep one editable recurring choice throughout creation. The generated/server
- * minimum remains authoritative even if a caller submits outside this control. */
+/**
+ * Remove the supplied local row key only when creation is not blocked and at least one recurring row will remain.
+ * Keep other rows' stable keys/focused controls unchanged and never mutate during preflight or
+ * command delivery. This native minimum is a form affordance; generated/backend validation
+ * remains authoritative for callers submitting outside these controls.
+ */
 function removeRow(key: number): void {
 
     // Never mutate rows while creation admission or delivery is in flight.
     if (!blocked.value && rows.value.length > 1) rows.value = rows.value.filter(row => row.key !== key);
 }
+
+/**
+ * Read standalone Survey creation admission for the supplied captured scope and safe return destination.
+ * Return only the generated entry outcome to the common preflight owner; do not use copied
+ * source-read context as create authority. No draft is collected or Survey persisted by this
+ * read, and scope/current-visit handling remains with the shared submission boundary.
+ */
 async function readSubmissionEntry(scope: FrontendRequestScope, returnTo: string) {
     return (await api.createEntry(scope, undefined, returnTo)).entry;
 }
+
+/**
+ * Run deliberate form submission through the shared creation owner using this feature's collector.
+ * The shared owner rechecks current admission before invoking collection once, preserves unknown
+ * creation lock/review and hands off confirmed destination delivery. This event adapter neither
+ * collects early nor adds a second command, field reset or automatic retry path.
+ */
 async function create(): Promise<void> { await submission.submit(collectCreation); }
 
-/** Capture recurring values and selected bytes once, after account admission.
- * Structural validation stays generated; normalization/business errors remain
- * with the existing controller and leave this editable draft intact. */
+/**
+ * Capture current title/description, ordered recurring pairs and the exact selected image once after submission admission.
+ * Exclude local DOM keys and return a scoped creation function without dispatching it yet.
+ * Generated structural validation and existing controller normalization/business rules remain
+ * authoritative, preserving the editable draft when rejected or when delivery is unknown.
+ */
 function collectCreation() {
-    const input: components['schemas']['SurveyCreateInput'] = {title: fields.title, description: fields.description,
+    const input: SurveyCreateInputContract = {title: fields.title, description: fields.description,
         combinations: rows.value.map(({weekday, nthWeek}) => ({weekday, nthWeek}))};
     const selectedImage = image.value;
+
+    /**
+     * Create a Survey from this collector's captured wire input and exact optional image under the command-provided scope.
+     * Return the actual API result/failure to shared one-shot command handling. The closure reads
+     * no later mutable rows or chooser value, so pending input cannot silently alter the submitted
+     * intent; confirmed navigation and unknown-result review retain their existing owners.
+     */
     return function createSurvey(scope: FrontendRequestScope) { return api.createSurvey(input, selectedImage, scope); };
 }
 </script>

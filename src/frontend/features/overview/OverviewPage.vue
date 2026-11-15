@@ -1,21 +1,34 @@
 <script setup lang="ts">
-import type {
-    OverviewPageCollectionCountsTotalHidden, OverviewRegion as Region, FrontendOverviewCountRead,
-} from '../../../types/FrontendOverviewTypes';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+
+/**
+ * Composes the current Profile's participant/managed Overview collections and their private hidden regions.
+ * Shared document/browser identity admission must render before any private collection mounts. Each
+ * OverviewRegion owns its saved data, filtering, commands and read outcome; this page retains only
+ * which sections are disclosed and references to admitted region reads. Numeric badges resolve from
+ * QueryClient so denial/eviction cannot leave another copied membership snapshot alive. Matching
+ * initial document projections seed SSR/hydration under the same decoded keys, and actor/locale
+ * replacement retires those references. URL-backed hidden disclosure preserves ordinary links and
+ * collection filters; server owners retain membership, permission, personal placement and shared archival.
+ */
+
+
+
+import type {PageEntryOutcomeContract} from '../../../types/shared/ApiSchemas';
+import type {OverviewPageCollectionCountsTotalHidden, OverviewRegion as Region, FrontendOverviewCountRead} from '../../../types/browser/FrontendOverviewTypes';
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import type {LocationQuery} from 'vue-router';
-import type {components} from '../../../types/api/v1';
+
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useFrontend} from '../../app/context';
-import {usePageTitle} from '../../composables/pageTitle';
-import {isOrdinaryNavigation, navigatePageEntry} from '../../composables/pageEntry';
-import {overviewKeys} from '../../app/queryKeys';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {isOrdinaryNavigation, navigatePageEntry} from '../../composables/navigation/pageEntry';
+import {overviewKeys} from '../../app/queries/queryKeys';
 import {overviewQueryParameters} from './api';
 import {frontendOverviewPath, frontendOverviewPageEntry} from '../../../common/lib/frontendIdentity';
 import OverviewRegion from './OverviewRegion.vue';
-import AppAccordionButton from '../../components/AppAccordionButton.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
+import AppAccordionButton from '../../components/navigation/AppAccordionButton.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
 
 const context = useFrontend();
 const {messages} = context;
@@ -28,9 +41,13 @@ const entry = computed(() => {
 });
 watch(entry, followAdmission, {immediate: true});
 
-/** Warm navigation uses the same admitted identity and Login/notice delivery as
- * the document route. No collection mounts or sends a private read beforehand. */
-async function followAdmission(outcome: components['schemas']['PageEntryOutcome'] | null): Promise<void> {
+/**
+ * Follow a supplied redirect outcome through the shared identity/navigation owner only on the actual Overview route.
+ * Require browser execution and current route matching so a leaving component cannot reinterpret
+ * the next destination as another dashboard return URL. Nonredirect/null outcomes perform
+ * no navigation; collection rendering remains gated by the shared admitted result.
+ */
+async function followAdmission(outcome: PageEntryOutcomeContract | null): Promise<void> {
 
     // A leaving component can observe the destination's route before unmount.
     // Never reinterpret that later visit as another Dashboard return URL.
@@ -51,13 +68,22 @@ seedInitialCounts();
 const counts = computed(collectionCounts);
 watch([context.epoch, context.locale], retireCountSources, {flush: 'sync'});
 
+/**
+ * Invalidate the local computed badge lookup when QueryClient reports a cache change.
+ * Advance a reactive presentation counter without copying numeric membership or retaining
+ * another saved DTO. QueryClient remains the data owner, so later badge computation can
+ * observe update, denial or eviction rather than stale parent-local totals.
+ */
 function refreshCountCache(): void {
     cacheRevision.value++;
 }
 
-/** Seed only this validated initial document before SSR renders collection badges.
- * Cache owns its DTOs; receipts reference the same keys later used by region observers.
- * A later SPA visit cannot reuse this bootstrap after its document/actor retires. */
+/**
+ * Seed collection badge references from the matching current initial document before SSR/hydration rendering.
+ * Require current locale, decode each region's query through the ordinary shared adapter
+ * and publish its projection under the same actor/locale key. Retain only read-reference
+ * metadata; a retired document cannot seed a later visit and this step performs no fresh GET.
+ */
 function seedInitialCounts(): void {
     const initial = context.initialDocumentFor(route.fullPath);
     if (!initial || initial.session.locale !== context.locale.value) return;
@@ -73,9 +99,12 @@ function seedInitialCounts(): void {
     }
 }
 
-/** Derive each collection from its newest still-admitted region receipt. Temporary
- * errors retain readable cached data; denial or eviction removes that source. An
- * independently admitted sibling remains usable, while missing authority stays unknown. */
+/**
+ * Derive collection totals/hidden counts from the newest still-current admitted region references and Query cache.
+ * Use cache notifications to re-evaluate nonreactive lookups, ignore retired scopes or
+ * missing/mismatched data and preserve independently admitted siblings. Missing authority
+ * remains absent rather than zero, and this computation creates no second saved snapshot.
+ */
 function collectionCounts(): Partial<Record<Region['collection'], OverviewPageCollectionCountsTotalHidden>> {
 
     // Cache notifications make the otherwise nonreactive QueryClient lookup observable.
@@ -96,13 +125,23 @@ function collectionCounts(): Partial<Record<Region['collection'], OverviewPageCo
     return result;
 }
 
-/** Actor/language replacement retires presentation references as well as their queries. */
+/**
+ * Release all retained badge read references when actor or interface locale changes.
+ * Numeric membership remains with the scoped Query cache and its independent retirement
+ * owners. This local presentation reset does not hide/unhide a resource, reset saved
+ * preferences or grant a replacement identity access to a former collection.
+ */
 function retireCountSources(): void {
     countSources.value = {};
 }
 watch(() => route.query, receiveHiddenNavigation, {immediate: true});
 
-/** Saved hidden-region links admit disclosure independently of main-region counts. */
+/**
+ * Adopt each collection's hidden-region disclosure from the supplied current route query.
+ * An explicit open flag or selected hidden Event opens that collection independently of
+ * main-region count availability. This changes local disclosure only; it does not infer
+ * membership, save a visibility preference or authorize a private region read.
+ */
 function receiveHiddenNavigation(query: LocationQuery): void {
 
     // Each collection owns its own URL fields; a selected hidden event opens its region.
@@ -112,8 +151,12 @@ function receiveHiddenNavigation(query: LocationQuery): void {
     }
 }
 
-/** Accept only the current region's admitted read or denial. A late old actor/locale
- * cannot remove a new receipt, and retiring one region preserves sibling authority. */
+/**
+ * Retain or withdraw the supplied region's read reference only while the callback's scope remains current.
+ * A null source removes that region's receipt while preserving sibling references. Store
+ * identity/key/update evidence rather than numeric totals, leaving actual values/retirement
+ * with QueryClient and preventing a late old actor/locale callback from replacing current presentation.
+ */
 function updateCounts(collection: Region['collection'], region: Region['region'],
     source: FrontendOverviewCountRead | null, scope: FrontendRequestScope): void {
     if (!context.isCurrent(scope, true)) return;
@@ -125,15 +168,24 @@ function updateCounts(collection: Region['collection'], region: Region['region']
     countSources.value[collection] = sources;
 }
 
-/** A disclosed region has an ordinary saved URL as well as an enhanced current-tab action. */
+/**
+ * Enhance an ordinary click on one collection's hidden-region link into current-tab router navigation.
+ * Preserve modified/native navigation; accepted enhancement uses the same hiddenQuery
+ * values as the saved href. This is URL-backed disclosure, not a resource visibility
+ * command or a second hidden-region membership store.
+ */
 async function toggleHidden(event: MouseEvent, collection: string): Promise<void> {
     if (!isOrdinaryNavigation(event)) return;
     event.preventDefault();
     await router.push({query: hiddenQuery(collection)});
 }
 
-/** Saved hrefs and enhanced toggles share the hidden-region reset. Filters remain
- * usable on reopening, while the selected parent and its obsolete child pager are discarded. */
+/**
+ * Build one collection's hidden disclosure query from the current URL while preserving its filters.
+ * Closing removes its open/selected-Event/child-page fields; opening sets its explicit
+ * open flag. Return a new query object without mutating route state, saved placement
+ * preferences or another collection's disclosure and paging fields.
+ */
 function hiddenQuery(collection: string) {
     const query = {...route.query};
     const prefix = collection + '_hidden_';
@@ -144,6 +196,13 @@ function hiddenQuery(collection: string) {
     } else query[prefix + 'open'] = '1';
     return query;
 }
+
+/**
+ * Resolve the supplied collection's ordinary hidden-toggle destination on the canonical Overview path.
+ * Use the same query transformation as enhanced clicks so document and SPA navigation
+ * agree. This pure URL resolution sends no request and grants no collection/region
+ * authority; ordinary admission applies when the destination is read.
+ */
 function hiddenHref(collection: string): string {
     return router.resolve({path: frontendOverviewPath, query: hiddenQuery(collection)}).href;
 }

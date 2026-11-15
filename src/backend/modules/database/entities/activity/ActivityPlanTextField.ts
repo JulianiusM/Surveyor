@@ -14,16 +14,24 @@
  * limitations under the License.
  */
 
-/** Persist a titled shared-text field belonging to one Activity plan.
- * Nullable content and the actual plan relation are storage facts; separate feature operations admit reading and authoring. */
+/**
+ * Maps titled shared-text fields shown and edited within an Activity plan.
+ * Field identity and title describe structure, while nullable text stores content; those parts have
+ * separate feature permission checks. This owner supplies persistence metadata, not editor admission.
+ */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
+import type {ParentEntityRelation} from '../../../../../types/server/EntityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 
-import {UuidEntityItem} from '../abstract/UuidEntityItem';
+import {UuidEntityItem} from '../abstract/tracking';
 import {ActivityPlan} from './ActivityPlan';
 
+/**
+ * Stores a UUID titled field with optional text and one actual Activity-plan foreign key.
+ * Removing the plan cascades its fields. Empty text and absent stored text are interpreted by the
+ * reading/presentation owners without creating a second shared-text store.
+ */
 @Entity("activity_plan_text_fields", {schema: "surveyor"})
 export class ActivityPlanTextField extends UuidEntityItem implements ParentEntityRelation {
     @Column("text", {name: "text", nullable: true})

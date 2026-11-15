@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise Survey detail/create/duplicate consumers through real shared command, draft and query owners.
+ * Controlled HTTP separates personal ballots, collaborative recurrence, omitted grants and uncertain
+ * creation from later read recovery; fixtures establish no database persistence or server authorization. */
+
+import type {SessionViewContract, SurveyViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -12,7 +18,7 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {surveyKeys} from '../../src/frontend/app/queryKeys';
+import {surveyKeys} from '../../src/frontend/app/queries/queryKeys';
 import SurveyPage from '../../src/frontend/features/surveys/SurveyPage.vue';
 import SurveyCreatePage from '../../src/frontend/features/surveys/SurveyCreatePage.vue';
 
@@ -26,14 +32,14 @@ beforeAll(() => prepareFrontendInputContracts([
 const surveyId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const copyId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'surveys-ui-context-1234567890', csrfToken: 'surveys-ui-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: profileId, name: 'Survey participant'}, profiles: [{id: profileId, name: 'Survey participant'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'test', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const survey: components['schemas']['SurveyView'] = {
+const survey: SurveyViewContract = {
     entityType: 'survey', id: surveyId, title: 'Monthly gathering', description: null,
     headerUrl: null, headerVersion: null, archived: false, profileName: session.activeProfile!.name,
     combinations: [{id: '11', weekday: 'MON', nthWeek: '1'}, {id: '12', weekday: 'FRI', nthWeek: 'LAST'}],
@@ -48,13 +54,15 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Encode controlled same-actor JSON with the fixture's comparison token, leaving generated decoding active. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': session.context, ETag: '"survey-fixture"'}});
 }
 
-/** Mount production components, query owners and generated transport. Only
- * HTTP delivery is replaced; the real database/API boundary has its own suite. */
+/** Mount the selected Survey owner with its real router, query and initial-document context.
+ * Controlled HTTP supplies all results; creation destinations use a small landing component and detail
+ * mounts await their admitted read. Registered teardown unmounts before stopping/canceling local owners. */
 async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     path = `/survey/${surveyId}`) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -85,7 +93,7 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
 
 describe('Survey production frontend consumers', () => {
     it('renders ordinary recurrence without inventing a personal ballot, empty result or action context', async () => {
-        const ordinary: components['schemas']['SurveyView'] = structuredClone(survey);
+        const ordinary: SurveyViewContract = structuredClone(survey);
         delete ordinary.description;
         delete ordinary.ownAnswers;
         delete ordinary.profileName;
@@ -123,6 +131,9 @@ describe('Survey production frontend consumers', () => {
     });
 
     it.each(['ballot', 'combination'] as const)('marks only the initiating %s form pending while the shared command blocks both', async kind => {
+
+        // Hold the dispatched command independently of successful ordinary reads;
+        // both forms share a lock, while only the initiating form owns progress.
         let settle!: TestValueConsumer<Response>;
         const {wrapper} = await mounted(SurveyPage, async request => {
             if (request.method === 'GET') return json(survey);
@@ -186,7 +197,7 @@ describe('Survey production frontend consumers', () => {
     });
 
     it('submits the collaborative recurrence and retains it when its outcome is uncertain', async () => {
-        let current: components['schemas']['SurveyView'] = structuredClone(survey);
+        let current: SurveyViewContract = structuredClone(survey);
         const bodies: unknown[] = [];
         const {wrapper, request, context} = await mounted(SurveyPage, async request => {
             if (request.method === 'GET') return json(current);

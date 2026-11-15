@@ -1,3 +1,10 @@
+<!--
+  Defines the IDE Project Default inspection profile for Surveyor source editing.
+  ESLint and TSLint inspections retain warning severity, and the HTML inspection recognizes
+  the existing data-itemid attribute. These are editor inspection preferences, not installed
+  linter packages or an alternative to the repository's executable checks and policies.
+-->
+
 <component name="InspectionProjectProfileManager">
   <profile version="1.0">
     <option name="myName" value="Project Default" />

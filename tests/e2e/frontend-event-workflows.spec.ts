@@ -1,14 +1,28 @@
-import type {TestVoidCallback} from '../../src/types/TestTypes';
+/**
+ * Exercises mounted Event settings, registration, organizer controls and uncertain-delivery recovery against real APIs.
+ * Independent metadata commands create stale baselines and deadline changes; current saved projections distinguish
+ * browser drafts from acknowledged writes, lexical fields, date instants and retained legacy access masks.
+ * The lost-delivery case forwards the real command before aborting only its response, then requires read recovery.
+ * Explicit browser/API contexts and route gates keep their existing case-owned teardown; fixture/database lifecycle
+ * remains with the configured E2E preparation and cleanup owners.
+ */
+
+import type {
+    EventCreatedRegistrationLinkContract,
+    EventParticipantsContract,
+    EventSettingsContract,
+    EventViewContract,
+    ProfileManagementContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {APIRequestContext, Locator, Page} from '@playwright/test';
-import type {components} from '../../src/types/api/v1';
+
 import {expect, test} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {
-    dismissFrontendSuccessNotifications, expectUsableFrontendLayout, updateEntityDefaultsForE2E,
-    updateEntityMetadataForE2E,
-} from '../keywords/e2eCoreKeywords';
+import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {updateEntityDefaultsForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -24,7 +38,7 @@ async function registerParticipant(request: APIRequestContext, id: string, aller
 }
 
 /** Inspect persisted results through the independently admitted current projection. */
-async function eventView(request: APIRequestContext, id: string): Promise<components['schemas']['EventView']> {
+async function eventView(request: APIRequestContext, id: string): Promise<EventViewContract> {
     const response = await request.get(`/api/v1/events/${id}`, {headers: await frontendEventHeaders(request)});
     expect(response.status()).toBe(200);
     return response.json();
@@ -39,13 +53,18 @@ async function openSettings(page: Page): Promise<Locator> {
     return dialog;
 }
 
-/** A second admitted API client changes saved metadata independently of the
+/** A separate admitted API request changes saved metadata independently of the
  * mounted editor, retaining the same conditional-write and validation boundary. */
 async function savedMetadata(request: APIRequestContext, id: string, data: Record<string, unknown>): Promise<void> {
     await updateEntityMetadataForE2E(request, 'events', id, data);
 }
 
 for (const scenario of [{locale: 'de', width: 390}] as const) {
+
+    /**
+     * Preserve lexical capacity through creation/edit controls and compare the submitted string with saved
+     * numeric state.
+     */
     test(`retains native lexical Event capacity through blur and sibling edits in ${scenario.locale} at ${scenario.width}px`, async ({page}, info) => {
         test.setTimeout(90_000);
         const event = await createFrontendEventFixture(page.request);
@@ -94,6 +113,10 @@ for (const scenario of [{locale: 'de', width: 390}] as const) {
     });
 }
 
+/**
+ * Cause a real stale write, inspect false/null comparison wording and explicitly review before the replacement
+ * save.
+ */
 test('distinguishes disabled settings from absent values when reviewing a real stale Event save', async ({page}) => {
     const event = await createFrontendEventFixture(page.request);
     await savedMetadata(page.request, event.id, {requireDietaryInfo: false, allowDietComment: false, location: ''});
@@ -104,7 +127,7 @@ test('distinguishes disabled settings from absent values when reviewing a real s
     const currentTitle = `Remote ${event.title}`;
     await dialog.locator('[name="title"]').fill(localTitle);
 
-    // The native consumer changes the real row after Vue captured its baseline.
+    // A separate API command changes the real row after Vue captured its baseline.
     // This must produce an actual conditional rejection, followed by the shared
     // editor's independently admitted current read and three-way comparison.
     await savedMetadata(page.request, event.id, {title: currentTitle});
@@ -136,6 +159,7 @@ test('distinguishes disabled settings from absent values when reviewing a real s
         requireDietaryInfo: false, allowDietComment: false, location: null});
 });
 
+/** Compare one ambiguous Berlin deadline with the saved API instant and the reopened mounted date/time controls. */
 test('round-trips the saved ambiguous autumn deadline through the actual time zone picker', async ({page}) => {
     test.setTimeout(90_000);
     const event = await createFrontendEventFixture(page.request);
@@ -182,6 +206,10 @@ test('round-trips the saved ambiguous autumn deadline through the actual time zo
     expect(savedInstants).toEqual(['2030-10-27T01:30:00.000Z']);
 });
 
+/**
+ * Create a bounded registration link, observe clipboard output and revoke it through the actual organizer
+ * controls.
+ */
 test('creates, copies and revokes a link through the organizer controls', async ({page, context}) => {
     const event = await createFrontendEventFixture(page.request);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -207,6 +235,7 @@ test('creates, copies and revokes a link through the organizer controls', async 
     await expect(links.getByRole('button', {name: 'Copy', exact: true})).toBeDisabled();
 });
 
+/** Edit attendance, filter only visible rows and refresh open notes before deleting the saved participant. */
 test('refreshes open notes from the admitted roster and removes a participant through the browser', async ({page}) => {
     const event = await createFrontendEventFixture(page.request);
     await registerParticipant(page.request, event.id);
@@ -223,7 +252,7 @@ test('refreshes open notes from the admitted roster and removes a participant th
     await expect(dates).not.toBeVisible();
     const saved = await page.request.get(`/api/v1/events/${event.id}/participants`, {headers: await frontendEventHeaders(page.request)});
     expect(saved.status()).toBe(200);
-    const participants = await saved.json() as components['schemas']['EventParticipants'];
+    const participants = await saved.json() as EventParticipantsContract;
     expect(participants.participants).toHaveLength(1);
     expect(participants.participants[0]!.arrivalDate).toBe('2030-06-02');
     await roster.locator('input[type="text"]').fill('no participant matches');
@@ -252,6 +281,7 @@ test('refreshes open notes from the admitted roster and removes a participant th
     expect((await eventView(page.request, event.id)).registrationCount).toBe(0);
 });
 
+/** Save a Public audience mask and a named Profile administrator through the current legacy access editor. */
 test('saves group and named permissions through the shared Event access editor', async ({page}) => {
     const event = await createFrontendEventFixture(page.request);
     await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
@@ -262,9 +292,14 @@ test('saves group and named permissions through the shared Event access editor',
     await defaults.locator('select').first().selectOption('public');
     await defaults.locator('input[id$="-ACCESS_PARTICIPANTS"]').check();
     await defaults.getByRole('button', {name: 'Update permissions', exact: true}).click();
+
+    /**
+     * Read current saved defaults until the Public participant-access bit confirms the mounted editor's
+     * command.
+     */
     await expect.poll(async () => {
         const response = await page.request.get(`/api/v1/events/${event.id}/settings`, {headers: await frontendEventHeaders(page.request)});
-        const data = await response.json() as components['schemas']['EventSettings'];
+        const data = await response.json() as EventSettingsContract;
         return !!(data.access!.defaults.public & PERM.ACCESS_PARTICIPANTS);
     }).toBe(true);
 
@@ -277,7 +312,7 @@ test('saves group and named permissions through the shared Event access editor',
     })).status()).toBe(200);
     const profileResponse = await page.request.get('/api/v1/profiles', {headers: await frontendEventHeaders(page.request)});
     expect(profileResponse.status()).toBe(200);
-    const ownProfiles = await profileResponse.json() as components['schemas']['ProfileManagement'];
+    const ownProfiles = await profileResponse.json() as ProfileManagementContract;
     const profileId = ownProfiles.profiles.find(profile => profile.name === profileName)!.id;
     await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
     await dialog.getByRole('button', {name: 'Add', exact: true}).click();
@@ -296,11 +331,15 @@ test('saves group and named permissions through the shared Event access editor',
         headers: await frontendEventHeaders(page.request),
     });
     expect(saved.status()).toBe(200);
-    const settings = await saved.json() as components['schemas']['EventSettings'];
+    const settings = await saved.json() as EventSettingsContract;
     expect(settings.access!.admins.find(admin => admin.profileId === profileId))
         .toMatchObject({profileId, mask: DEFAULT_PERM.DEFAULT_ENTITY});
 });
 
+/**
+ * Follow settings image/lifecycle actions and compare original bytes plus acknowledged archive/schedule
+ * projections.
+ */
 test('uploads, displays and removes an image, then archives, restores, schedules and deletes through settings', async ({page}) => {
     await page.setViewportSize({width: 390, height: 900});
     const event = await createFrontendEventFixture(page.request);
@@ -383,6 +422,10 @@ test('uploads, displays and removes an image, then archives, restores, schedules
     expect((await page.request.get(`/event/${event.id}`)).status()).toBe(404);
 });
 
+/**
+ * Vary independent post-deadline exceptions, retain rejected drafts and show capacity to a separately admitted
+ * guest.
+ */
 test('keeps deadline rejection drafts, admits independent exceptions and presents a full Event to another actor', async ({page, browser}) => {
     const event = await createFrontendEventFixture(page.request);
     await registerParticipant(page.request, event.id);
@@ -459,6 +502,10 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
     expect((await eventView(page.request, event.id)).registration).toBeNull();
 });
 
+/**
+ * Hold/lose one real registration response and recover its saved result with a GET while asserting one PUT
+ * attempt.
+ */
 test('keeps a pending registration draft and reconciles uncertain delivery without replaying its committed write', async ({page}) => {
     const event = await createFrontendEventFixture(page.request);
     await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
@@ -511,6 +558,7 @@ test('keeps a pending registration draft and reconciles uncertain delivery witho
     }
 });
 
+/** Grant/revoke anonymous legacy method access while separately checking Origin and Profile-required operations. */
 test('honors anonymous method grants without changing profile-required operations or origin protection', async ({request, playwright, baseURL}) => {
     const event = await createFrontendEventFixture(request);
     await registerParticipant(request, event.id);
@@ -520,7 +568,7 @@ test('honors anonymous method grants without changing profile-required operation
         headers: await frontendEventHeaders(request), data: {maxUses: 1},
     });
     expect(created.status()).toBe(200);
-    const link = await created.json() as components['schemas']['EventCreatedRegistrationLink'];
+    const link = await created.json() as EventCreatedRegistrationLinkContract;
     const anonymous = await playwright.request.newContext({baseURL});
     try {
         const proof = await frontendEventHeaders(anonymous);

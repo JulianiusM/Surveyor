@@ -1,25 +1,30 @@
-// Shared document admission and response preparation belong to middleware;
-// domain routers and composed entity middleware consume this same implementation.
-import type {
-    NativeFlashReader, NativeFeedbackConsumer, UnknownFlashMessage, RequestFlashState,
-} from '../../types/FrontendServerTypes';
+/**
+ * Owns shared document actor admission, bounded flash consumption and frontend response/error preparation.
+ * Domain routers reuse this middleware while identity completion stages and persists feedback under
+ * its existing Session coordination. Public visits without stored feedback remain read-only; prepared
+ * bootstrap data contains public projections rather than ORM/session internals or arbitrary flash text.
+ */
+
+import type {EntryNoticeContract, PageEntryOutcomeContract, SessionViewContract} from '../../types/shared/ApiSchemas';
+import type {NativeFlashReader, NativeFeedbackConsumer, UnknownFlashMessage, RequestFlashState} from '../../types/server/FrontendServerTypes';
 import type {NextFunction, Request, Response} from 'express';
 import {response as expressResponse} from 'express';
-import {asyncHandler} from '../modules/lib/asyncHandler';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {captureApiActor, sessionView} from '../modules/api/session';
-import {ApiProblem, classifyApiError, validatedProblemBody} from '../modules/api/problem';
-import {requestLocale} from '../modules/lib/http';
+import {ApiProblem} from '../modules/api/errors';
+import {classifyApiError, validatedProblemBody} from '../modules/api/problem';
+import {requestLocale} from '../modules/lib/transport/http';
 import {isPlainMessageKey, localeManifest} from '../../common/localization/translator';
 import {renderFrontend} from '../modules/frontendRenderer';
-import type {FrontendBootstrap} from '../../types/FrontendTypes';
+import type {FrontendBootstrap} from '../../types/shared/FrontendTypes';
 import * as userController from '../controller/userController';
 import {frontendIdentityFeedback, safeFrontendReturn} from '../../common/lib/frontendIdentity';
-import {readGuestLinkHandoff} from '../modules/lib/frontendSession';
-import {errorCategory} from '../modules/lib/errors';
-import {APIError} from '../modules/lib/apiError';
-import {ExpectedError} from '../modules/lib/expectedError';
-import {ValidationError} from '../modules/lib/validationError';
-import type {components} from '../../types/api/v1';
+import {readGuestLinkHandoff} from '../modules/lib/identity/frontendSession';
+import {errorCategory} from '../modules/lib/presentation/errorDiagnostics';
+import {APIError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/errors';
+import {ValidationError} from '../modules/lib/errors';
+
 
 /**
  * Validate the ordinary Express request session without replacing or saving it.
@@ -56,6 +61,7 @@ export const admitFrontendDocument = asyncHandler(/** Select locale before actor
         }
     });
 
+/** Select an exactly supported document locale hint on this request without persisting a preference or changing actor authority. */
 export function applyPresentationLocale(req: Request): void {
 
     // Document language hints select presentation before configuration denial;
@@ -85,7 +91,7 @@ export async function bootstrap(req: Request): Promise<FrontendBootstrap> {
 
 /** Consume the existing Vue channels together on the completion owner's isolated Session. */
 function prepareFrontendFeedback(req: Request, staged: Request['session'],
-    session: components['schemas']['SessionView']): FrontendBootstrap {
+    session: SessionViewContract): FrontendBootstrap {
 
     // The public projection remains the captured document's actor. A newer actor
     // can omit feedback but is never substituted into this prepared page.
@@ -102,7 +108,7 @@ function prepareFrontendFeedback(req: Request, staged: Request['session'],
             try {
                 const value = JSON.parse(notice) as UnknownFlashMessage;
                 if (['info', 'error', 'success'].includes(String(value.kind)) && isPlainMessageKey(value.messageKey)) {
-                    state.pageNotice = value as components['schemas']['EntryNotice'];
+                    state.pageNotice = value as EntryNoticeContract;
                 }
             } catch { /* Ignore malformed stored feedback rather than treating it as page authority. */ }
         }
@@ -150,7 +156,7 @@ function hasStoredFeedback(session: Request['session'], channels?: readonly stri
     });
 }
 
-/** Render retained native output with guarded all-channel feedback, bypassing the library's second getter. */
+/** Render retained native output privately with guarded all-channel feedback, bypassing the library's second getter. */
 export async function renderNativeDocument(req: Request, res: Response, view: string, options: object): Promise<void> {
     let messages: Record<string, string[]> = {};
     if (hasStoredFeedback(req.session)) {
@@ -168,13 +174,14 @@ export async function renderNativeDocument(req: Request, res: Response, view: st
     // Express's renderer directly: express-flash's wrapper would consume again,
     // including manufacturing dirty empty state when there was no feedback.
     res.locals.messages = messages;
+    res.set('Cache-Control', 'private, no-store');
     const render = expressResponse.render.bind(res);
     render(view, options);
 }
 
 /** Apply shared admission at the existing HTTP boundary; Vue consumes this same declaration. */
 export async function applyPageEntry(req: Request, res: Response, state: FrontendBootstrap,
-    entry: components['schemas']['PageEntryOutcome']): Promise<boolean> {
+    entry: PageEntryOutcomeContract): Promise<boolean> {
     state.pageEntry = entry;
     if (entry.kind === 'denied') res.status(entry.status);
     if (entry.kind !== 'redirect') return false;
@@ -196,7 +203,7 @@ export async function applyPageEntry(req: Request, res: Response, state: Fronten
 
 /** Use one typed flash channel for existing redirects and hydrated admission feedback. The
  * destination consumes it once; session persistence remains explicit at the transition owner. */
-export function flashPageNotice(req: Request, notice: components['schemas']['EntryNotice'], session = req.session): void {
+export function flashPageNotice(req: Request, notice: EntryNoticeContract, session = req.session): void {
     req.flash.call({session} as Request, 'frontend-notice', JSON.stringify(notice));
 }
 
@@ -205,7 +212,7 @@ export function flashPageNotice(req: Request, notice: components['schemas']['Ent
  * that operation's completed business work. Its existing outcome/redirect wins;
  * storage failure is logged without exposing identity or replaying the command.
  */
-export async function persistCompletedWorkflowFeedback(req: Request, notice: components['schemas']['EntryNotice']): Promise<void> {
+export async function persistCompletedWorkflowFeedback(req: Request, notice: EntryNoticeContract): Promise<void> {
 
     // Logout has already saved its own rotated generation. Only its bounded
     // notice belongs here; never revive it over another completed transition.

@@ -5,6 +5,13 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+/**
+ * Exercises the actual advisory documentation publisher on fresh synthetic policy, Help and optional-profile trees.
+ * Cases compare retained canonical bytes, excluded temporary material and visible failures for owned/output/link conflicts.
+ * The maintained corpus is read only for checker configuration; invocation-owned fixture paths and known links are
+ * checked before cleanup, and no application build, test database or external publication participates.
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,8 +36,10 @@ source-anchors: repository-tree
 next-review: none
 -->`;
 
-/** Only fresh fixture-owned paths are written. Root cleanup is checked before
- * recursive removal; directory-link fixtures unlink their known link first. */
+/**
+ * Write one synthetic file only after its resolved path remains beneath the supplied fresh fixture root.
+ * Create required parents and preserve string/binary content exactly; escaping paths fail before any write.
+ */
 function write(root, relative, content) {
     const absolute = path.resolve(root, relative);
     assert.ok(absolute.startsWith(root + path.sep));
@@ -38,11 +47,21 @@ function write(root, relative, content) {
     fs.writeFileSync(absolute, content);
 }
 
+/**
+ * Create a private synthetic documentation tree and register its checked cleanup with the supplied test context.
+ * Seed canonical governance/decision/general/Help bytes for each preservation oracle, retaining known directory links
+ * separately so cleanup unlinks them before verifying and recursively removing only this invocation's owned root.
+ */
 function fixture(t) {
     const parent = path.join(repository, '.temp');
     fs.mkdirSync(parent, {recursive: true});
     const root = fs.mkdtempSync(path.join(parent, 'documentation-package-test-'));
     const links = [];
+
+    /**
+     * Unlink the fixture's exact recorded directory links, then verify its named plain child root before removal.
+     * Hook failures remain test failures rather than permitting cleanup to follow a redirected outside directory.
+     */
     t.after(function removeOwnedFixture() {
         for (const link of links) fs.unlinkSync(link);
         assert.ok(path.resolve(root).startsWith(path.resolve(parent) + path.sep));
@@ -61,6 +80,10 @@ function fixture(t) {
     return {root, links};
 }
 
+/**
+ * Add a synthetic optional profile marker and staged guide beneath the selected fixture directory.
+ * Preserve configurable status to exercise current/historical exclusion without activating task instructions.
+ */
 function addProfile(root, directory, status = 'current') {
     const fields = metadata.replace('status: current', `status: ${status}`)
         .replace('next-review: none', 'next-review: none\nactivation-scope: fixture maintenance');
@@ -68,6 +91,11 @@ function addProfile(root, directory, status = 'current') {
     write(root, `${directory}/staged/OPERATIONS.md`, '# Prospective operator guidance\n');
 }
 
+/**
+ * Invoke the actual publisher against this fixture/destination and require natural successful advisory process completion.
+ * Retain stdout/stderr for explicit packaged/findings/error assertions; zero exit alone does not certify a copied tree.
+ * The fixed child timeout bounds this isolated CLI contract witness, independent of agent broad-run allowances.
+ */
 function run(root, destination = 'bundle/docs') {
     const result = spawnSync(process.execPath, [script, '--root', root, '--destination', destination], {
         encoding: 'utf8', timeout: 20000, windowsHide: true,
@@ -78,7 +106,10 @@ function run(root, destination = 'bundle/docs') {
     return result;
 }
 
-/** Preservation assertions compare actual file bytes, not a simulated filter. */
+/**
+ * Compare every seeded canonical policy/decision/general/Help article and raster byte sequence with its package copy.
+ * This shared oracle reads the actual publisher output rather than testing a simulated exclusion filter.
+ */
 function assertCanonicalBytes(root) {
     for (const relative of ['policies/documentation-check.json', 'policies/RULES.md',
         'decisions/DEC-999-SAMPLE.md', 'README.md', 'user-guide/README.md',
@@ -89,6 +120,10 @@ function assertCanonicalBytes(root) {
     }
 }
 
+/**
+ * Package an ordinary corpus with no optional profiles and require an empty exclusion inventory.
+ * Compare actual canonical output bytes so missing profile declarations cannot suppress maintained documentation.
+ */
 test('no optional profiles preserves ordinary guides, active governance and every runtime Help corpus', function absentProfiles(t) {
     const {root} = fixture(t);
     const result = run(root);
@@ -98,6 +133,10 @@ test('no optional profiles preserves ordinary guides, active governance and ever
     assertCanonicalBytes(root);
 });
 
+/**
+ * Add current, historical and malformed profile markers, then inspect the actual package and discovery findings.
+ * All marked temporary trees must be absent while every canonical source byte survives unchanged.
+ */
 test('current, historical and malformed optional profile working directories are excluded', function temporaryProfiles(t) {
     const {root} = fixture(t);
     addProfile(root, 'docs/first-task');
@@ -113,6 +152,10 @@ test('current, historical and malformed optional profile working directories are
     assertCanonicalBytes(root);
 });
 
+/**
+ * Place conflicting markers at reserved policy/Help owners and a Windows case alias where applicable.
+ * Require visible role-conflict findings with no exclusions and preserved canonical bytes, rather than trusting marker intent.
+ */
 test('a conflicting profile marker cannot suppress a canonical policy or runtime Help owner', function reservedOwners(t) {
     const {root} = fixture(t);
     addProfile(root, 'docs/policies');
@@ -126,6 +169,11 @@ test('a conflicting profile marker cannot suppress a canonical policy or runtime
     const report = JSON.parse(run(root).stdout);
     assert.equal(report.status, 'findings');
     assert.deepEqual(report.excludedProfiles, []);
+
+    /**
+     * Recognize the specific canonical-owner classification failure in actual discovery findings.
+     * Other findings cannot satisfy this required conflict oracle merely because the report is nonclean.
+     */
     assert.ok(report.findings.some(function reservedProfileFinding(finding) {
         return finding.type === 'task-profile-role-conflict';
     }));
@@ -136,6 +184,10 @@ test('a conflicting profile marker cannot suppress a canonical policy or runtime
     }
 });
 
+/**
+ * Attempt publication over an existing package and into maintained docs, retaining their original bytes.
+ * Require visible advisory errors and absence of the rejected child destination without interpreting zero exit as success.
+ */
 test('existing output and maintained docs destinations are untouched with visible advisory errors', function preservedDestinations(t) {
     const {root} = fixture(t);
     write(root, 'bundle/docs/owned.txt', 'original output');
@@ -147,6 +199,10 @@ test('existing output and maintained docs destinations are untouched with visibl
     assert.equal(fs.existsSync(path.join(root, 'docs/copied')), false);
 });
 
+/**
+ * Redirect the selected output parent through a fixture-owned symlink/junction and run the actual publisher.
+ * Require rejection before the target directory receives content; the cleanup hook separately unlinks the known link.
+ */
 test('redirected output ancestors are rejected before any copy', function redirectedDestination(t) {
     const {root, links} = fixture(t);
     const outside = path.join(root, 'other-output');

@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-/** Persist the recurring-date Survey root and its combination/response collections.
- * Shared root metadata comes from DefaultEntity; Survey services own content and response operations rather than this mapping. */
+/**
+ * Maps recurring-date Survey roots used by voting, named-result viewing and combination management.
+ * Common resource metadata is inherited; recurring combinations and Profile responses are separate
+ * collections. Survey operations retain admission, replacement-ballot and deletion behavior.
+ */
 
 import {Entity, OneToMany,} from 'typeorm';
-import {DefaultEntity} from '../abstract/DefaultEntity';
+import {DefaultEntity} from '../abstract/resources';
 import {SurveyCombination} from './SurveyCombination';
 import {SurveyResponse} from './SurveyResponse';
 
+/**
+ * Stores a UUID Survey root with its recurring combinations as items and responses as assignments.
+ * The collections expose the shared resource contract without changing their concrete numeric
+ * combination and response identities or automatically loading them.
+ */
 @Entity("surveys", {schema: "surveyor"})
 export class Survey extends DefaultEntity {
     @OneToMany(

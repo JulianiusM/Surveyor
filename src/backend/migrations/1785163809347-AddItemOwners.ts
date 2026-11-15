@@ -14,12 +14,18 @@
  * limitations under the License.
  */
 
+/**
+ * Introduces historical User/Guest ownership references on Packing items and Activity slots.
+ * Shared migration preparation validates all four reference plans against actual target storage, saved
+ * values and dependencies before additive DDL begins. Reversal similarly preflights every existing
+ * column and refuses populated ownership before dropping constraints or columns. The fixed reference
+ * specification preserves historical FK actions; this file neither creates Profiles nor executes feature cleanup.
+ */
+
 import type {MigrationInterface, QueryRunner} from 'typeorm';
-import type {MigrationReference} from '../../types/MigrationTypes';
-import {
-    applyMigrationReferences, assertMigrationColumnCanBeRetired, dropColumnIfExists, dropFkConstraint,
-    prepareMigrationReferences,
-} from '../modules/database/utils/migration-helper';
+import type {MigrationReference} from '../../types/server/MigrationTypes';
+import {applyMigrationReferences, assertMigrationColumnCanBeRetired, prepareMigrationReferences} from '../modules/database/utils/migrations/references';
+import {dropColumnIfExists, dropFkConstraint} from '../modules/database/utils/migrations/schemaCommands';
 
 const ownerReferences: readonly MigrationReference[] = [
     {table: 'packing_items', column: 'user_id', referencedTable: 'users', referencedColumn: 'id',
@@ -32,12 +38,24 @@ const ownerReferences: readonly MigrationReference[] = [
         foreignKey: {name: 'FK_c4e8f0a94193ce0883305a90e88', onDelete: 'CASCADE', onUpdate: 'RESTRICT'}},
 ];
 
+/**
+ * Owns the four historical item/slot User and Guest reference additions and their guarded reversal.
+ * Its stable migration identity delegates physical compatibility and conditional changes to the shared
+ * reference helper rather than copying schema-admission logic. Both directions use the supplied runner;
+ * no saved ownership is reassigned, cleared or inferred from current runtime entity definitions.
+ */
 export class AddItemOwners1785163809347 implements MigrationInterface {
     name = 'AddItemOwners1785163809347'
 
-    /** Validate every old/partial reference before DDL, preserving all populated
-     * compatible values and matching actual native/text/binary identifier storage. */
+    /**
+     * Prepare all four historical ownership references before applying any additive schema change.
+     * The supplied runner lets the shared owner inspect actual User/Guest storage, existing columns, values
+     * and constraints; incompatible evidence rejects before mutation. Apply only the resulting admitted plans,
+     * retaining populated compatible values and preserving the declared CASCADE/RESTRICT foreign-key actions.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Capture complete physical compatibility and saved-value evidence before beginning any reference alteration.
         const references = await prepareMigrationReferences(queryRunner, ownerReferences);
 
         // Never use transactional rollback as evidence that earlier MariaDB DDL
@@ -45,9 +63,15 @@ export class AddItemOwners1785163809347 implements MigrationInterface {
         await applyMigrationReferences(queryRunner, references);
     }
 
-    /** Refuse reversal before mutation when ownership or dependent constraints
-     * need these columns; populated installations require the paired restore. */
+    /**
+     * Remove ownership columns only after every existing reference has passed dependency and null-value checks.
+     * Use the supplied runner to prepare the same physical plans, skipping absent columns and refusing any
+     * populated one before the first drop. Then visit references in reverse order, remove actual matching FK
+     * names and conditionally drop columns; failures propagate without deleting rows to bypass the guard.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // Prove all existing ownership columns disposable before a constraint or column can be removed.
         const plans = await prepareMigrationReferences(queryRunner, ownerReferences);
         for (const plan of plans) {
             if (plan.action === 'add') continue;

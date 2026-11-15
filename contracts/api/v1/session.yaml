@@ -1,3 +1,7 @@
+# Owns the shared application shell, session projection and deployment-compatibility API contracts.
+# Initial server documents and later browser requests consume these same locale, actor and context shapes.
+# Session/control admission and command checks remain server-owned; exposed context/CSRF evidence supports that boundary.
+# Runtime credentials and persistence/session implementation details are excluded from these generated public projections.
 schemas:
   DeploymentView:
     description: Current installed frontend build and separately reviewed API compatibility family.

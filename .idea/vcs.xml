@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Associates the Surveyor project directory with Git in the IDE version-control manager.
+  The mapping supplies editor VCS integration for that same project root.
+  It does not define remotes, branches, commit hooks, path attributes or repository policies;
+  those remain with their existing Git and maintained configuration owners.
+-->
+
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$" vcs="Git" />

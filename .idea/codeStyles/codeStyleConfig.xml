@@ -1,3 +1,10 @@
+<!--
+  Selects the IDE Default code-style profile for this Surveyor project.
+  This persisted editor preference contains no language-specific formatting overrides.
+  Repository policies and authored source conventions retain their own authority;
+  selecting this profile does not configure a command-line formatter or build step.
+-->
+
 <component name="ProjectCodeStyleConfiguration">
   <state>
     <option name="PREFERRED_PROJECT_CODE_STYLE" value="Default" />

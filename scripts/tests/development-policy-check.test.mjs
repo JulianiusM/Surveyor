@@ -5,6 +5,13 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+/**
+ * Exercises the actual read-only engineering checker on named disposable source/Git and metadata fixtures.
+ * Positive/negative inventories protect declaration, DBAL, Session, literal-comment and dedicated-family boundaries;
+ * separate cases inspect index blobs, explicit readability scope and broad/focused/approval metadata modes. These
+ * synthetic sources are parsed rather than executed, and fixture conversation/authority strings grant no real approval.
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,31 +25,48 @@ const script = path.join(repository, 'scripts/check-development-policy.mjs');
 const policy = fs.readFileSync(path.join(repository, 'docs/policies/development-check.json'));
 const developmentPolicy = fs.readFileSync(path.join(repository, 'docs/policies/DEVELOPMENT_POLICY.md'));
 
-/** Each fixture owns a disposable tree; source-inventory cases also initialize Git. */
+/**
+ * Create one named OS-temporary policy workspace and optionally initialize its Git source inventory.
+ * Copy current checker configuration/policy bytes and register cleanup with the test context; no maintained source
+ * or branch is changed, and metadata-only cases can deliberately avoid any Git/source-parser prerequisite.
+ */
 function fixture(t, initializeGit = true) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-development-policy-'));
-    t.after(function removeFixture() {
+    t.after(
 
-        // Verify the exact OS-created directory before its recursive cleanup.
-        const resolved = path.resolve(root);
-        assert.equal(path.dirname(resolved), path.resolve(os.tmpdir()));
-        assert.ok(path.basename(resolved).startsWith('surveyor-development-policy-'));
-        fs.rmSync(resolved, {recursive: true, force: true});
-    });
+        /**
+         * Verify this OS-created fixture remains the exact named temporary-root child before recursive removal.
+         * The after hook runs for its owning case only; unexpected path identity fails instead of selecting another cleanup target.
+         */
+        function removeFixture() {
+
+            // Verify the exact OS-created directory before its recursive cleanup.
+            const resolved = path.resolve(root);
+            assert.equal(path.dirname(resolved), path.resolve(os.tmpdir()));
+            assert.ok(path.basename(resolved).startsWith('surveyor-development-policy-'));
+            fs.rmSync(resolved, {recursive: true, force: true});
+        });
     if (initializeGit) execFileSync('git', ['init', '--quiet'], {cwd: root});
     write(root, 'docs/policies/development-check.json', policy);
     write(root, 'docs/policies/DEVELOPMENT_POLICY.md', developmentPolicy);
     return root;
 }
 
-/** Write only explicitly named synthetic production sources into the owned fixture. */
+/**
+ * Write the explicitly supplied synthetic fixture-relative source/manifest after creating its parent directory.
+ * Call sites own fixed fixture paths; this helper changes no maintained application source or actual task authorization.
+ */
 function write(root, file, content) {
     const target = path.join(root, file);
     fs.mkdirSync(path.dirname(target), {recursive: true});
     fs.writeFileSync(target, content);
 }
 
-/** Exercise actual CLI status and structured findings, including unavailable prerequisites. */
+/**
+ * Invoke the actual checker CLI for root and the selected mode, retaining native status/stderr and parsed JSON output.
+ * Require launch completion without a signal under the fixed isolated-child test budget; missing JSON remains absent
+ * rather than becoming a fabricated clean result. These fixture invocations do not launch application/database work.
+ */
 function run(root, args = ['--all']) {
     const result = spawnSync(process.execPath, [script, '--root', root, '--json', ...args],
         {encoding: 'utf8', timeout: 20_000});
@@ -51,7 +75,11 @@ function run(root, args = ['--all']) {
     return {...result, report: result.stdout.trim() ? JSON.parse(result.stdout) : undefined};
 }
 
-/** One real source inventory retains every compatible allowed owner and syntax form. */
+/**
+ * Populate one real Git-discovered source tree with compatible declaration imports, DBAL owners and literal controls.
+ * Cover nullable/boolean/reference selectors, explicit migration/bootstrap exceptions and shadowed loaders without
+ * executing synthetic source. The case's exact empty-finding oracle checks these positives together through the CLI.
+ */
 function writeAllowedInventory(root) {
 
     // accepts declaration contracts and documented DBAL/short named selectors.
@@ -83,10 +111,10 @@ function writeAllowedInventory(root) {
     // accepts named nullable vocabularies, primitive boolean compositions and actual selectors.
     {
         write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
-        write(root, 'src/types/UtilTypes.d.ts', 'export type WithRequired<T, K extends keyof T> = T & { [P in K]-?: T[P] };');
+        write(root, 'src/types/shared/UtilityTypes.d.ts', 'export type WithRequired<T, K extends keyof T> = T & { [P in K]-?: T[P] };');
         write(root, "src/allowed-3-references.ts", [
                 "import type {Variant, Fields} from './types/Contract';",
-                "import type {WithRequired, WithRequired as RequiredFields} from './types/UtilTypes';",
+                "import type {WithRequired, WithRequired as RequiredFields} from './types/shared/UtilityTypes';",
                 'export function nullable(mode: Variant | null | undefined) { return mode; }',
                 'export function primitive(value: string | number | boolean | null | undefined) { return value; }',
                 'export function boolean(value: true | false | null | undefined) { return value; }',
@@ -152,6 +180,10 @@ function writeAllowedInventory(root) {
         + 'export function use(mode: Variant, data: Pick<Fields, "id" | "title">, flag: true | false, nullable: string | null) { return mode; }');
 }
 
+/**
+ * Run one permitted mixed source inventory through actual parsing, adding ordinary SQL/session and template-comment controls.
+ * Require no findings and retained human-review criteria, without equating syntax acceptance with semantic correctness.
+ */
 test('accepts compatible declaration, DBAL, loader and comment forms in one actual inventory', t => {
     const root = fixture(t);
     writeAllowedInventory(root);
@@ -177,7 +209,11 @@ test('accepts compatible declaration, DBAL, loader and comment forms in one actu
     assert.match(result.report.manualReview.join(' '), /every maintainer question.*final answer.*outstanding requests.*in full/u);
 });
 
-/** The broad phase starts at actual execution, independently of how old its prepared plan is. */
+/**
+ * Construct one investigated synthetic prepared broad manifest with no observed execution start or consumed history.
+ * Its intentionally old creation time and long command estimate exercise relative admission, not an actual suite launch
+ * or maintainer extension; case variants supply their own running/complete/exhausted metadata.
+ */
 function relativeVerificationPlan() {
     return {schemaVersion: 3, runId: 'shared-request', rootTask: 'One authorized broad phase',
         scope: 'broad-suite', batch: 'one-frozen-batch', allowanceMs: 600_000, consumedMs: 0,
@@ -189,12 +225,19 @@ function relativeVerificationPlan() {
         commands: [{command: 'node known-long-suite.mjs', estimateMs: 1_800_000, marginMs: 120_000}]};
 }
 
-/** Exercise the public admission CLI against one owned JSON input. */
+/**
+ * Write the supplied broad manifest to this owned fixture and invoke the public verification-plan mode.
+ * Return native metadata-admission evidence without starting its declared command, supervising time or authenticating history.
+ */
 function admitVerification(root, value) {
     write(root, 'verification.json', JSON.stringify(value));
     return run(root, ['--verification-plan', path.join(root, 'verification.json')]);
 }
 
+/**
+ * Admit an old synthetic prepared plan whose investigated workload exceeds its relative admission allowance.
+ * Require no start/consumption, retained exact command metadata and explicit limits on authentication/command control.
+ */
 test('relative verification admits old prepared plans and long workloads without starting a clock', t => {
     const root = fixture(t, false);
     const plan = relativeVerificationPlan();
@@ -212,6 +255,10 @@ test('relative verification admits old prepared plans and long workloads without
     assert.match(result.report.limitations.join(' '), /No command is launched or cancelled/u);
 });
 
+/**
+ * Supply running then complete phase evidence after declared elapsed work exhausts the allowance.
+ * Require continued active-batch admission with every planned child retained, followed by no new-start/continue claim after completion.
+ */
 test('relative verification preserves active runs and planned child phases after allowance or estimate overrun', t => {
     const root = fixture(t, false);
     const plan = relativeVerificationPlan();
@@ -235,6 +282,10 @@ test('relative verification preserves active runs and planned child phases after
     assert.equal(completed.report.mayContinueBatch, false);
 });
 
+/**
+ * Attempt another prepared broad batch with fully consumed history, then add an exact synthetic extension payload.
+ * Require the new-loop rejection and correct retained consumption/remaining allowance without authorizing an actual run.
+ */
 test('relative verification blocks only a new exhausted broad loop and admits an exact approved relative extension', t => {
     const root = fixture(t, false);
     const plan = {...relativeVerificationPlan(), consumedMs: 600_000, previousBroadBatches: 1,
@@ -251,6 +302,10 @@ test('relative verification blocks only a new exhausted broad loop and admits an
     assert.equal(admitted.report.mayStartBatch, true);
 });
 
+/**
+ * Vary each manifest identity/history/investigation/extension constraint independently through the real CLI.
+ * Require unavailable-admission errors for malformed/retired metadata and reject mixed source-review mode before any workload can start.
+ */
 test('relative verification rejects obsolete deadlines, invented starts, changed scope and uninvestigated plans', t => {
     const root = fixture(t, false);
     const plan = relativeVerificationPlan();
@@ -284,6 +339,10 @@ test('relative verification rejects obsolete deadlines, invented starts, changed
     assert.equal(run(root, ['--verification-plan', path.join(root, 'verification.json'), '--all']).status, 2);
 });
 
+/**
+ * Admit the three sequential synthetic focused attempts, then submit an exhausted or inconsistent attempt ledger.
+ * Require exact arithmetic and independent broad allowance semantics; no declared fixture test command is executed.
+ */
 test('focused repair admission validates declared attempt arithmetic and its three-try ceiling', t => {
     const root = fixture(t, false);
     const file = path.join(root, 'focused.json');
@@ -307,6 +366,10 @@ test('focused repair admission validates declared attempt arithmetic and its thr
     }
 });
 
+/**
+ * Copy the checker outside installed dependency resolution and invoke broad/focused/approval metadata modes.
+ * Require successful actual CLI evidence without source-parser loading or a Git/source inventory prerequisite.
+ */
 test('metadata admission modes use the real CLI without loading installed source-analysis dependencies', t => {
     const root = fixture(t, false);
     const isolated = path.join(root, 'standalone-checker.mjs');
@@ -327,6 +390,10 @@ test('metadata admission modes use the real CLI without loading installed source
     }
 });
 
+/**
+ * Create exact TS/JS-family sibling collisions beside unrelated declaration/placement violations in one fixture.
+ * Require only emitted-shadowing findings from that explicit mode, preserving all supported extension/root witnesses.
+ */
 test('keeps emitted-sibling-only CLI admission separate from source-rule findings', t => {
     const root = fixture(t);
     write(root, 'src/types/Contract.ts', 'export interface Contract { id: string }');
@@ -351,6 +418,10 @@ test('keeps emitted-sibling-only CLI admission separate from source-rule finding
         ['config.js', 'scripts/tool.cjs', 'src/value.js', 'tests/fixture.mjs']);
 });
 
+/**
+ * Assemble independent misplaced contracts, request-owned DBAL imports, ORM aliases, Session interception and comment-literal controls.
+ * Require the complete exact rule/file/line inventory and measured coverage counts, so one broad error category cannot hide another.
+ */
 test('reports every compatible negative source boundary from one actual CLI inventory', t => {
     const root = fixture(t);
     write(root, 'src/types/Contract.ts', 'export interface Contract { id: string }');
@@ -479,7 +550,7 @@ test('reports every compatible negative source boundary from one actual CLI inve
         'export const operation = (rows: number[]) => rows.map(row => { return [row].map(value => { if (value) { return value; } return 0; }); });');
     write(root, 'src/accessors.ts', 'export class Draft { get value() { if (true) { return 1; } }\n'
         + 'set value(next: number) { if (next) { console.log(next); } } }');
-    write(root, 'src/types/express.d.ts', [
+    write(root, 'src/types/server/express.d.ts', [
         "import type {Session as ServerSession} from 'express-session';",
         'declare module "express-serve-static-core" { interface Request {',
         '    actor?: {profileId: string};',
@@ -548,7 +619,7 @@ test('reports every compatible negative source boundary from one actual CLI inve
         ['nested-anonymous-operation', 'src/example.ts', [1]],
         ['nontrivial-comments', 'src/accessors.ts', [1, 2]],
         ['nontrivial-comments', 'src/shadow-local.ts', [2]],
-        ['request-session-owner', 'src/types/express.d.ts', [4, 5]],
+        ['request-session-owner', 'src/types/server/express.d.ts', [4, 5]],
         ['session-lifecycle-owner', 'src/session.ts', [7, 8, 9, 10, 11, 12]],
         ['nontrivial-comments', 'src/text.ts', [1]],
         ['nontrivial-comments', 'src/inline.ts', [1]],
@@ -570,6 +641,10 @@ test('reports every compatible negative source boundary from one actual CLI inve
     assert.match(result.report.runtimeDatabaseLimitations.join(' '), /not whole-program proof/u);
 });
 
+/**
+ * Commit an owned baseline, exercise comment removal/global ORM checks, then stage all rule witnesses and restore current files.
+ * Require index-tagged findings at exact locations with untouched worktree bytes, including Unicode and assigned-function ownership.
+ */
 test('finds exact staged declaration, ORM and Session violations after restoring every worktree file', t => {
     const root = fixture(t);
     const unicode = 'src/überprüfung.ts';
@@ -578,7 +653,7 @@ test('finds exact staged declaration, ORM and Session violations after restoring
         ['src/interval.ts', 'export const interval = 1000;\n'],
         ['scripts/tool.ts', 'export const name = "fixture";\n'],
         ['src/backend/modules/feature.ts', 'export const value = 1;\n'],
-        ['src/types/express.d.ts', 'declare module "express" { interface Request { actor?: {id: string} } }'],
+        ['src/types/server/express.d.ts', 'declare module "express" { interface Request { actor?: {id: string} } }'],
         ['src/owned.ts', 'export const owned = true;'],
         [unicode, '/** Preserve one path. */\nexport function action(value: boolean) { if (value) { return 1; } }\n'],
         ['src/assigned.ts', '/** Preserve one path. */\n\nexport const action =\n'
@@ -614,7 +689,7 @@ test('finds exact staged declaration, ORM and Session violations after restoring
 
     write(root, 'src/interval.ts', 'export const interval: number | false = 1000;\n');
     write(root, 'scripts/tool.ts', 'const hidden: new () => object = undefined!;\n' + original.get('scripts/tool.ts'));
-    write(root, 'src/types/express.d.ts', 'declare module "express" { interface Request { extra?: Request["session"] } }');
+    write(root, 'src/types/server/express.d.ts', 'declare module "express" { interface Request { extra?: Request["session"] } }');
     write(root, 'src/owned.ts', 'req.sessionStore.createSession(req, stored);');
     write(root, unicode, original.get(unicode).split('\n').slice(1).join('\n'));
     write(root, service, "import * as Errors from '../../lib/errors';\nexport const persisted = 1;\n");
@@ -628,7 +703,7 @@ test('finds exact staged declaration, ORM and Session violations after restoring
         ['src/interval.ts', 'declaration-placement', 'index'],
         ['scripts/tool.ts', 'declaration-placement', 'index'],
         [orm, 'runtime-dbal-owner', 'index'],
-        ['src/types/express.d.ts', 'request-session-owner', 'index'],
+        ['src/types/server/express.d.ts', 'request-session-owner', 'index'],
         ['src/owned.ts', 'session-lifecycle-owner', 'index'],
         [unicode, 'nontrivial-comments', 'index'],
         [service, 'pure-dbal', 'index'],
@@ -638,6 +713,10 @@ test('finds exact staged declaration, ORM and Session violations after restoring
     for (const [file, text] of original) assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), text, file);
 });
 
+/**
+ * Select one readability owner while introducing independent global declaration, DBAL and Session violations elsewhere.
+ * Require explicit scope and unavailable-path rejection without letting scoped comments suppress repository-wide ownership rules.
+ */
 test('a scoped review remains explicit and cannot skip global declaration/DBAL boundaries', t => {
     const root = fixture(t);
     write(root, 'src/owned.ts', '/** Keep the supplied value. */ export function owned(value: boolean) { if (value) { return 1; } }');
@@ -651,7 +730,7 @@ test('a scoped review remains explicit and cannot skip global declaration/DBAL b
     write(root, 'src/types/Invalid.ts', 'export type Invalid = string');
     write(root, 'src/backend/modules/database/services/OutsideService.ts', "import * as Errors from '../../lib/errors';");
     write(root, 'src/other.ts', 'store["createSession"](request, stored);');
-    write(root, 'src/types/express.d.ts',
+    write(root, 'src/types/server/express.d.ts',
         'declare module "express" { interface Request { extra?: Request["session"] } }');
     const blocked = run(root, args);
     assert.equal(blocked.status, 1);
@@ -659,6 +738,10 @@ test('a scoped review remains explicit and cannot skip global declaration/DBAL b
         new Set(['declaration-files', 'declaration-placement', 'pure-dbal', 'request-session-owner', 'session-lifecycle-owner']));
 });
 
+/**
+ * Remove or corrupt each required config inventory/exact exception in turn.
+ * Require tool failure before an empty or malformed ownership rule could produce a misleading clean source report.
+ */
 test('rejects configurations that would silently disable policy boundaries', t => {
     const root = fixture(t);
     const original = JSON.parse(policy);
@@ -666,6 +749,9 @@ test('rejects configurations that would silently disable policy boundaries', t =
         {...original, declarationDirectory: undefined},
         {...original, sourceExtensions: []},
         {...original, requestOwnerDirectories: ['src/../controller']},
+        {...original, classFamilyOwners: undefined},
+        {...original, classFamilyOwners: {'src/../outside.ts': 'errors'}},
+        {...original, classFamilyOwners: {'src/family.ts': 'arbitrary'}},
         {...original, manualReview: []},
         {...original, sessionStagingOwner: undefined},
         {...original, sessionStagingOwner: {file: 'src/backend/modules/', operation: '*'}},
@@ -681,6 +767,10 @@ test('rejects configurations that would silently disable policy boundaries', t =
     }
 });
 
+/**
+ * Place synthetic construction/save staging at its configured top-level owner, then vary operation and file identity.
+ * Require only the exact existing exception to pass; neighboring helpers/routes retain both lifecycle findings.
+ */
 test('keeps isolated Session construction and save deferral with the exact existing identity operation', t => {
     const root = fixture(t);
     const owner = JSON.parse(policy).sessionStagingOwner;
@@ -705,7 +795,11 @@ test('keeps isolated Session construction and save deferral with the exact exist
     assert.equal(run(root).report.errors.filter(error => error.rule === 'session-lifecycle-owner').length, 2);
 });
 
-/** Synthetic conversation text exercises format only; it grants no real task approval. */
+/**
+ * Construct synthetic ordered explanation/question text with the supplied visible request identifier.
+ * The text exercises formatting, links and simultaneous-request separation only; its apparent approval wording is fixture
+ * data and conveys no actual maintainer authorization for repository work.
+ */
 function approvalRequest(id = 'R1') {
     return `**${id} — Bounded fixture decision**\n\n`
         + '**Reason:** A visitor encounters the recorded behavior.\n'
@@ -718,6 +812,10 @@ function approvalRequest(id = 'R1') {
         + '[Required approval rule](docs/policies/DEVELOPMENT_POLICY.md#required-change-explanation-2026-10-13)\n';
 }
 
+/**
+ * Submit synthetic single/multiple explanations plus supported Markdown label spellings to public preflight.
+ * Require structural acceptance with explicit no-approval/channel-proof limitations rather than treating the fixture question as authority.
+ */
 test('approval preflight reads policy labels and accepts clear single and distinct multiple request structures', t => {
     const root = fixture(t, false);
     const file = 'request.txt';
@@ -739,6 +837,10 @@ test('approval preflight reads policy labels and accepts clear single and distin
     assert.equal(run(root, args).status, 0);
 });
 
+/**
+ * Reuse explanation-label words in later policy headings while varying the actual authoritative section.
+ * Require later text neither expands nor rescues its six fields, and malformed governing structure makes preflight unavailable.
+ */
 test('approval preflight isolates authoritative fields from later policy sections', t => {
     const root = fixture(t, false);
     const file = 'request.txt';
@@ -784,6 +886,10 @@ test('approval preflight isolates authoritative fields from later policy section
     }
 });
 
+/**
+ * Remove or corrupt one required explanation/question/link component per fixture variant.
+ * Require only approval-format findings and an unsuccessful structural verdict without inspecting application behavior.
+ */
 test('approval preflight rejects omissions, order changes, empty fields and missing question or rule link', t => {
     const root = fixture(t, false);
     const file = 'request.txt';
@@ -806,6 +912,10 @@ test('approval preflight rejects omissions, order changes, empty fields and miss
     }
 });
 
+/**
+ * Combine requests with duplicate/case-aliased/missing identities or questions omitting their own identifier.
+ * Require rejection so neighboring explanation text cannot satisfy another independent decision's presentation requirements.
+ */
 test('simultaneous approval requests need distinct identifiers repeated in their own questions', t => {
     const root = fixture(t, false);
     const file = 'request.txt';
@@ -822,6 +932,10 @@ test('simultaneous approval requests need distinct identifiers repeated in their
     }
 });
 
+/**
+ * Keep an unrelated source violation while checking a valid standalone request, then mix modes or remove/corrupt request bytes.
+ * Require independent structural acceptance and explicit unavailable-input failures without silently entering source-review mode.
+ */
 test('approval preflight is independent of source checks and rejects mixed or unavailable inputs', t => {
     const root = fixture(t, false);
     const file = 'request.txt';
@@ -835,6 +949,10 @@ test('approval preflight is independent of source checks and rejects mixed or un
     assert.equal(run(root, args).status, 2);
 });
 
+/**
+ * Submit an ignore-style unknown flag, invalid source syntax and a missing policy configuration.
+ * Require unavailable-tool status rather than reduced inspection scope or a clean report.
+ */
 test('fails closed for unsupported options, unavailable configuration and malformed source', t => {
     const root = fixture(t);
     assert.equal(run(root, ['--ignore-findings']).status, 2);
@@ -844,6 +962,10 @@ test('fails closed for unsupported options, unavailable configuration and malfor
     assert.equal(run(root).status, 2);
 });
 
+/**
+ * Create real spacing/owner/opaque-reference violations alongside comment-like string/template controls.
+ * Require exact observable findings while literal data, inline trivia and continued prose blocks remain unaffected.
+ */
 test('layout checks actual comments and class owners while ignoring strings and template content', t => {
     const root = fixture(t);
 
@@ -867,4 +989,65 @@ test('layout checks actual comments and class owners while ignoring strings and 
     assert.deepEqual(result.report.errors.map(error => error.rule).sort(),
         ['comment-block-spacing', 'comment-block-spacing', 'implementation-owner', 'opaque-requirement-reference'].sort());
     assert.equal(result.report.errors.some(error => error.file === 'src/literal-control.ts'), false);
+});
+
+/**
+ * Use actual configured metadata/error owners as positive controls, then add mixed operations, effects, shadowed globals and cycles.
+ * Require a separate ownership finding for every rejected source, including computed/initialized metadata and arbitrary same-named owners.
+ */
+test('dedicated class families accept mundane declarations and reject mixed, substantial or unowned implementations', t => {
+    const root = fixture(t);
+    const config = JSON.parse(policy);
+
+    // Extra synthetic destinations verify that explicit ownership alone cannot waive declaration shape.
+    config.classFamilyOwners['src/metadata-mixed.ts'] = 'metadata';
+    config.classFamilyOwners['src/metadata-static.ts'] = 'metadata';
+    write(root, 'docs/policies/development-check.json', JSON.stringify(config));
+
+    // These controls use actual configured owners and retain separate native inheritance targets.
+    write(root, 'src/backend/modules/database/entities/abstract/tracking.ts', [
+        'export abstract class Tracked { createdAt!: Date; }',
+        'export abstract class Identified extends Tracked { id!: string; }',
+    ].join('\n'));
+    write(root, 'src/backend/modules/lib/errors.ts', [
+        'export class RequestError extends Error {',
+        '    constructor(message: string) { super(message); this.name = "RequestError"; }',
+        '}',
+        'export class UploadError extends RequestError {}',
+    ].join('\n'));
+
+    // A family destination alone does not admit unrelated functions, methods or constructor effects.
+    const rejected = [
+        ['src/backend/modules/permissions/errors.ts',
+            'export class First extends Error {}\nexport class Second extends Error {}\nexport function unrelated() { return 1; }'],
+        ['src/backend/modules/database/errors.ts',
+            'export class First extends Error { save() { return 1; } }\nexport class Second extends Error {}'],
+        ['src/frontend/app/transport/errors.ts',
+            'export class First extends Error { constructor() { super("failure"); persist(); } }\nexport class Second extends Error {}'],
+        ['src/backend/modules/database/entities/abstract/resources.ts',
+            'export abstract class First { field = persist(); }\nexport abstract class Second {}'],
+        ['src/backend/modules/help/errors.ts',
+            'import {Error} from "custom-errors";\nexport class First extends Error {}\nexport class Second extends Error {}'],
+        ['src/backend/modules/activity/recommendations/errors.ts',
+            'export class First extends Second {}\nexport class Second extends First {}'],
+        ['src/frontend/features/activity/recommendations/errors.ts',
+            'export class First extends Error { constructor(Date: unknown) { super("failure"); Date.now(); } }\nexport class Second extends Error {}'],
+        ['src/backend/modules/database/entities/abstract/permissions.ts',
+            'export abstract class First extends acquireBase() {}\nexport abstract class Second {}'],
+        ['src/backend/modules/database/entities/abstract/profiles.ts',
+            'export abstract class First { [install()]!: string; }\nexport abstract class Second {}'],
+        ['src/metadata-mixed.ts',
+            'export abstract class First {}\nexport abstract class Second {}\nexport function unrelated() { return 1; }'],
+        ['src/metadata-static.ts',
+            'export abstract class First { static { install(); } }\nexport abstract class Second {}'],
+        ['src/arbitrary/errors.ts',
+            'export class First extends Error {}\nexport class Second extends Error {}'],
+    ];
+    for (const [file, content] of rejected) write(root, file, content);
+    const result = run(root);
+
+    // Every rejected source must have its own ownership finding; the two valid families stay accepted.
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.report.errors.map(error => [error.file, error.rule]).sort(),
+        rejected.map(([file]) => [file, 'implementation-owner']).sort());
 });

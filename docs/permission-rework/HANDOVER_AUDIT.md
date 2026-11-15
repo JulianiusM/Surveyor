@@ -4,12 +4,26 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-14
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: exact source audit and preserved prior findings; subsequent P0/P1 correction amendment; no runtime activation
-source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/backend/modules/permissions/catalogue.ts; src/types/PermissionTypes.d.ts; tests/unit/permission-policy-contracts.spec.ts
+verification-scope: resumed repair routing and preserved stopped-work handover and earlier audit; no complete runtime or repository acceptance
+source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/backend/modules/permissions/catalogue/catalogue.ts; src/types/server/PermissionTypes.d.ts; tests/unit/permission-policy-contracts.spec.ts
 next-review: new-authority-evidence-or-authorized-catalogue-repair
 -->
+
+## Current clean-agent checkpoint — 2026-11-14
+
+The maintainer explicitly resumed the repository-wide repair after stopping it for excessive runtime and token
+consumption and obtaining a full handover. Resolve the prepared review checkpoints one at a time, then work from
+the recorded gaps. Read the
+[complete stopped-work handover](history/HISTORY.md#14-november-stopped-repair-clean-agent-handover) before
+interpreting earlier completion statements. It identifies the dirty worktree, actual scoped changes, unfinished
+reviews, remaining owners, known repair findings, verification accounting and safe restart procedure.
+
+Use the current workspace, including its untracked source and needed ignored evidence. HEAD alone does not contain
+the repair. The earlier audit and phase descriptions below retain their original historical scope; statements such
+as “No P2+ evaluator” are not descriptions of the current November worktree. Neither this checkpoint nor an old
+review label grants later permission activation or extends the current repair authorization.
 
 ## Subsequent P0/P1 correction — 2026-10-30
 

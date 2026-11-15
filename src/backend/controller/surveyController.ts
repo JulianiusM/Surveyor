@@ -14,11 +14,31 @@
  * limitations under the License.
  */
 
+
+/**
+ * Coordinates standalone Survey creation, ballot/result delivery and owner-only root/settings operations.
+ * Direct document flows and versioned routes share parsing, views and feature mutations; the Survey feature owns
+ * ballot validation/replacement, while DBAL owns root/choice inserts and property locks. Shared property, archival,
+ * permission-state deletion and image-swap owners retain their existing behavior. Survey ownership/response-based
+ * participation stays distinct from general entity administration, and prepared structural reads do not activate
+ * the normalized permission engine on these routes.
+ */
+
+import type {
+    MutationResultContract,
+    SurveyBallotInputContract,
+    SurveyCombinationInputContract,
+    SurveyCreateInputContract,
+    SurveyCreatedContract,
+    SurveyDuplicateContract,
+    SurveyMetadataContract,
+    SurveyMetadataPatchContract,
+    SurveyResponseViewContract,
+    SurveySettingsContract,
+} from '../../types/shared/ApiSchemas';
 import {hasAccountProfile} from './userController';
 import {QueryFailedError, type EntityManager} from 'typeorm';
-import {
-    getEntityPropertyPresentation, normalizeBasicProperties, requireEntityPropertyUpdate,
-} from './entityAdminController';
+import { getEntityPropertyPresentation, normalizeBasicProperties, requireEntityPropertyUpdate } from './entity/properties';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 import {
     archiveEntity, classifyArchiveCommandError, getArchivePresentations, restoreEntity,
@@ -29,35 +49,41 @@ import {Survey} from '../modules/database/entities/surveys/Survey';
 import {SurveyCombination} from '../modules/database/entities/surveys/SurveyCombination';
 
 import * as surveyService from '../modules/database/services/SurveyService';
-import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
-import {ValidationError} from '../modules/lib/validationError';
-import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/fileCommons';
-import {ApiProblem} from '../modules/api/problem';
+import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
+import {ValidationError} from '../modules/lib/errors';
+import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/files/fileCommons';
+import {ApiProblem} from '../modules/api/errors';
 import {addCombination, submitResponses} from '../modules/survey';
 import {requireApiProfileId} from '../modules/api/session';
 import {archiveKey} from '../modules/archive/policy';
-import {projectEntityHeader} from '../modules/lib/util';
+import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
 import {presentSurveyView} from '../modules/survey/presentation';
-import type {SurveyViewContext} from '../../types/SurveyTypes';
-import {isOwner} from '../modules/permissionEngine';
-import type {SessionLike} from '../../types/PermissionTypes';
-import type {BasicEntityPropertyPatch} from '../../types/EntityTypes';
-import type {components} from '../../types/api/v1';
-import type {SurveyMutationPreparation, WeekDay, WeekInMonth} from '../../types/SurveyTypes';
-import type {EntityBase} from '../../types/UserTypes';
+import type {SurveyViewContext} from '../../types/shared/SurveyTypes';
+import {isOwner} from '../modules/permissions/legacy/evaluation';
+import type {SessionLike} from '../../types/server/PermissionTypes';
+import type {BasicEntityPropertyPatch} from '../../types/server/EntityTypes';
+
+import type {WeekDay, WeekInMonth} from '../../types/shared/SurveyTypes';
+import type {EntityBase} from '../../types/server/UserTypes';
 import {surveyWeekdays, surveyOccurrences} from '../../common/generated/domainChoices';
-import type {SurveyCombinationInput, MonthlySurveyDay, SurveyConstraintError} from '../../types/SurveyServerTypes';
+import type {SurveyMutationPreparation, SurveyCombinationInput, MonthlySurveyDay, SurveyConstraintError} from '../../types/server/SurveyServerTypes';
 
 const CREATE_TEMPLATE = 'surveyor/survey-create';
 
-/** Legacy forms submit numeric occurrences and string sentinels separately;
- * derive both branches from the same authored choices used by JSON and storage. */
+/**
+ * Classify one declared occurrence value with the existing decimal-digit predicate for the legacy form's numeric branch.
+ * The caller supplies the canonical authored occurrence list before constructing Joi alternatives.
+ * This is branch selection, not a separate recurring-date vocabulary or calendar expansion.
+ */
 function isNumericOccurrence(value: string): boolean {
     return /^\d+$/u.test(value);
 }
 
-/** Normalize legacy form combinations, validate the closed creation shape and
- * project its week values into the existing persisted nthWeek representation. */
+/**
+ * Decode the legacy Survey form into trimmed title/description and the closed recurring-choice creation shape.
+ * Accept array or numeric-keyed combination input, validate all choices and normalize numeric weeks into saved nthWeek strings.
+ * Return the creation projection; Joi rejection carries the original body in ValidationError, while existing native input failures remain unchanged.
+ */
 export function preprocessCreate(body: any): Partial<Survey> & SurveyCombinationInput {
 
     // The form parser can supply numeric-keyed objects. Missing input becomes
@@ -128,7 +154,11 @@ export function preprocessCreate(body: any): Partial<Survey> & SurveyCombination
     };
 }
 
-/** Persist the preprocessed standalone Survey and its recurring combinations together. */
+/**
+ * Adapt preprocessed Survey fields to the existing standalone transactional creator.
+ * Forward the owner, title/description/header and each recurring nthWeek under the DBAL's week spelling, then return its generated ID.
+ * The caller owns actor/input admission; this adapter introduces no Event association or response copying.
+ */
 export async function createEntity(
     ownerId: string,
     p: Partial<Survey> & SurveyCombinationInput,
@@ -148,19 +178,31 @@ export async function createEntity(
     );
 }
 
-/** Preserve the independent read order for both presentation consumers. */
+/**
+ * Read the selected Survey's structural choices followed by its grouped named responses.
+ * Return those independent results with the supplied root for existing view consumers.
+ * This sequence establishes no common snapshot or additional respondent permission; the calling workflow owns admission.
+ */
 export async function fetchForView(survey: Survey) {
     const combinations = await surveyService.getCombinationsBySurveyId(survey.id);
     const responses = await surveyService.getResponsesSorted(survey.id);
     return {survey, combinations, responses};
 }
 
-/** Read recurring choices after the calling adapter has admitted duplication. */
+/**
+ * Read only the supplied Survey's recurring choices after the adapter has admitted duplication.
+ * Return the actual ordered structural rows without loading answers or creating a destination.
+ * The later create operation retains independent actor and validation requirements.
+ */
 async function fetchForDuplicate(survey: Survey) {
     return await surveyService.getCombinationsBySurveyId(survey.id);
 }
 
-/** Compose cleanup with standalone deletion after the adapter has admitted the Survey. */
+/**
+ * Compose current-owner admission and Survey deletion with the shared permission-state cleanup transaction.
+ * Reload the held root for its actual header reference, delete through the same manager and return that reference for later cleanup.
+ * The session must still own the locked Survey; rejection prevents dependent deletion and archive remains a separate lifecycle.
+ */
 export async function deleteEntity(survey: Survey, session: SessionLike) {
     return deleteRootWithPermissionState({type: 'survey', id: survey.id},
         async function removeStoredSurvey(manager, current) {
@@ -176,11 +218,21 @@ export async function deleteEntity(survey: Survey, session: SessionLike) {
         });
 }
 
+/**
+ * Apply the existing image-swap workflow to this Survey and optional uploaded file.
+ * Delegate path persistence to SurveyService, preserve its void-result prior-image fallback and return the direct-form success message.
+ * Upload validation/persistence failures propagate; old/new file retirement remains best-effort under the shared owner.
+ */
 async function updateHeaderImg(entity: EntityBase, file?: Express.Multer.File) {
     await performImageSwap(entity, surveyService.updateHeaderImage, file);
     return 'Image updated';
 }
 
+/**
+ * Clear this Survey's header through the same image-swap operation used for replacement.
+ * Persist the empty selection, retain best-effort retirement of the original reference and return the direct-form message.
+ * This wrapper adds no current-value precondition, root reload or speculative deletion policy.
+ */
 async function deleteHeaderImg(entity: EntityBase) {
     await performImageSwap(entity, surveyService.updateHeaderImage);
     return 'Image deleted';
@@ -216,13 +268,21 @@ async function saveSurveyProperties(id: string, patch: BasicEntityPropertyPatch,
     });
 }
 
-/** Surveys deliberately use ownership, never a general administrator matrix. */
+/**
+ * Require an admitted Profile and its ownership of the supplied Survey owner evidence.
+ * Reject missing identity or a different owner through the existing API errors; general administrator masks do not grant this method.
+ * The optional manager signature creates no additional query or lock, so callers retain responsibility for current row evidence.
+ */
 async function requireSurveyOwner(survey: Pick<Survey, 'ownerId'>, session: SessionLike, manager?: EntityManager): Promise<void> {
     requireApiProfileId(session);
     if (!isOwner(session, survey.ownerId)) throw new ApiProblem('FORBIDDEN');
 }
 
-/** Resolve a nullable DBAL read without exposing persistence details to callers. */
+/**
+ * Load the requested Survey on the optional existing manager and return the real row.
+ * Translate absence to the existing NOT_FOUND problem while letting database failure propagate.
+ * Root existence alone grants no owner, ballot or header permission; callers perform their separate admission.
+ */
 async function requireSurvey(id: string, manager?: EntityManager): Promise<Survey> {
     const survey = await surveyService.getSurveyById(id, manager);
     if (!survey) throw new ApiProblem('NOT_FOUND');
@@ -239,9 +299,9 @@ export async function readSurvey(id: string, session: SessionLike) {
 
     // Keep one answer map per visible participant. The grouped query is
     // authoritative for names and grouping; no second ballot or results owner exists.
-    const results: components['schemas']['SurveyResponseView'][] = [];
+    const results: SurveyResponseViewContract[] = [];
     for (const [respondentId, answers] of Object.entries(responses)) {
-        const values: components['schemas']['SurveyBallotInput']['answers'] = {};
+        const values: SurveyBallotInputContract['answers'] = {};
         for (const answer of answers) values[String(answer.combinationId)] = answer.answer ?? 'no';
         results.push({profileId: respondentId, name: answers[0].name, answers: values});
     }
@@ -258,7 +318,11 @@ export async function readSurvey(id: string, session: SessionLike) {
     return {data, etag: entityTag('survey-view', {data, profileId})};
 }
 
-/** Account-only creation matches the creation form and its duplicate POST. */
+/**
+ * Require the current API Profile and an actual account-backed Profile for standalone creation.
+ * Reject guests or absent identity through the existing problems before creation work begins.
+ * This guard performs no persistence or destination lookup and does not authorize a duplicated source read.
+ */
 export function requireSurveyCreation(session: SessionLike): void {
     requireApiProfileId(session);
     if (!hasAccountProfile(session)) throw new ApiProblem('FORBIDDEN');
@@ -267,7 +331,7 @@ export function requireSurveyCreation(session: SessionLike): void {
 /** Decode the versioned recurring-choice names into the form parser,
  * then invoke its existing transactional creator. The shared operation alone owns
  * validation/normalization and persistence; this adapter adds no parent or ACLs. */
-export async function createSurvey(body: components['schemas']['SurveyCreateInput'], file: Express.Multer.File | undefined, session: SessionLike): Promise<components['schemas']['SurveyCreated']> {
+export async function createSurvey(body: SurveyCreateInputContract, file: Express.Multer.File | undefined, session: SessionLike): Promise<SurveyCreatedContract> {
     requireSurveyCreation(session);
     checkNewImage(file);
     const parsed = preprocessCreate({...body, combinations: body.combinations.map(combination => ({weekday: combination.weekday, week: combination.nthWeek}))});
@@ -281,7 +345,7 @@ export async function createSurvey(body: components['schemas']['SurveyCreateInpu
 
 /** Duplicate reads retain the shared owner grant and copy only form content.
  * Ballots, header, owner, archival and any unrelated feature state are excluded. */
-export async function readSurveyDuplicate(id: string, session: SessionLike): Promise<components['schemas']['SurveyDuplicate']> {
+export async function readSurveyDuplicate(id: string, session: SessionLike): Promise<SurveyDuplicateContract> {
     const survey = await requireSurvey(id);
     await requireSurveyOwner(survey, session);
     const combinations = await fetchForDuplicate(survey);
@@ -292,21 +356,29 @@ export async function readSurveyDuplicate(id: string, session: SessionLike): Pro
 /** Metadata refresh identity is independent from ballots and new combinations.
  * It supplies no optimistic write guarantee beyond the existing property owner. */
 function surveyMetadataResult(survey: Survey, session: SessionLike) {
-    const data: components['schemas']['SurveyMetadata'] = {
+    const data: SurveyMetadataContract = {
         entityType: 'survey', id: survey.id, values: {title: survey.title, description: survey.description ?? null},
         editableFields: ['title', 'description'], currentEventId: null, archived: Boolean(survey.archivedAt), inheritedArchived: false,
     };
     return {data, etag: entityTag('survey-meta', {data, profileId: session.profile!.id})};
 }
 
-/** Owner-only metadata reads contain only the fields rendered by that editor. */
+/**
+ * Read this Survey and require its current supplied owner context before preparing editable metadata.
+ * Return only title/description, root appearance facts and the existing read-identity ETag.
+ * The metadata token is a refresh/comparison identity, not a new optimistic write precondition.
+ */
 export async function readSurveyMetadata(id: string, session: SessionLike) {
     const survey = await requireSurvey(id);
     await requireSurveyOwner(survey, session);
     return surveyMetadataResult(survey, session);
 }
 
-/** Reuse form trim/clear semantics before the generated closed-shape validator. */
+/**
+ * Copy an object-shaped Survey metadata patch before generated closed-shape validation.
+ * Trim a string title and translate only an exactly empty description to null; other inputs retain their existing values.
+ * Nonobjects/arrays pass through for validation, and this normalization changes no saved row or actor authority.
+ */
 export function normalizeSurveyMetadataPatch(body: unknown): unknown {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
     const patch = {...body} as Record<string, unknown>;
@@ -317,7 +389,7 @@ export function normalizeSurveyMetadataPatch(body: unknown): unknown {
 
 /** Versioned property saves retain last-write behavior under its existing
  * root lock. No comparison token is accepted as authority or stale-write evidence. */
-export async function patchSurveyMetadata(id: string, body: components['schemas']['SurveyMetadataPatch'], session: SessionLike) {
+export async function patchSurveyMetadata(id: string, body: SurveyMetadataPatchContract, session: SessionLike) {
     const survey = await requireSurvey(id);
     await requireEntityPropertyUpdate('survey', survey, body, session);
     const patch = normalizeBasicProperties(body);
@@ -325,9 +397,9 @@ export async function patchSurveyMetadata(id: string, body: components['schemas'
 }
 
 /** Compose the shared settings presentation with only applicable survey actions.
- * The lifecycle controller owns archive eligibility; no permission matrix, event
+ * The lifecycle feature owns archive eligibility; no permission matrix, event
  * selector, automatic schedule or administrator list is disclosed or introduced. */
-export async function readSurveySettings(id: string, session: SessionLike): Promise<components['schemas']['SurveySettings']> {
+export async function readSurveySettings(id: string, session: SessionLike): Promise<SurveySettingsContract> {
     const survey = await requireSurvey(id);
     await requireSurveyOwner(survey, session);
     const properties = await getEntityPropertyPresentation('survey', survey, session);
@@ -349,8 +421,8 @@ export async function readSurveySettings(id: string, session: SessionLike): Prom
 /** Any admitted account or registered guest may extend the shared choices.
  * The finite generated input constrains transport and the existing unique
  * index remains authoritative, including a choice added after the caller read. */
-export async function addSurveyCombination(id: string, body: components['schemas']['SurveyCombinationInput'], session: SessionLike,
-    prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
+export async function addSurveyCombination(id: string, body: SurveyCombinationInputContract, session: SessionLike,
+    prepare?: SurveyMutationPreparation): Promise<MutationResultContract> {
     requireApiProfileId(session);
     const survey = await requireSurvey(id);
     prepare?.({changed: true});
@@ -374,8 +446,8 @@ export async function addSurveyCombination(id: string, body: components['schemas
 /** Submit exactly this profile's supplied ballot through the shared
  * validator/replacement operation. Omitted choices and empty ballots retain their
  * existing meaning, and no stronger concurrent persistence guarantee is added. */
-export async function submitSurveyBallot(id: string, body: components['schemas']['SurveyBallotInput'], session: SessionLike,
-    prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
+export async function submitSurveyBallot(id: string, body: SurveyBallotInputContract, session: SessionLike,
+    prepare?: SurveyMutationPreparation): Promise<MutationResultContract> {
     requireApiProfileId(session);
     const survey = await requireSurvey(id);
     prepare?.({changed: true});
@@ -383,18 +455,22 @@ export async function submitSurveyBallot(id: string, body: components['schemas']
     return {changed: true};
 }
 
-/** Upload admission uses owner authority before bytes are written. Survey
- * settings expose the same owner method without adding a general ACL interface. */
+/**
+ * Resolve this Survey and require its admitted owner before an upload is allowed to write bytes.
+ * Return that real root for the shared upload adapter, preserving NOT_FOUND/FORBIDDEN and query failures.
+ * The separate header command still owns persistence and best-effort file cleanup; no general ACL interface is introduced.
+ */
 export async function requireSurveyHeaderWrite(id: string, session: SessionLike): Promise<Survey> {
     const survey = await requireSurvey(id);
     await requireSurveyOwner(survey, session);
     return survey;
 }
 
-/** Reuse the established image swap and cleanup lifecycle with its unchanged
- * write guarantees. There is no postcommit root read or speculative file removal. */
+/** Prepare the acknowledgement before the established image-swap operation and return its completed result.
+ * The swap owner keeps best-effort upload cleanup on rejected persistence and previous-file cleanup after
+ * acknowledged persistence; rejection does not itself prove rollback and no postcommit root read is added. */
 export async function setSurveyHeader(id: string, file: Express.Multer.File | undefined, session: SessionLike,
-    prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
+    prepare?: SurveyMutationPreparation): Promise<MutationResultContract> {
     const survey = await requireSurveyHeaderWrite(id, session);
     const changed = Boolean(file || survey.headerImg);
     prepare?.({changed});
@@ -403,7 +479,11 @@ export async function setSurveyHeader(id: string, file: Express.Multer.File | un
     return {changed};
 }
 
-/** Header bytes remain inside the admitted detail-page boundary. */
+/**
+ * Require an admitted Profile, resolve the Survey and return its stored header reference when present.
+ * Missing root/header retains NOT_FOUND; the surrounding delivery adapter confines and streams the file.
+ * This read shares ordinary detail-page admission rather than requiring owner-only header mutation authority.
+ */
 export async function readSurveyHeaderPath(id: string, session: SessionLike): Promise<string> {
     requireApiProfileId(session);
     const survey = await requireSurvey(id);
@@ -411,10 +491,10 @@ export async function readSurveyHeaderPath(id: string, session: SessionLike): Pr
     return survey.headerImg;
 }
 
-/** Archive and restore retain the shared controller's locked owner checks,
+/** Archive and restore retain the shared lifecycle feature's locked owner checks,
  * idempotence and separation from permanent deletion and file retention. */
 export async function setSurveyArchived(id: string, archived: boolean, session: SessionLike,
-    prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
+    prepare?: SurveyMutationPreparation): Promise<MutationResultContract> {
     requireApiProfileId(session);
     try {
 
@@ -432,7 +512,7 @@ export async function setSurveyArchived(id: string, archived: boolean, session: 
 /** Delete through the original simple survey operation, then retire its header
  * using the same best-effort cleanup as shared deletion. Archive is independent. */
 export async function deleteSurvey(id: string, session: SessionLike,
-    prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
+    prepare?: SurveyMutationPreparation): Promise<MutationResultContract> {
     const survey = await requireSurvey(id);
     await requireSurveyOwner(survey, session);
     prepare?.({changed: true});

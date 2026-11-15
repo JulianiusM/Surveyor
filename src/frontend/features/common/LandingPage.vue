@@ -1,9 +1,21 @@
 <script setup lang="ts">
+
+/**
+ * Presents the application welcome, creation feature descriptions and admitted actor-dependent entry links.
+ * The shared Session/message binding selects signed-in versus public wording without retaining another
+ * Profile projection. A matching server document supplies its one quick-create suggestion for hydration;
+ * a later client visit chooses once and keeps it across locale/Session display updates. Static feature
+ * cards are explanatory copy and destinations rather than a permission/resource registry; actual page
+ * and command admission occurs only after navigation through their existing feature owners.
+ */
+
+
 import {computed} from 'vue';
 import {RouterLink, useRoute} from 'vue-router';
-import type {FrontendLandingQuickCreate} from '../../../types/FrontendTypes';
+import type {FrontendLandingQuickCreate} from '../../../types/shared/FrontendTypes';
+import type {FrontendLandingCreationTarget} from '../../../types/browser/FrontendComponentTypes';
 import {useFrontend} from '../../app/context';
-import {usePageTitle} from '../../composables/pageTitle';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {frontendOverviewPath} from '../../../common/lib/frontendIdentity';
 
 const context = useFrontend();
@@ -11,19 +23,21 @@ const {messages, session} = context;
 const route = useRoute();
 
 const initialDocument = context.initialDocumentFor(route.fullPath);
-const quickCreateTypes = ['survey', 'event', 'activity', 'packing', 'drivers'] as const;
 
-// The admitted document captures its random suggestion before SSR. Hydration reuses
-// that value; a later client visit chooses once without changing on locale/refresh.
-const quickCreate = initialDocument?.landing?.quickCreate
-    ?? (initialDocument || !context.browser ? 'survey' : chooseQuickCreate());
+// Root identity is shared. This exhaustive adapter owns only creation destinations/icons and their existing choice order.
 const creationTargets = {
     survey: {url: '/survey/create', icon: 'bi-bar-chart-steps'},
     event: {url: '/event/create', icon: 'bi-calendar-event'},
     activity: {url: '/activity/create', icon: 'bi-clock-history'},
     packing: {url: '/packing/create', icon: 'bi-bag-fill'},
     drivers: {url: '/drivers/create', icon: 'bi-car-front-fill'},
-} as const;
+} as const satisfies Record<FrontendLandingQuickCreate, FrontendLandingCreationTarget>;
+const quickCreateTypes = Object.keys(creationTargets) as Array<keyof typeof creationTargets>;
+
+// The admitted document captures its random suggestion before SSR. Hydration reuses
+// that value; a later client visit chooses once without changing on locale/refresh.
+const quickCreate = initialDocument?.landing?.quickCreate
+    ?? (initialDocument || !context.browser ? 'survey' : chooseQuickCreate());
 const quickTarget = creationTargets[quickCreate];
 
 const loginUrl = computed(() => '/users/login?next=' + encodeURIComponent(route.fullPath));
@@ -81,8 +95,12 @@ const featureRows = [
 
 usePageTitle(() => messages.value.t('landing.documentTitle'), true);
 
-/** A warm landing visit keeps the random quick-create suggestion without
- * any request, persisted preference or subsequent presentation-driven reselection. */
+/**
+ * Choose one quick-create suggestion in the existing order of this page's exhaustive root-to-creation adapter.
+ * The zero-argument helper uses one Math.random sample and returns a UI suggestion identity, leaving
+ * call timing to the admitted-document/client-visit setup. It performs no request or persisted
+ * preference write, and locale/refresh presentation never calls it again to reshuffle a mounted visit.
+ */
 function chooseQuickCreate(): FrontendLandingQuickCreate {
     return quickCreateTypes[Math.floor(Math.random() * quickCreateTypes.length)]!;
 }

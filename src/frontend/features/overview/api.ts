@@ -1,56 +1,108 @@
-import {createFeatureApiResolver} from '../../app/api';
-import type {components, paths} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {FrontendApi} from '../../app/api';
+/**
+ * Owns Overview URL-field selection and the feature's generated read/personal-visibility HTTP adapters.
+ * SSR seeding and mounted collection navigation use the same region-specific query selection, while the server
+ * normalizes filters, pagination and admissible cards. Personal placement updates remain separate from shared
+ * archival/deletion; the common transport owns captured identity, cancellation, validation and delivery classification.
+ */
+
+
+import type {
+    ApiPathMap,
+    OverviewCardContract,
+    OverviewRegionContract,
+    OverviewVisibilityInputContract,
+} from '../../../types/shared/ApiSchemas';
+import {createFeatureApiResolver} from '../../app/transport/api';
+
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
+import type {FrontendApi} from '../../app/transport/api';
 import type {LocationQuery} from 'vue-router';
 import {validateOverviewRegion} from '../../../../.generated/api/v1/browser/validateOverviewRegion.mjs';
 import {
     validateOverviewVisibilityResult,
 } from '../../../../.generated/api/v1/browser/validateOverviewVisibilityResult.mjs';
 
-/** Decode one region's durable URL into its generated read parameters. SSR seeds
- * and mounted navigation must use the exact same key, including omitted fields;
- * another collection's query fields never enter this feature request. */
-export function overviewQueryParameters(values: LocationQuery, collection: components['schemas']['OverviewRegion']['collection'],
-    region: components['schemas']['OverviewRegion']['region']): NonNullable<paths['/overview']['get']['parameters']['query']> {
+/**
+ * Select one collection/region's durable URL fields into the generated Overview read query.
+ * Prefix lookup names with the supplied collection and region so another panel's values cannot leak into this request.
+ * Admit only scalar strings, preserving omission; type/date/page validation and canonical normalization still happen
+ * on the server rather than through this browser projection or its TypeScript type assertion.
+ */
+export function overviewQueryParameters(values: LocationQuery, collection: OverviewRegionContract['collection'],
+    region: OverviewRegionContract['region']): NonNullable<ApiPathMap['/overview']['get']['parameters']['query']> {
     const prefix = collection + '_' + region + '_';
 
     // Bookmarked values admit only a single string. The server remains
     // responsible for type validation, normalization, paging and canonical results.
+
+    /**
+     * Read one requested field from the current region's captured URL query prefix.
+     * Return only a single string value; nulls, arrays and absent entries become undefined. No scalar parsing or
+     * validation is implied, so the enclosing request still relies on the server's actual query contract.
+     */
     function field(name: string): string | undefined {
         const value = values[prefix + name];
         return typeof value === 'string' ? value : undefined;
     }
 
-    return {collection, region, q: field('q'), type: field('type') as components['schemas']['OverviewRegion']['type'] | undefined,
+    return {collection, region, q: field('q'), type: field('type') as OverviewRegionContract['type'] | undefined,
         page: field('page'), childPage: field('childPage'), eventId: field('event')};
 }
 
-/** Feature operations own their generated validators; transport and actor admission are shared. */
+/**
+ * Bind Overview reads and personal card-placement changes to one shared application transport.
+ * The adapter selects generated operation/response contracts without owning card data, navigation generations or
+ * permissions. Each mounted region independently decides whether an admitted response still belongs to its visit.
+ */
 export class OverviewApi {
+
+    /**
+     * Retain the supplied FrontendApi instance for Overview requests without dispatching work.
+     * The same instance continues to own captured actor headers, cooldowns, generated decoding and outcome classification;
+     * construction creates no collection snapshot or personal visibility preference.
+     */
     constructor(private readonly transport: FrontendApi) {}
 
-    /** Fetch only the requested collection/region/filter projection. The query
-     * identifies its recovery deadline; the mounted region separately fences
-     * navigation generation and adopts the server's canonical page/query state. */
-    async overview(query: NonNullable<paths['/overview']['get']['parameters']['query']>, scope: FrontendRequestScope, signal?: AbortSignal) {
+    /**
+     * Read one generated collection/region/filter query under the caller's actor and optional cancellation signal.
+     * Use the complete query as this read's recovery identity and validate OverviewRegion before returning data. The
+     * mounted region separately checks navigation generation and adopts canonical pagination; this method neither
+     * widens server-selected cards nor turns a stale response into a current navigation result.
+     */
+    async overview(query: NonNullable<ApiPathMap['/overview']['get']['parameters']['query']>, scope: FrontendRequestScope, signal?: AbortSignal) {
         const transport = this.transport;
+
+        /**
+         * Dispatch the captured Overview query and actor headers through GET /overview with HTTP caching disabled.
+         * Carry the same signal into the network call; the enclosing overview method performs generated response admission
+         * and returns the server's canonical region projection rather than this callback caching or transforming cards.
+         */
         function readOverview() {
             return transport.client.GET('/overview', {
                 params: {query, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
+
+        // Decode only the server's canonical region; the mounted owner separately checks its navigation generation.
         return (await transport.readJson('overview/' + JSON.stringify(query), scope, readOverview, 'getOverview', validateOverviewRegion, signal)).data;
     }
 
-    async visibility(type: components['schemas']['OverviewCard']['type'], entityId: string, visibility: components['schemas']['OverviewVisibilityInput']['visibility'], scope: FrontendRequestScope) {
+    /**
+     * Set personal placement for the supplied root type/entityId to the generated visibility value under scope.
+     * Send one PUT and decode the declared visibility-result contract before returning it. This changes the current
+     * profile's Overview preference only; shared archive state, resource deletion, retries and post-command refresh
+     * remain with their existing server and command owners.
+     */
+    async visibility(type: OverviewCardContract['type'], entityId: string, visibility: OverviewVisibilityInputContract['visibility'], scope: FrontendRequestScope) {
         return this.transport.read('setOverviewVisibility', await this.transport.client.PUT('/overview/{entityType}/{entityId}/visibility', {
             params: {path: {entityType: type, entityId}, header: this.transport.headers(scope)}, body: {visibility}, cache: 'no-store',
         }), validateOverviewVisibilityResult, scope).data;
     }
 }
 
-// The transport is application/request-local and survives each component's useFrontend wrapper.
-
-/** Reuse this feature adapter for its application-local transport. */
+/**
+ * Resolve one Overview adapter for the application/request-local transport rather than each component wrapper.
+ * Region and placement callers share that transport's captured-scope admission while separate SSR requests retain
+ * their own instances. The resolver stores no cards, paging selections or personal-placement state of its own.
+ */
 export const useOverviewApi = createFeatureApiResolver(OverviewApi);

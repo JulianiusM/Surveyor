@@ -14,14 +14,23 @@
  * limitations under the License.
  */
 
-/** Persist one ride offer's saved provider ownership, passenger capacity and display position.
- * Passenger assignments are separate records; the provider's identity does not itself occupy a passenger place. */
+/**
+ * Maps ride offers displayed and managed within Drivers lists.
+ * The shared item base retains provider ownership and descriptive content, while this mapping
+ * adds passenger capacity, ordering and the actual list/assignment relationships. Drivers operations
+ * decide who may create an offer, edit it or place/remove passengers.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {UuidDefaultEntityItem} from '../abstract/UuidDefaultEntityItem';
+import {UuidDefaultEntityItem} from '../abstract/resources';
 import {DriversAssignment} from './DriversAssignment';
 import {DriversList} from './DriversList';
 
+/**
+ * Stores a Profile-owned UUID offer with nullable passenger capacity and display position.
+ * Its actual list foreign key cascades deletion and updates; passenger rows are separate children.
+ * The owner Profile identifies the driver and is not counted as an occupied passenger seat.
+ */
 @Entity("drivers_items", {schema: "surveyor"})
 export class DriversItem extends UuidDefaultEntityItem {
     @Column("int", {

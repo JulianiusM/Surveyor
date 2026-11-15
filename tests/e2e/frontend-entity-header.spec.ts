@@ -1,14 +1,18 @@
-import type {
-    TestHeaderResourceType, FrontendEntityHeaderCompareHeaderResourcePathTitle,
-} from '../../src/types/TestFrontendTypes';
+/**
+ * Exercise shared Event/Packing headers and settings through real saved resources, admitted uploads and hydrated browser UI.
+ * Record current geometry/presentation and optional screenshots, then assert responsive reachability, parent SPA navigation
+ * and German keyboard/focus behavior. Earlier native captures remain separate evidence; these cases run no live native comparator.
+ */
+
+import type {ListSettingsContract} from '../../src/types/shared/ApiSchemas';
+import type {TestHeaderResourceType, FrontendEntityHeaderCompareHeaderResourcePathTitle} from '../../src/types/tests/TestFrontendTypes';
 import type {APIRequestContext, Locator, Page, Request, TestInfo} from '@playwright/test';
-import type {components} from '../../src/types/api/v1';
+
 import {expect, test} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {createE2EPackingList} from '../factories/e2eCoreFactory';
-import {
-    createResourceViaForm, expectEmbeddedFrontendRefresh, expectUsableFrontendLayout,
-} from '../keywords/e2eCoreKeywords';
+import {createResourceViaForm} from '../keywords/resources/creation';
+import {expectEmbeddedFrontendRefresh, expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 
@@ -78,6 +82,8 @@ async function compareHeader(page: Page, info: TestInfo, resource: FrontendEntit
     if (parent) {
         await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'entity-header-parent';});
         const documentRequests: string[] = [];
+
+        /** Record only main-frame document requests while the parent link is exercised; the marker independently detects replacement. */
         function observeNavigation(request: Request): void {
             if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentRequests.push(request.url());
         }
@@ -98,7 +104,7 @@ async function uploadHeader(request: APIRequestContext, type: TestHeaderResource
     const proof = await frontendEventHeaders(request);
     const settings = await request.get(root + '/settings', {headers: proof});
     expect(settings.status()).toBe(200);
-    const baseline = await settings.json() as components['schemas']['ListSettings'];
+    const baseline = await settings.json() as ListSettingsContract;
     const response = await request.put(root + '/header', {headers: {...proof, 'If-Match': baseline.settingsToken},
         multipart: {image: {name: 'header.png', mimeType: 'image/png', buffer: readFileSync('src/public/img/logo.png')}}});
     expect(response.status()).toBe(200);

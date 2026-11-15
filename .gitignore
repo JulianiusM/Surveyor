@@ -1,3 +1,9 @@
+# Owns Surveyor's repository-wide exclusions for local state and reproducible outputs.
+# The grouped rules retain IDE/tool caches, credentials, disposable test/browser reports,
+# uploads and generated build/API/localization/style files outside authored tracked source.
+# Ignore patterns control Git discovery only; generators and runtime owners still determine
+# how those files are produced and used. Shared IDE-local exclusions also live in .idea/.gitignore.
+
 ### JetBrains+all template
 # Covers JetBrains IDEs: IntelliJ, RubyMine, PhpStorm, AppCode, PyCharm, CLion, Android Studio, WebStorm and Rider
 # Reference: https://intellij-support.jetbrains.com/hc/en-us/articles/206544839
@@ -288,8 +294,8 @@ src.zip
 /scripts/e2e.db.init.js
 /src/backend/modules/database/__index__.ts
 /.generated/
-/src/types/api/
-/src/types/LocalizationTypes.d.ts
+/src/types/shared/api/
+/src/types/shared/LocalizationTypes.d.ts
 /src/common/localization/generated/
 /uploads/
 

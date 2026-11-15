@@ -1,11 +1,23 @@
 
-import type {
-    PackingManagementApiRemovalsPathPersisted, PackingManagementApiCasesValueSaved,
-} from '../../src/types/TestFrontendTypes';
+/**
+ * Exercises Packing management and mixed Overview projection through real native/versioned operations and ORM rows.
+ * Cases cover creation/duplicate inputs, Event selection, field-specific actions, ordering/capacity/Everyone,
+ * audience and administrator comparisons, uploaded-image cleanup, ownership, lifecycle and receipt rollback.
+ * Native compatibility remains deliberate: sparse ordering, raw SQL scalar outcomes and existing overwrite
+ * behavior are compared without silently imposing versioned preconditions on native hooks. Distinct persisted
+ * actors and isolated per-case roots retain real authorization, transactions, constraints and cascades.
+ * The mixed Overview cases also exercise independent membership and private placement across real domains.
+ * Filesystem unlink alone is intercepted; selected receipt cases also supply controlled failing completion
+ * callbacks through the real precommit extension. These direct operations do not establish HTTP or browser
+ * behavior. Guarded schema setup and tracked drain hooks retain unfinished work before teardown.
+ */
+
+import type {PackingCreateInputContract} from '../../src/types/shared/ApiSchemas';
+import type {PackingManagementApiRemovalsPathPersisted, PackingManagementApiCasesValueSaved} from '../../src/types/tests/TestDomainTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {components} from '../../src/types/api/v1';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {EntityMutationOutcome} from '../../src/types/EntityTypes';
+
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import type {EntityMutationOutcome} from '../../src/types/server/EntityTypes';
 import {readEventLinkSelection} from '../../src/backend/modules/event/linkage';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
@@ -39,18 +51,40 @@ import {
 
 let owner: Profile;
 let editor: Profile;
+
+/**
+ * Project the supplied persisted account Profile and its existing User relation into a SessionLike operation input.
+ * The exact actor remains available to ownership, method admission and comparison checks.
+ * No Session row, authentication request or cookie is created; Guest scenarios explicitly construct their own actor.
+ */
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
-function creation(eventId: string | null = null): components['schemas']['PackingCreateInput'] {
+
+/**
+ * Build fresh generated Packing creation input with an optional submitted Event ID and explicit defaults/items.
+ * Tent and Water retain independent positions, descriptions, capacities and Everyone choices for later oracles.
+ * This helper persists nothing, grants no authority and leaves parent admission, generated decoding and
+ * transaction ownership with the actual creation operation and its normal adapters.
+ */
+function creation(eventId: string | null = null): PackingCreateInputContract {
     return {title: 'Complete packing', description: null, eventId,
         defaultPermissions: {public: PERM.ACCESS_VIEW, guest: 0, authenticated: 0, participant: 0},
         items: [{title: 'Tent', description: 'Shared shelter', maxAssignees: 2, requiredByAll: false},
         {title: 'Water', description: null, maxAssignees: 1, requiredByAll: true}]};
 }
+
+/**
+ * Create one real standalone Packing list for the prepared account owner and return its stored root ID.
+ * Each call receives fresh creation input and invokes the actual versioned creator without an upload.
+ * No ORM, permission, lock or transaction implementation is substituted, and production failures propagate.
+ */
 async function fixture() { return (await packing.createPackingList(creation(), undefined, actor(owner))).id; }
 
-/** Compare actual native and versioned projections of one unchanged persisted
- * list. Native equal-position ordering is unspecified: this assertion observes
- * the real database result without inventing a creation-order or UUID policy. */
+/**
+ * Compare native detail/duplicate reads with versioned detail/duplicate/order baselines for one current list.
+ * Use id to reload actual rows and stage only to label assertion failures; generated validators protect
+ * response shapes. Expected native order comes from the existing real query because tied positions have
+ * no invented insertion/UUID tiebreaker. Return those observed rows for the case's later independent writes.
+ */
 async function expectPackingReadOrder(id: string, stage: string) {
     const session = actor(owner);
     const list = (await packingService.getPackingListById(id))!;
@@ -80,84 +114,124 @@ async function expectPackingReadOrder(id: string, stage: string) {
     return nativeItems;
 }
 
+/**
+ * Initialize this file's guarded disposable production-schema fixture and persist owner/editor account Profiles.
+ * Cases create their own lists, grants, parent contexts and comparison evidence after this shared actor setup.
+ * The tracked hook retains the real setup promise and failures under the unchanged framework budget.
+ */
 async function preparePackingManagementFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Complete packing owner'});
     editor = await persistIntegrationProfile({name: 'Complete packing editor'});
 }
 
-beforeAll(async () => {
-    await drainIntegrationDatabaseFixtures();
-    await withIntegrationDatabaseFixture(preparePackingManagementFixture)();
-}, 120_000);
+beforeAll(
+
+    /**
+     * Drain previously tracked work before invoking this file's named schema/account preparation.
+     * The shared wrapper retains its actual promise and errors under the existing hook budget.
+     * No case-specific list, expected projection or private comparison state is shared through this setup.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await withIntegrationDatabaseFixture(preparePackingManagementFixture)();
+    }, 120_000);
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
-afterAll(async () => {
-    await drainIntegrationDatabaseFixtures();
-    await closeIntegrationDatabase();
-});
+afterAll(
 
+    /**
+     * Await all registered management/Overview operations before closing the integration datasource.
+     * This retains transaction and external-observation cleanup after failures without replacing test verdicts.
+     * The hook performs no extra reset, retry or cancellation under a possibly unfinished SQL writer.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
+
+/**
+ * Register direct Packing management scenarios that compare generated adapters with their current native owners.
+ * Real persisted fixtures cover creation/order, field and method independence, current comparisons, capacity,
+ * assignments, files, access settings, relinking and lifecycle completion; only the unlink seam is mocked globally.
+ * Selected supplied precommit callbacks deliberately fail response preparation inside real transactions.
+ * This group defines cases while surrounding hooks own database lifetime and each case retains its own outcomes.
+ */
 describe('complete versioned packing management', () => {
-    it('preserves actual native tied-position order through detail, duplicate and order-baseline reads', withIntegrationDatabaseFixture(async function nativeTiedPositionParity() {
+    it('preserves actual native tied-position order through detail, duplicate and order-baseline reads', withIntegrationDatabaseFixture(
 
-        // Exercise the native collector and creation hooks. Their inherited
-        // position/pos mismatch intentionally leaves these three positions zero;
-        // this transport comparison retains that existing creation-order behavior.
-        const body = {
-            title: 'Native tied-position reference', description: '', event_id: '',
-            defaultPerms: {public: ['ACCESS_VIEW'], guest: []},
-            items: JSON.stringify([
-                {title: 'First submitted shelter', description: '', maxAssignees: 2, requiredByAll: false},
-                {title: 'Second submitted water', description: '', maxAssignees: 2, requiredByAll: false},
-                {title: 'Third submitted food', description: '', maxAssignees: 2, requiredByAll: false},
-            ]),
-        };
-        const parsed = Object.assign(packing.preprocessCreate(body), {_body: body});
-        const id = await packing.createEntity(owner.id, parsed);
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId: null});
-        expect(await adminService.getDefaultPerms('packing', id)).toEqual({});
-        await packing.afterCreateItems(id, parsed);
-        expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
-        await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT, guest: PERM.ITEM_ADD});
-        await packing.afterCreateItems(id, parsed);
-        expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
-        const initial = await expectPackingReadOrder(id, 'native creation');
-        expect(initial).toHaveLength(3);
-        expect(initial.map(item => item.pos)).toEqual([0, 0, 0]);
+        /**
+         * Create through the actual native collector and post-create hook, retaining tied default positions.
+         * Compare all native/versioned read orders after creation, Quick Add and partial sparse reorder without
+         * asserting a new tie policy. Finish with native item/root deletion and verify unrelated roots/items survive;
+         * these persistence checks preserve native compatibility rather than repairing its position/pos difference.
+         */
+        async function nativeTiedPositionParity() {
 
-        // Native Quick Add also retains its original default position. Compare
-        // both surfaces after the real write, without assuming its insertion rank.
-        await packing.quickAddItem((await packingService.getPackingListById(id))!,
-            {title: 'Fourth quick-added torch', description: '', maxAssignees: '2'}, actor(owner));
-        const added = await expectPackingReadOrder(id, 'native Quick Add');
-        expect(added).toHaveLength(4);
-        expect(added.map(item => item.pos)).toEqual([0, 0, 0, 0]);
+            // Exercise the native collector and creation hooks. Their inherited
+            // position/pos mismatch intentionally leaves these three positions zero;
+            // this transport comparison retains that existing creation-order behavior.
+            const body = {
+                title: 'Native tied-position reference', description: '', event_id: '',
+                defaultPerms: {public: ['ACCESS_VIEW'], guest: []},
+                items: JSON.stringify([
+                    {title: 'First submitted shelter', description: '', maxAssignees: 2, requiredByAll: false},
+                    {title: 'Second submitted water', description: '', maxAssignees: 2, requiredByAll: false},
+                    {title: 'Third submitted food', description: '', maxAssignees: 2, requiredByAll: false},
+                ]),
+            };
+            const parsed = Object.assign(packing.preprocessCreate(body), {_body: body});
+            const id = await packing.createEntity(owner.id, parsed);
+            expect(await packingService.getPackingListById(id)).toMatchObject({eventId: null});
+            expect(await adminService.getDefaultPerms('packing', id)).toEqual({});
+            await packing.afterCreateItems(id, parsed);
+            expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
+            await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT, guest: PERM.ITEM_ADD});
+            await packing.afterCreateItems(id, parsed);
+            expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
+            const initial = await expectPackingReadOrder(id, 'native creation');
+            expect(initial).toHaveLength(3);
+            expect(initial.map(item => item.pos)).toEqual([0, 0, 0]);
 
-        // Partial, non-dense native ordering can leave several tied rows. Its
-        // existing adapter must remain intact while each API read matches it.
-        await packing.reorderItems(id, [
-            {itemId: added[0].id, position: 7},
-            {itemId: added[1].id, position: 7},
-        ]);
-        const reordered = await expectPackingReadOrder(id, 'native partial reorder');
-        expect(reordered.map(item => item.pos)).toEqual([0, 0, 7, 7]);
+            // Native Quick Add also retains its original default position. Compare
+            // both surfaces after the real write, without assuming its insertion rank.
+            await packing.quickAddItem((await packingService.getPackingListById(id))!,
+                {title: 'Fourth quick-added torch', description: '', maxAssignees: '2'}, actor(owner));
+            const added = await expectPackingReadOrder(id, 'native Quick Add');
+            expect(added).toHaveLength(4);
+            expect(added.map(item => item.pos)).toEqual([0, 0, 0, 0]);
 
-        // Native targeted hooks now consume the already observed tied-position root.
-        const [unrelatedId, unrelatedItem] = await createPackingListWithItem(owner.id);
-        await packing.deleteItem(initial[0].id);
-        expect(await packingService.getPackingItemById(initial[0].id)).toBeNull();
-        expect(await packingService.getPackingItemById(initial[1].id)).toMatchObject({entityId: id});
-        expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
+            // Partial, non-dense native ordering can leave several tied rows. Its
+            // existing adapter must remain intact while each API read matches it.
+            await packing.reorderItems(id, [
+                {itemId: added[0].id, position: 7},
+                {itemId: added[1].id, position: 7},
+            ]);
+            const reordered = await expectPackingReadOrder(id, 'native partial reorder');
+            expect(reordered.map(item => item.pos)).toEqual([0, 0, 7, 7]);
 
-        const list = (await packingService.getPackingListById(id))!;
-        await packing.deleteEntity(list, createApiRequest({profileId: owner.id}).session);
-        expect(await packingService.getPackingListById(id)).toBeNull();
-        expect(await packingService.getPackingItemById(initial[1].id)).toBeNull();
-        expect(await packingService.getPackingListById(unrelatedId)).toMatchObject({ownerId: owner.id});
-        expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
+            // Native targeted hooks now consume the already observed tied-position root.
+            const [unrelatedId, unrelatedItem] = await createPackingListWithItem(owner.id);
+            await packing.deleteItem(initial[0].id);
+            expect(await packingService.getPackingItemById(initial[0].id)).toBeNull();
+            expect(await packingService.getPackingItemById(initial[1].id)).toMatchObject({entityId: id});
+            expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
 
-    }));
+            const list = (await packingService.getPackingListById(id))!;
+            await packing.deleteEntity(list, createApiRequest({profileId: owner.id}).session);
+            expect(await packingService.getPackingListById(id)).toBeNull();
+            expect(await packingService.getPackingItemById(initial[1].id)).toBeNull();
+            expect(await packingService.getPackingListById(unrelatedId)).toMatchObject({ownerId: owner.id});
+            expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
 
+        }));
+
+    /**
+     * Compare native Event selection with create-entry and duplicate drafts for omitted, invalid, absent, private and allowed inputs.
+     * Generated responses must preserve the distinction between omitted selectedEvent and explicit null.
+     * A temporary parent grant permits discovery only while current; revocation removes the seed without
+     * changing the source list or turning discovery into a lasting attachment grant.
+     */
     it('shares native initial event admission for create and duplicate while rechecking grants after revocation', withIntegrationDatabaseFixture(async () => {
         const allowed = await createIntegrationEvent(owner.id, 'Allowed initial selection');
         const forbidden = await createIntegrationEvent(editor.id, 'Private initial selection');
@@ -188,11 +262,19 @@ describe('complete versioned packing management', () => {
         expect((await packingFlow.readCreateEntry({}, undefined, allowed)).selectedEvent).toBeNull();
     }));
 
-it('commits creation order and audience defaults together and denies an unauthorized parent without partial rows', withIntegrationDatabaseFixture(async () => {
+    /**
+     * Reject a private parent before any new root persists, then create ordered items/defaults through the real operation.
+     * On that same committed root, preserve the difference between editable empty item titles and stricter new inputs.
+     * Use actual metadata/settings evidence above the old request-only size limit, while missing or oversized
+     * evidence still rejects without changing the saved title.
+     */
+    it('commits creation order and audience defaults together and denies an unauthorized parent without partial rows', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(PackingList).count();
         const forbiddenEvent = await createIntegrationEvent(editor.id, 'Private target');
         await expect(packing.createPackingList(creation(forbiddenEvent), undefined, actor(owner))).rejects.toMatchObject({status: 403});
         expect(await AppDataSource.getRepository(PackingList).count()).toBe(before);
+
+        // After rejecting the private parent, independently verify the admitted root's ownership, item order and saved defaults.
         const id = await fixture();
         expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: owner.id});
         const view = await packing.readPackingList(id, actor(owner));
@@ -240,6 +322,11 @@ it('commits creation order and audience defaults together and denies an unauthor
         }
     }));
 
+    /**
+     * Compare root and child display grants with Packing's actual metadata-method requirement.
+     * Ungrantable mixed fields reject atomically; a valid child title/capacity edit persists and invalidates its old token.
+     * Finally replace the root grant with description-only permission and inspect independently projected child capabilities.
+     */
     it('preserves independent child fields and the packing ITEM_EDIT_META exception', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const first = (await packing.readPackingList(id, actor(owner))).data.items[0];
@@ -247,6 +334,8 @@ it('commits creation order and audience defaults together and denies an unauthor
         let view = (await packing.readPackingList(id, actor(editor))).data;
         expect(view.items[0].capabilities).toEqual({showTitleEdit: false, showCapacityEdit: false,
             editTitle: false, editDescription: false, editCapacity: false, editRequired: false, removeItem: false, removeAssignments: false});
+
+        // Child display bits alone still lack Packing's metadata method grant; inspect capabilities before adding it.
         await adminService.addAdmin('packingItem', first.id, editor.id, PERM.EDIT_TITLE | PERM.EDIT_CAPACITY);
         view = (await packing.readPackingList(id, actor(editor))).data;
         expect(view.items[0].capabilities).toMatchObject({showTitleEdit: false, showCapacityEdit: false,
@@ -268,11 +357,18 @@ it('commits creation order and audience defaults together and denies an unauthor
         expect(view.items[1].capabilities).toMatchObject({editTitle: false, editDescription: true, editRequired: false});
     }));
 
+    /**
+     * Grant item addition to the editor and verify saved creator-derived actions plus the appended position.
+     * Reject the created item under another root and reject an order captured before that addition.
+     * A fresh complete order then persists exactly as submitted through the actual locked versioned command.
+     */
     it('preserves quick-add creator ownership, validates root scope, and rejects stale ordering after additions', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const foreign = await fixture();
         await adminService.addAdmin('packing', id, editor.id, PERM.ITEM_ADD);
         const baseline = (await packing.readPackingList(id, actor(owner))).data;
+
+        // Add through the real creator-owned operation; the new row must retire the old complete-order baseline.
         const created = await packing.createPackingItem(id, {title: 'Added by participant', description: null, maxAssignees: 2, requiredByAll: false}, actor(editor));
         const added = (await packing.readPackingList(id, actor(editor))).data.items.find(item => item.id === created.id)!;
         expect(added.position).toBe(2);
@@ -285,7 +381,15 @@ it('commits creation order and audience defaults together and denies an unauthor
         expect((await packing.readPackingList(id, actor(owner))).data.items.map(item => item.id)).toEqual(order);
     }));
 
+    /**
+     * Create and update defaults containing a real named bit plus an otherwise unnamed numeric bit.
+     * Versioned numeric-mask writes must preserve every authored bit in stored defaults.
+     * The native matrix decoder retains its named-key format: submitting the raw number there clears only
+     * the selected audience and does not reinterpret or overwrite unrelated masks.
+     */
     it('preserves all authored numeric default-mask bits without changing the native permission-key decoder', withIntegrationDatabaseFixture(async () => {
+
+        // Use a literal unnamed bit to detect accidental loss when the versioned adapter stores numeric masks.
         const mask = PERM.ACCESS_VIEW | (1 << 24);
         const body = creation();
         body.defaultPermissions.public = mask;
@@ -301,6 +405,12 @@ it('commits creation order and audience defaults together and denies an unauthor
         expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: mask, guest: 0});
     }));
 
+    /**
+     * Exercise native sparse, foreign and repeated item positions against real rows, then preserve its partial-write failure behavior.
+     * A later invalid SQL scalar must not roll back an already committed native row.
+     * Versioned reordering separately rejects revoked authority, incomplete sets and duplicates while keeping
+     * the actual prior order; it must not silently impose those rules on the native writer.
+     */
     it('retains native sparse positions and partial failures while versioned ordering requires current authority and a complete set', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const original = (await packing.readPackingList(id, actor(owner))).data;
@@ -338,7 +448,13 @@ it('commits creation order and audience defaults together and denies an unauthor
         expect((await packing.readPackingList(id, actor(owner))).data.items.map(item => item.id)).toEqual(reviewed.items.map(item => item.id));
     }));
 
-it('retains raw native Everyone persistence and its omitted-flag and vanished-row outcomes', withIntegrationDatabaseFixture(async () => {
+    /**
+     * Preserve the native Everyone writer's omitted flag, raw numeric-string storage and strict-SQL textual rejection.
+     * A proper versioned boolean can then clear the same saved value.
+     * Missing native rows retain their distinct acknowledged Everyone and failed-description outcomes;
+     * these assertions protect established operation differences rather than a new uniform decoder.
+     */
+    it('retains raw native Everyone persistence and its omitted-flag and vanished-row outcomes', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await expect(packing.updateRequired(item.id, {})).resolves.toBe('Requirement updated');
@@ -357,16 +473,27 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
             .rejects.toMatchObject({status: 500, message: 'Unknown error while saving'});
     }));
 
+    /**
+     * Compare a participant's hidden removal handle with the actual owner-visible assignment ID.
+     * Foreign-root, noncanonical and unauthorized removal reject; the owner can remove the row and later delete the assigned item.
+     * Reload actual items/counts to verify the assignment cascade beyond a success acknowledgement.
+     */
     it('reveals assignment handles only for allowed removal, rejects foreign handles, and cascades item deletion', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const foreign = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await packing.setPackingSelfAssignment(id, item.id, true, actor(editor));
         expect((await packing.readPackingList(id, actor(editor))).data.items[0].assignees).toEqual([{name: editor.name, assignmentId: null}]);
+
+        // Only the owner projection supplies removal handles; validate containment and authority before deleting the saved row.
         const roster = (await packing.readPackingList(id, actor(owner))).data.items[0].assignees;
         expect(roster).toBeDefined();
         if (!roster) throw new Error('The admitted named item must retain its actual participant roster.');
         const assignment = roster[0].assignmentId!;
+        for (const terminator of ['\n', '\r', '\u2028', '\u2029']) {
+            await expect(packing.deletePackingAssignment(id, assignment + terminator, actor(owner)))
+                .rejects.toMatchObject({code: 'VALIDATION_FAILED'});
+        }
         await expect(packing.deletePackingAssignment(foreign, assignment, actor(owner))).rejects.toMatchObject({status: 404});
         await expect(packing.deletePackingAssignment(id, assignment, actor(editor))).rejects.toMatchObject({status: 403});
         await packing.deletePackingAssignment(id, assignment, actor(owner));
@@ -376,10 +503,17 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         expect(await packingService.getPackingItemById(item.id)).toBeNull();
     }));
 
+    /**
+     * A title-only administrator sees no private access settings while the owner's baseline requires comparison evidence.
+     * A native default change invalidates old settings; a fresh target-specific administrator token permits granting.
+     * Stale broad evidence cannot erase that grant, while a freshly reviewed per-admin token removes it.
+     */
     it('keeps private access settings absent and refuses ACL drafts invalidated by a legacy writer', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_TITLE);
         expect((await packing.readPackingSettings(id, actor(editor))).access).toBeNull();
+
+        // Capture the actual settings baseline before a native writer changes the compared audience state.
         const initial = await packing.readPackingSettings(id, actor(owner));
         await expect(packing.updatePackingDefaults(id, creation().defaultPermissions, actor(owner))).rejects.toMatchObject({status: 428});
         await adminService.updatePerms('packing', id, {guest: PERM.ITEM_ADD});
@@ -392,6 +526,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         expect(await adminService.isAdmin('packing', id, editor.id)).toBe(false);
     }));
 
+    /**
+     * Save independent item fields and audience defaults from their original baselines, rejecting only stale touched fields.
+     * Header and administrator evidence remain valid across unrelated ACL changes.
+     * An independently added or edited grant cannot be silently replaced by an old add/update baseline,
+     * even when desired numeric masks happen to match.
+     */
     it('lets disjoint item and setup edits complete while rejecting changed touched fields', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const initial = (await packing.readPackingList(id, actor(owner))).data;
@@ -402,6 +542,7 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
             .rejects.toMatchObject({status: 412});
         expect(await packingService.getPackingItemById(item.id)).toMatchObject({title: 'Independent title', description: 'Another client description'});
 
+        // Audience cells compare independently just like item fields; a stale touched audience must still reject.
         const settings = await packing.readPackingSettings(id, actor(owner));
         await packing.updatePackingDefaults(id, {guest: PERM.ITEM_ADD}, actor(owner), settings.settingsToken);
         await packing.updatePackingDefaults(id, {participant: PERM.ACCESS_VIEW}, actor(owner), settings.settingsToken);
@@ -420,6 +561,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         await expect(packing.setPackingAdmin(id, editor.id, PERM.EDIT_DESC, actor(owner), settings.settingsToken)).rejects.toMatchObject({status: 412});
     }));
 
+    /**
+     * Intercept unlink alone and observe the actual saved image reference at every cleanup call.
+     * A failed token removes only its unaccepted upload; successful replacement unlinks the old path after
+     * the new one persists. Native deletion clears the committed reference too; finally awaits observations
+     * and restores the spy so neither asynchronous reloads nor a filesystem replacement escape the case.
+     */
     it('shares native image replacement policy while v1 cleans only failed uploads and unlinks the old image after commit', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const oldPath = 'uploads/existing-packing-header.jpg';
@@ -432,13 +579,28 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
 
         // File unlink is the true external side effect. Keep the controller,
         // TypeORM metadata, locked transaction and committed image column real.
-        const unlink = vi.spyOn(fs.promises, 'unlink').mockImplementation(function observeUnlink(path) {
-            const observation = packingService.getPackingListById(id).then(function recordPersistedHeader(list) {
-                removals.push({path: String(path), persisted: list?.headerImg});
+        const unlink = vi.spyOn(fs.promises, 'unlink').mockImplementation(
+
+            /**
+             * Replace only filesystem unlink with an observation of the real list's currently persisted header path.
+             * Capture the supplied path and retain the asynchronous reload in observations so the case can await
+             * completion on success and failure. Authorization, locked Save and commit remain production operations;
+             * this callback records their visible state at cleanup rather than pretending a file was physically removed.
+             */
+            function observeUnlink(path) {
+                const observation = packingService.getPackingListById(id).then(
+
+                    /**
+                     * Record the requested unlink path beside the actual list header returned by the observation's ORM read.
+                     * Both values are kept for later ordering assertions distinguishing failed-upload cleanup from postcommit
+                     * replacement cleanup. The callback does not write the list, remove a file or alter the Save result.
+                     */
+                    function recordPersistedHeader(list) {
+                        removals.push({path: String(path), persisted: list?.headerImg});
+                    });
+                observations.push(observation);
+                return observation;
             });
-            observations.push(observation);
-            return observation;
-        });
         try {
             await expect(packing.setPackingHeader(id,
                 {path: rejectedPath, mimetype: 'image/png'} as Express.Multer.File, actor(owner), 'stale-token'))
@@ -466,11 +628,19 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         }
     }));
 
+    /**
+     * Race an editor and owner changing the same description and require one committed result plus one real conflict.
+     * Persist two assignments, reduce capacity below their count and retain both historical rows.
+     * An already assigned owner remains idempotently assigned, while a new competitor receives the actual
+     * full-capacity refusal instead of displacing existing participants.
+     */
     it('serializes public description edits and retains assignments when reducing a capacity', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT_DESC});
         const first = (await packing.readPackingList(id, actor(editor))).data.items[0];
         const second = (await packing.readPackingList(id, actor(owner))).data.items[0];
+
+        // Run both real description writers together and retain each outcome before inspecting capacity behavior.
         const edits = await Promise.allSettled([
             packing.updatePackingItem(id, first.id, {description: 'Public edit'}, first.editToken, actor(editor)),
             packing.updatePackingItem(id, second.id, {description: 'Organizer edit'}, second.editToken, actor(owner)),
@@ -479,6 +649,8 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         expect(edits.filter(result => result.status === 'rejected')).toEqual([
             expect.objectContaining({reason: expect.objectContaining({status: 412})}),
         ]);
+
+        // Capacity reduction preserves existing assignments and desired-membership idempotency, while excluding a new contender.
         await packing.setPackingSelfAssignment(id, first.id, true, actor(editor));
         await packing.setPackingSelfAssignment(id, first.id, true, actor(owner));
         expect(await packingService.getPackingAssignmentCounts(id)).toEqual({[first.id]: 2});
@@ -490,6 +662,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         await expect(packing.setPackingSelfAssignment(id, first.id, true, actor(another))).rejects.toMatchObject({status: 409});
     }));
 
+    /**
+     * Apply an explicit matrix of raw numeric/null/text/overflow inputs to two independently saved items.
+     * The real SQL boundary determines rounding or rejection; both native and versioned reads must match
+     * literal expected saved values and keep rejected rows unchanged. No mocked coercion, engine setting
+     * change or application clamp substitutes for the supported strict-SQL fixture behavior.
+     */
     it('preserves native and versioned capacity inputs through strict MariaDB rounding and rollback', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const cases: PackingManagementApiCasesValueSaved[] = [
@@ -525,6 +703,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         }
     }));
 
+    /**
+     * Native description changes invalidate versioned evidence, while native item hooks retain their existing overwrite semantics.
+     * Native properties independently reject unsupported body keys and preserve unrelated fields.
+     * After real relinking, a previously captured native entity context must retain its established conflict
+     * status/message rather than receiving a silently added versioned comparison protocol.
+     */
     it('rejects stale versioned edits after native writes while retaining original native overwrite and property-context behavior', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT_DESC});
@@ -566,6 +750,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Frontend setup edit', eventId});
     }));
 
+    /**
+     * Attach a private parent and grant individual root/child methods without admitting the linked detail page.
+     * Native properties/item/Quick Add/header hooks retain their original route-owned admission boundary.
+     * Versioned item addition can independently use its current method grant and creator/position behavior,
+     * while the same actor still cannot read the linked page or unrelated settings.
+     */
     it('keeps native persistence hooks independent of versioned linked-page admission', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Private native mutation parent');
         const id = await fixture();
@@ -601,6 +791,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         await expect(packing.readPackingSettings(id, actor(editor))).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Grant only title and one child description on a linked root whose detail page stays private.
+     * Minimal metadata/item baselines permit exactly those actual native/versioned writes without leaking other values.
+     * Replace the actor's grant with permission management, save defaults through both adapters and retain
+     * private page/metadata refusals instead of treating settings authority as general content access.
+     */
     it('shares independently granted metadata, item and access actions while keeping private projections bounded', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Action-only linked parent');
@@ -643,6 +839,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         await expect(packing.readPackingMetadata(id, actor(editor))).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * For account and Guest Profiles, grant an item description without linked-page admission.
+     * Validate that its baseline/token exposes only that field; hidden-field edits remain independent while
+     * cross-actor/stale evidence and revoked methods reject. Separately grant ordering and save a complete
+     * reviewed order without disclosing page, assignment or parent information.
+     */
     it.each(['account', 'guest'] as const)('supplies minimal item and order baselines to a grant-only linked %s actor', withIntegrationDatabaseFixture(async identity => {
         let session = actor(editor);
         if (identity === 'guest') {
@@ -720,6 +922,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         ]);
     }));
 
+    /**
+     * Create a real Guest/Profile and grant its administrator mask on an existing root.
+     * It may read the admitted settings and duplicate draft, but create remains account-only and removal
+     * remains ownership-bound. Validate the actual generated duplicate shape rather than inferring rights
+     * from a settings capability label or allowing a draft to authorize creation.
+     */
     it('preserves guest administration and duplicate GET but prohibits account-only creation', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const guest = await userService.createGuest('Packing guest administrator');
@@ -728,11 +936,19 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         const settings = await packing.readPackingSettings(id, session);
         expect(settings.capabilities).toMatchObject({duplicate: false, remove: false, managePermissions: true, editHeader: true});
         await expect(packing.createPackingList(creation(), undefined, session)).rejects.toMatchObject({status: 403});
+
+        // An admitted Guest duplicate draft remains separate from account-only creation and ownership-only deletion.
         const duplicate = await packing.readPackingDuplicate(id, session);
         expect(duplicate).toMatchObject({title: 'Complete packing', formContext: {permissions: expect.any(Array)}});
         expect(contractValidator('PackingDuplicate')(duplicate)).toBe(true);
     }));
 
+    /**
+     * Establish actual account/Guest ownership through a trusted existing-data fixture, without granting Guest creation.
+     * Compare owner management/Overview actions with a fully privileged nonowner administrator.
+     * Private hiding preserves the root; only actual ownership permits permanent deletion, whose real
+     * foreign-key cascades must remove child items and assignments without affecting the account boundary.
+     */
     it.each(['account', 'guest'] as const)('permits a persisted %s profile owner to delete without granting that authority to administrators', withIntegrationDatabaseFixture(async identity => {
         let session: SessionLike;
         if (identity === 'guest') {
@@ -787,6 +1003,12 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id}})).toBe(0);
     }));
 
+    /**
+     * Persist participation, a historical null capacity and archival before reading the actual duplicate draft.
+     * The draft preserves supported content/defaults without saved assignment, Profile, image or archive state.
+     * After deliberately choosing a valid new capacity, create the copy and require fresh unarchived state
+     * and zero assignments, distinguishing a readable historical draft from stricter new creation input.
+     */
     it('duplicates content and defaults without assignments, files, or lifecycle; retains historical nullable capacity in the draft', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
@@ -798,120 +1020,171 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
         expect(duplicate.items[0].maxAssignees).toBeNull();
         expect(contractValidator('PackingDuplicate')(duplicate)).toBe(true);
         expect(JSON.stringify(duplicate)).not.toMatch(/header|archive|assigned|profile/);
+
+        // Choose a valid new capacity explicitly before creating the copy; the historical draft alone is not a valid new input.
         duplicate.items[0].maxAssignees = 1;
-        const copied = await packing.createPackingList(duplicate as components['schemas']['PackingCreateInput'], undefined, actor(owner));
+        const copied = await packing.createPackingList(duplicate as PackingCreateInputContract, undefined, actor(owner));
         const view = (await packing.readPackingList(copied.id, actor(owner))).data;
         expect(view).toMatchObject({headerUrl: null, archived: false, inheritedArchived: false});
         expect(view.items.every(row => row.assignedCount === 0)).toBe(true);
     }));
 
-    it('rolls back a relink when preparing its resulting admission receipt fails', withIntegrationDatabaseFixture(async function rejectedRelinkCompletion() {
-        const id = await fixture();
-        const eventId = await createIntegrationEvent(owner.id, 'Packing completion rollback parent');
-        const session = actor(owner);
-        const before = (await packingService.getPackingListById(id))!;
-        const failure = new Error('Controlled completion failure');
+    it('rolls back a relink when preparing its resulting admission receipt fails', withIntegrationDatabaseFixture(
 
-        // Use the public feature-completion boundary with real reads on the supplied
-        // ORM manager. The association is visible here, but must never escape a rejection.
-        async function rejectPreparedAdmission(manager: EntityManager, outcome: EntityMutationOutcome): Promise<never> {
-            expect(manager.queryRunner?.isTransactionActive).toBe(true);
-            expect(outcome).toMatchObject({changed: true, root: {id, eventId}});
-            expect((await packingService.getPackingSnapshotRoot(manager, id))?.eventId).toBe(eventId);
-            expect(await getEntityViewAdmission('packing', outcome.root, session, manager)).toBe('render');
-            throw failure;
-        }
-        await expect(changeEntityEvent('packing', before, {eventId, expectedEventId: null}, session,
-            undefined, undefined, {prepare: rejectPreparedAdmission})).rejects.toBe(failure);
-        expect(await packingService.getPackingListById(id)).toEqual(before);
-    }));
+        /**
+         * Invoke the real relink operation with a controlled failure at its public precommit receipt boundary.
+         * The completion callback observes the new association and its actual admission on the transaction manager,
+         * then rejects. Reload the complete original row afterward to require rollback of the association and
+         * tracking rather than equating a rejected promise with unchanged persistence.
+         */
+        async function rejectedRelinkCompletion() {
+            const id = await fixture();
+            const eventId = await createIntegrationEvent(owner.id, 'Packing completion rollback parent');
+            const session = actor(owner);
+            const before = (await packingService.getPackingListById(id))!;
+            const failure = new Error('Controlled completion failure');
 
-    it('prepares the Packing relink receipt for the resulting association and retains authorized no-op order', withIntegrationDatabaseFixture(async function resultingRelinkReceipt() {
-        const session = actor(editor);
-        const eventId = await createIntegrationEvent(owner.id, 'Packing receipt without event membership');
-        const input = creation();
-        input.defaultPermissions.public = 0;
-        const id = (await packing.createPackingList(input, undefined, actor(owner))).id;
-        await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
-        await adminService.addAdmin('event', eventId, editor.id, PERM.MANAGE_ASSIGNMENTS);
-        const settings = await packing.readPackingSettings(id, session);
-        const ownerSettings = await packing.readPackingSettings(id, actor(owner));
+            // Use the public feature-completion boundary with real reads on the supplied
+            // ORM manager. The association is visible here, but must never escape a rejection.
 
-        // EDIT_META permits relinking without granting the resulting attached page's
-        // ACCESS_VIEW. The reply describes the new association, not the old standalone one.
-        const changed = await packing.changePackingEvent(id, {eventId, expectedEventId: null}, session, settings.settingsToken);
-        expect(changed).toEqual({changed: true, canView: false});
-        expect(contractValidator('EntityEventChangeResult')(changed)).toBe(true);
-        expect((await packingService.getPackingListById(id))?.eventId).toBe(eventId);
+            /**
+             * Inspect the relink's changed outcome and actual linked row on its active transaction manager.
+             * Require the resulting view admission, then throw the case's exact controlled failure before commit.
+             * This replaces only receipt preparation; real discovery, authorization, locking and relationship write
+             * remain intact, allowing the outer case to verify complete rollback independently.
+             */
+            async function rejectPreparedAdmission(manager: EntityManager, outcome: EntityMutationOutcome): Promise<never> {
+                expect(manager.queryRunner?.isTransactionActive).toBe(true);
+                expect(outcome).toMatchObject({changed: true, root: {id, eventId}});
+                expect((await packingService.getPackingSnapshotRoot(manager, id))?.eventId).toBe(eventId);
+                expect(await getEntityViewAdmission('packing', outcome.root, session, manager)).toBe('render');
+                throw failure;
+            }
+            await expect(changeEntityEvent('packing', before, {eventId, expectedEventId: null}, session,
+                undefined, undefined, {prepare: rejectPreparedAdmission})).rejects.toBe(failure);
+            expect(await packingService.getPackingListById(id)).toEqual(before);
+        }));
 
-        // Same-target acknowledgement still precedes stale/absent comparison evidence.
-        const beforeNoOp = (await packingService.getPackingListById(id))!;
-        await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session))
-            .resolves.toEqual({changed: false, canView: false});
-        expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
+    it('prepares the Packing relink receipt for the resulting association and retains authorized no-op order', withIntegrationDatabaseFixture(
 
-        // The same linked root supplies owner-readable acknowledgements and the
-        // unchanged native overload, alongside the editor's private-page result.
-        const ownerSession = actor(owner);
-        for (const token of [undefined, ownerSettings.settingsToken, '*', `W/${ownerSettings.settingsToken}`]) {
-            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, ownerSession, token))
-                .resolves.toEqual({changed: false, canView: true});
-        }
-        expect((await changeEntityEvent('packing', beforeNoOp, {eventId, expectedEventId: null}, ownerSession)).changed).toBe(false);
-        await adminService.removeAdmin('packing', id, editor.id);
-        await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session)).rejects.toMatchObject({status: 403});
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession)).rejects.toMatchObject({status: 428});
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession, ownerSettings.settingsToken)).rejects.toMatchObject({status: 412});
-        expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
-        await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
+        /**
+         * Relink with metadata authority but without resulting linked-page admission and compare the resulting receipt.
+         * Same-target acknowledgements retain their existing ordering before stale/missing comparison evidence,
+         * while revoked authority still rejects. Finally unlink with fresh settings and require standalone admission;
+         * all state reads/writes and native-overload comparisons use the same real persisted list.
+         */
+        async function resultingRelinkReceipt() {
+            const session = actor(editor);
+            const eventId = await createIntegrationEvent(owner.id, 'Packing receipt without event membership');
+            const input = creation();
+            input.defaultPermissions.public = 0;
+            const id = (await packing.createPackingList(input, undefined, actor(owner))).id;
+            await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
+            await adminService.addAdmin('event', eventId, editor.id, PERM.MANAGE_ASSIGNMENTS);
+            const settings = await packing.readPackingSettings(id, session);
+            const ownerSettings = await packing.readPackingSettings(id, actor(owner));
 
-        // Unlinking restores the existing standalone admission rule on the same receipt path.
-        const linkedSettings = await packing.readPackingSettings(id, session);
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, session, linkedSettings.settingsToken))
-            .resolves.toEqual({changed: true, canView: true});
-    }));
+            // EDIT_META permits relinking without granting the resulting attached page's
+            // ACCESS_VIEW. The reply describes the new association, not the old standalone one.
+            const changed = await packing.changePackingEvent(id, {eventId, expectedEventId: null}, session, settings.settingsToken);
+            expect(changed).toEqual({changed: true, canView: false});
+            expect(contractValidator('EntityEventChangeResult')(changed)).toBe(true);
+            expect((await packingService.getPackingListById(id))?.eventId).toBe(eventId);
 
-    it('rolls back archive and restore completion failures and preserves repeated command acknowledgements', withIntegrationDatabaseFixture(async function lifecycleCompletionFinality() {
-        const id = await fixture();
-        const reference = {type: 'packing' as const, id};
-        const session = actor(owner);
-        const failure = new Error('Controlled lifecycle completion failure');
-        const archivedAt = new Date('2026-10-13T12:00:00.000Z');
-        const before = (await packingService.getPackingListById(id))!;
+            // Same-target acknowledgement still precedes stale/absent comparison evidence.
+            const beforeNoOp = (await packingService.getPackingListById(id))!;
+            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session))
+                .resolves.toEqual({changed: false, canView: false});
+            expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
 
-        // A receipt failure occurs after the real direct-marker write on this manager.
-        // The transaction must roll back that marker and its timestamp completely.
-        async function rejectPreparedArchive(manager: EntityManager, outcome: EntityMutationOutcome): Promise<never> {
-            expect(manager.queryRunner?.isTransactionActive).toBe(true);
-            expect(outcome).toMatchObject({changed: true, root: {id, archivedAt}});
-            expect((await packingService.getPackingSnapshotRoot(manager, id))?.archivedAt).toEqual(archivedAt);
-            throw failure;
-        }
-        await expect(archiveEntity(reference, {}, session, archivedAt, {prepare: rejectPreparedArchive})).rejects.toBe(failure);
-        expect(await packingService.getPackingListById(id)).toEqual(before);
+            // The same linked root supplies owner-readable acknowledgements and the
+            // unchanged native overload, alongside the editor's private-page result.
+            const ownerSession = actor(owner);
+            for (const token of [undefined, ownerSettings.settingsToken, '*', `W/${ownerSettings.settingsToken}`]) {
+                await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, ownerSession, token))
+                    .resolves.toEqual({changed: false, canView: true});
+            }
+            expect((await changeEntityEvent('packing', beforeNoOp, {eventId, expectedEventId: null}, ownerSession)).changed).toBe(false);
+            await adminService.removeAdmin('packing', id, editor.id);
+            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session)).rejects.toMatchObject({status: 403});
+            await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession)).rejects.toMatchObject({status: 428});
+            await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession, ownerSettings.settingsToken)).rejects.toMatchObject({status: 412});
+            expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
+            await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
 
-        // The native overload retains its archive DTO. Packing's receipt remains the
-        // established acknowledgement even when retrying an already archived root.
-        expect(await archiveEntity(reference, {}, session, archivedAt)).toMatchObject({archived: true, directArchived: true});
-        const archived = (await packingService.getPackingListById(id))!;
-        await expect(packing.setPackingArchived(id, true, session)).resolves.toEqual({changed: true});
-        expect(await packingService.getPackingListById(id)).toEqual(archived);
+            // Unlinking restores the existing standalone admission rule on the same receipt path.
+            const linkedSettings = await packing.readPackingSettings(id, session);
+            await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, session, linkedSettings.settingsToken))
+                .resolves.toEqual({changed: true, canView: true});
+        }));
 
-        // Restoration also prepares before commit; a rejection must retain the
-        // previously committed direct marker rather than falsely reporting a rollback.
-        async function rejectPreparedRestore(manager: EntityManager, outcome: EntityMutationOutcome): Promise<never> {
-            expect(manager.queryRunner?.isTransactionActive).toBe(true);
-            expect(outcome).toMatchObject({changed: true, root: {id, archivedAt: null}});
-            expect((await packingService.getPackingSnapshotRoot(manager, id))?.archivedAt).toBeNull();
-            throw failure;
-        }
-        await expect(restoreEntity(reference, {}, session, {prepare: rejectPreparedRestore})).rejects.toBe(failure);
-        expect(await packingService.getPackingListById(id)).toEqual(archived);
-        await expect(packing.setPackingArchived(id, false, session)).resolves.toEqual({changed: true});
-        expect((await packingService.getPackingListById(id))?.archivedAt).toBeNull();
-        expect(await restoreEntity(reference, {}, session)).toMatchObject({archived: false, directArchived: false});
-    }));
+    it('rolls back archive and restore completion failures and preserves repeated command acknowledgements', withIntegrationDatabaseFixture(
 
+        /**
+         * Inject separate archive and restore receipt failures after their real transaction-local marker writes.
+         * Require complete row rollback, then compare successful native/versioned commands and repeated acknowledgements.
+         * Restore failure must retain the previously committed archive marker; the final real restore clears it
+         * without inventing a changed:false acknowledgement or altering lifecycle ownership.
+         */
+        async function lifecycleCompletionFinality() {
+            const id = await fixture();
+            const reference = {type: 'packing' as const, id};
+            const session = actor(owner);
+            const failure = new Error('Controlled lifecycle completion failure');
+            const archivedAt = new Date('2026-10-13T12:00:00.000Z');
+            const before = (await packingService.getPackingListById(id))!;
+
+            // A receipt failure occurs after the real direct-marker write on this manager.
+            // The transaction must roll back that marker and its timestamp completely.
+
+            /**
+             * Observe an active lifecycle transaction containing the case's expected direct archive timestamp.
+             * Require the changed outcome and real transaction-local root value, then throw the exact controlled error.
+             * The outer operation must roll back before its promise rejects; this callback does not commit or remove data.
+             */
+            async function rejectPreparedArchive(manager: EntityManager, outcome: EntityMutationOutcome): Promise<never> {
+                expect(manager.queryRunner?.isTransactionActive).toBe(true);
+                expect(outcome).toMatchObject({changed: true, root: {id, archivedAt}});
+                expect((await packingService.getPackingSnapshotRoot(manager, id))?.archivedAt).toEqual(archivedAt);
+                throw failure;
+            }
+            await expect(archiveEntity(reference, {}, session, archivedAt, {prepare: rejectPreparedArchive})).rejects.toBe(failure);
+            expect(await packingService.getPackingListById(id)).toEqual(before);
+
+            // The native overload retains its archive DTO. Packing's receipt remains the
+            // established acknowledgement even when retrying an already archived root.
+            expect(await archiveEntity(reference, {}, session, archivedAt)).toMatchObject({archived: true, directArchived: true});
+            const archived = (await packingService.getPackingListById(id))!;
+            await expect(packing.setPackingArchived(id, true, session)).resolves.toEqual({changed: true});
+            expect(await packingService.getPackingListById(id)).toEqual(archived);
+
+            // Restoration also prepares before commit; a rejection must retain the
+            // previously committed direct marker rather than falsely reporting a rollback.
+
+            /**
+             * Observe the real restored marker as null on the supplied active lifecycle transaction manager.
+             * Verify the changed outcome, then throw the case's controlled error before the restore commits.
+             * The outer case independently reloads the previously committed archived row to distinguish rollback
+             * from a falsely acknowledged restoration or loss of earlier state.
+             */
+            async function rejectPreparedRestore(manager: EntityManager, outcome: EntityMutationOutcome): Promise<never> {
+                expect(manager.queryRunner?.isTransactionActive).toBe(true);
+                expect(outcome).toMatchObject({changed: true, root: {id, archivedAt: null}});
+                expect((await packingService.getPackingSnapshotRoot(manager, id))?.archivedAt).toBeNull();
+                throw failure;
+            }
+            await expect(restoreEntity(reference, {}, session, {prepare: rejectPreparedRestore})).rejects.toBe(failure);
+            expect(await packingService.getPackingListById(id)).toEqual(archived);
+            await expect(packing.setPackingArchived(id, false, session)).resolves.toEqual({changed: true});
+            expect((await packingService.getPackingListById(id))?.archivedAt).toBeNull();
+            expect(await restoreEntity(reference, {}, session)).toMatchObject({archived: false, directArchived: false});
+        }));
+
+    /**
+     * Relink with a current settings baseline, then reject reuse of that stale association evidence.
+     * Archive the actual parent and retain inherited archival management without inventing a child restore action.
+     * Item editing remains usable while archived; permanent owner deletion still removes the actual child rows.
+     */
     it('checks event relink drafts under the shared lock and retains inherited archive management without a restore action', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Packing lifecycle parent');
@@ -930,9 +1203,21 @@ it('retains raw native Everyone persistence and its omitted-flag and vanished-ro
     }));
 });
 
+/**
+ * Register mixed Overview projections using actual Event containers and linked feature roots.
+ * The cases distinguish owner, administrator and participant membership, personal placement and inherited
+ * archive visibility while requiring eligible non-Packing children to remain discoverable.
+ * This group reuses prepared identities and real projection owners; it does not substitute cards or install browser routes.
+ */
 describe('frontend mixed overview projection', () => {
 
-it('keeps event containers, private placement and actor membership in the shared overview path', withIntegrationDatabaseFixture(async () => {
+    /**
+     * Use isolated owner/participant Profiles to compare an Event container with its actual Packing child.
+     * Child assignment creates participant membership without leaking parent navigation or owner placement.
+     * Private hide/show/default preferences remain actor-scoped and distinct from shared archival; search
+     * pagination and serialized keys must retain bounded counts, actions and private-field exclusions.
+     */
+    it('keeps event containers, private placement and actor membership in the shared overview path', withIntegrationDatabaseFixture(async () => {
         const isolatedOwner = await persistIntegrationProfile({name: 'Scoped overview owner'});
         const isolatedParticipant = await persistIntegrationProfile({name: 'Scoped overview participant'});
         const session = actor(isolatedOwner);
@@ -994,6 +1279,12 @@ it('keeps event containers, private placement and actor membership in the shared
         for (const privateKey of ['ownerId', 'profileId', 'email', 'headerImg']) expect(serialized).not.toContain(`"${privateKey}"`);
     }));
 
+    /**
+     * Create actual standalone Survey and Event-hosted Activity/Packing resources for one isolated owner.
+     * Mixed Overview totals/types/cards and Event-child results must include every eligible real domain.
+     * Filtering narrows matching children without changing total ownership, while private Survey hiding
+     * and unmatched search preserve actual region counts and standalone destinations.
+     */
     it('shows non-packing membership without a filter and includes every eligible event child', withIntegrationDatabaseFixture(async () => {
         const isolatedOwner = await persistIntegrationProfile({name: 'Mixed overview owner'});
         const session = actor(isolatedOwner);

@@ -1,6 +1,11 @@
-import type {EntityArchivalMigrationColumnsTableNameColumnType} from '../../src/types/TestMigrationTypes';
+/**
+ * Rehearses the actual archival migration against guarded disposable storage, comparing physical schema and retained
+ * business rows. Temporary down/up operations model populated upgrade and refused rollback states; stored image
+ * paths are references only, with no upload bytes created or removed.
+ */
+import type {EntityArchivalMigrationColumnsTableNameColumnType} from '../../src/types/tests/TestMigrationTypes';
 import type {QueryRunner, Table} from 'typeorm';
-import type {ArchiveReference} from '../../src/types/ArchiveTypes';
+import type {ArchiveReference} from '../../src/types/server/ArchiveTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
@@ -117,9 +122,21 @@ async function expectActiveRootsPreserved() {
     expect(await AppDataSource.getRepository(EntityVisibilityPreference).count()).toBe(0);
 }
 
+/**
+ * Compare synchronized bootstrap, populated upgrade and no-loss reversal preflights using the production migration.
+ */
 describe('entity archival migration rehearsal', () => {
+
+    /**
+     * Prepare the guarded schema, retained root/content fixtures and physical metadata baseline for this rehearsal.
+     */
     beforeAll(async () => {
         await drainIntegrationDatabaseFixtures();
+
+        /**
+         * Initialize disposable storage and capture real schema/fixture state before migration operations; setup
+         * failure remains tracked by the fixture owner.
+         */
         await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
 
             // This initializer checks the dedicated TEST_DB_NAME before rebuilding its schema.
@@ -169,6 +186,7 @@ describe('entity archival migration rehearsal', () => {
         })();
     });
 
+    /** Drain pending fixture work and release the explicitly held runner before closing this file’s database owner. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
 
@@ -178,6 +196,10 @@ describe('entity archival migration rehearsal', () => {
         await closeIntegrationDatabase();
     });
 
+    /**
+     * Apply idempotent up, rehearse permitted down/up over populated roots and compare physical schema plus retained
+     * content.
+     */
     it('accepts synchronized bootstrap and upgrades the populated preceding schema without changing retained state', withIntegrationDatabaseFixture(async () => {
 
         // New disposable databases are synchronized before migrations are recorded. The
@@ -208,6 +230,10 @@ describe('entity archival migration rehearsal', () => {
         }
     }), 120_000);
 
+    /**
+     * Read actual UUID encoding, preference indices and Profile cascade metadata independently of entity
+     * declarations.
+     */
     it('matches the profile UUID storage and collation and retains the preference uniqueness and cascade contract', withIntegrationDatabaseFixture(async () => {
 
         // MariaDB requires compatible character storage for a string foreign key. Reading
@@ -235,6 +261,10 @@ describe('entity archival migration rehearsal', () => {
         ]));
     }));
 
+    /**
+     * Place an archive marker in the final scanned root table and verify refusal preserves the complete prior
+     * schema.
+     */
     it('refuses rollback before any DDL when an archived root exists, including a later-scanned table', withIntegrationDatabaseFixture(async () => {
 
         // Put state in the final root table to catch partial rollback: checking and dropping
@@ -252,6 +282,7 @@ describe('entity archival migration rehearsal', () => {
         }
     }));
 
+    /** Set a real schedule pause on an active root and retain that organizer choice when reversal refuses. */
     it('refuses rollback before any DDL when an automatic archival pause exists', withIntegrationDatabaseFixture(async () => {
 
         // A pause is an organizer decision even on an active root. Rollback must preserve it
@@ -266,6 +297,7 @@ describe('entity archival migration rehearsal', () => {
         }
     }));
 
+    /** Persist a private shown preference and verify reversal refuses without losing its row or schema. */
     it('refuses rollback before any DDL when personal preferences exist', withIntegrationDatabaseFixture(async () => {
 
         // A private "shown" choice is meaningful even while the entity is active. Removing
@@ -281,6 +313,7 @@ describe('entity archival migration rehearsal', () => {
         }
     }));
 
+    /** Inspect each migrated dated-root index’s physical order used by the independent archival sweep. */
     it.each(['event', 'activity'] as const)('retains the physical %s eligibility index column order', withIntegrationDatabaseFixture(async type => {
 
         // Check the actual migrated index rather than a test-authored SELECT. The real

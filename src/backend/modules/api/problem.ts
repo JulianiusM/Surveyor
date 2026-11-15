@@ -1,39 +1,28 @@
-import type {
-    ProblemMessageTranslator, ApiProblemCode, ApiProblemParameters, ApiProblemArguments, ApiObjectSchemaFragment,
-} from '../../../types/ApiTypes';
+
+/**
+ * Projects recognized application/transport failures into the authored, localized Problem contract.
+ * Generated declarations own public codes and parameter shapes; private exception prose, SQL data and
+ * arbitrary status-shaped objects remain outside replies. Document and API boundaries reuse this
+ * classifier while retaining their distinct response status and final delivery responsibilities.
+ */
+
+import type {ProblemContract} from '../../../types/shared/ApiSchemas';
+import {ApiProblem, translateProblem} from './errors';
+import type {ApiProblemArguments, ApiObjectSchemaFragment} from '../../../types/shared/ApiTypes';
 import {randomUUID} from 'node:crypto';
 import type {ErrorRequestHandler} from 'express';
-import type {components} from '../../../types/api/v1';
 
-import {errorCategory} from '../lib/errors';
-import {APIError} from '../lib/apiError';
-import {ExpectedError} from '../lib/expectedError';
-import {ValidationError} from '../lib/validationError';
+
+import {errorCategory} from '../lib/presentation/errorDiagnostics';
+import {APIError} from '../lib/errors';
+import {ExpectedError} from '../lib/errors';
+import {ValidationError} from '../lib/errors';
 import {createTranslator} from '../../../common/localization/translator';
-import {requestLocale} from '../lib/http';
+import {requestLocale} from '../lib/transport/http';
 import {apiContract, contractValidator, problemContract} from './contracts';
 import {formatFieldDiagnostic} from '../../../common/localization/inputValidation';
 
-/** Stable machine errors classify shared controller errors at the API boundary. */
-export class ApiProblem extends APIError {
-    readonly code: ApiProblemCode;
-    readonly params: ApiProblemParameters<ApiProblemCode>;
-    fieldErrors?: components['schemas']['FieldError'][];
 
-    constructor(...args: ApiProblemArguments) {
-        const [code, params = {}] = args;
-        const contract = problemContract(code);
-        super(translateProblem(contract.messageKey, params, 'en'), {}, contract.status);
-        this.code = code;
-        this.params = params;
-    }
-}
-
-/** Only contract-owned keys/parameters reach the translator; response validation verifies their exact union. */
-function translateProblem(key: string, params: unknown, locale: string): string {
-    const translator = createTranslator(locale).t as ProblemMessageTranslator;
-    return translator(key, params);
-}
 
 /** Preserve an explicitly annotated controller rejection through the authored API
  * contract. A trusted application error, admitted status and closed empty parameter
@@ -103,7 +92,7 @@ export function classifyApiError(error: unknown): ApiProblem {
 }
 
 /** The same projection/validator protects both ordinary errors and the safe internal-error fallback. */
-export function validatedProblemBody(problem: ApiProblem, locale: string, requestId: string = randomUUID()): components['schemas']['Problem'] {
+export function validatedProblemBody(problem: ApiProblem, locale: string, requestId: string = randomUUID()): ProblemContract {
 
     // Prefer the existing safe field diagnostic for structural failures; every
     // other detail comes from the declared localized Problem contract.
@@ -115,7 +104,7 @@ export function validatedProblemBody(problem: ApiProblem, locale: string, reques
 
     // Form only the closed public envelope, then verify it before delivery can
     // expose malformed parameters or an undeclared error projection.
-    const body: components['schemas']['Problem'] = {
+    const body: ProblemContract = {
         type: `urn:surveyor:problem:${problem.code.toLowerCase().replaceAll('_', '-')}`,
         title: detail,
         status: contract.status,
@@ -125,7 +114,7 @@ export function validatedProblemBody(problem: ApiProblem, locale: string, reques
         messageKey: contract.messageKey,
         params: problem.params,
         ...(problem.fieldErrors ? {fieldErrors: problem.fieldErrors} : {}),
-    } as components['schemas']['Problem'];
+    } as ProblemContract;
     if (!contractValidator('Problem')(body)) {
         throw new Error('Invalid API problem projection');
     }
@@ -138,7 +127,7 @@ export function validatedProblemBody(problem: ApiProblem, locale: string, reques
 export const handleApiProblem: ErrorRequestHandler = function handleApiProblem(error, req, res, _next) {
     const locale = requestLocale(req);
     const requestId = randomUUID();
-    let body: components['schemas']['Problem'];
+    let body: ProblemContract;
 
     // Classification, translation and the generated union validator form one
     // output boundary, including for its safe internal-error replacement.

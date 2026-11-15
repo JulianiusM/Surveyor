@@ -1,3 +1,7 @@
+# Owns the Activity plan API: schedule content, slots/roles, assignments, requirements and recommendation jobs.
+# Backend transport and browser adapters generate their wire types and validators from these same definitions.
+# Shared metadata/admission shapes reference common.yaml; finite Activity choices also generate persisted vocabularies.
+# Server feature operations retain authorization, containment, calculation, stale-input and transaction decisions.
 schemas:
   ActivityCreateContext:
     "$ref": "./common.yaml#/schemas/EntityCreationContext"
@@ -432,10 +436,7 @@ schemas:
           -
             type: "null"
       assignmentMode:
-        type: "string"
-        enum:
-          - "FREE"
-          - "REQUIRED"
+        $ref: "#/schemas/ActivityAssignmentMode"
   ActivityTextField:
     description: Admitted shared text. Reading the field does not supply an editing capability or comparison token.
     type: "object"
@@ -523,10 +524,7 @@ schemas:
       inheritedArchived:
         type: "boolean"
       assignmentMode:
-        type: "string"
-        enum:
-          - "FREE"
-          - "REQUIRED"
+        $ref: "#/schemas/ActivityAssignmentMode"
       canSelfAssign:
         type: "boolean"
       allowOverfillAfterFull:
@@ -959,25 +957,13 @@ schemas:
       title:
         type: "string"
       assignmentMode:
-        type: "string"
-        enum:
-          - "FREE"
-          - "REQUIRED"
+        $ref: "#/schemas/ActivityAssignmentMode"
       recommendationId:
         type: "string"
       recommendationStatus:
-        type: "string"
-        enum:
-          - "PENDING"
-          - "APPROVED"
-          - "APPLIED"
-          - "REJECTED"
+        $ref: "#/schemas/ActivityRecommendationStatus"
       operation:
-        type: "string"
-        enum:
-          - "ASSIGN"
-          - "REASSIGN"
-          - "UNASSIGN"
+        $ref: "#/schemas/ActivityRecommendationOperation"
       sourceItemId:
         type:
           - "string"
@@ -1128,24 +1114,16 @@ schemas:
         items:
           $ref: ./common.yaml#/schemas/DecimalId
       assignmentMode:
-        type: string
-        enum:
-          - FREE
-          - REQUIRED
+        $ref: "#/schemas/ActivityAssignmentMode"
       generalRequiredShifts:
         type:
           - integer
           - "null"
         minimum: 0
       roundingMode:
-        type:
-          - string
-          - "null"
-        enum:
-          - CEIL
-          - ROUND
-          - FLOOR
-          - null
+        anyOf:
+          - $ref: "#/schemas/ActivityRoundingMode"
+          - type: "null"
       bindingDeadline:
         type:
           - string
@@ -1345,10 +1323,7 @@ schemas:
         items:
           type: string
       assignmentMode:
-        type: string
-        enum:
-          - FREE
-          - REQUIRED
+        $ref: "#/schemas/ActivityAssignmentMode"
   ActivityRequirements:
     type: object
     additionalProperties: false
@@ -1384,24 +1359,16 @@ schemas:
           id:
             $ref: ./common.yaml#/schemas/Uuid
           assignmentMode:
-            type: string
-            enum:
-              - FREE
-              - REQUIRED
+            $ref: "#/schemas/ActivityAssignmentMode"
           generalRequiredShifts:
             type:
               - integer
               - "null"
             minimum: 0
           roundingMode:
-            type:
-              - string
-              - "null"
-            enum:
-              - CEIL
-              - ROUND
-              - FLOOR
-              - null
+            anyOf:
+              - $ref: "#/schemas/ActivityRoundingMode"
+              - type: "null"
           bindingDeadline:
             type:
               - string
@@ -1518,18 +1485,9 @@ schemas:
       profileId:
         $ref: ./common.yaml#/schemas/Uuid
       status:
-        type: string
-        enum:
-          - PENDING
-          - APPROVED
-          - APPLIED
-          - REJECTED
+        $ref: "#/schemas/ActivityRecommendationStatus"
       operation:
-        type: string
-        enum:
-          - ASSIGN
-          - REASSIGN
-          - UNASSIGN
+        $ref: "#/schemas/ActivityRecommendationOperation"
       sourceItemId:
         type:
           - string
@@ -1705,18 +1663,9 @@ schemas:
                 - $ref: "#/schemas/ActivityRecommendationSlot"
                 - type: "null"
             status:
-              type: string
-              enum:
-                - PENDING
-                - APPROVED
-                - APPLIED
-                - REJECTED
+              $ref: "#/schemas/ActivityRecommendationStatus"
             operation:
-              type: string
-              enum:
-                - ASSIGN
-                - REASSIGN
-                - UNASSIGN
+              $ref: "#/schemas/ActivityRecommendationOperation"
             manual:
               type: boolean
       participantOptions:
@@ -1839,18 +1788,9 @@ schemas:
       profileId:
         $ref: ./common.yaml#/schemas/Uuid
       status:
-        type: string
-        enum:
-          - PENDING
-          - APPROVED
-          - APPLIED
-          - REJECTED
+        $ref: "#/schemas/ActivityRecommendationStatus"
       operation:
-        type: string
-        enum:
-          - ASSIGN
-          - REASSIGN
-          - UNASSIGN
+        $ref: "#/schemas/ActivityRecommendationOperation"
       sourceItemId:
         type:
           - string
@@ -1859,6 +1799,42 @@ schemas:
         type: boolean
       hidden:
         type: boolean
+  ActivityAssignmentMode:
+    description: Shared activity assignment mode vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - FREE
+      - REQUIRED
+    x-surveyor-runtime-choices:
+      exportName: activityAssignmentModes
+  ActivityRoundingMode:
+    description: Shared activity rounding mode vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - CEIL
+      - ROUND
+      - FLOOR
+    x-surveyor-runtime-choices:
+      exportName: activityRoundingModes
+  ActivityRecommendationStatus:
+    description: Shared activity recommendation status vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - PENDING
+      - APPROVED
+      - APPLIED
+      - REJECTED
+    x-surveyor-runtime-choices:
+      exportName: activityRecommendationStatuses
+  ActivityRecommendationOperation:
+    description: Shared activity recommendation operation vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - ASSIGN
+      - REASSIGN
+      - UNASSIGN
+    x-surveyor-runtime-choices:
+      exportName: activityRecommendationOperations
 paths:
   "/activity-plans/{planId}/automatic-archive":
     put:

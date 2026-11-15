@@ -1,10 +1,16 @@
-import type {
-    IdentityPageRequestMethod, FrontendIdentityPasswordCriteriaLengthBytes, IdentityProblemCode,
-    FrontendIdentityOperation, IdentityLoginSettings,
-} from '../../types/IdentityPresentationTypes';
+/**
+ * Owns identity-page presentation decisions shared by document handlers and mounted browser navigation.
+ * It selects dashboard admission, local-login versus OIDC entry, safe return destinations and
+ * operation-specific feedback keys. Registration/reset password criteria consume the generated
+ * policy without changing secrets. These projections do not authenticate credentials or authorize
+ * private reads; the server feature operations retain those decisions.
+ */
 
-import type {MessageKey} from '../../types/LocalizationTypes';
-import type {components} from '../../types/api/v1';
+import type {PageEntryOutcomeContract, SessionViewContract} from '../../types/shared/ApiSchemas';
+import type {IdentityPageRequestMethod, FrontendIdentityPasswordCriteriaLengthBytes, IdentityProblemCode, FrontendIdentityOperation, IdentityLoginSettings} from '../../types/shared/IdentityPresentationTypes';
+
+import type {MessageKey} from '../../types/shared/LocalizationTypes';
+
 import {newPasswordPolicy} from '../generated/passwordPolicy';
 import {utf8ByteLength} from './utf8';
 
@@ -12,20 +18,28 @@ import {utf8ByteLength} from './utf8';
  * Navigation, identity fallbacks and confirmed removal delivery share this destination. */
 export const frontendOverviewPath = '/users/dashboard';
 
-/** Apply Dashboard's account-or-guest profile admission using the current
- * server-projected identity. This is presentation only: private Overview reads
- * retain their independent server authorization and never run for this redirect. */
-export function frontendOverviewPageEntry(session: Pick<components['schemas']['SessionView'], 'kind' | 'activeProfile'>,
-    returnTo?: unknown): components['schemas']['PageEntryOutcome'] {
+/**
+ * Choose dashboard render/redirect presentation from the current projected session identity.
+ * An account or guest needs an activeProfile to render. Otherwise return a login redirect carrying
+ * the safe returnTo destination and an authored notice key. This decision performs no private
+ * dashboard reads and cannot replace their independent server authorization.
+ */
+export function frontendOverviewPageEntry(session: Pick<SessionViewContract, 'kind' | 'activeProfile'>,
+    returnTo?: unknown): PageEntryOutcomeContract {
     if (session.kind !== 'anonymous' && session.activeProfile) return {kind: 'render'};
 
-    // Preserve the full bounded destination, including filters and deliberate
+    // Preserve the full admitted destination, including filters and deliberate
     // anchors, through the existing Login/notice delivery owners.
     return {kind: 'redirect', url: `/users/login?next=${encodeURIComponent(safeFrontendReturn(returnTo))}`,
         notice: {kind: 'info', messageKey: 'auth.loginRequired'}};
 }
 
-/** Evaluate the authored new-password limits without altering the exact entered secret. */
+/**
+ * Measure the exact supplied password against the generated new-password limits.
+ * The result separates minimum Unicode code-point length from maximum UTF-8 byte length so forms
+ * can explain each criterion. Nothing trims or normalizes the secret, and no existing-password
+ * login rule is introduced by this registration/reset measurement.
+ */
 export function passwordCriteria(password: string): FrontendIdentityPasswordCriteriaLengthBytes {
 
     // String iteration counts Unicode code points; the same neutral UTF-8 byte
@@ -34,7 +48,12 @@ export function passwordCriteria(password: string): FrontendIdentityPasswordCrit
         bytes: utf8ByteLength(password) <= newPasswordPolicy.maxUtf8Bytes};
 }
 
-/** Shared registration/reset admission; existing-password login deliberately does not consume this rule. */
+/**
+ * Narrow an unknown registration/reset candidate to a string satisfying both generated criteria.
+ * Nonstrings fail immediately; strings must meet the code-point minimum and UTF-8 byte maximum.
+ * This shared predicate leaves the original value intact and is deliberately separate from
+ * authentication of existing passwords.
+ */
 export function isNewPasswordValid(password: unknown): password is string {
     if (typeof password !== 'string') return false;
     const criteria = passwordCriteria(password);
@@ -58,9 +77,12 @@ const identityProblemKeys: Partial<Record<FrontendIdentityOperation, Partial<Rec
     activate: {TOKEN_INVALID: 'auth.invalidToken'},
 };
 
-/** Select only a known operation/code pair. Browser consumers first validate the
- * Problem; controllers supply their own authored operation/cause. Safe future
- * problems retain the server's bounded detail instead of using this projection. */
+/**
+ * Select a safe authored feedback key for an operation and validated identity problem code.
+ * The disabled-local-login case applies only to its listed local operations; remaining mappings
+ * are operation-specific. Undefined means no specialized key is supplied, allowing the caller's
+ * validated problem presentation to remain in charge without parsing prose or retaining credentials.
+ */
 export function frontendIdentityProblemKey(operation: FrontendIdentityOperation, code: IdentityProblemCode): MessageKey | undefined {
     if (code === 'LOCAL_LOGIN_DISABLED' && ['login', 'register', 'forgot', 'reset', 'activate'].includes(operation)) {
         return 'auth.localLoginDisabled';
@@ -69,14 +91,16 @@ export function frontendIdentityProblemKey(operation: FrontendIdentityOperation,
 }
 
 /**
- * Project the existing configuration journey independently of API problem statuses.
- * Login/Register GET always enters OIDC when local login is disabled, even if that provider
- * subsequently denies entry. Other disabled local page admissions finish on
- * Error 500; an explicit POST admission request has the same result. Documents and mounted navigation share these exact outcomes;
- * credential commands still enforce their own server setting and retain authored API 403.
+ * Project identity-page entry from the operation, login settings, return target and request method.
+ * OIDC entry redirects only when enabled. Disabled local Login/Register GETs hand off to the
+ * provider route; other disabled local entries return the established denied page outcome, while
+ * guest/recovery/error pages render. The default method is GET. Document and browser consumers
+ * share this presentation; credential commands still enforce their own server configuration.
  */
 export function frontendIdentityPageEntry(operation: FrontendIdentityOperation, login: IdentityLoginSettings,
-    next?: unknown, method: IdentityPageRequestMethod = 'GET'): components['schemas']['PageEntryOutcome'] {
+    next?: unknown, method: IdentityPageRequestMethod = 'GET'): PageEntryOutcomeContract {
+
+    // Explicit provider entry uses the document handler even during mounted navigation.
     if (operation === 'oidc') {
 
         // Mounted navigation must enter the existing document handler. That handler
@@ -84,14 +108,22 @@ export function frontendIdentityPageEntry(operation: FrontendIdentityOperation, 
         return login.oidcEnabled ? {kind: 'redirect', url: oidcEntryUrl(next), notice: null}
             : {kind: 'denied', status: 500, messageKey: 'auth.oidcDisabled'};
     }
+
+    // These local-independent pages remain renderable before considering the configured handoff.
     if (login.localLoginEnabled || ['guest-login', 'recovery', 'error'].includes(operation)) return {kind: 'render'};
+
+    // Only Login/Register GETs start the provider journey; other disabled local admissions deny.
     if (method === 'GET' && (operation === 'login' || operation === 'register')) {
         return {kind: 'redirect', url: oidcEntryUrl(next), notice: null};
     }
     return {kind: 'denied', status: 500, messageKey: 'auth.localLoginDisabled'};
 }
 
-/** Keep the provider handoff and its bounded return serialization in one owner. */
+/**
+ * Build the canonical provider-entry URL with the supplied return target confined to application paths.
+ * safeFrontendReturn selects an admitted application destination before percent serialization,
+ * so GET handoff cannot choose an external host or provider callback as its completion target.
+ */
 function oidcEntryUrl(next: unknown): string {
     return `/users/oidc/login?next=${encodeURIComponent(safeFrontendReturn(next))}`;
 }
@@ -107,16 +139,25 @@ export const frontendIdentityFeedback: readonly MessageKey[] = [
     ...frontendIdentityMessageFeedback, 'auth.activated', 'auth.recoverySent', 'auth.logoutDone',
 ];
 
-/** A fragment selects content in the current document and is never sent to Express.
- * Admission, confirmed messages and transient flashes share this visit boundary;
- * a changed path/query is a new request, while anchor movement retains presentation. */
+/**
+ * Remove a fragment from the supplied URL when comparing document-visit identity.
+ * Express never receives fragment state; retaining path and query lets admission and one-time
+ * feedback distinguish requests while anchor movement stays within the current presentation.
+ */
 export function frontendDocumentUrl(url: string): string {
     return url.split('#', 1)[0];
 }
 
-/** Keep identity completion inside canonical application pages.
- * API, static assets and provider callbacks cannot become return targets. */
+/**
+ * Confine an unknown completion target to the admitted application route families.
+ * Reject nonstrings, controls/backslashes, foreign/protocol-relative URLs and provider callbacks,
+ * falling back to the personal dashboard. Valid paths retain parsed query and fragment state.
+ * URL parsing failures also fall back. This owner imposes no length limit; caller-owned transport
+ * bounds remain separate, and route-family membership supplies navigation policy rather than read authority.
+ */
 export function safeFrontendReturn(input: unknown): string {
+
+    // Reject textual ambiguity before URL parsing, then require an explicit same-origin path.
     const fallback = frontendOverviewPath;
     if (typeof input !== 'string' || /[\\\u0000-\u001f\u007f]/u.test(input)) return fallback;
     try {
@@ -124,7 +165,7 @@ export function safeFrontendReturn(input: unknown): string {
         const target = new URL(input, base);
         if (target.origin !== base.origin || !input.startsWith('/') || input.startsWith('//')) return fallback;
 
-        // Allow only application route families, retaining bounded query values
+        // Allow only application route families, retaining query values
         // and deliberate anchors for the admitted destination.
         if (!/^\/(?:$|message\/?$|(?:users|guest|packing|drivers|survey|activity|event|help)(?:\/|$))/iu.test(target.pathname)
             || /^\/users\/oidc\/callback(?:\/|$)/iu.test(target.pathname)) return fallback;

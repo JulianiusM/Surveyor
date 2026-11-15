@@ -1,9 +1,15 @@
+/**
+ * Exercises shared UUID and exact-text SQL comparison against real driver-native and mixed-collation columns.
+ * A connection-only guarded fixture holds one QueryRunner and its uniquely named temporary table; it
+ * never synchronizes or clears application rows. Explicit truth vectors distinguish UUID case folding
+ * from exact opaque text, SQL NULL, Unicode/accent/case and significant trailing spaces. Column-pair
+ * and bound-parameter matrices also compare canonical byte keys needed by grouping/source transport.
+ * Expected truth values stay independent of SQL helpers and physical collation equality. Tracked hooks
+ * and teardown retain the temporary table/connection lifetime on failure; no installed schema is changed.
+ */
+
 import type {QueryRunner} from 'typeorm';
-import type {
-    TestPermissionIdentityColumn, TestPermissionIdentityColumnPair, TestPermissionIdentityComparisonCase,
-    TestPermissionIdentityComparisonRow, TestPermissionIdentityComparisonKind, TestPermissionIdentityKeysRow,
-    TestPermissionIdentityTargetRow,
-} from '../../src/types/TestPermissionTypes';
+import type {TestPermissionIdentityColumn, TestPermissionIdentityColumnPair, TestPermissionIdentityComparisonCase, TestPermissionIdentityComparisonRow, TestPermissionIdentityComparisonKind, TestPermissionIdentityKeysRow, TestPermissionIdentityTargetRow} from '../../src/types/tests/TestPermissionTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
@@ -51,13 +57,19 @@ const textCases: readonly TestPermissionIdentityComparisonCase[] = [
     {label: 'non-UUID case is distinct', left: 'z1234567-b89c-4def-a123-456789abcdef', right: 'Z1234567-B89C-4DEF-A123-456789ABCDEF', expected: 0},
 ];
 
-/** Execute every labelled truth vector on one actual physical column pair.
- * Bulk fixture rows remove repeated case/SQL lifetimes; each expected truth remains independent. */
+/**
+ * Replace rows only in this held runner's owned temporary table with explicit left/right truth vectors.
+ * Choose the shared UUID or exact-text expression for the selected physical column pair and retain row order.
+ * Compare every labelled expected result, preserving SQL NULL and normalizing driver numeric representations.
+ * Neither the expression implementation nor a mocked equality oracle supplies the expected truth.
+ */
 async function compareMany(left: TestPermissionIdentityColumn, right: TestPermissionIdentityColumn,
     fixtures: readonly TestPermissionIdentityComparisonCase[], kind: TestPermissionIdentityComparisonKind): Promise<void> {
     await runner.manager.createQueryBuilder().delete().from(table).execute();
     await runner.manager.createQueryBuilder().insert().into(table, ['id', left, right])
         .values(fixtures.map((fixture, index) => ({id: index + 1, [left]: fixture.left, [right]: fixture.right}))).execute();
+
+    // Run the production logical comparator on real columns, then compare each independent truth in fixture order.
     const equal = kind === 'uuid' ? sqlUuidEqual : sqlTextEqual;
     const rows = await runner.manager.createQueryBuilder().select(equal(`identity.${left}`, `identity.${right}`), 'matched')
         .from(table, 'identity').orderBy('identity.id')
@@ -69,20 +81,27 @@ async function compareMany(left: TestPermissionIdentityColumn, right: TestPermis
     }
 }
 
-/** Preserve actual bound-parameter comparison, with one labelled output per input.
- * Each aggregate selects exactly its own fixture row. NULL remains SQL NULL,
- * and every right operand still reaches the shared expression as a bound parameter. */
+/**
+ * Populate one actual column from the left values and compare every right value as a bound SQL parameter.
+ * One labelled aggregate selects each fixture row without dropping SQL NULL semantics; the selected
+ * UUID/exact-text helper remains production code. Inspect every independent expected result after the
+ * real query, preserving mixed driver column and parameter-encoding behavior.
+ */
 async function compareBoundMany(column: TestPermissionIdentityColumn,
     fixtures: readonly TestPermissionIdentityComparisonCase[], kind: TestPermissionIdentityComparisonKind): Promise<void> {
     await runner.manager.createQueryBuilder().delete().from(table).execute();
     await runner.manager.createQueryBuilder().insert().into(table, ['id', column])
         .values(fixtures.map((fixture, index) => ({id: index + 1, [column]: fixture.left}))).execute();
+
+    // Each aggregate isolates its own row while the right value stays bound through the driver's parameter path.
     const equal = kind === 'uuid' ? sqlUuidEqual : sqlTextEqual;
     const query = runner.manager.createQueryBuilder().from(table, 'identity');
     for (const [index, fixture] of fixtures.entries()) {
         query.addSelect(`MAX(CASE WHEN identity.id = :row${index} THEN ${equal(`identity.${column}`, `:key${index}`)} END)`, `matched${index}`)
             .setParameter(`row${index}`, index + 1).setParameter(`key${index}`, fixture.right);
     }
+
+    // Require the aggregate row and retain SQL NULL rather than coercing it into a false or missing result.
     const row = await query.getRawOne<Record<string, unknown>>();
     expect(row).toBeDefined();
     for (const [index, fixture] of fixtures.entries()) {
@@ -91,7 +110,12 @@ async function compareBoundMany(column: TestPermissionIdentityColumn,
     }
 }
 
-/** Keep connection and temporary-table preparation registered if its hook expires. */
+/**
+ * Admit the test database name, initialize a connection and verify this runner's exact current database.
+ * Read actual Profile primary-column metadata to choose the supported native UUID or binary varchar fixture.
+ * Create one uniquely named temporary table with UUID and mixed UTF8/UCS2 comparison columns, retaining
+ * the runner until teardown. No application synchronization, data reset or installed-column rewrite occurs.
+ */
 async function prepareIdentityComparisonFixture(): Promise<void> {
     if (!/test/i.test(process.env.TEST_DB_NAME ?? '')) throw new Error('Identity comparison requires a disposable test database');
 
@@ -116,22 +140,47 @@ async function prepareIdentityComparisonFixture(): Promise<void> {
     created = true;
 }
 
+/**
+ * Register independent UUID-value and opaque exact-text truth vectors on actual driver and text column types.
+ * The shared hook owns one connection-local temporary table; nested factories select ordered collation pairs
+ * or bound-parameter columns while cases retain independently stated equality and NULL expectations.
+ * Definition performs no SQL itself, changes no application schema or collation defaults, and preserves guarded runner cleanup.
+ */
 describe('UUID values and exact text on actual driver column types', () => {
-    beforeAll(async () => {
-        await withIntegrationDatabaseFixture(prepareIdentityComparisonFixture)();
-    }, 30_000);
+    beforeAll(
 
-    afterAll(async () => {
-        await drainIntegrationDatabaseFixtures();
-        try {
-            if (runner && !runner.isReleased) {
-                try { if (created) await runner.query(`DROP TEMPORARY TABLE \`${table}\``); }
-                finally { await runner.release(); }
-            }
-        } finally { await closeIntegrationDatabase(); }
-    });
+        /**
+         * Invoke named connection/temporary-table preparation through the tracked integration lifetime owner.
+         * Await actual completion under the existing hook budget before any truth-vector matrix writes rows.
+         * The hook does not change SQL mode, collation defaults or the application schema to suit the helpers.
+         */
+        async () => {
+            await withIntegrationDatabaseFixture(prepareIdentityComparisonFixture)();
+        }, 30_000);
+
+    afterAll(
+
+        /**
+         * Drain all registered comparison work before dropping this runner's owned temporary table if created.
+         * Release the runner even when drop fails, then close the datasource through the outer finally.
+         * Cleanup retains original framework failures and touches no application table or another connection's fixture.
+         */
+        async () => {
+            await drainIntegrationDatabaseFixtures();
+            try {
+                if (runner && !runner.isReleased) {
+                    try { if (created) await runner.query(`DROP TEMPORARY TABLE \`${table}\``); }
+                    finally { await runner.release(); }
+                }
+            } finally { await closeIntegrationDatabase(); }
+        });
     afterEach(drainIntegrationDatabaseFixtures);
 
+    /**
+     * Apply explicit UUID equality/NULL vectors to actual native driver UUID columns.
+     * Then compare an uppercase UTF8 source transported through labelled binary bytes with a bound UUID key.
+     * Both canonical keys must equal independently expected lowercase Buffer bytes without coercing opaque text.
+     */
     it('compares every driver UUID truth and canonicalizes common-UTF8 intermediate keys', withIntegrationDatabaseFixture(async () => {
         await compareMany('uuid_left', 'uuid_right', uuidCases, 'uuid');
         await runner.manager.createQueryBuilder().update(table).set({utf8_bin: uuid.toUpperCase()})
@@ -145,6 +194,12 @@ describe('UUID values and exact text on actual driver column types', () => {
         expect(rows).toEqual([{leftKey: Buffer.from(uuid), rightKey: Buffer.from(uuid)}]);
     }));
 
+    /**
+     * Define the same independent comparison case for the supplied ordered left/right column names.
+     * Each matrix row carries actual implicit collation and encoding choices into later UUID/text comparisons
+     * and canonical-byte assertions. This definition does not execute SQL, derive expected equality from the
+     * database collation, or share a computed answer across the opposite column direction.
+     */
     describe.each([
         {left: 'utf8_bin', right: 'utf8_ci'},
         {left: 'utf8_ci', right: 'utf8_bin'},
@@ -152,6 +207,13 @@ describe('UUID values and exact text on actual driver column types', () => {
         {left: 'ucs2_ci', right: 'utf8_ci'},
     ] satisfies readonly TestPermissionIdentityColumnPair[])(
         'retained mixed implicit collations $left / $right', ({left, right}) => {
+
+            /**
+             * For each ordered mixed-collation column pair, run all independent UUID and exact-text truth vectors.
+             * Then persist equivalent UUID spellings and compare their real SQL canonical byte keys.
+             * The same Buffer result must survive opposite column direction and UTF8/UCS2 encoding, without
+             * reusing physical collation equality as the expected logical answer.
+             */
             it('keeps every UUID/exact-text truth and equivalent grouping key', withIntegrationDatabaseFixture(async () => {
                 await compareMany(left, right, uuidCases, 'uuid');
                 await compareMany(left, right, textCases, 'text');
@@ -164,8 +226,20 @@ describe('UUID values and exact text on actual driver column types', () => {
             }));
         });
 
+    /**
+     * Define a bound-parameter comparison case for the supplied actual text-column name.
+     * The later tracked case runs both independently labelled exact-text and UUID vectors against that column,
+     * retaining real driver parameter encoding and NULL outcomes. This factory only registers the case;
+     * temporary-table preparation, SQL execution and cleanup remain with their existing owners.
+     */
     describe.each(['utf8_bin', 'utf8_ci', 'ucs2_ci'] satisfies readonly TestPermissionIdentityColumn[])(
         'bound parameter against $0', column => {
+
+            /**
+             * For each supported text column, compare all exact-text vectors and then all UUID vectors.
+             * Every right operand remains an actual bound parameter and each fixture has an independently labelled
+             * expected truth, including SQL NULL. This protects driver parameter encoding as well as column equality.
+             */
             it('keeps every bound exact-text and UUID truth', withIntegrationDatabaseFixture(async () => {
                 await compareBoundMany(column, textCases, 'text');
                 await compareBoundMany(column, uuidCases, 'uuid');

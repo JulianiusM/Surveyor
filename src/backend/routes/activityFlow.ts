@@ -1,4 +1,10 @@
 
+/**
+ * Binds Activity creation, guest/document entry, detail, duplication and header delivery to the shared flow.
+ * Controller hooks retain Event admission, image retention and their existing root/default commit order;
+ * withRoot is an ordinary lookup, while command owners create their own required locked boundaries.
+ */
+
 import {
     readEventLinkSelection, getEntityViewAdmission,
 } from '../modules/event/linkage';
@@ -12,15 +18,23 @@ import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory
 export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     entityType: 'activity', parameter: 'planId', apiPath: '/api/v1/activity-plans',
     loadRoot: service.getActivityPlanById,
+
+    /** Supply the nullable root from an ordinary lookup; this entry read creates no shared command snapshot or lock. */
     async withRoot(id, operation) { return operation(await service.getActivityPlanById(id)); },
+
+    /** Reuse the current Activity/Event page-entry owner with any manager supplied by the surrounding flow. */
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('activity', root, actor, manager); },
     detailAddress: 'requested', guestAddress: 'requested',
     profiles: {detail: true, duplicate: false, header: true},
     formContext: controller.activityFormContext,
     readCreateContext: controller.readActivityCreateContext,
+
+    /** Repeat account-only creation admission before the shared factory allocates an upload. */
     requireCreation(actor) { controller.readActivityCreateContext(actor); },
     selectEvent: readEventLinkSelection,
     searchEvents: controller.searchActivityEvents,
+
+    /** Pass receipt/image handoff callbacks to the actual creator, retaining its root/slot then defaults completion order. */
     create(input, file, actor, lifecycle) {
 
         // The root/slot commit releases the upload even when later default saving
@@ -31,6 +45,8 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     duplicate: controller.readActivityDuplicate,
     detail: controller.readActivityPlan,
     header: controller.readActivityHeaderPath,
+
+    /** Complete owned-plan deletion before returning the factory's invariant acknowledgement; archival remains separate. */
     async remove(id, actor) {
         await controller.deleteActivityPlan(id, actor);
         return {changed: true};
@@ -50,10 +66,14 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     },
     document: {
         preload: false, admin: false, duplicatePageEntry: true,
+
+        /** Seed only the admitted creation context and separately selected Event in this request's bootstrap. */
         seedCreate(state, result) {
             state.activityCreateContext = result.context ?? undefined;
             state.activitySelectedEvent = result.selectedEvent ?? null;
         },
+
+        /** Seed the admitted copy draft without writing a destination plan or reusing saved assignment identities. */
         seedDuplicate(state, result) { state.activityDuplicate = result; },
     },
 });

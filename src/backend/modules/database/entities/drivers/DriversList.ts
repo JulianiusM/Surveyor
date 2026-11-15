@@ -14,15 +14,24 @@
  * limitations under the License.
  */
 
-/** Persist a ride-list root with an optional actual Event association, offers and passenger assignments.
- * Event deletion cascades the stored relation; route admission, relinking and passenger capacity remain feature/service operations. */
+/**
+ * Maps the Drivers-list root used for browsing offers, coordinating passengers and linking an Event.
+ * Shared resource metadata and ownership come from the root family; offers and passenger places
+ * remain independently mapped collections. Drivers feature operations admit actions and choose Event
+ * associations; DBAL services supply locked reads, transactions and persistence.
+ */
 
 import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {DefaultEntity} from '../abstract/DefaultEntity';
+import {DefaultEntity} from '../abstract/resources';
 import {Event} from '../event/Event';
 import {DriversAssignment} from './DriversAssignment';
 import {DriversItem} from './DriversItem';
 
+/**
+ * Stores a UUID list with an optional actual Event relation and its offers/assignments.
+ * The Event foreign key cascades deletion and updates. Loading these collections neither joins
+ * a passenger nor copies Event permission state into the list.
+ */
 @Entity("drivers_lists", {schema: "surveyor"})
 export class DriversList extends DefaultEntity {
     @RelationId((r: DriversList) => r.event)

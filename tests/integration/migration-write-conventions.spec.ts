@@ -1,5 +1,11 @@
+/**
+ * Rehearses actual historical SQL migrations on guarded minimal preceding schemas. Independent information_schema
+ * reads, complete physical snapshots and observed mutating statements separate compatible retries, preserving
+ * refusal and deliberately destructive historical exceptions. These cases create real DDL/rows when invoked; they do
+ * not prove live-database admission or execute application workflows.
+ */
 import type {QueryRunner} from 'typeorm';
-import type {TestMigrationRollback} from '../../src/types/TestMigrationTypes';
+import type {TestMigrationRollback} from '../../src/types/tests/TestMigrationTypes';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AddCheckSlotRoleTrigger1752829591073} from '../../src/backend/migrations/1752829591073-AddCheckSlotRoleTrigger';
 import {AddHeaderImgs1783180919744} from '../../src/backend/migrations/1783180919744-AddHeaderImgs';
@@ -31,7 +37,7 @@ import {AddInvoiceShareRounding1789516800000} from '../../src/backend/migrations
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {migrationIndexMatches} from '../../src/backend/modules/database/utils/migration-helper';
+import {migrationIndexMatches} from '../../src/backend/modules/database/utils/migrations/metadata';
 import {
     closeIntegrationDatabase, connectIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
@@ -66,6 +72,8 @@ async function expectPreservingRefusal(rollback: TestMigrationRollback): Promise
 beforeAll(async () => {
     await withIntegrationDatabaseFixture(connectIntegrationDatabase)();
 });
+
+/** Acquire one runner, confirm its selected TEST_DB_NAME and clear only that admitted historical fixture schema. */
 async function prepareHistoricalPredecessor(): Promise<void> {
     runner = AppDataSource.createQueryRunner();
     await runner.connect();
@@ -73,14 +81,20 @@ async function prepareHistoricalPredecessor(): Promise<void> {
     expect(target.name).toBe(process.env.TEST_DB_NAME);
     await runner.clearDatabase();
 }
+
+/** Drain previous operations and build a fresh guarded predecessor through tracked fixture setup. */
 beforeEach(async () => {
     await drainIntegrationDatabaseFixtures();
     await withIntegrationDatabaseFixture(prepareHistoricalPredecessor)();
 });
+
+/** Drain each case before releasing its explicitly held query connection. */
 afterEach(async () => {
     await drainIntegrationDatabaseFixtures();
     if (runner && !runner.isReleased) await runner.release();
 });
+
+/** Drain any remaining fixture work before closing the database owner. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
@@ -117,10 +131,18 @@ async function prepareOrganizerPredecessor(definition: string, value: (typeof pr
         parent: await physicalColumn('profiles', 'id'), registration: await physicalColumn('event_invoices', 'registration_id')};
 }
 
+/**
+ * Compare retained physical reference definitions and real FK behavior across the shared migration writers’
+ * historical callers.
+ */
 describe('uniform SQL migration writes retain their physical schema contracts', () => {
 
     // Activity's historical UUID renderer is separate from the general physical
     // column renderer below, so its native/text/binary branch basis remains here.
+
+    /**
+     * Rehearse Activity reference introduction/refusal/retry/FK actions across native/text/binary parent storage.
+     */
     it.each(profileStorage.slice(0, 3).map(storage => storage.definition === 'uuid' ? {...storage, label: 'driver UUID'} : storage))
         ('retains both Activity references through real transitions for $label', withIntegrationDatabaseFixture(async ({definition, value}: (typeof profileStorage)[number]) => {
 
@@ -203,6 +225,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
                 .toEqual([{operation: 'ASSIGN', source_item_id: null}]);
         }), 30_000); // Three real DDL phases and physical snapshots retain a scoped migration allowance.
 
+    /**
+     * Introduce the historical external-assignee flag, retain explicit configured state on retry and reverse only
+     * its unused default.
+     */
     it('replays the historical Activity external-assignee column on its minimal populated predecessor', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE activity_plans (id int PRIMARY KEY, payload varchar(50) NOT NULL)');
         await runner.query('INSERT INTO activity_plans VALUES (1, ?)', ['retained Activity']);
@@ -226,6 +252,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.hasColumn('activity_plans', 'allow_external_assignees')).toBe(true);
     }));
 
+    /**
+     * Backfill only terminal recommendation visibility and refuse independent manual/custom visibility evidence
+     * before reversal.
+     */
     it('replays historical recommendation review flags and backfills only terminal rows', withIntegrationDatabaseFixture(async () => {
         await runner.query("CREATE TABLE activity_assignment_recommendations (id int PRIMARY KEY, status enum('PENDING','APPLIED','REJECTED') NOT NULL, payload varchar(50) NOT NULL)");
         await runner.query("INSERT INTO activity_assignment_recommendations VALUES (1, 'PENDING', 'pending payload'), (2, 'APPLIED', 'applied payload'), (3, 'REJECTED', 'rejected payload')");
@@ -253,8 +283,13 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             .toEqual([{is_hidden: 0}, {is_hidden: 1}, {is_hidden: 1}]);
     }), 30_000);
 
+    /** Apply the Organizer attribution migration to each independently stated physical Profile storage form. */
     describe.each(profileStorage)('Organizer predecessor storage: $label', ({label, definition, value}) => {
         let predecessor: Awaited<ReturnType<typeof prepareOrganizerPredecessor>>;
+
+        /**
+         * Honor cancellation and create only this storage vector’s predecessor before timing migration behavior.
+         */
         beforeEach(async function prepareOrganizerStorage({signal}) {
             signal.throwIfAborted();
 
@@ -262,6 +297,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             predecessor = await withIntegrationDatabaseFixture(() => prepareOrganizerPredecessor(definition, value))();
         });
 
+        /**
+         * Match recorder storage while relaxing registration nullability, exercise real attribution lifetime and
+         * refuse meaningful recorder/organizer-only evidence.
+         */
         it(`retains Organizer attribution storage for ${label} and only changes registration nullability`, withIntegrationDatabaseFixture(async function verifiesOrganizerStorage() {
             const {originalInvoice, parent, registration} = predecessor;
             const migration = new AddOrganizerInvoices1789603200000();
@@ -304,6 +343,11 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
 
     // Actual archival adoption is distinct; repeating the shared renderer's five
     // storage forms here is covered by the Organizer predecessor basis.
+
+    /**
+     * Adopt actual Profile storage in archival preferences, retain retry state and exercise the real Profile cascade
+     * before empty reversal.
+     */
     it.each(profileStorage.slice(0, 1))('retains archival profile storage and cascades for $label', withIntegrationDatabaseFixture(async ({definition, value}: (typeof profileStorage)[number]) => {
         await runner.query(`CREATE TABLE profiles (id ${physicalUuidDefinition(definition)} NOT NULL PRIMARY KEY, payload varchar(50) NOT NULL)`);
         await runner.query('INSERT INTO profiles (id, payload) VALUES (?, ?)', [value, 'retained profile']);
@@ -330,6 +374,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.hasTable('entity_visibility_preferences')).toBe(true);
     }));
 
+    /**
+     * Backfill byte-distinct proof paths into the real ledger and inspect exact physical index matching without
+     * rewriting tracked evidence.
+     */
     it('[mysql] creates the proof ledger with exact defaults, preserves byte-distinct backfills and refuses nonempty rollback', withIntegrationDatabaseFixture(async function verifiesProofLedgerAndPhysicalIndexes() {
         await runner.query('CREATE TABLE event_invoices (id int PRIMARY KEY, proof_path varchar(255) NULL)');
         await runner.query('INSERT INTO event_invoices VALUES (1, ?), (2, ?), (3, ?), (4, NULL)',
@@ -381,6 +429,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.query('SELECT COUNT(*) AS count FROM event_invoices')).toEqual([{count: '4'}]);
     }));
 
+    /** Drop an empty generated-column ledger and retire only that table’s real ORM generated metadata. */
     it('retains generated-column metadata cleanup after dropping an empty existing ledger', withIntegrationDatabaseFixture(async () => {
         const migration = new AddInvoiceProofFiles1793059200000();
         await migration.up(runner);
@@ -395,6 +444,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.query('SELECT `table`, `value` FROM typeorm_metadata')).toEqual([{table: 'other_table', value: 'retained'}]);
     }));
 
+    /**
+     * Let native generated-recorder FK creation refuse and retain the earlier committed columns/metadata rather than
+     * claiming whole-DDL rollback.
+     */
     it('retains the committed generated-recorder column and metadata before an unsupported FK refuses the migration', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE typeorm_metadata (\`type\` varchar(255), \`database\` varchar(255),
             \`schema\` varchar(255), \`table\` varchar(255), \`name\` varchar(255), \`value\` text)`);
@@ -420,7 +473,16 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
     }));
 });
 
+/**
+ * Exercise each historical transition on its actual preceding names/fields while retaining its distinct reversal
+ * data policy.
+ */
 describe('historical migration schema transitions', () => {
+
+    /**
+     * Install/retry the original slot-role trigger, observe real capacity refusal and verify removal restores
+     * predecessor insertion behavior.
+     */
     it('installs, retries and removes the original slot-role capacity trigger against its preceding column names', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE activity_assignments (id int PRIMARY KEY, slot_id int NOT NULL)');
         await runner.query('CREATE TABLE activity_slot_role (slot_id int, role_id int, max_qty smallint NULL)');
@@ -438,6 +500,10 @@ describe('historical migration schema transitions', () => {
         expect(await runner.query('SELECT COUNT(*) AS count FROM activity_assignment_roles')).toEqual([{count: '2'}]);
     }));
 
+    /**
+     * Retain headers across retries/refused reversal, then explicitly clear only fixture choices before empty-column
+     * retirement.
+     */
     it('refuses any saved header before reversing all five columns and permits only unused columns', withIntegrationDatabaseFixture(async () => {
         const tables = ['drivers_lists', 'packing_lists', 'events', 'activity_plans', 'surveys'];
         for (const table of tables) {
@@ -465,6 +531,10 @@ describe('historical migration schema transitions', () => {
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
+    /**
+     * Retain COMMENT/enabled-setting evidence through refused reversal before separately exercising the
+     * representable earlier enum.
+     */
     it('refuses saved dietary comments or enabled admission before restoring the earlier enum', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE events (id int PRIMARY KEY, payload varchar(50) NOT NULL)');
         await runner.query("INSERT INTO events VALUES (1, 'retained event')");
@@ -487,6 +557,7 @@ describe('historical migration schema transitions', () => {
         expect((await physicalColumn('event_registration_dietary', 'choice')).type).not.toContain('COMMENT');
     }));
 
+    /** Introduce NIGHTS and refuse byte-exact saved use before contracting the distribution enum. */
     it('extends the distribution enum and refuses nights before any driver-dependent contraction', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE event_invoice_pools (id int PRIMARY KEY,
             distribution_method enum('EQUAL','TIME_BASED') NOT NULL DEFAULT 'EQUAL', amount decimal(10,2))`);
@@ -504,6 +575,10 @@ describe('historical migration schema transitions', () => {
         ]);
     }));
 
+    /**
+     * Retain unrelated tables/Activity state while exercising the approved historical exception that drops saved
+     * Event registration flags.
+     */
     it('removes only Event registration settings on rollback and preserves unrelated data through retries', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE events (id int PRIMARY KEY, payload varchar(50),
             retained_setting tinyint NOT NULL DEFAULT 1)`);
@@ -555,6 +630,10 @@ describe('historical migration schema transitions', () => {
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
+    /**
+     * Refuse saved review/correction evidence before mutation and reverse only representable untouched invoice
+     * states.
+     */
     it('refuses invoice review evidence before mutation and permits the unchanged historical states', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE event_invoices (id int PRIMARY KEY, amount decimal(10,2),
             status enum('NEW','APPROVED','CLOSED') NOT NULL DEFAULT 'NEW')`);
@@ -579,6 +658,10 @@ describe('historical migration schema transitions', () => {
         expect(await runner.hasColumn('event_invoices', 'corrected_amount')).toBe(false);
     }));
 
+    /**
+     * Introduce factors/recalculation markers without rewriting shares or paid evidence, then test independent
+     * configured-factor reversal refusal.
+     */
     it('introduces financial factors on their actual predecessor without rewriting shares or paid markers', withIntegrationDatabaseFixture(async () => {
         await runner.query("CREATE TABLE event_invoice_pools (id int PRIMARY KEY, status enum('OPEN','CLOSED') NOT NULL, payload varchar(50))");
         await runner.query('CREATE TABLE event_invoice_assignments (id int PRIMARY KEY, pool_id int, payload varchar(50))');
@@ -612,6 +695,10 @@ describe('historical migration schema transitions', () => {
         expect(await runner.query('SELECT * FROM event_invoice_shares ORDER BY id')).toEqual(shares);
     }));
 
+    /**
+     * Compare introduced settlement defaults with the predecessor and refuse each independent saved credit,
+     * preference or calculation snapshot.
+     */
     it('introduces settlement defaults from an actual predecessor and refuses each retained credit or preference', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE event_invoice_pools (id int PRIMARY KEY, payload varchar(50))');
         await runner.query('CREATE TABLE event_invoice_shares (id int PRIMARY KEY, share_amount decimal(10,2), is_paid tinyint)');
@@ -645,6 +732,10 @@ describe('historical migration schema transitions', () => {
         await expectPreservingRefusal(() => migration.down(runner));
     }));
 
+    /**
+     * Preserve introduced rounding/recalculation revision semantics on retry and refuse retained rounding choices
+     * before default-only reversal.
+     */
     it('retains rounding choices and admits only the reconstructible introduction default', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE event_invoice_pools (id int PRIMARY KEY, status enum('OPEN','CLOSED'),
             needs_recalculation tinyint NOT NULL DEFAULT 0, calculation_revision int NOT NULL DEFAULT 0)`);
@@ -667,6 +758,10 @@ describe('historical migration schema transitions', () => {
         ]);
     }));
 
+    /**
+     * Require exact enum/tracking evidence during reversal instead of accepting collation aliases or coercing
+     * nullable timestamps.
+     */
     it('refuses collation aliases and nullable tracking evidence instead of coercing them during downgrade', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE event_invoice_pools (id int PRIMARY KEY, distribution_method varchar(20) COLLATE utf8mb4_general_ci) CHARACTER SET utf8mb4');
         await runner.query("INSERT INTO event_invoice_pools VALUES (1, 'equal')");
@@ -676,6 +771,10 @@ describe('historical migration schema transitions', () => {
         await expectPreservingRefusal(() => new UpdateTracking1785614240136().down(runner));
     }));
 
+    /**
+     * Retain all tracking timestamps/microseconds through upgrade/retry and admit reversal only after the fixture
+     * explicitly empties affected owners.
+     */
     it('retains every tracking timestamp, refuses populated evidence, and reverses only empty tracking owners', withIntegrationDatabaseFixture(async () => {
         const both = ['guests', 'users', 'drivers_items', 'drivers_assignments', 'drivers_lists', 'packing_items',
             'packing_assignments', 'packing_lists', 'event_reg_links', 'events', 'activity_slots',

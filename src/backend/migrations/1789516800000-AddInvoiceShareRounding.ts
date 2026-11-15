@@ -6,18 +6,40 @@
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import {MigrationInterface, QueryRunner} from 'typeorm';
-import {
-    addColumnIfNotExists, assertMigrationRollbackPreservesData, columnExists, dropColumnIfExists, tableExists,
-} from '../modules/database/utils/migration-helper';
+/**
+ * Adds invoice-pool share-rounding preference while retaining previously saved settlement results.
+ * Only the first addition of the enabled-by-default option marks closed pools stale and increments their
+ * calculation revision; rerunning an already added field does not repeat that update. Reversal admits only
+ * the original enabled preference before removing its field and leaves revision/staleness history intact.
+ * Actual rounded allocation remains with finance calculation rather than this schema transition.
+ */
 
+import {MigrationInterface, QueryRunner} from 'typeorm';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
+import {columnExists, tableExists} from '../modules/database/utils/migrations/metadata';
+
+/**
+ * Owns the historical round_up_shares field and first-introduction staleness signal.
+ * The stable migration name and supplied runner preserve the distinction between adding the option and
+ * recalculating financial rows. No-loss rollback checks the preference itself, while previously calculated
+ * shares, snapshots and calculation metadata remain outside this migration's removal scope.
+ */
 export class AddInvoiceShareRounding1789516800000 implements MigrationInterface {
     name = "AddInvoiceShareRounding1789516800000";
 
+    /**
+     * Add enabled share rounding on an existing pool table through the supplied migration runner.
+     * Observe column existence before conditional addition; only a newly introduced option marks CLOSED
+     * pools for recalculation and increments their revisions. Return for an absent table, retain all saved
+     * share/snapshot values, and propagate inspection/DDL/update errors without automatically recalculating.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Observe introduction before addition so a retry cannot repeat the closed-pool revision update.
         if (!await tableExists(queryRunner, "event_invoice_pools")) return;
         const alreadyAdded = await columnExists(queryRunner, "event_invoice_pools", "round_up_shares");
         await addColumnIfNotExists(queryRunner, "event_invoice_pools", "round_up_shares", "tinyint", "NOT NULL DEFAULT 1");
+
         if (!alreadyAdded) {
 
             // Preserve settlement records and their original snapshot until an explicit calculation.
@@ -25,7 +47,12 @@ export class AddInvoiceShareRounding1789516800000 implements MigrationInterface 
         }
     }
 
-    /** Remove the rounding option without recalculating saved settlement results. */
+    /**
+     * Remove the rounding option only while every present value retains its enabled introduction default.
+     * The supplied runner preflights null/nonunit choices before conditional removal from an existing table.
+     * No preference is forced to true and no share is recalculated; revision and staleness fields keep their
+     * current values, with refusal or database failure visible to the TypeORM caller.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Only the introduction default can be reconstructed without changing a saved financial choice.

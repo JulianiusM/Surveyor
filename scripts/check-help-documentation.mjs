@@ -16,6 +16,14 @@
  * limitations under the License.
  */
 
+/**
+ * Owns the offline advisory audit of release-owned localized Help articles, links and raster figures.
+ * Inspect fixed locale corpora for authored Markdown restrictions, same-language references, reviewed file boundaries
+ * and unused assets; distinguish absent translations requiring complete-English fallback from malformed entries.
+ * The release workflow's copy/comparison declaration is checked separately. This regex/source report starts no
+ * application and cannot replace runtime token/source-admission tests or certify actual packaged bytes.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -33,20 +41,35 @@ let linksChecked = 0;
 let imagesChecked = 0;
 let rawHtmlChecks = 0;
 
+/**
+ * Format filePath as a repository-relative forward-slash diagnostic identity.
+ * This changes display spelling only; callers retain source containment checks and filesystem access decisions.
+ */
 function relative(filePath) {
     return path.relative(repositoryRoot, filePath).split(path.sep).join('/');
 }
 
+/**
+ * Append a Help finding with its source owner and supplied maintainer-readable explanation.
+ * Collection changes the eventual advisory report, without throwing, rewriting the article or changing delivery status.
+ */
 function addError(filePath, message) {
     errors.push({file: relative(filePath), message});
 }
 
+/**
+ * Append an informational fallback warning associated with its repository-relative source owner.
+ * Warnings remain visible separately from invalid authored evidence and do not create an English replacement file.
+ */
 function addWarning(filePath, message) {
     warnings.push({file: relative(filePath), message});
 }
 
-/** Distinguish absent translations from malformed release entries. A directory,
- * symlink, unreadable path or realpath escape must never be hidden by English fallback. */
+/**
+ * Inspect one corpus-relative candidate while distinguishing absence from a present but invalid release entry.
+ * Lexical/real containment, regular-file type and nonsymlink identity are required for a usable filePath.
+ * ENOENT is absent; other filesystem failures propagate rather than being hidden by English fallback.
+ */
 function inspectHelpFile(corpusRoot, relativePath) {
     const filePath = path.resolve(corpusRoot, relativePath);
     if (!isInside(corpusRoot, filePath)) return {present: true, filePath: null};
@@ -60,9 +83,12 @@ function inspectHelpFile(corpusRoot, relativePath) {
     return {present: true, filePath: valid ? filePath : null};
 }
 
-/** Check logical topic destinations without importing application code. A missing
- * translated topic may open a complete English article; this never selects an
- * English figure for an otherwise translated article. */
+/**
+ * Resolve a logical article destination in the selected corpus, optionally using a usable English counterpart file.
+ * Only absence permits fallback; a present malformed entry returns unusable rather than borrowing another source.
+ * Record localized fallback against authoredFile and return a contained regular file path or null; separate article/asset
+ * audits still establish content validity and completeness. This lookup never substitutes an English figure alone.
+ */
 function resolveCorpusFile(corpus, relativePath, authoredFile) {
     const selected = inspectHelpFile(corpus.root, relativePath);
     if (selected.present) return selected.filePath;
@@ -74,8 +100,11 @@ function resolveCorpusFile(corpus, relativePath, authoredFile) {
     return english.filePath;
 }
 
-/** Collect each actual locale directory under the canonical tree. No translated
- * corpus, visual-label registry or retired alias is treated as another Help root. */
+/**
+ * Discover regular canonical locale directories immediately beneath the fixed Help root.
+ * Record malformed entries and a missing English corpus as findings, returning usable directory/locale records.
+ * This registry comes from actual source entries rather than a second language list or a request-selected root.
+ */
 function helpCorpora() {
     const corpora = [];
     for (const entry of fs.readdirSync(helpRoot, {withFileTypes: true})) {
@@ -94,11 +123,21 @@ function helpCorpora() {
     return corpora;
 }
 
+/**
+ * Compare resolved lexical paths and return whether candidatePath is basePath or a descendant.
+ * This predicate performs no filesystem access or symlink resolution; callers separately inspect physical entries.
+ */
 function isInside(basePath, candidatePath) {
     const rel = path.relative(path.resolve(basePath), path.resolve(candidatePath));
     return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 
+/**
+ * Classify an authored URI through the shared Help trust-policy helper and record unsafe control/scheme forms.
+ * Return false after a finding or true for a syntactically admitted target. Destination corpus, asset existence
+ * and same-language checks remain separate, so a true result alone does not certify a usable local reference.
+ * Invalid numeric character references may propagate the shared decoder's RangeError before a report can be written.
+ */
 function validateUri(filePath, target) {
     const issue = classifyHelpUri(target);
 
@@ -118,9 +157,16 @@ function validateUri(filePath, target) {
     return true;
 }
 
+/**
+ * Remove fenced code lines and supported inline code spans before prose-oriented link/HTML checks.
+ * Preserve line separators while tracking backtick/tilde fence kind; examples remain literal instead of becoming
+ * authored destinations. This bounded regex projection is not the runtime Markdown parser or full CommonMark proof.
+ */
 function removeCode(markdown) {
     const result = [];
     let fence = null;
+
+    // Ignore whole fence regions first, then strip inline code from remaining prose lines.
     for (const line of markdown.split(/\r?\n/u)) {
         const fenceMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
         if (fenceMatch) {
@@ -142,6 +188,11 @@ function removeCode(markdown) {
     return result.join('\n');
 }
 
+/**
+ * Extract the URI portion from the matched inline Markdown destination text.
+ * Unwrap a closed angle-bracket destination or remove its optional quoted title; leave malformed angle text
+ * visible for downstream checks rather than resolving or repairing the reference.
+ */
 function parseMarkdownTarget(rawTarget) {
     const trimmed = rawTarget.trim();
     if (trimmed.startsWith('<')) {
@@ -152,9 +203,12 @@ function parseMarkdownTarget(rawTarget) {
     return trimmed.replace(quotedTitle, '').trim();
 }
 
-/** Review the authored subset without executing application code: metadata is stripped,
- * code examples stay literal, and each article references only its own language.
- * All findings remain advisory; this regex report does not replace runtime token validation. */
+/**
+ * Audit one article's metadata count, prose HTML, inline links and images against its selected corpus.
+ * Strip metadata/code examples, count inspected references and delegate URI, locale, topic and asset checks.
+ * Findings/warnings accumulate without source mutation; this supported Markdown subset remains advisory and
+ * cannot replace runtime token validation or prove that every possible Markdown construct was inspected.
+ */
 function validateHelpFile(filePath, corpus) {
     const markdown = fs.readFileSync(filePath, 'utf8');
     const metadataMatches = markdown.match(/<!--\s*documentation-metadata\b/giu) ?? [];
@@ -218,8 +272,11 @@ function validateHelpFile(filePath, corpus) {
     }
 }
 
-/** Local article/figure URLs cannot select another language through a query string.
- * External web links keep their ordinary query semantics. */
+/**
+ * Require every locale parameter on a local Help article/figure target to resolve to the article's own corpus.
+ * External/non-Help links pass through with their ordinary query semantics. Record a finding and return false
+ * for any conflicting or unsupported hint, preserving duplicate parameter inspection rather than trusting the first.
+ */
 function validateReferenceLocale(filePath, target, corpus) {
     if (!corpus.locale) return true;
     const base = target.split(/[?#]/u, 1)[0].replaceAll('\\', '/');
@@ -237,9 +294,11 @@ function validateReferenceLocale(filePath, target, corpus) {
     return true;
 }
 
-/** Independently check authored hints against the discovered catalog tags. This
- * offline report cannot import the application; runtime source selection remains
- * exclusively in the localization owner and is protected by application tests. */
+/**
+ * Resolve one authored locale hint against discovered catalog tags using exact then script/language candidates.
+ * Invalid syntax or unsupported candidates return undefined without English fallback, allowing a reference finding.
+ * This offline projection does not import application code; runtime source negotiation retains its actual owner/tests.
+ */
 function resolveReferenceLocale(value, catalogLocales) {
     try {
         const requested = new Intl.Locale(value);
@@ -255,9 +314,11 @@ function resolveReferenceLocale(value, catalogLocales) {
     return undefined;
 }
 
-/** Corpus fixtures may omit UI catalogs; real catalog filenames follow the same
- * canonical tags checked by generation. Discover names instead of maintaining
- * another language registry or depending on ignored generated application output. */
+/**
+ * Combine discovered corpus locales with actual authored UI catalog filenames for offline hint checking.
+ * Fixtures may supply corpora without catalogs; missing catalog directories are therefore allowed. Return unique
+ * tags without depending on ignored generated resources or maintaining a parallel fixed language registry.
+ */
 function reportCatalogLocales(corpora) {
     const locales = new Set(corpora.map(corpus => corpus.locale).filter(Boolean));
     const catalogRoot = path.join(repositoryRoot, 'src', 'common', 'locales');
@@ -269,7 +330,12 @@ function reportCatalogLocales(corpora) {
     return [...locales];
 }
 
-/** Images and full-size figure links share one format/source/reference owner. */
+/**
+ * Validate a local raster destination and register its usable selected-corpus file as a reference.
+ * Require the closed assets/name form and shared reviewed extension policy. A missing translated figure may warn
+ * that the complete article must fall back when its English counterpart exists; never count that English figure as
+ * a reference from translated prose. Invalid/present malformed sources produce findings instead of silent borrowing.
+ */
 function validateAssetReference(filePath, target, corpus) {
     if (!/^assets\/[^/]+$/iu.test(target)) {
         addError(filePath, `Help figures must use a local packaged asset under assets/: ${target}`);
@@ -301,9 +367,12 @@ function validateAssetReference(filePath, target, corpus) {
     referencedAssets.set(sourcePath, (referencedAssets.get(sourcePath) ?? 0) + 1);
 }
 
-/** Inventory only regular reviewed raster files after every corpus's references have
- * been collected. A missing translation is a warning; malformed entries or orphaned
- * assets are findings for explicit maintainer review rather than automatic cleanup. */
+/**
+ * Inspect a corpus's assets directory after all article references have been collected.
+ * Distinguish an absent translated directory from malformed source, reject nested/nonfile/unsupported entries
+ * and report unreferenced assets. Return sorted regular filenames without deleting anything; source curation
+ * and human visual review remain separate from this advisory format/reference inventory.
+ */
 function validateAssets(corpus) {
     const assetRoot = path.join(corpus.root, 'assets');
     let directory;
@@ -337,8 +406,11 @@ function validateAssets(corpus) {
     return assets.filter(entry => entry.isFile()).map(entry => entry.name).sort();
 }
 
-/** Check the canonical release-copy comparison independently of runtime implementation
- * spelling. Only application fixtures can establish how requests resolve actual sources. */
+/**
+ * Check that the Help controller source exists and release configuration declares maintained-doc copying/byte comparison.
+ * Reuse shared publication declaration discovery but require the actual Help diff command separately. These source
+ * checks record findings only; they do not execute packaging, prove copied bytes or infer runtime path safety from text.
+ */
 function validateSourceBoundary() {
     const controllerPath = path.join(repositoryRoot, 'src', 'backend', 'controller', 'helpController.ts');
     if (!fs.existsSync(controllerPath)) {

@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Describes the existing local test and tmp MariaDB connections for WebStorm's database tools.
+  Driver, JDBC URL and introspection preferences belong to the IDE; local connection state
+  is excluded by the IDE ignore file. Application and test runners obtain database targets
+  from their own settings/environment owners, independently of these saved IDE connections.
+  These IDE synchronization options do not configure TypeORM schema synchronization.
+-->
+
 <project version="4">
   <component name="DataSourceManagerImpl" format="xml" multifile-model="true">
     <data-source source="LOCAL" name="test@localhost" uuid="b12c2cb1-2552-4c46-a30e-565bc22051bc">

@@ -14,16 +14,32 @@
  * limitations under the License.
  */
 
-/** Add the Event dietary-comment setting and COMMENT dietary-choice value.
- * Rollback refuses saved comment choices or enabled comment admission before restoring the earlier schema. */
+/**
+ * Introduces Event dietary-comment admission and its saved COMMENT dietary-choice vocabulary.
+ * The upgrade adds a disabled-by-default Event setting before expanding registration dietary storage.
+ * Reversal first proves all stored choices fit the earlier enum and every retained setting is disabled,
+ * then preserves the historical statement order. TypeORM owns execution through the migration runner;
+ * this file changes schema vocabulary rather than validating registrations or translating dietary labels.
+ */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
-import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migration-helper';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
 
+/**
+ * Owns the historical Event dietary-comment schema transition under its stable migration identity.
+ * The supplied runner performs explicit enum DDL alongside shared conditional column helpers. Existing
+ * choices remain represented on upgrade; downgrade refuses newer choice/setting evidence before mutation.
+ * Business admission and the actual dietary-comment text remain outside this migration's responsibility.
+ */
 export class AddDietaryComment1784007497812 implements MigrationInterface {
     name = 'AddDietaryComment1784007497812'
 
-    /** Add default-disabled comment admission and expand the saved dietary-choice enum. */
+    /**
+     * Add disabled allow_diet_comment storage and append COMMENT to the dietary-choice enum.
+     * Use the supplied connected runner, adding the Event setting first so the persisted option has its
+     * corresponding policy input. Existing choice values are retained and the setting defaults to zero;
+     * DDL/helper errors propagate without any registration backfill or comment-text transformation.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // Add the policy input before allowing the corresponding stored dietary-choice kind.
@@ -32,7 +48,12 @@ export class AddDietaryComment1784007497812 implements MigrationInterface {
             CHANGE \`choice\` \`choice\` enum ('MEAT', 'FISH', 'VEGETARIAN', 'VEGAN', 'HALAL', 'KOSHER', 'ALLERGIES', 'COMMENT') NOT NULL`);
     }
 
-    /** Restore the old enum and disabled default only when no newer dietary evidence is retained. */
+    /**
+     * Restore the earlier dietary enum and remove its setting only after complete no-loss preflight.
+     * The supplied runner checks unsupported/null choice values and nonzero/null comment-admission settings
+     * before any deletion or DDL. The historical COMMENT deletion is then known to affect no rows, followed
+     * by enum narrowing and conditional column removal; saved newer evidence rejects instead of being converted.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Refuse before any deletion or DDL; the older schema cannot represent comments or enabled admission.

@@ -14,13 +14,17 @@
  * limitations under the License.
  */
 
-import type {
-    PlanRequirementSettings, RequirementConfiguration, ActivityRequirementSource,
-} from '../../../../types/ActivityTypes';
+/**
+ * Reads and replaces the saved Activity requirement configuration through explicit managers.
+ * Bounded editor pages remain distinct from complete calculation inputs; active stay-duration reads
+ * and replacement bounds retain history beyond shortened plans. Feature owners choose valid settings,
+ * roles, overrides, admission and coordinating locks; this DBAL only maps their selected persistence work.
+ */
 
-import type {
-    RequirementOverrideInput, RoleRequirementInput, StayRequirementInput, RequirementPageSection,
-} from '../../../../types/ActivityRequirementTypes';
+import {ActivityRequirementScopeError} from '../errors';
+import type {PlanRequirementSettings, RequirementConfiguration, ActivityRequirementSource} from '../../../../types/server/ActivityTypes';
+
+import type {RequirementOverrideInput, RoleRequirementInput, StayRequirementInput, RequirementPageSection} from '../../../../types/shared/ActivityRequirementTypes';
 import type {
     EntityManager, ObjectLiteral, SelectQueryBuilder,
 } from 'typeorm';
@@ -31,17 +35,10 @@ import {ActivityPlan} from '../entities/activity/ActivityPlan';
 import {ActivityPlanRequirement} from '../entities/activity/ActivityPlanRequirement';
 import {ActivityPlanRequirementOverride} from '../entities/activity/ActivityPlanRequirementOverride';
 import {ActivityPlanStayRequirement} from '../entities/activity/ActivityPlanStayRequirement';
-import {sameUuid} from '../../lib/util';
+import {sameUuid} from '../../lib/identity/uuid';
 import {sqlUuidEqual} from '../utils/textComparison';
 import {preparedRootReference} from './EntityLifecycleService';
 
-/** A loaded role from another plan cannot become this plan's requirement input. */
-class ActivityRequirementScopeError extends Error {
-    constructor() {
-        super('Stored Activity requirement role belongs to another plan');
-        this.name = 'ActivityRequirementScopeError';
-    }
-}
 
 /** Check already-loaded role scope without resolving an optional general override role. */
 function assertRequirementRole(row: ActivityRequirementSource): void {
@@ -135,7 +132,7 @@ export async function getRequirementConfiguration(
         .leftJoinAndSelect('overrides.profile', 'profile')
         .getOne();
 
-    // Absence remains a nullable DBAL result; the controller chooses its outcome.
+    // Absence remains a nullable DBAL result; the caller chooses its outcome.
     if (!plan) return null;
     for (const row of plan.activityPlanRequirements) assertRequirementRole(row);
     for (const row of plan.activityPlanRequirementOverrides) {
@@ -158,9 +155,9 @@ export async function getRequirementConfiguration(
     };
 }
 
-/** Replace all stored role requirements in the existing transaction.
+/** Replace all stored role requirements in this helper's standalone transaction.
  * An empty supplied collection clears the plan's rows; validation belongs to the
- * controller and no additional locks or business defaults are introduced here. */
+ * calling feature and no additional locks or business defaults are introduced here. */
 export async function replaceRoleRequirements(planId: string, requirements: RoleRequirementInput[]): Promise<void> {
 
     /** Delete and recreate only this plan's role requirement rows atomically. */
@@ -172,7 +169,7 @@ export async function replaceRoleRequirements(planId: string, requirements: Role
 
         if (!requirements.length) return;
 
-        // Preserve the controller-supplied role IDs and required-shift values.
+        // Preserve the feature-supplied role IDs and required-shift values.
         const rows = requirements.map((req) =>
             repo.create({
                 entity: {id: planId},
@@ -225,10 +222,10 @@ export async function replaceRequirements(
     stayReplacementThrough?: number,
 ): Promise<void> {
 
-    // The controller supplies validated, reconciled rows under its plan lock. This callback
+    // The calling feature supplies validated, reconciled rows under its plan lock. This callback
     // only maps those rows to persistence and participates in that same transaction.
 
-    /** Replace controller-validated requirement collections on this transaction.
+    /** Replace feature-validated requirement collections on this transaction.
      * Omitted settings remain stored; empty collections intentionally clear their previous rows. */
     async function persistRequirements(manager: EntityManager): Promise<void> {
         const roleRepo = manager.getRepository(ActivityPlanRequirement);
@@ -237,7 +234,7 @@ export async function replaceRequirements(
         const planRepo = manager.getRepository(ActivityPlan);
 
         // Omitted settings are deliberately excluded from the SQL patch. Validation and
-        // defaults have already been decided by the controller; omission preserves storage.
+        // defaults have already been decided by the calling feature; omission preserves storage.
         const planPatch: PlanRequirementSettings = {};
 
         if (planSettings?.assignmentMode !== undefined) {

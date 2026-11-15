@@ -1,13 +1,23 @@
-import type {TestWorkflowHttpMethod} from '../../src/types/TestFrontendTypes';
-import type {TestRestCallback} from '../../src/types/TestTypes';
+
+/**
+ * Integrates Profile migration, deactivation and account deletion through actual generated commands and initial documents.
+ * Real account/guest login cookies, ORM ownership, Session staging and installed SSR graphs retain current authority;
+ * token issuance, warm admission, preview and committed transfer/cleanup have separate observable effects. Mail templates
+ * and recipients remain real while only delivery receipts are substituted. HTTP/bootstrap observations do not execute
+ * browser hydration or external provider/SMTP behavior, and legacy metadata rows are explicit saved fixture inputs.
+ */
+
 import type {
-    FrontendProfileWorkflowsDocumentResponse as DocumentResponse,
-    FrontendProfileWorkflowsHttpSubmission as HttpSubmission, FrontendProfileWorkflowsPreview as Preview,
-    FrontendProfileWorkflowsActor as Actor,
-} from '../../src/types/TestIdentityTypes';
+    ProfileMigrationTokenContract,
+    ProfileWorkflowCompletionContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestWorkflowHttpMethod} from '../../src/types/tests/TestFrontendTypes';
+import type {TestRestCallback} from '../../src/types/tests/TestTypes';
+import type {FrontendProfileWorkflowsDocumentResponse as DocumentResponse, FrontendProfileWorkflowsHttpSubmission as HttpSubmission, FrontendProfileWorkflowsPreview as Preview, FrontendProfileWorkflowsActor as Actor} from '../../src/types/tests/TestIdentityTypes';
 import type {SessionData} from 'express-session';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
+
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
@@ -19,7 +29,7 @@ import * as userService from '../../src/backend/modules/database/services/UserSe
 import mailer from '../../src/backend/modules/email';
 import * as emailOwner from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
-import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
+import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {registerLocalAccount} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -36,6 +46,7 @@ let origin = '';
 function createHttpActor() {
     let cookie = '';
 
+    /** Send one real request with this actor's issued cookies, selected encoding and explicit origin/evidence, then consume its body. */
     async function dispatch(method: TestWorkflowHttpMethod, target: string, submission?: HttpSubmission): Promise<DocumentResponse> {
         const headers = new Headers({Connection: 'close', ...submission?.headers});
         if (cookie) headers.set('Cookie', cookie);
@@ -54,19 +65,30 @@ function createHttpActor() {
         return {status: response.status, headers: response.headers, text: await response.text()};
     }
 
+    /** Read without a request body while preserving optional captured context/locale headers and this actor's cookie jar. */
     function get(target: string, headers?: Record<string, string>): Promise<DocumentResponse> { return dispatch('GET', target, {headers}); }
+
+    /** Submit native form fields with an explicit origin; the real application retains parsing and route admission. */
     function post(target: string, fields: Record<string, string>, requestOrigin = origin): Promise<DocumentResponse> {
         return dispatch('POST', target, {fields, origin: requestOrigin});
     }
+
+    /** Send generated POST fields with caller-held Session evidence and optional adverse origin, without manufacturing identity. */
     function postJson(target: string, fields: Record<string, string>, headers: Record<string, string>, requestOrigin = origin): Promise<DocumentResponse> {
         return dispatch('POST', target, {fields, headers, format: 'json', origin: requestOrigin});
     }
+
+    /** Submit the account-deletion body's explicit confirmation using its real DELETE operation and captured evidence. */
     function deleteJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<DocumentResponse> {
         return dispatch('DELETE', target, {fields, headers, format: 'json'});
     }
+
+    /** Select a Profile through the actual PUT identity operation, retaining the same server-issued cookie actor. */
     function putJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<DocumentResponse> {
         return dispatch('PUT', target, {fields, headers, format: 'json'});
     }
+
+    /** Invoke a declared body-free POST such as deliberate token issuance with the actor's actual transport evidence. */
     function postEmpty(target: string, headers: Record<string, string>): Promise<DocumentResponse> {
         return dispatch('POST', target, {headers});
     }
@@ -131,6 +153,7 @@ beforeAll(async function prepareRealApplication(): Promise<void> {
     await withIntegrationDatabaseFixture(prepareApplicationInfrastructure)();
 });
 
+/** Drain registered work before clearing call observations, retaining installed delivery substitutions for the next case. */
 afterEach(async () => {
     await drainIntegrationDatabaseFixtures();
     vi.clearAllMocks();
@@ -152,6 +175,8 @@ const compatibleAccounts = new Map<string, Promise<Awaited<ReturnType<typeof reg
 /** Compatible read/token cases reuse only committed accounts. Every actor still
  * logs in through the real application and receives a fresh stored cookie Session. */
 async function accountActor(cohort?: string): Promise<Actor> {
+
+    /** Persist and activate one real account for this compatible cohort; later calls still perform independent HTTP login. */
     async function createAccount() {
         const account = await registerLocalAccount('p1-workflow');
         await userService.activateUser(account.id);
@@ -164,7 +189,7 @@ async function accountActor(cohort?: string): Promise<Actor> {
     }
     const user = await preparing;
     const agent = createHttpActor();
-    const anonymous = JSON.parse((await agent.get('/api/v1/session')).text) as components['schemas']['SessionView'];
+    const anonymous = JSON.parse((await agent.get('/api/v1/session')).text) as SessionViewContract;
     expect((await agent.postJson('/api/v1/auth/login', {username: user.username, password: 'initial-secret'},
         {'X-Surveyor-Api-Compatibility': anonymous.deployment.apiCompatibility})).status).toBe(200);
     const profiles = await userService.getProfilesForUser(user.id);
@@ -187,6 +212,7 @@ async function documentState(html: string): Promise<FrontendBootstrap> {
     return decodeBootstrap(JSON.parse(value));
 }
 
+/** Read one actual admitted workflow document in English, require private no-store and decode its emitted bootstrap. */
 async function workflowDocument(actor: Actor, suffix: string) {
     const response = await actor.agent.get('/users/' + suffix + '?locale=en');
     expect(response.status).toBe(200);
@@ -201,6 +227,8 @@ function apiReceipt(state: Pick<FrontendBootstrap, 'session'>): Record<string, s
         'X-Surveyor-Api-Compatibility': state.session.deployment.apiCompatibility, 'X-Surveyor-Locale': state.session.locale};
 }
 
+/** Select the declared JSON mutation for the workflow with current document/Session evidence and assert its expected transport status.
+ * Return consumed response text for semantic completion checks; the helper performs no retry or postcommit actor substitution. */
 async function postWorkflow(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>, expectedStatus = 200) {
     const response = suffix === 'account/delete'
         ? await actor.agent.deleteJson('/api/v1/account', fields, apiReceipt(state))
@@ -215,6 +243,7 @@ function previewRequest(actor: Actor, state: Pick<FrontendBootstrap, 'session'>,
     return actor.agent.postJson('/api/v1/profiles/migration/preview', {token}, apiReceipt(state));
 }
 
+/** Request the real token preview, require private successful delivery and parse its limited admitted/denied union. */
 async function previewMigration(actor: Actor, state: Pick<FrontendBootstrap, 'session'>, token: string) {
     const response = await previewRequest(actor, state, token);
     expect(response.status).toBe(200);
@@ -222,7 +251,8 @@ async function previewMigration(actor: Actor, state: Pick<FrontendBootstrap, 'se
     return {response, preview: JSON.parse(response.text) as Preview};
 }
 
-async function sessionOf(actor: Actor): Promise<components['schemas']['SessionView']> {
+/** Read the current public Session projection through the actual actor cookie, requiring successful delivery before decoding. */
+async function sessionOf(actor: Actor): Promise<SessionViewContract> {
     const response = await actor.agent.get('/api/v1/session');
     expect(response.status).toBe(200);
     return JSON.parse(response.text);
@@ -234,13 +264,17 @@ async function issueMigrationToken(actor: Actor) {
     const state = {session: await sessionOf(actor)};
     const response = await actor.agent.postEmpty('/api/v1/profiles/migration/token', apiReceipt(state));
     expect(response.status).toBe(200);
-    const result = JSON.parse(response.text) as components['schemas']['ProfileMigrationToken'];
+    const result = JSON.parse(response.text) as ProfileMigrationTokenContract;
     expect(contractValidator('ProfileMigrationToken')(result)).toBe(true);
     expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(result.token);
     return {state, token: result.token};
 }
 
+/** Register actual token, transfer and deletion journeys with independent identities or explicitly compatible committed account cohorts. */
 describe('shared profile workflows through versioned SPA commands and initial document entry', () => {
+
+    /** Compare native document token rotation, read-only warm entry and deliberate generated token issuance for account/guest owners.
+     * Each result is checked against the actual saved token, without conflating document entry with a warm read. */
     it.each(['account', 'guest'] as const)('keeps document, warm and explicit token issuance distinct for %s', withIntegrationDatabaseFixture(async function ownsTokenStages(kind) {
         const actor = kind === 'account' ? await accountActor('nonconsuming-source') : await guestActor();
         const before = (await userService.getProfileById(actor.profileId))!.migrationToken;
@@ -268,6 +302,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(first.response.text).not.toContain('/profile/migrate/show?token=');
     }));
 
+    /** Preview a real account/guest migration capability as another logged-in account and compare the exact approved narrow fields.
+     * Token ownership, recipient active selection and absence of cleanup mail remain unchanged by this read-only operation. */
     it.each(['account', 'guest'] as const)('previews explicit %s fields without transferring ownership or serializing private relations', withIntegrationDatabaseFixture(async function previewsOnly(kind) {
         const source = kind === 'account' ? await accountActor('nonconsuming-source') : await guestActor('Preview <b>source</b>');
         const recipient = await accountActor('nonconsuming-recipient');
@@ -293,6 +329,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
     }));
 
+    /** Compare invalid capability preview with account-only guest admission through actual document/API routes.
+     * The limited denial and redirect leave both real principals and the recipient's selected Profile intact. */
     it('rejects an invalid preview token and account-only guest entry without changing either identity', withIntegrationDatabaseFixture(async function rejectsPreviewAdmission() {
         const recipient = await accountActor('nonconsuming-recipient');
         const guest = await guestActor();
@@ -308,6 +346,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
     }));
 
+    /** Transfer actual guest/last-account/retained-account ownership and compare the exact corresponding cleanup completion.
+     * The used capability is consumed once while recipient selection remains its own existing Profile. */
     it.each([
         {owner: 'guest', key: 'profile.migrationCompletedGuestDeleted', suffix: 'Previous guest account permanently deleted!'},
         {owner: 'account-deleted', key: 'profile.migrationCompletedAccountDeleted', suffix: 'Previous user account permanently deleted!'},
@@ -325,7 +365,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
 
         // The shared transfer commits previous-owner cleanup with its prepared
         // completion. Separate real-ORM cases exercise competing capabilities.
-        const completion = JSON.parse(response.text) as components['schemas']['ProfileWorkflowCompletion'];
+        const completion = JSON.parse(response.text) as ProfileWorkflowCompletionContract;
         expect(completion).toMatchObject({destination: '/users/profile/manage',
             resultingContext: entry.state.session.context, notice: {kind: 'success', messageKey: candidate.key}, redirect: null});
         expect(completion).not.toHaveProperty('message');
@@ -347,6 +387,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
     }));
 
+    /** Persist only a partial legacy metadata pair, then execute real transfer with the derived admitted context.
+     * Completion/header/current Session agree without repairing or rotating those stored historical fields incidentally. */
     it('confirms transfer in the admitted derived context when a stored legacy metadata pair is partial', withIntegrationDatabaseFixture(async function preservesLegacyCompletionScope() {
         const source = await guestActor();
         const recipient = await accountActor();
@@ -368,7 +410,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(entry.state.session.context).not.toBe(partialContext);
         const response = await postWorkflow(recipient, 'profile/migrate/execute', entry.state,
             {token: issued.state.profileWorkflow.token});
-        const completion = JSON.parse(response.text) as components['schemas']['ProfileWorkflowCompletion'];
+        const completion = JSON.parse(response.text) as ProfileWorkflowCompletionContract;
         expect(completion.resultingContext).toBe(entry.state.session.context);
         expect(response.headers.get('X-Surveyor-Context')).toBe(entry.state.session.context);
         expect((await sessionOf(recipient)).context).toBe(completion.resultingContext);
@@ -381,12 +423,16 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(after.frontendCsrfToken).toBeUndefined();
     }));
 
+    /** Reject only the prepared external delivery receipt after a real transfer/previous-owner cleanup.
+     * Successful completion must retain the consumed token, recipient ownership and current Session despite that later failure. */
     it('confirms transfer and required cleanup despite a later external delivery failure', withIntegrationDatabaseFixture(async function confirmsCommittedTransfer() {
         const source = await accountActor();
         const recipient = await accountActor();
         const issued = await issueMigrationToken(source);
         const entry = {state: {session: await sessionOf(recipient)}};
         const prepare = vi.mocked(emailOwner.prepareMigrationEmail).getMockImplementation()!;
+
+        /** Retain real mail preparation and replace only the returned receipt's delivery promise with a controlled rejection. */
         vi.mocked(emailOwner.prepareMigrationEmail).mockImplementationOnce(function prepareFailedDelivery(...args) {
             prepare(...args);
             return {deliver: vi.fn().mockRejectedValue(new Error('Controlled external delivery failure'))};
@@ -399,6 +445,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
     }));
 
+    /** Forge each authored context/CSRF/compatibility/origin class through real deactivation requests on a fresh Session.
+     * Rejections must preserve saved ownership/account state and request no deletion notice. */
     it('rejects every read-only forged transport class before profile deactivation', withIntegrationDatabaseFixture(async function guardsJsonTransport() {
         const actor = await accountActor('transport-rejections');
         const state = {session: await sessionOf(actor)};
@@ -418,6 +466,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         }
     }));
 
+    /** Switch the real selected Profile, then submit deactivation with the formerly admitted context.
+     * The stale command must reject before changing the earlier Profile/account or preparing deletion mail. */
     it('rejects a formerly admitted actor after a real selected-Profile switch', withIntegrationDatabaseFixture(async function guardsStoredActor() {
         const actor = await accountActor();
         const state = {session: await sessionOf(actor)};
@@ -430,6 +480,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
     }));
 
+    /** Submit wrong Profile-name/account-username confirmation through each generated destructive command.
+     * Require the specific private-safe400 problem and unchanged saved ownership rather than relying on response status alone. */
     it.each(['profile/delete', 'account/delete'] as const)('rejects wrong confirmation before shared mutation for %s',
         withIntegrationDatabaseFixture(async function retainsConfirmationFailure(suffix) {
             const actor = await accountActor();
@@ -449,6 +501,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
             expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
         }));
 
+    /** Deactivate the selected Profile while a saved sibling is the account default.
+     * Ownership/default detaches but participation history stays; the actual Session selects the remaining default with a new context. */
     it('deactivates the selected profile and chooses the existing remaining default', withIntegrationDatabaseFixture(async function selectsRemainingDefault() {
         const actor = await accountActor();
         const sibling = await userService.createProfile(actor.userId!, 'Remaining default');
@@ -458,7 +512,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
 
         // Profile records remain as shared participation history. Only ownership,
         // personal default status and the active selection follow shared deletion.
-        const completion = JSON.parse(response.text) as components['schemas']['ProfileWorkflowCompletion'];
+        const completion = JSON.parse(response.text) as ProfileWorkflowCompletionContract;
         expect(contractValidator('ProfileWorkflowCompletion')(completion)).toBe(true);
         expect(completion).toMatchObject({destination: '/users/profile/manage', redirect: null,
             notice: {kind: 'success', messageKey: 'profile.deactivationCompleted'}});
@@ -470,6 +524,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
     }));
 
+    /** Deactivate an account's last Profile and compare the actual account cleanup, detached history and anonymous Session.
+     * The completion uses local sign-out and one deletion notice without claiming provider-delivery behavior. */
     it('completes final-profile deactivation with local sign-out while preserving the detached profile', withIntegrationDatabaseFixture(async function completesFinalProfile() {
         const actor = await accountActor();
         const document = await workflowDocument(actor, 'profile/delete');
@@ -484,6 +540,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await sessionOf(actor)).kind).toBe('anonymous');
     }));
 
+    /** Delete the admitted account/guest through its generated command and retain the exact semantic completion.
+     * Reload current Session and actual User/Guest absence to verify loss of local authority separately from provider/mail delivery. */
     it.each(['account', 'guest'] as const)('deletes the admitted %s identity and clears its real HTTP authority',
         withIntegrationDatabaseFixture(async function deletesNativeAccount(kind) {
             const actor = kind === 'account' ? await accountActor() : await guestActor();
@@ -492,7 +550,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
 
             // The original logout owner selects this destination. No provider or
             // mail-delivery guarantee is inferred from its local fixture result.
-            const completion = JSON.parse(response.text) as components['schemas']['ProfileWorkflowCompletion'];
+            const completion = JSON.parse(response.text) as ProfileWorkflowCompletionContract;
             expect(contractValidator('ProfileWorkflowCompletion')(completion)).toBe(true);
             expect(completion).toMatchObject({destination: '/', redirect: null,
                 notice: {kind: 'success', messageKey: 'profile.accountDeleted'}});

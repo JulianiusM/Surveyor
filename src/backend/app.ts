@@ -40,8 +40,8 @@ import eventRouter from './routes/event';
 import helpRouter from './routes/help';
 import guestsRouter from './routes/guests';
 import {admitFrontendDocument, renderFrontendError} from './middleware/frontendDocuments';
-import {APIError} from './modules/lib/apiError';
-import {createAccessLogger} from './modules/lib/http';
+import {APIError} from './modules/lib/errors';
+import {createAccessLogger} from './modules/lib/transport/http';
 
 const app = express();
 app.disable("x-powered-by");
@@ -66,6 +66,8 @@ app.use('/app', createFrontendAssets(path.resolve(__dirname, '../../dist/public/
 
 // An old document may request a chunk removed by a release. Keep missing assets
 // outside document rendering so its recovery can observe the real failed load.
+
+/** End an unmatched frontend asset request with uncached 404 so a removed release chunk cannot become a document response. */
 app.use('/app', function missingFrontendAsset(_req, res) {
     res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
 });
@@ -98,6 +100,8 @@ app.use(flash());
 // The API owns structured expiry/errors; document admission uses the same actor
 // owner before the domain routers without adding a second session lifecycle.
 app.use('/api', apiRouter);
+
+/** Report that the initialized HTTP application is reachable without creating a Session or running a feature/database probe. */
 app.get('/healthz', (_req, res) => res.status(200).send('ok'));
 
 // Admit documents once before the established domain branches. Each router owns
@@ -113,7 +117,7 @@ app.use('/event', eventRouter);
 app.use('/help', helpRouter);
 app.use('/guest', guestsRouter);
 
-// catch 404 and forward to error handler
+/** Forward unmatched application requests to the existing document/API error pipeline with their established 404 category. */
 app.use(function (req: Request, res: Response, next: NextFunction) {
     next(new APIError('Not found', {}, 404));
 });

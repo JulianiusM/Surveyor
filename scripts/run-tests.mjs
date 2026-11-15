@@ -1,5 +1,13 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
+/**
+ * Owns selection and orchestration of authored test layers through their existing Node, Vitest and Playwright runners.
+ * Feature/tier commands discover exact source inventories; complete execution reserves bounded worker lanes, isolates
+ * runtime/cache/report outputs and preserves every native child result before report-only Vitest replay. Explicit private
+ * database targets permit concurrent schema owners, otherwise resetters remain serialized. Advisory documentation results
+ * retain separate verdicts. This runner schedules work; it grants no database authority or agent verification allowance.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -12,7 +20,11 @@ export const suitePolicy = JSON.parse(fs.readFileSync(path.join(repository, 'tes
 const testTiers = new Set(['ci', 'full']);
 const browserControls = new Set(['--workers', '--retries', '--output']);
 
-/** Assign each file to one test concern; unmatched/new files stay in the infrastructure bundle. */
+/**
+ * Select one feature concern for filename using the policy's ordered basename fragments.
+ * The first matching concern wins; unmatched/new files remain in infrastructure rather than disappearing from discovery.
+ * This label supports selection only and does not change a file's runner layer or fixture/database requirements.
+ */
 export function featureForTest(filename) {
 
     // Ordered concerns give shared files one owner rather than duplicating them across bundles.
@@ -23,11 +35,19 @@ export function featureForTest(filename) {
     return 'infrastructure';
 }
 
-/** Discover authored cases only; browser and persistence layers remain explicit in the resulting inventory. */
+/**
+ * Discover authored spec files beneath the four application test roots and attach explicit runner/feature/CI metadata.
+ * Preserve database-free integration exceptions and exact reviewed nightly exclusions from suitePolicy. Return sorted
+ * file records without importing tests or claiming runtime case counts; browser/persistence boundaries remain visible.
+ */
 export function testInventory() {
     const entries = [];
 
-    /** Walk only authored test roots and assign the existing runner/fixture boundary to each file. */
+    /**
+     * Walk one repository-relative authored test directory and append supported spec-file records.
+     * Recurse into nested folders so new files retain discovery; runner assignment follows explicit path/policy boundaries,
+     * while exact nightly entries affect routine CI selection without removing files from the complete inventory.
+     */
     function visit(directory) {
         for (const entry of fs.readdirSync(path.join(repository, directory), {withFileTypes: true})) {
             const filename = directory + '/' + entry.name;
@@ -54,7 +74,11 @@ export function testInventory() {
     return entries.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-/** Selection never drops an unknown/new Vitest file; only exact reviewed nightly entries leave routine CI. */
+/**
+ * Filter the authored inventory by admitted tier, optional feature/group and optional runner layers.
+ * complete selects the tooling/documentation-inclusive inventory; feature selection also includes its explicit shared
+ * witnesses. Invalid tier/feature/group throws before execution, and exact policy exclusions alone reduce routine CI.
+ */
 export function selectTests({tier = 'full', feature, group, layers, complete = false} = {}) {
 
     // Reject misspelled selection before it can produce a misleading successful empty run.
@@ -68,11 +92,20 @@ export function selectTests({tier = 'full', feature, group, layers, complete = f
         && (!layers || layers.includes(entry.layer)));
 }
 
-/** Enumerate the whole workload while keeping advisory results outside application acceptance. */
+/**
+ * Extend application discovery with authored Node tooling and documentation content/browser files.
+ * Tag advisory entries and exact nightly tooling independently from feature/layer identity, returning one sorted workload.
+ * Discovery performs no framework registration; advisory status informs result separation rather than dropping that work.
+ */
 export function completeTestInventory() {
     const entries = testInventory();
     const advisoryFiles = new Set(suitePolicy.advisoryToolingFiles);
     const nightlyTooling = new Set(suitePolicy.nightlyTooling);
+
+    /**
+     * Read an optional tooling/documentation root recursively and append supported test files with their actual lane.
+     * Missing optional roots contribute nothing; documentation and declared advisory tooling remain visibly advisory.
+     */
     function visit(directory) {
         if (!fs.existsSync(path.join(repository, directory))) return;
         for (const entry of fs.readdirSync(path.join(repository, directory), {withFileTypes: true})) {
@@ -94,16 +127,28 @@ export function completeTestInventory() {
     return entries.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-/** Await natural child close, recording launch failure without dropping other admitted complete-run lanes. */
+/**
+ * Spawn one Node child for the supplied label/arguments/environment and await its natural close.
+ * Inherit output, retain monotonic/native completion evidence and append/persist a stage when execution is supplied.
+ * Resolve false for launch, nonzero/signal or report-write failure without truncating another admitted lane's child.
+ */
 async function runNode(label, arguments_, environment, execution) {
     console.log('\nRunning ' + label);
     const began = performance.now();
     const startedAt = new Date().toISOString();
+
+    /**
+     * Own this child's completion promise until its process and inherited output have closed.
+     * Launch errors are retained for the same final completion path rather than releasing capacity on an error event.
+     */
     return new Promise(function ownChildCompletion(resolve) {
         let child;
         let launchError;
 
-        /** Record failure only after the child and inherited output have closed. */
+        /**
+         * Record the native code/signal and elapsed lifetime for this child, then resolve its actual orchestration verdict.
+         * A stage-persistence error is recorded as failure rather than turning a successful child exit into complete evidence.
+         */
         function complete(code, signal) {
             const stage = {label, command: ['node', ...arguments_], startedAt, finishedAt: new Date().toISOString(),
                 elapsedMs: Math.round(performance.now() - began), exitCode: code, signal,
@@ -132,7 +177,11 @@ async function runNode(label, arguments_, environment, execution) {
     });
 }
 
-/** Preserve completed stages without treating an advisory finding as application failure. */
+/**
+ * Write the current execution receipt without its private report-path/monotonic timer fields.
+ * Recompute elapsed time and create the report parent as needed; filesystem failures propagate to the caller that owns
+ * the stage/lane. Persisting a receipt does not itself classify a native or advisory test result as passed.
+ */
 function persistExecution(execution) {
     const {reportFile, monotonicStart, ...report} = execution;
     report.elapsedMs = Math.round(performance.now() - monotonicStart);
@@ -140,14 +189,22 @@ function persistExecution(execution) {
     fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + '\n');
 }
 
-/** Npm supplies its own portable CLI path; never guess its installation layout or shell-quote user arguments. */
+/**
+ * Build the Node argument vector for one existing npm script using npm's supplied executable path.
+ * Missing/unavailable npm invocation context throws rather than guessing a global package-manager installation.
+ * The returned argv is passed directly to Node, retaining arguments without shell interpolation.
+ */
 function npmArguments(command) {
     const cli = process.env.npm_execpath;
     if (!cli || !fs.existsSync(cli)) throw new Error('Invoke execution through npm run test:feature, test:ci or test:all');
     return [cli, 'run', command];
 }
 
-/** Parse only orchestration options; runner-specific flags are forwarded unchanged after selection. */
+/**
+ * Parse the requested mode, tier, feature/group and prepared flag while retaining framework-specific forward arguments.
+ * A double dash ends orchestration parsing; feature mode also accepts its first positional feature identity.
+ * Missing selected-option values throw, while later mode validation decides which forwarded controls that workload admits.
+ */
 function parseArguments(arguments_) {
     const options = {mode: arguments_[0] ?? 'list', tier: 'full', prepared: false, forward: []};
     for (let index = 1; index < arguments_.length; index++) {
@@ -169,7 +226,11 @@ function parseArguments(arguments_) {
     return options;
 }
 
-/** Preserve screenshots/traces across sequential browser lifetimes, including an explicit caller output root. */
+/**
+ * Build browser argv with a separately owned output directory for the selected layer.
+ * Treat an explicit caller output as the root; complete mode additionally selects the invocation's runId and one worker.
+ * Preserve other admitted controls, rejecting a missing output root instead of overlapping sequential screenshot/trace owners.
+ */
 function browserArguments(options, layer) {
     let output = 'test-results';
     const arguments_ = [];
@@ -189,7 +250,11 @@ function browserArguments(options, layer) {
     return [...arguments_, '--output', path.join(output, layer)];
 }
 
-/** Browser controls have no Vitest meaning; keep them out of mixed runs. */
+/**
+ * Remove Playwright-only worker/retry/output controls and their values from forwarded Vitest arguments.
+ * Preserve other tokens exactly for the selected framework; mixed-run admission has its own earlier validation.
+ * This projection does not invent test-name filters or narrow the selected file inventory.
+ */
 function vitestArguments(options) {
     const result = [];
     for (let index = 0; index < options.forward.length; index++) {
@@ -202,10 +267,21 @@ function vitestArguments(options) {
     return result;
 }
 
-/** Bound framework workers across complete-run lanes; waiting never cancels an admitted child. */
+/**
+ * Create a weighted reservation queue limiting concurrent framework workers to limit.
+ * acquire validates each positive integer weight and resolves with one idempotent release callback when capacity fits.
+ * Waiting work may pass an oversized earlier waiter when it fits; an admitted reservation remains held until its owner
+ * releases after child drain. This is concurrency accounting, not a timeout or permission to interrupt tests.
+ */
 function createWorkerCapacity(limit) {
     let used = 0;
     const waiting = [];
+
+    /**
+     * Scan queued reservations and admit each fitting weight into the current capacity budget.
+     * Remove admitted waiters before resolving them and hand out an idempotent release that returns capacity once,
+     * then reconsider pending work. Unfitting waiters remain queued rather than cancelling an active owner.
+     */
     function admit() {
         for (let index = 0; index < waiting.length;) {
             const next = waiting[index];
@@ -221,18 +297,40 @@ function createWorkerCapacity(limit) {
             });
         }
     }
-    return {acquire(weight) {
-        if (!Number.isInteger(weight) || weight < 1 || weight > limit) throw new RangeError('Invalid framework-worker reservation');
-        return new Promise(function queueWorkerReservation(resolve) { waiting.push({weight, resolve}); admit(); });
-    }};
+    return {
+
+        /**
+         * Queue the requested positive integer worker weight or reject invalid/out-of-budget reservations immediately.
+         * Resolve only when admit grants capacity, returning the release function owned by that exact reservation.
+         */
+        acquire(weight) {
+            if (!Number.isInteger(weight) || weight < 1 || weight > limit) throw new RangeError('Invalid framework-worker reservation');
+
+            /**
+             * Register this promise's resolver with its requested weight, then consider currently available capacity.
+             * The resolver is consumed only by admission; queueing itself does not start a framework or consume workers.
+             */
+            return new Promise(function queueWorkerReservation(resolve) { waiting.push({weight, resolve}); admit(); });
+        }
+    };
 }
 
-/** Balance historical case/hook costs; collection/transform time remains unresolved, and every selected file appears once. */
+/**
+ * Partition selected integration files greedily across count lanes using historical case/hook cost estimates.
+ * Validate explicit/fallback costs, rank expensive files first with stable path ties, then place each once in the
+ * lightest lane. Empty lanes are omitted; estimates deliberately exclude unresolved collection/transform overhead
+ * and therefore do not promise wall-clock duration or alter any test's framework budget.
+ */
 function integrationPartitions(files, count) {
     const costs = suitePolicy.integrationFileCostMs ?? {};
     const fallback = suitePolicy.integrationUnknownFileCostMs ?? 30_000;
     if (typeof costs !== 'object' || costs === null || Array.isArray(costs)
         || !Number.isFinite(fallback) || fallback <= 0) throw new Error('Invalid integration scheduling estimates');
+
+    /**
+     * Attach the selected file's explicit historical cost or the policy fallback after positive-finite validation.
+     * This estimate affects scheduling only; the entire file still runs through its existing framework owner.
+     */
     const ranked = files.map(function estimateSelectedFile(file) {
         const cost = Object.hasOwn(costs, file.path) ? costs[file.path] : fallback;
         if (!Number.isFinite(cost) || cost <= 0) throw new Error('Invalid scheduling estimate for ' + file.path);
@@ -247,7 +345,12 @@ function integrationPartitions(files, count) {
     return partitions.filter(partition => partition.files.length);
 }
 
-/** Validate externally owned targets without connecting, granting privileges or serializing credentials. */
+/**
+ * Parse optional externally supplied integration-target JSON and require exactly three complete, distinct target/account records.
+ * Check syntax and conservative case-folded schema/account separation from each other and the explicit browser target.
+ * Return normalized port strings or null when absent; no connection, privilege grant, physical-ownership proof or credential
+ * reporting occurs. The caller must already own authorization for the selected disposable databases.
+ */
 function integrationTargets(environment) {
     const raw = environment.SURVEYOR_TEST_DATABASES_JSON;
     if (raw === undefined) return null;
@@ -265,6 +368,12 @@ function integrationTargets(environment) {
     const accountNames = new Set([browserUser.toLowerCase()]);
     const browserHost = environment.E2E_DB_HOST ?? environment.DB_HOST ?? '127.0.0.1';
     const browserPort = String(environment.E2E_DB_PORT ?? environment.DB_PORT ?? '3306');
+
+    /**
+     * Validate one exact target record and reserve its logical host/port/schema/account identities for this run.
+     * Reject duplicates and browser collisions before any child can reset a target; aliases are conservatively caught
+     * by globally folded schema/account names, without claiming to resolve every physical server alias.
+     */
     return targets.map(function admitIntegrationTarget(target) {
         if (!target || typeof target !== 'object' || Array.isArray(target)
             || JSON.stringify(Object.keys(target).sort()) !== JSON.stringify(expected)
@@ -292,7 +401,11 @@ function integrationTargets(environment) {
     });
 }
 
-/** Give each settings/upload writer a private retained directory; the outer owner retires it after process drain. */
+/**
+ * Allocate one lane's settings/header/invoice paths beneath its invocation-owned report directory.
+ * Record ownership before creating directories and return an environment override for both application/E2E consumers.
+ * The runner retains these paths as evidence; an outer authorized cleanup owner may retire them after every child drains.
+ */
 function runtimeEnvironment(environment, reportDirectory, name, execution) {
     const directory = path.join(reportDirectory, 'runtime', name);
     const headers = path.join(directory, 'headers');
@@ -306,7 +419,11 @@ function runtimeEnvironment(environment, reportDirectory, name, execution) {
         E2E_HEADER_IMG_DIR: path.relative(repository, headers), E2E_INVOICE_DIR: path.relative(repository, invoices)};
 }
 
-/** Isolate both Vite result/optimizer caches and Vitest's independent persistent module cache. */
+/**
+ * Derive private Vite and persistent Vitest module cache paths for the supplied lane label.
+ * Record those directories in execution and return the Vite environment override plus module-cache argv value.
+ * Frameworks create/use their own cache contents; this helper neither shares another lane's cache nor cleans it early.
+ */
 function privateVitestCache(label, environment, reportDirectory, execution) {
     const directory = path.join(reportDirectory, 'vitest-cache', label);
     const vite = path.join(directory, 'vite');
@@ -315,7 +432,12 @@ function privateVitestCache(label, environment, reportDirectory, execution) {
     return {environment: {...environment, SURVEYOR_VITEST_CACHE_DIR: vite}, modules};
 }
 
-/** Reuse the ordinary browser configuration and report owners for both single and complete execution. */
+/**
+ * Run the selected browser layer through its existing Playwright configuration and file inventory.
+ * Give mixed/complete runs distinct native report/output locations, then run authentication-disabled E2E separately
+ * when selected. Await each child naturally and return its verdicts; source-serving mode receives its existing managed
+ * fixture flag, while actual fixture/database preparation remains owned by the chosen configuration and runner.
+ */
 async function runBrowserLayer(options, mode, selection, environment, execution, reportDirectory) {
     const results = [];
     const files = selection.filter(entry => entry.layer === mode && !entry.path.endsWith('/frontend-authentication-disabled.spec.ts'));
@@ -353,7 +475,12 @@ async function runBrowserLayer(options, mode, selection, environment, execution,
     return results;
 }
 
-/** Preserve the actual advisory verdict independently from application exit and from other concurrent advisory modes. */
+/**
+ * Execute one documentation-report mode and retain its actual fresh advisory summary under a separate owner.
+ * Remove an old summary before running, validate returned check verdict structure and record review-needed evidence
+ * for wrapper/report failures. These outcomes never overwrite application acceptance, and missing/malformed summary
+ * data is recorded as tooling error rather than silently treating the advisory wrapper's zero exit as a clean result.
+ */
 async function runAdvisoryMode(mode, reportRoot, environment, execution) {
     const report = path.join(reportRoot, `summary-${mode === '--tool-tests' ? 'tooling' : mode.slice(2)}.json`);
     execution.advisoryReports.push(report);
@@ -375,7 +502,12 @@ async function runAdvisoryMode(mode, reportRoot, environment, execution) {
     }
 }
 
-/** Record a finished workload without treating retained/advisory evidence as successful application behavior. */
+/**
+ * Finalize execution from actual application child verdicts and separately collected advisory review outcomes.
+ * Persist passed/failed/advisory-review-needed state and print the receipt location; only application failure sets
+ * unsuccessful process status. This records orchestration evidence without certifying report completeness or behavior
+ * beyond the native runners' actual outcomes.
+ */
 function finishExecution(execution, results) {
     execution.applicationStatus = results.some(result => !result) ? 'failed' : 'passed';
     execution.advisoryStatus = execution.advisoryChecks?.some(report => report.reviewNeeded) ? 'review-needed' : 'clean';
@@ -386,21 +518,29 @@ function finishExecution(execution, results) {
     if (execution.applicationStatus === 'failed') process.exitCode = 1;
 }
 
-/** Run all selected files once across bounded independent owners, then replay their Vitest blobs without executing tests. */
+/**
+ * Execute the complete selected workload across bounded independent application, integration, tooling and browser lanes.
+ * Isolate runtime/cache/report owners, use declared private schema targets when supplied, and otherwise serialize
+ * resetters before E2E. After Vitest children drain, replay their blobs for merged reporting/coverage without reexecuting
+ * cases; source-browser serving waits for all transform/cache writers. Collect all settled lane verdicts before finalizing.
+ */
 async function runCompleteExecution(options, selection, environment, execution, reportDirectory, targets) {
 
-    // Reserve the browser alongside the two client, three schema and one tooling
-    // workers; it must not wait for an unrelated disk-heavy schema lane to finish.
-    const capacity = createWorkerCapacity(7);
+    // Bound simultaneous native work under normal workstation load. The retained browser reservation must still
+    // leave room for the largest configured generator; every reservation lasts through its owner's child drain.
+    const maximumFrameworkWorkers = 4;
+    const capacity = createWorkerCapacity(maximumFrameworkWorkers);
     const databaseFreeWorkers = options.databaseFreeWorkers;
     const safeEnvironment = {...environment};
     delete safeEnvironment.SURVEYOR_TEST_DATABASES_JSON;
     const vitest = selection.filter(entry => ['database-free', 'integration'].includes(entry.layer));
     const freeFiles = vitest.filter(entry => entry.layer === 'database-free');
+    const generationFiles = freeFiles.filter(file => file.path === 'tests/unit/frontend-generation.spec.ts');
+    const ordinaryFreeFiles = freeFiles.filter(file => file.path !== 'tests/unit/frontend-generation.spec.ts');
     const partitions = integrationPartitions(vitest.filter(entry => entry.layer === 'integration'), targets?.length ?? 1);
     const blobDirectory = path.join(reportDirectory, 'vitest-blobs');
     fs.mkdirSync(blobDirectory, {recursive: true});
-    execution.lanes = []; execution.maximumFrameworkWorkers = 7;
+    execution.lanes = []; execution.maximumFrameworkWorkers = maximumFrameworkWorkers;
     execution.ownedRuntimeDirectories = []; execution.advisoryReports = []; execution.advisoryChecks = [];
     execution.cacheDirectories = [];
 
@@ -411,9 +551,12 @@ async function runCompleteExecution(options, selection, environment, execution, 
     execution.nativeModuleCacheEnabled = !inlineWindowsModules;
     execution.integrationIsolation = targets ? 'declared-separate-targets' : 'serialized-before-browser-resetters';
     execution.schedulingCostBasis = 'Historical Vitest JSON case/hook durations and an explicit fallback for unknown files; collection/transform cost is unresolved. These sums do not predict wall time.';
-    execution.vitestAssignments = [{label: 'database-free', files: freeFiles.map(file => file.path)},
+    execution.vitestAssignments = [{label: 'database-free', files: ordinaryFreeFiles.map(file => file.path)},
         ...partitions.map(partition => ({label: 'integration-' + partition.index, estimatedCaseHookMs: partition.caseHookMs,
-            files: partition.files.map(file => file.path)}))];
+            files: partition.files.map(file => file.path)})),
+        ...(generationFiles.length ? [{label: 'database-free-generation', files: generationFiles.map(file => file.path),
+            after: ['database-free', ...partitions.map(partition => 'integration-' + partition.index),
+                'tooling and advisory content']}] : [])];
     const isolated = runtimeEnvironment(safeEnvironment, reportDirectory, 'database-free', execution);
     Object.assign(isolated, {NODE_ENV: 'test', DB_HOST: '127.0.0.1', DB_PORT: '1', DB_USER: 'unconnected_fixture',
         DB_PASSWORD: 'unconnected_fixture', DB_NAME: 'surveyor_unconnected_test', TEST_DB_HOST: '127.0.0.1', TEST_DB_PORT: '1',
@@ -423,7 +566,11 @@ async function runCompleteExecution(options, selection, environment, execution, 
     const reportRoot = path.join(path.dirname(execution.reportFile), path.basename(execution.reportFile, '.json') + '-advisory');
     const advisoryLayers = new Set(selection.filter(entry => entry.advisory).map(entry => entry.layer));
 
-    /** Retain one reservation through the complete lane and every natural child close. */
+    /**
+     * Reserve weight workers for action, record label/lifetime and retain the reservation until the whole action settles.
+     * Capture orchestration exceptions as lane failure, then release exactly once and persist the final lane evidence.
+     * Child actions own their natural-close waits; this wrapper introduces no cancellation deadline.
+     */
     async function lane(label, weight, action) {
         const release = await capacity.acquire(weight);
         const record = {label, workers: weight, startedAt: new Date().toISOString(), status: 'running'};
@@ -443,7 +590,11 @@ async function runCompleteExecution(options, selection, environment, execution, 
     }
     const blobs = [];
 
-    /** Keep each native verdict and coverage/blob output private before later replay. */
+    /**
+     * Run one selected Vitest project/file shard with its private environment, worker count, JSON/blob and coverage paths.
+     * Register expected files before launch, skip an empty shard successfully and retain native completion for later merge.
+     * Windows complete mode disables persistent module snapshots while preserving framework isolation/transforms.
+     */
     async function runVitestLane(label, project, files, childEnvironment, workers) {
         if (!files.length) return true;
         const report = path.join(reportDirectory, label + '.json');
@@ -461,76 +612,136 @@ async function runCompleteExecution(options, selection, environment, execution, 
             '--coverage.reportsDirectory=' + path.join(reportDirectory, 'coverage-' + label)], cache.environment, execution);
     }
     const databaseFree = lane('database-free', databaseFreeWorkers,
-        () => runVitestLane('database-free', 'database-free', freeFiles, isolated, databaseFreeWorkers));
-    const integration = partitions.map(function startIntegrationPartition(partition) {
-        return lane('integration-' + partition.index, 1, function executeIntegrationPartition() {
-            const childEnvironment = runtimeEnvironment(safeEnvironment, reportDirectory, 'integration-' + partition.index, execution);
-            const target = targets?.[partition.index];
-            if (target) Object.assign(childEnvironment, {NODE_ENV: 'test', DB_TYPE: target.type, TEST_DB_TYPE: target.type,
-                DB_HOST: target.host, DB_PORT: target.port, DB_USER: target.user, DB_PASSWORD: target.password, DB_NAME: target.database,
-                TEST_DB_HOST: target.host, TEST_DB_PORT: target.port, TEST_DB_USER: target.user, TEST_DB_PASSWORD: target.password,
-                TEST_DB_NAME: target.database, TEST_DB_LOGGING: 'false', PERMISSION_REVIEW_DISPOSABLE_DB: target.database,
-                E2E_DB_TYPE: target.type, E2E_DB_HOST: target.host, E2E_DB_PORT: target.port,
-                E2E_DB_USER: target.user, E2E_DB_PASSWORD: target.password, E2E_DB_NAME: target.database});
-            return runVitestLane('integration-' + partition.index, 'integration', partition.files, childEnvironment, 1);
+        () => runVitestLane('database-free', 'database-free', ordinaryFreeFiles, isolated, databaseFreeWorkers));
+    const integration = partitions.map(
+
+        /**
+         * Schedule this exact integration partition as one worker reservation with its stable partition label.
+         * The partition retains every assigned file once; its optional target is selected by the same lane index.
+         */
+        function startIntegrationPartition(partition) {
+            return lane('integration-' + partition.index, 1,
+
+                /**
+                 * Build this schema lane's private runtime environment and apply its explicitly declared connection target.
+                 * Apply selected target credentials only to this lane's override, then run its assigned files on one worker.
+                 * No target is created or authorized here; absent target metadata preserves the legacy serialized path.
+                 */
+                function executeIntegrationPartition() {
+                    const childEnvironment = runtimeEnvironment(safeEnvironment, reportDirectory, 'integration-' + partition.index, execution);
+                    const target = targets?.[partition.index];
+                    if (target) Object.assign(childEnvironment, {NODE_ENV: 'test', DB_TYPE: target.type, TEST_DB_TYPE: target.type,
+                        DB_HOST: target.host, DB_PORT: target.port, DB_USER: target.user, DB_PASSWORD: target.password, DB_NAME: target.database,
+                        TEST_DB_HOST: target.host, TEST_DB_PORT: target.port, TEST_DB_USER: target.user, TEST_DB_PASSWORD: target.password,
+                        TEST_DB_NAME: target.database, TEST_DB_LOGGING: 'false', PERMISSION_REVIEW_DISPOSABLE_DB: target.database,
+                        E2E_DB_TYPE: target.type, E2E_DB_HOST: target.host, E2E_DB_PORT: target.port,
+                        E2E_DB_USER: target.user, E2E_DB_PASSWORD: target.password, E2E_DB_NAME: target.database});
+                    return runVitestLane('integration-' + partition.index, 'integration', partition.files, childEnvironment, 1);
+                });
         });
-    });
-    const vitestFinished = Promise.allSettled([databaseFree, ...integration]);
+    const otherVitestFinished = Promise.allSettled([databaseFree, ...integration]);
 
     // Keep required and advisory Node/content work in one reserved lane. Source
     // serving still waits for every cache writer, including these children.
-    const tooling = lane('tooling and advisory content', 1, async function executeToolingAndContent() {
-        let passed = true;
-        const files = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory).map(entry => entry.path);
-        if (files.length) {
-            const report = path.join(reportDirectory, 'tooling.xml');
-            execution.frameworkReports.push({runner: 'node-tooling', report});
-            passed = await runNode('application tooling', ['--test', '--test-concurrency=1', '--test-reporter=tap',
-                '--test-reporter-destination=stdout', '--test-reporter=junit', '--test-reporter-destination=' + report, ...files], isolated, execution);
-        }
-        if (advisoryLayers.has('node-tooling')) await runAdvisoryMode('--tool-tests', reportRoot, isolated, execution);
-        if (advisoryLayers.has('documentation-vitest')) await runAdvisoryMode('--content', reportRoot, isolated, execution);
-        return passed;
-    });
-    const merged = vitestFinished.then(function beginCompletedVitestReplay() {
-        return lane('Vitest report replay', 1, async function replayCompletedVitestBlobs() {
-            const missing = blobs.filter(blob => !fs.existsSync(blob));
-            execution.missingVitestBlobs = missing;
-            if (!blobs.length || missing.length === blobs.length) return false;
-            const report = path.join(reportDirectory, 'vitest.json');
-            const cache = privateVitestCache('replay', safeEnvironment, reportDirectory, execution);
-            execution.frameworkReports.push({runner: 'vitest', kind: 'vitest', role: 'merged', report,
-                expectedFiles: vitest.map(file => file.path)});
-            persistExecution(execution);
-            const replayed = await runNode('Vitest report replay', ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.mts',
-                '--merge-reports=' + blobDirectory, '--reporter=default', '--reporter=json', '--outputFile.json=' + report,
-                '--coverage', '--fsModuleCachePath=' + cache.modules,
-                '--coverage.reportsDirectory=' + path.join(reportDirectory, 'coverage')], cache.environment, execution);
-            return replayed && !missing.length;
+    const tooling = lane('tooling and advisory content', 1,
+
+        /**
+         * Run required Node tooling followed by selected advisory tooling/content under one retained worker reservation.
+         * Required native status determines this lane's application verdict; advisory summaries retain their separate
+         * review outcome. All children finish before source-serving browser work may share their transform environment.
+         */
+        async function executeToolingAndContent() {
+            let passed = true;
+            const files = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory).map(entry => entry.path);
+            if (files.length) {
+                const report = path.join(reportDirectory, 'tooling.xml');
+                execution.frameworkReports.push({runner: 'node-tooling', report});
+                passed = await runNode('application tooling', ['--test', '--test-concurrency=1', '--test-reporter=tap',
+                    '--test-reporter-destination=stdout', '--test-reporter=junit', '--test-reporter-destination=' + report, ...files], isolated, execution);
+            }
+            if (advisoryLayers.has('node-tooling')) await runAdvisoryMode('--tool-tests', reportRoot, isolated, execution);
+            if (advisoryLayers.has('documentation-vitest')) await runAdvisoryMode('--content', reportRoot, isolated, execution);
+            return passed;
         });
-    });
-    const browsers = lane('browsers', 1, async function executeBrowserLane() {
-        const results = await runBrowserLayer(options, 'client-browser', selection, safeEnvironment, execution, reportDirectory);
 
-        // Without independently declared targets, preserve the old resetter
-        // serialization even if dotenv would otherwise select the same schema.
-        if (!targets) await Promise.allSettled(integration);
-        results.push(...await runBrowserLayer(options, 'e2e', selection, safeEnvironment, execution, reportDirectory));
-        if (advisoryLayers.has('documentation-browser')) await runAdvisoryMode('--browser', reportRoot, safeEnvironment, execution);
+    // The generator's real compiler children start after other Vitest and tooling
+    // writers drain. Wait outside the reservation so dependencies retain capacity.
+    const generation = generationFiles.length ? Promise.allSettled([otherVitestFinished, tooling]).then(
 
-        // Source-serving Vite must not share live transform/cache writers with
-        // the Vitest children or their no-reexecution coverage replay.
-        await vitestFinished;
-        await merged;
-        await tooling;
-        results.push(...await runBrowserLayer(options, 'source-browser', selection, safeEnvironment, execution, reportDirectory));
-        return results.every(Boolean);
-    });
-    const completed = await Promise.allSettled([databaseFree, ...integration, tooling, merged, browsers]);
+        /**
+         * Run the selected generator owner once in its existing database-free project after its dependencies settle.
+         * Preserve native budgets and configured worker count, with separate cache, coverage and blob ownership.
+         * A failed earlier lane does not suppress this selected file or its eventual merged evidence.
+         */
+        function beginTrailingGeneration() {
+            return lane('database-free-generation', databaseFreeWorkers,
+                () => runVitestLane('database-free-generation', 'database-free', generationFiles, isolated, databaseFreeWorkers));
+        }) : Promise.resolve(true);
+    const vitestFinished = Promise.allSettled([otherVitestFinished, generation]);
+    const merged = vitestFinished.then(
+
+        /**
+         * Request the report-replay lane only after all Vitest test shards have settled naturally.
+         * Replay has its own reservation and reports; it consumes completed blob evidence without rerunning test cases.
+         */
+        function beginCompletedVitestReplay() {
+            return lane('Vitest report replay', 1,
+
+                /**
+                 * Merge existing Vitest blobs and coverage with the framework's report-only mode and isolated cache.
+                 * Record missing shard blobs, fail if none exist and retain failure when any expected blob is absent.
+                 * Register the full expected Vitest file set before invoking replay so merged evidence has an explicit scope.
+                 */
+                async function replayCompletedVitestBlobs() {
+                    const missing = blobs.filter(blob => !fs.existsSync(blob));
+                    execution.missingVitestBlobs = missing;
+                    if (!blobs.length || missing.length === blobs.length) return false;
+                    const report = path.join(reportDirectory, 'vitest.json');
+                    const cache = privateVitestCache('replay', safeEnvironment, reportDirectory, execution);
+                    execution.frameworkReports.push({runner: 'vitest', kind: 'vitest', role: 'merged', report,
+                        expectedFiles: vitest.map(file => file.path)});
+                    persistExecution(execution);
+                    const replayed = await runNode('Vitest report replay', ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.mts',
+                        '--merge-reports=' + blobDirectory, '--reporter=default', '--reporter=json', '--outputFile.json=' + report,
+                        '--coverage', '--fsModuleCachePath=' + cache.modules,
+                        '--coverage.reportsDirectory=' + path.join(reportDirectory, 'coverage')], cache.environment, execution);
+                    return replayed && !missing.length;
+                });
+        });
+    const browsers = lane('browsers', 1,
+
+        /**
+         * Run built-client, E2E and selected advisory browser work before the managed source-browser phase.
+         * Without private schema targets, await integration resetters before E2E; always drain Vitest, replay and
+         * tooling cache writers before source-serving Vite starts. Return only required browser native verdicts.
+         */
+        async function executeBrowserLane() {
+            const results = await runBrowserLayer(options, 'client-browser', selection, safeEnvironment, execution, reportDirectory);
+
+            // Without independently declared targets, preserve the old resetter
+            // serialization even if dotenv would otherwise select the same schema.
+            if (!targets) await Promise.allSettled(integration);
+            results.push(...await runBrowserLayer(options, 'e2e', selection, safeEnvironment, execution, reportDirectory));
+            if (advisoryLayers.has('documentation-browser')) await runAdvisoryMode('--browser', reportRoot, safeEnvironment, execution);
+
+            // Source-serving Vite must not share live transform/cache writers with
+            // the Vitest children or their no-reexecution coverage replay.
+            await vitestFinished;
+            await merged;
+            await tooling;
+            results.push(...await runBrowserLayer(options, 'source-browser', selection, safeEnvironment, execution, reportDirectory));
+            return results.every(Boolean);
+        });
+    const completed = await Promise.allSettled([databaseFree, ...integration, generation, tooling, merged, browsers]);
     finishExecution(execution, completed.map(result => result.status === 'fulfilled' && result.value === true));
 }
 
-/** Execute explicit tiers through the existing runners; full/nightly overrides any inherited CI selection. */
+/**
+ * Validate the requested mode/selection, prepare generated/build/test contracts when needed and execute its runner path.
+ * List mode only prints inventory; complete mode forces full scope, rejects narrowing controls and creates unique receipt
+ * ownership before workload launch. Focused modes retain selected framework flags and explicit MySQL witnesses. Every
+ * child result reaches the same final receipt, while prerequisite failure is recorded before any dependent tests start.
+ */
 async function main(arguments_) {
     const options = parseArguments(arguments_);
     if (!testTiers.has(options.tier)) throw new RangeError('Test tier must be ci or full');
@@ -547,8 +758,8 @@ async function main(arguments_) {
     const targets = options.mode === 'all' ? integrationTargets(environment) : null;
     delete environment.SURVEYOR_TEST_DATABASES_JSON;
     if (options.mode === 'all') {
-        const workers = environment.SURVEYOR_DATABASE_FREE_WORKERS ?? '2';
-        if (!['2', '3'].includes(workers)) throw new Error('SURVEYOR_DATABASE_FREE_WORKERS must explicitly be 2 or 3');
+        const workers = environment.SURVEYOR_DATABASE_FREE_WORKERS ?? '1';
+        if (!['1', '2', '3'].includes(workers)) throw new Error('SURVEYOR_DATABASE_FREE_WORKERS must explicitly be 1, 2 or 3');
         options.databaseFreeWorkers = Number(workers);
     }
     if (options.mode === 'list') {
@@ -631,9 +842,17 @@ async function main(arguments_) {
         // The complete first-engine run still exercises every case in these files.
         if (!selection.length) throw new Error('No MySQL compatibility witnesses selected');
         execution.testNamePattern = '\\[mysql\\]';
+        execution.cacheDirectories = [];
+        const cache = privateVitestCache('mysql', environment, reportDirectory, execution);
+        const inlineWindowsModules = process.platform === 'win32';
+        execution.nativeModuleCacheEnabled = !inlineWindowsModules;
+        persistExecution(execution);
+
+        // Match complete-run cache ownership and Windows IPC delivery while retaining native persistent caching elsewhere.
         results.push(await runNode('MySQL compatibility', ['node_modules/vitest/vitest.mjs', 'run', '--config',
             'vitest.config.mts', '--project=integration', ...selection.map(entry => entry.path),
-            '--testNamePattern=\\[mysql\\]', ...vitestArguments(options)], environment, execution));
+            '--testNamePattern=\\[mysql\\]', ...vitestArguments(options), '--fsModuleCachePath=' + cache.modules,
+            ...(inlineWindowsModules ? ['--fsModuleCache=false'] : [])], cache.environment, execution));
     }
     if (['feature', 'vitest', 'all'].includes(options.mode)) {
         const report = path.join(reportDirectory, 'vitest.json');

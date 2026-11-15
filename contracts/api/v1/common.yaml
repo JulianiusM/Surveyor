@@ -1,4 +1,24 @@
+# Owns neutral API contracts reused across feature modules: identities, admission, errors, metadata and list creation.
+# Backend and browser generation consume these exact schemas and shared comparison/context header definitions.
+# Feature contracts reference these owners rather than copying common wire shapes or borrowing another feature's name.
+# Declared structure and safe projections complement the server's independent authorization and business operations.
 schemas:
+  ApiRetryPolicy:
+    description: Authored operation retry classification. Transport callers retain deliberate manual resubmission and never infer retry safety from HTTP spelling alone.
+    type: string
+    enum: [read, natural-idempotent, reconcile-only]
+  ApiPrecondition:
+    description: Authored comparison-evidence family for an operation. Selecting a family does not replace current server authorization or business admission.
+    type: string
+    enum: [none, metadata, item, order, settings]
+  ApiCommandPolicy:
+    description: Shared required fields of x-surveyor-command operation metadata. Generator admission retains its existing field checks and permits unrelated extension keys.
+    type: object
+    additionalProperties: true
+    required: [retryPolicy, precondition]
+    properties:
+      retryPolicy: {$ref: '#/schemas/ApiRetryPolicy'}
+      precondition: {$ref: '#/schemas/ApiPrecondition'}
   PublicProfileReference:
     type: object
     additionalProperties: false
@@ -58,7 +78,7 @@ schemas:
   DecimalId:
     description: Canonical positive decimal handle for a legacy numeric record; converted only at its owning server boundary.
     type: string
-    pattern: ^[1-9][0-9]*$
+    pattern: ^[1-9][0-9]*(?![\s\S])
     maxLength: 16
   Uuid:
     type: string
@@ -1919,7 +1939,7 @@ schemas:
     required: [id, type, title, url, headerUrl, headerVersion, eventContext, visibility, overviewHidden, children]
     properties:
       id: {type: string, format: uuid}
-      type: {type: string, enum: [activity, drivers, event, packing, survey]}
+      type: {$ref: '#/schemas/EntityRootType'}
       title: {type: string}
       description: {type: [string, 'null']}
       url: {type: string}
@@ -1966,6 +1986,73 @@ schemas:
               matching: {type: integer, minimum: 0}
           - type: 'null'
 
+  EntityRootType:
+    description: Application resource-root identity vocabulary shared by API projections and the common runtime registry.
+    type: string
+    enum:
+      - activity
+      - drivers
+      - event
+      - packing
+      - survey
+    x-surveyor-runtime-choices:
+      exportName: entityRootTypes
+  ListCreationInput:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - eventId
+      - defaultPermissions
+    properties:
+      title:
+        $ref: '#/schemas/ListCreationTitle'
+      description:
+        $ref: '#/schemas/ListDescriptionValue'
+      eventId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      defaultPermissions:
+        $ref: "#/schemas/PermissionDefaults"
+    description: Closed root fields shared by Packing and Drivers creation. Each feature owns its additional collection inputs.
+  ListDuplicateFields:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - eventId
+      - defaultPermissions
+      - formContext
+    properties:
+      title:
+        $ref: '#/schemas/ListCopiedTitle'
+      description:
+        $ref: '#/schemas/ListDescriptionValue'
+      eventId:
+        $ref: "#/schemas/ListCreationInput/properties/eventId"
+      defaultPermissions:
+        $ref: "#/schemas/ListCreationInput/properties/defaultPermissions"
+      formContext:
+        $ref: "#/schemas/EntityCreationContext"
+      selectedEvent:
+        description: Present only when eventId context was requested. Authorized initial URL selection, independently of the duplicated source's parent event.
+        anyOf:
+          - $ref: ./events.yaml#/schemas/EventPickerOption
+          - type: "null"
+    description: Saved root metadata and creation context shared by list duplication. Copied titles may be empty; submitted creation is validated separately.
+  ListCreationTitle:
+    type: string
+    minLength: 1
+    maxLength: 255
+  ListCopiedTitle:
+    type: string
+    maxLength: 255
+  ListDescriptionValue:
+    type:
+      - string
+      - "null"
+    maxLength: 65535
 parameters:
   Context:
     in: header

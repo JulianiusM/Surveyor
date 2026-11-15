@@ -1,3 +1,13 @@
+/**
+ * Exercises the production settings store's operator defaults, CSV round-trip and ordinary/E2E environment precedence.
+ * Each file-backed case creates its own tracked temporary CSV, while explicit environment stubs isolate the settings
+ * surface and are retired after the case.
+ * Independent invalid bounds protect batches, cache/memory capacity, timer ranges, Activity duration, identity
+ * pressure and read scheduling before readiness.
+ * Cleanup verifies exact temporary-directory ownership before recursive removal; the suite starts no application
+ * maintenance job, identity service or database.
+ */
+
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +24,14 @@ const keys = ['PERMISSION_STORAGE_BATCH_SIZE', 'PERMISSION_SOURCE_BATCH_SIZE',
     'MAINTENANCE_JOB_INTERVAL_MS', 'PERMISSION_READ_BATCH_SIZE',
     'OIDC_LINK_BY_EMAIL', 'OIDC_ALLOW_EMAIL_REBINDING', 'ACTIVITY_MAX_DURATION_DAYS', 'AUTH_LOGIN_FAILURE_CLIENT_LIMIT'];
 
-/** Keep this settings fixture on its own CSV and let the production loader apply precedence. */
+/**
+ * Create and register one owned temporary directory, write the supplied CSV and load it through a fresh production
+ * SettingsStore.
+ * forceCsv selects the existing CSV-only behavior; otherwise the real loader applies current ordinary/E2E environment
+ * precedence.
+ * Return store/file for independent value/write assertions, with the registered directory retained for cleanup even
+ * when loading rejects.
+ */
 async function readSettings(csv: string, forceCsv = false) {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'surveyor-permission-operational-settings-'));
     directories.push(directory);
@@ -25,7 +42,12 @@ async function readSettings(csv: string, forceCsv = false) {
     return {settings, file};
 }
 
-/** Clear only this configuration surface so an operator's environment cannot change the fixture. */
+/**
+ * Stub test mode and clear only the operational fields exercised by this suite, including their E2E-prefixed variants.
+ * This prevents an operator's process environment from changing independently expected CSV/default/override results.
+ * The suite restores all environment stubs after each case; the helper neither rewrites dotenv files nor starts
+ * services.
+ */
 function ordinaryEnvironment() {
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('SETTINGS_FILE', '');
@@ -34,6 +56,10 @@ function ordinaryEnvironment() {
     }
 }
 
+/**
+ * Restore environment stubs, then remove only the registered temporary CSV directories after checking their
+ * exact parent and owned prefix.
+ */
 afterEach(async () => {
     vi.unstubAllEnvs();
     for (const directory of directories.splice(0)) {
@@ -45,7 +71,16 @@ afterEach(async () => {
     }
 });
 
+/**
+ * Exercise real CSV/default/environment selection and readiness validation without starting any configured
+ * service or database.
+ */
 describe('shared operator settings', () => {
+
+    /**
+     * Compare a fresh store with the literal existing operational defaults, without loading environment
+     * overlays or a settings file.
+     */
     it('preserves the existing storage, source and orphan-page defaults', () => {
         expect(new SettingsStore().value).toMatchObject({permissionStorageBatchSize: 100,
             permissionSourceBatchSize: 100, permissionCleanupBatchSize: 200, permissionCleanupMaxBatchSize: 1000,
@@ -58,10 +93,16 @@ describe('shared operator settings', () => {
             oidcLinkByEmail: false, oidcAllowEmailRebinding: false, authLoginAccountLimit: 10});
     });
 
+    /**
+     * Round-trip the selected CSV keys through real loading/writing, checking literal settings and the
+     * normalized serialized boolean.
+     */
     it('loads and writes operational bounds through the existing CSV map', async () => {
         ordinaryEnvironment();
         const values = [25, 30, 50, 75, 9, 40, 500, 2000, 100, 1000000, 20, 64, 128, 60000, 7, 'true', 'on', 730, 9];
         const {settings, file} = await readSettings(keys.map((key, index) => key + ',' + values[index]).join('\n'));
+
+        // State loaded values independently of the loader before inspecting its on-disk serialization of every selected key.
         expect(settings.value).toMatchObject({permissionStorageBatchSize: 25, permissionSourceBatchSize: 30,
             permissionCleanupBatchSize: 50, permissionCleanupMaxBatchSize: 75, permissionSourceTemplateCacheMaxEntries: 9,
             identityLookupBatchSize: 40, permissionPolicyCacheTtlMs: 500, permissionPolicyCacheCleanupIntervalMs: 2000,
@@ -77,6 +118,10 @@ describe('shared operator settings', () => {
         }
     });
 
+    /**
+     * Overlay ordinary environment values onto conflicting CSV values before validation, retaining the boolean
+     * coercions and explicit limits.
+     */
     it('applies ordinary environment overrides before cross-validating cleanup bounds', async () => {
         ordinaryEnvironment();
         for (const [index, key] of keys.entries()) vi.stubEnv(key, String(index + 10));
@@ -91,6 +136,10 @@ describe('shared operator settings', () => {
             activityMaxDurationDays: 120, authLoginFailureClientLimit: 7});
     });
 
+    /**
+     * Prefer supplied E2E values, fall back to ordinary values only when absent, and retain CSV when an E2E
+     * override is explicitly empty.
+     */
     it('keeps the existing E2E-prefixed precedence for all operational bounds', async () => {
         ordinaryEnvironment();
         vi.stubEnv('NODE_ENV', 'e2e');
@@ -109,6 +158,8 @@ describe('shared operator settings', () => {
         vi.stubEnv('E2E_AUTH_LOGIN_FAILURE_CLIENT_LIMIT', undefined);
         const csv = keys.map(key => key + ',1').join('\n');
         const {settings} = await readSettings(csv);
+
+        // Literal expectations distinguish E2E values, the absent-E2E ordinary fallback and the untouched account default.
         expect(settings.value).toMatchObject({permissionStorageBatchSize: 20, permissionSourceBatchSize: 21,
             permissionCleanupBatchSize: 22, permissionCleanupMaxBatchSize: 23, permissionSourceTemplateCacheMaxEntries: 24,
             identityLookupBatchSize: 25, permissionPolicyCacheTtlMs: 26, permissionPolicyCacheCleanupIntervalMs: 27,
@@ -126,6 +177,10 @@ describe('shared operator settings', () => {
         expect((await readSettings(csv)).settings.value.authLoginFailureClientLimit).toBe(3);
     });
 
+    /**
+     * Load an existing CSV in forceCsv mode despite an invalid ordinary environment override, preserving that
+     * mode's existing scope.
+     */
     it('retains the explicit CSV-only read behavior', async () => {
         ordinaryEnvironment();
         vi.stubEnv('PERMISSION_STORAGE_BATCH_SIZE', '0');
@@ -133,6 +188,10 @@ describe('shared operator settings', () => {
         expect(settings.value.permissionStorageBatchSize).toBe(7);
     });
 
+    /**
+     * Reject the listed invalid first-six operational bounds through the real loader before readiness; the
+     * first key also covers noninteger/unsafe forms.
+     */
     it.each(keys.slice(0, 6).flatMap((key, index) => (index === 0 ? ['0', '-1', '1.5', 'NaN', '9007199254740992'] : ['0'])
         .map(value => [key, value])))
     ('rejects unusable %s=%s before initialization', async (key, value) => {
@@ -141,6 +200,10 @@ describe('shared operator settings', () => {
         await expect(readSettings('APP_NAME,Operational settings fixture\n')).rejects.toThrow(key);
     });
 
+    /**
+     * Reject the explicit cache, read-batch and timer matrix under their distinct supported numeric bounds,
+     * identifying the failing environment key.
+     */
     it.each([
         ['PERMISSION_POLICY_CACHE_TTL_MS', '0'], ['PERMISSION_POLICY_CACHE_TTL_MS', '1.5'],
         ['PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS', '0'], ['PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS', '2147483648'],
@@ -156,12 +219,20 @@ describe('shared operator settings', () => {
         await expect(readSettings('APP_NAME,Operator settings fixture\n')).rejects.toThrow(key);
     });
 
+    /**
+     * Reject a cleanup page exceeding its configured maximum using the exact cross-field diagnostic after both
+     * CSV values load.
+     */
     it('refuses a default cleanup page larger than the configured maximum', async () => {
         ordinaryEnvironment();
         await expect(readSettings('PERMISSION_CLEANUP_BATCH_SIZE,51\nPERMISSION_CLEANUP_MAX_BATCH_SIZE,50\n'))
             .rejects.toThrow('PERMISSION_CLEANUP_BATCH_SIZE must not exceed PERMISSION_CLEANUP_MAX_BATCH_SIZE');
     });
 
+    /**
+     * Admit literal one-unit operational bounds and equal cleanup sizes, distinguishing the valid boundary from
+     * the refusal case.
+     */
     it('accepts equal cleanup bounds and one-row storage/source pages', async () => {
         ordinaryEnvironment();
         const {settings} = await readSettings(keys.map(key => key + ',1').join('\n'));
@@ -173,6 +244,10 @@ describe('shared operator settings', () => {
             maintenanceJobIntervalMs: 1, permissionReadBatchSize: 1});
     });
 
+    /**
+     * Override conflicting CSV read limits with ordinary environment values and independently retain zero as a
+     * valid queue capacity.
+     */
     it('applies read bounds through the shared CSV/environment owner with zero queue allowed', async () => {
         ordinaryEnvironment();
         vi.stubEnv('PERMISSION_READ_CONCURRENCY', '3');
@@ -182,6 +257,10 @@ describe('shared operator settings', () => {
         expect(settings.value).toMatchObject({permissionReadConcurrency: 3, permissionReadQueueLimit: 0, permissionReadWaitMs: 500});
     });
 
+    /**
+     * Reject the listed Activity-duration, identity-pressure and read-scheduler settings before initialization
+     * using each actual key's diagnostic.
+     */
     it.each([
         ['ACTIVITY_MAX_DURATION_DAYS', '0'], ['ACTIVITY_MAX_DURATION_DAYS', '1.5'],
         ['AUTH_LOGIN_CLIENT_LIMIT', '-1'], ['AUTH_MAIL_RECIPIENT_LIMIT', 'not-a-number'],

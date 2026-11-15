@@ -1,4 +1,14 @@
-import type {UtilityIdentityRow, DatabaseManagerAction, EntityType} from '../../../../types/UtilTypes';
+/**
+ * Owns account/guest/Profile persistence, the transaction-bound Session store and bounded Overview reads.
+ * Identity features supply validated values and policy; this DBAL preserves hash/token storage, source
+ * relationships and existing transaction order. Reference scopes retain real owner/Profile locks,
+ * never fabricated manager flags. Overview builders reuse feature membership and supplied prepared
+ * permission relations before filtering/counting/paging; private placement creates no membership.
+ */
+
+import {ProfileReferenceScopeError} from '../errors';
+import type {UtilityIdentityRow, EntityType} from '../../../../types/shared/UtilityTypes';
+import type {DatabaseManagerAction} from '../../../../types/server/UtilTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -16,12 +26,7 @@ import type {UtilityIdentityRow, DatabaseManagerAction, EntityType} from '../../
  * limitations under the License.
  */
 
-import type {
-    IdentitySessionAction, MigrationProfileAction, ProfileReferenceAction, Entity, OverviewCollection,
-    OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure, OverviewSource,
-    OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, OverviewPageCounts,
-    ProfileReferenceLockState,
-} from '../../../../types/UserTypes';
+import type {IdentitySessionAction, MigrationProfileAction, ProfileReferenceAction, Entity, OverviewCollection, OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure, OverviewSource, OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, OverviewPageCounts, ProfileReferenceLockState} from '../../../../types/server/UserTypes';
 
 import bcrypt from 'bcryptjs';
 import {TypeormStore} from 'connect-typeorm';
@@ -29,10 +34,12 @@ import {
     Brackets, EntityManager, Equal, In, Like, MoreThan, Raw, type DeepPartial, type FindOptionsWhere,
     type ObjectLiteral, type SelectQueryBuilder,
 } from 'typeorm';
-import type {ArchiveReference, PersonalVisibility} from '../../../../types/ArchiveTypes';
+import type {ArchiveReference, PersonalVisibility} from '../../../../types/server/ArchiveTypes';
 
 import {archiveKey} from '../../archive/policy';
-import { convertEntity, generateUniqueToken, isUuidIdentity, uuidKey } from '../../lib/util';
+import {convertEntity} from '../../lib/presentation/entityCards';
+import {generateUniqueToken} from '../../lib/util';
+import {isUuidIdentity, uuidKey} from '../../lib/identity/uuid';
 import {AppDataSource} from '../dataSource';
 import settings from '../../settings';
 import {Guest} from '../entities/user/Guest';
@@ -40,27 +47,23 @@ import {Profile} from '../entities/user/Profile';
 import {User} from '../entities/user/User';
 import {Session} from '../entities/session/Session';
 import {EntityVisibilityPreference} from '../entities/archive/EntityVisibilityPreference';
-import {BaseEntity} from '../entities/abstract/BaseEntity';
+import {BaseEntity} from '../entities/abstract/resources';
 import { sqlTextEqual, sqlUuidEqual, sqlUuidKey } from '../utils/textComparison';
 import {getActivityParticipationQuery} from './ActivityService';
 import {getDriversParticipationQuery} from './DriverService';
 import {createManagedEntityQuery} from './EntityAdminService';
-import {
-    addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository,
-    RootIdentityScopeError,
-} from './EntityLifecycleService';
+import {addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository} from './EntityLifecycleService';
+import {RootIdentityScopeError} from '../errors';
 import {getEventParticipationQuery} from './EventService';
 import {getPackingParticipationQuery} from './PackingService';
 import {getSurveyParticipationQuery} from './SurveyService';
 
-import type {
-    PermissionOverviewDescriptionRow, PermissionOverviewRelations, PermissionQueryScope,
-} from '../../../../types/PermissionTypes';
+import type {PermissionOverviewDescriptionRow, PermissionOverviewRelations, PermissionQueryScope} from '../../../../types/server/PermissionTypes';
 
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
-import {composedSubquery} from './QueryCompositionService';
+import {composedSubquery, rewriteQueryParameters} from './QueryCompositionService';
 
 /** Persist the account/default profile using standalone transaction scope or the supplied registration manager. */
 export async function registerUser(username: string, name: string, password: string, email: string, manager?: EntityManager) {
@@ -84,6 +87,7 @@ export async function registerUser(username: string, name: string, password: str
     return manager ? saveUser(manager) : AppDataSource.transaction(saveUser);
 }
 
+/** Read the username-selected account facts and Profile roster on the supplied manager; credential hash lookup remains separate and callers own disclosure. */
 export async function getUserByUsername(username: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(User);
     return await repo.findOne({
@@ -101,6 +105,7 @@ export async function getUserByUsername(username: string, manager: EntityManager
     });
 }
 
+/** Read the email-selected account facts and Profile roster without deciding username/email precedence or linking eligibility. */
 export async function getUserByEmail(email: string, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(User).findOne({
         where: {email},
@@ -117,6 +122,7 @@ export async function getUserByEmail(email: string, manager: EntityManager = App
     });
 }
 
+/** Read only this account's stored hash and compare via bcrypt; a missing account/hash returns false and no Session or activation state changes. */
 export async function verifyPassword(userId: number, password: string) {
     const repo = AppDataSource.getRepository(User);
     const user = await repo.findOne({
@@ -128,6 +134,7 @@ export async function verifyPassword(userId: number, password: string) {
     return bcrypt.compare(password, user.password);
 }
 
+/** Replace this account's activation capability with a fresh token and one-hour expiry on the selected manager; return the private token without sending mail. */
 export async function generateActivationToken(userId: number, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(User);
     const token = generateUniqueToken();
@@ -162,6 +169,7 @@ export async function verifyActivationToken(token: string, manager: EntityManage
     });
 }
 
+/** Set the selected account active and clear its activation token/expiry together; callers own valid-token admission and transaction timing. */
 export async function activateUser(userId: number, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(User);
     await repo.update({id: userId}, {
@@ -171,6 +179,7 @@ export async function activateUser(userId: number, manager: EntityManager = AppD
     });
 }
 
+/** Replace the username-selected reset capability and one-hour expiry, returning only the new private token to its preparation owner. */
 export async function generatePasswordResetToken(username: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(User);
     const token = generateUniqueToken();
@@ -205,6 +214,7 @@ export async function verifyPasswordResetToken(token: string, manager: EntityMan
     });
 }
 
+/** Hash the admitted replacement with the existing bcrypt cost, then update password and retire reset evidence on the caller's selected manager. */
 export async function resetPassword(username: string, newPassword: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(User);
     const hashed = await bcrypt.hash(newPassword, 10);
@@ -270,17 +280,26 @@ export function createSessionStore(manager: EntityManager): TypeormStore {
         // connect-typeorm 2.0.0 acknowledges expiry-cookie sessions before this
         // write, then calls back again. Keep its fixed TTL and expiry-only SQL.
         // The promise boundary also catches synchronous query-builder failures.
-        void Promise.resolve().then(function updateExpiration() {
-            return repository.createQueryBuilder()
-                .update({expiredAt: Date.now() + ttl * 1000})
-                .whereInIds([sessionId])
-                .execute();
-        }).then(function renewed(): void {
-            callback?.();
-        }, function renewalFailed(error: unknown): void {
-            callback?.(error);
-            store.emit('disconnect', error);
-        });
+        void Promise.resolve().then(
+
+            /** Update only this stored Session's expiry using the fixed TTL; the following continuation owns completion acknowledgement. */
+            function updateExpiration() {
+                return repository.createQueryBuilder()
+                    .update({expiredAt: Date.now() + ttl * 1000})
+                    .whereInIds([sessionId])
+                    .execute();
+            }).then(
+
+            /** Acknowledge the settled renewal once without projecting or replacing Session JSON. */
+            function renewed(): void {
+                callback?.();
+            },
+
+            /** Report the same renewal failure to its optional callback and the library's disconnect channel. */
+            function renewalFailed(error: unknown): void {
+                callback?.(error);
+                store.emit('disconnect', error);
+            });
     };
 
     /** Complete destruction only when the same repository's soft deletion settles.
@@ -292,15 +311,21 @@ export function createSessionStore(manager: EntityManager): TypeormStore {
         // Keep library soft-delete and multi-ID semantics on the caller's manager.
         // Starting from a promise also routes synchronous adapter failures here.
         const deletions = ids.map(id => Promise.resolve().then(() => repository.softDelete({id})));
-        void Promise.all(deletions).then(function destroyed(): void {
-            callback?.();
-        }, function destructionFailed(error: unknown): void {
+        void Promise.all(deletions).then(
 
-            // The factory has no custom onError; preserve the library's default
-            // disconnect notification as well as its optional completion callback.
-            callback?.(error);
-            store.emit('disconnect', error);
-        });
+            /** Acknowledge successful destruction only after every requested soft deletion settles. */
+            function destroyed(): void {
+                callback?.();
+            },
+
+            /** Report the observed deletion failure through the existing callback/disconnect contract without claiming completed destruction. */
+            function destructionFailed(error: unknown): void {
+
+                // The factory has no custom onError; preserve the library's default
+                // disconnect notification as well as its optional completion callback.
+                callback?.(error);
+                store.emit('disconnect', error);
+            });
     };
     return store;
 }
@@ -333,6 +358,7 @@ export async function lockIdentitySession(manager: EntityManager, sessionId: str
     return manager.getRepository(Session).findOne({where: {id: sessionId}, lock: {mode: 'pessimistic_write'}});
 }
 
+/** Match the supplied guest ID and private capability together, returning its contact/Profile evidence without changing the acting identity. */
 export async function getGuestByToken(token: string, guestId: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(Guest);
     return await repo.findOne({
@@ -348,6 +374,7 @@ export async function getGuestByToken(token: string, guestId: string, manager: E
     });
 }
 
+/** Read this guest's explicitly private token/contact projection and Profile relation; public consumers must project an admitted subset. */
 export async function getGuestInternal(guestId: string) {
     const repo = AppDataSource.getRepository(Guest);
     return await repo.findOne({
@@ -364,11 +391,13 @@ export async function getGuestInternal(guestId: string) {
     });
 }
 
+/** Return the selected guest's existing private editing capability or null; this lookup neither issues a token nor grants its caller permission. */
 export async function getGuestLinkToken(guestId: string) {
     const guest = await getGuestInternal(guestId);
     return guest?.token || null;
 }
 
+/** Normalize the recovery address and read all matching guests newest first; blank input avoids a query and callers own disclosure/mail policy. */
 export async function getGuestByEmail(email: string) {
     const normalizedEmail = email?.trim().toLowerCase();
     if (!normalizedEmail) return [];
@@ -380,10 +409,7 @@ export async function getGuestByEmail(email: string) {
         .getMany();
 }
 
-/**
- * ---- SSO / OIDC helpers ----
- */
-
+/** Return raw username uniqueness evidence under the database's existing comparison rules, without choosing a registration or provider fallback name. */
 export async function usernameExists(username: string): Promise<boolean> {
     const repo = AppDataSource.getRepository(User);
     return repo.existsBy({username});
@@ -420,10 +446,7 @@ export async function getUserByOidc(oidcIssuer: string, oidcSub: string) {
     });
 }
 
-/**
- * Link an existing local user to an OIDC identity.
- * Useful if you want a one-time “Connect SSO” button.
- */
+/** Persist the supplied issuer/subject binding on this account; the identity feature must admit linking/rebinding before this raw update. */
 export async function linkUserToOidc(
     userId: number,
     oidcIssuer: string,
@@ -433,9 +456,7 @@ export async function linkUserToOidc(
     await repo.update({id: userId}, {oidcIssuer, oidcSub});
 }
 
-/**
- * Optional: remove OIDC link (keeps the local account).
- */
+/** Clear only the stored issuer/subject binding while retaining the account and its local fields; caller policy owns permission to unlink. */
 export async function unlinkOidc(userId: number) {
     const repo = AppDataSource.getRepository(User);
     await repo.update({id: userId}, {oidcIssuer: null, oidcSub: null});
@@ -478,11 +499,12 @@ export async function queryUserProfiles(prefix: string, limit: number): Promise<
         .orderBy('p.name', 'ASC').limit(limit).getMany();
 }
 
-/** Optional helpers you might find useful elsewhere */
+/** Read this numeric account and its Profile roster on the selected manager without choosing an active Profile or authenticating the caller. */
 export async function getUserById(id: number, manager: EntityManager = AppDataSource.manager): Promise<User | null> {
     return await manager.getRepository(User).findOne({where: {id}, relations: {profiles: true}});
 }
 
+/** Read one Profile by its stored key on the selected manager; current ownership and ambiguity-sensitive reference admission have separate operations. */
 export async function getProfileById(id: string, manager: EntityManager = AppDataSource.manager) {
     return await manager.getRepository(Profile).findOneBy({id});
 }
@@ -553,6 +575,8 @@ export function createPermissionOverviewMembershipQuery(manager: EntityManager, 
 /** Capture only source-owned discovery candidates; Event context candidates add no membership or authority. */
 export function permissionOverviewScope(manager: EntityManager, profileId: string, collections: readonly OverviewCollection[],
     type: EntityType): PermissionQueryScope {
+
+    /** Add this captured Profile's discovery/real child-Event candidates to the supplied builder with isolated binds; no read permission or query execution is implied. */
     return function constrainOverviewCandidates(scope) {
         const parameters = manager.createQueryBuilder();
         const eligible: string[] = [];
@@ -641,14 +665,14 @@ function overviewUnionBranch(query: SelectQueryBuilder<BaseEntity>, type: Entity
     const generated = query.getQuery();
     const parameters = query.getParameters();
     const scoped: ObjectLiteral = {};
-    const sql = generated.replaceAll(/:(\.\.\.)?([A-Za-z0-9_.]+)/g, namespaceParameter);
+    const sql = rewriteQueryParameters(generated, namespaceParameter);
 
-    /** Rename only known binds, retaining spread syntax and the driver's own lexical rules. */
-    function namespaceParameter(token: string, spread: string | undefined, key: string): string {
-        if (!Object.hasOwn(parameters, key)) return token;
+    /** Collect only this visited known bind and return its resource namespace; unknown tokens stay unchanged and repeated matches retain their writes. */
+    function namespaceParameter(key: string): string | undefined {
+        if (!Object.hasOwn(parameters, key)) return;
         const scopedKey = `overview_${type}_${key}`;
         scoped[scopedKey] = parameters[key];
-        return `:${spread ?? ''}${scopedKey}`;
+        return scopedKey;
     }
     return {sql, parameters: scoped};
 }
@@ -772,10 +796,12 @@ function overviewRepresentativeSource(manager: EntityManager, source: OverviewSo
     };
 }
 
+/** Clamp the admitted requested page to the bounded collection's last page, retaining page one for an empty collection. */
 function clampOverviewPage(page: number, count: number): number {
     return Math.max(1, Math.min(page, Math.ceil(count / OVERVIEW_PAGE_SIZE)));
 }
 
+/** Convert one selected display row through the shared card owner and record its private stored placement in the supplied result map. */
 function overviewCard(row: OverviewRootRow & OverviewDisplayRow, visibility: Map<string, PersonalVisibility>): Entity {
     const card = convertEntity(row, row.type);
     const preference = row.visibility === 'HIDDEN' ? 'hidden' : row.visibility === 'SHOWN' ? 'shown' : 'default';
@@ -1140,6 +1166,7 @@ export async function generateMigrationToken(profileId: string, manager: EntityM
     return token;
 }
 
+/** Read the currently unexpired migration capability and both possible owner relations without consuming it or holding a transfer lock. */
 export async function verifyMigrationToken(token: string) {
     const repo = AppDataSource.getRepository(Profile);
     return await repo.findOne({
@@ -1202,19 +1229,6 @@ export async function lockIdentityOwner(profile: Pick<Profile, 'userId' | 'guest
     return null;
 }
 
-/** Mechanical scope failure; the feature owns any request error, status and deliberate-review response. */
-export class ProfileReferenceScopeError extends Error {
-    readonly reason: ProfileReferenceScopeFailure;
-
-    constructor(reason: ProfileReferenceScopeFailure) {
-        super(reason === 'missing-profile' ? 'Profile reference scope contains a missing Profile'
-            : reason === 'unplanned-owner' ? 'Profile reference moved to an unplanned owner'
-                : reason === 'ambiguous-profile' ? 'Profile references have ambiguous UUID identity'
-                    : reason === 'ambiguous-owner' ? 'Profile references have ambiguous owner identity' : 'Profile reference is outside the admitted command scope');
-        this.name = 'ProfileReferenceScopeError';
-        this.reason = reason;
-    }
-}
 
 /** Keep discovery and current re-reads on the same minimal owner-fact projection. */
 function profileReferenceQuery(manager: EntityManager): SelectQueryBuilder<Profile> {
@@ -1421,6 +1435,7 @@ export function assertProfileReferenceScope(manager: EntityManager, profileIds: 
     return profileIds.map(id => scope.facts.get(uuidKey(id))!);
 }
 
+/** Assign the selected account FK on the supplied/default manager; source detachment, ownership admission and token retirement remain with the transfer operation. */
 export async function addProfileToUser(profileId: string, userId: number, em?: EntityManager) {
     const repo = em ? em.getRepository(Profile) : AppDataSource.getRepository(Profile);
     await repo.update({id: profileId}, {
@@ -1450,6 +1465,7 @@ export async function removeProfileFromOwner(profileId: string, em?: EntityManag
     return owner;
 }
 
+/** Clear only this Profile's migration capability/expiry on the selected manager, preserving all other Profile state. */
 export async function removeMigrationToken(profileId: string, em?: EntityManager) {
     const repo = em ? em.getRepository(Profile) : AppDataSource.getRepository(Profile);
     await repo.update({id: profileId}, {migrationToken: null, migrationTokenExpiration: null});
@@ -1472,6 +1488,7 @@ export async function moveProfileToUserTx(profileId: string, userId: number, man
     return manager ? moveProfile(manager) : AppDataSource.transaction(moveProfile);
 }
 
+/** Read then delete the selected account on the caller's manager and return its prior row or null; feature confirmation, mail and cleanup decisions stay upstream. */
 export async function deleteUser(userId: number, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(User);
     const deleted = await repo.findOneBy({id: userId});
@@ -1479,6 +1496,7 @@ export async function deleteUser(userId: number, manager: EntityManager = AppDat
     return deleted;
 }
 
+/** Read then delete the selected guest on the caller's manager and return its prior row or null without selecting a Session transition. */
 export async function deleteGuest(guestId: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(Guest);
     const deleted = await repo.findOneBy({id: guestId});
@@ -1486,6 +1504,7 @@ export async function deleteGuest(guestId: string, manager: EntityManager = AppD
     return deleted;
 }
 
+/** Read the supplied account's stored Profile roster on the selected manager without enforcing or changing its default selection. */
 export async function getProfilesForUser(userId: number, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(Profile);
     return await repo.findBy({user: {id: userId}});
@@ -1532,6 +1551,7 @@ export async function updateProfileDefault(profileId: string, isDefault: boolean
     else await AppDataSource.transaction(saveDefault);
 }
 
+/** Persist a new account-linked Profile with the supplied validated name; creation neither selects it nor changes another Profile's default flag. */
 export async function createProfile(userId: number, name: string) {
     const repo = AppDataSource.getRepository(Profile);
     const profile = repo.create({user: {id: userId}, name: name});

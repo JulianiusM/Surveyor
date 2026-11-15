@@ -14,6 +14,14 @@
  * limitations under the License.
  */
 
+/**
+ * Exercises actual advisory documentation/context/Help diagnostics with independent synthetic source corpora.
+ * Fixtures preserve real traversal, parser, profile projection, fingerprint and CLI behavior while supplying explicit
+ * metadata and local files. Cases distinguish caller-held context from approval, staged links from live ownership,
+ * active plans from history and whole-article localized fallback from unsafe cross-corpus borrowing. No application
+ * server/database or external publication runs, and fixture policy text has no authority over the maintained repository.
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -43,6 +51,11 @@ source-anchors: repository-tree
 next-review: none
 -->`;
 
+/**
+ * Invoke the selected actual diagnostic script with supplied argv/cwd and retain its native result.
+ * Require successful launch and no signal under the isolated child budget; callers separately assert advisory status,
+ * JSON shape and concrete findings instead of treating native zero alone as proof of correctness.
+ */
 function run(file, args = [], cwd = repository) {
     const result = spawnSync(process.execPath, [file, ...args], {cwd, encoding: 'utf8', timeout: 20000});
     assert.ifError(result.error);
@@ -50,6 +63,10 @@ function run(file, args = [], cwd = repository) {
     return result;
 }
 
+/**
+ * Write explicitly selected synthetic fixture content after creating its parent directory.
+ * Callers own fixed fixture-relative paths; this helper does not alter maintained source, active policy or runtime Help.
+ */
 function write(root, name, content) {
     const file = path.join(root, name);
     fs.mkdirSync(path.dirname(file), {recursive: true});
@@ -58,7 +75,11 @@ function write(root, name, content) {
 
 let baselineRoot;
 
-/** Prepare immutable authored input once; every CLI still sees its own copy. */
+/**
+ * Create/cache an authored synthetic documentation tree with current checker configuration and one measured baseline.
+ * Seed optional-path references, safe Help/publication declarations and a real fingerprint before registering it.
+ * Cases later copy these immutable inputs, so shared preparation does not share writable case documents or report paths.
+ */
 function fixtureBaseline() {
     if (baselineRoot) return baselineRoot;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-doc-check-'));
@@ -85,7 +106,10 @@ function fixtureBaseline() {
     return root;
 }
 
-/** Cleanup only the exact completed fixture directory created under the OS root. */
+/**
+ * Resolve and verify the exact named OS-temporary fixture child before recursive cleanup.
+ * An unexpected parent/name fails the assertion instead of removing an unrelated tree; completed case/baseline hooks own invocation.
+ */
 function removeFixture(root) {
     const resolved = fs.realpathSync(root);
     assert.equal(path.dirname(resolved), fs.realpathSync(os.tmpdir()));
@@ -95,7 +119,10 @@ function removeFixture(root) {
 
 after(() => { if (baselineRoot) removeFixture(baselineRoot); });
 
-/** Cases never mutate a shared input tree or share the report's output path. */
+/**
+ * Copy the cached immutable authored baseline into a fresh named per-case temporary tree.
+ * Register checked cleanup with the supplied context so tests never share writable documents, baseline changes or report output.
+ */
 function fixture(t) {
     const baseline = fixtureBaseline();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-doc-check-'));
@@ -104,6 +131,10 @@ function fixture(t) {
     return root;
 }
 
+/**
+ * Run the real structural checker for root in ordinary/strict mode with optional explicit report arguments.
+ * Require an actual JSON artifact and return both native result and parsed evidence; an absent report cannot become a default pass.
+ */
 function inspect(root, strict = false, args = []) {
     const report = path.join(root, 'artifacts/report.json');
     const result = run(script, ['--root', root, ...(strict ? ['--strict'] : []), ...args, '--json', report]);
@@ -111,21 +142,31 @@ function inspect(root, strict = false, args = []) {
     return {result, report: JSON.parse(fs.readFileSync(report, 'utf8'))};
 }
 
+/**
+ * Require one concrete diagnostic type from an actual strict structural report while asserting advisory zero exit.
+ * Other findings may coexist, but cannot substitute for the specific ownership/reference/metadata witness selected by the case.
+ */
 function expectError(root, type) {
     const {result, report} = inspect(root, true);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.ok(report.errors.some(error => error.type === type), JSON.stringify(report.errors));
 }
 
-/** Add an explicitly scoped synthetic profile; no real task directory is assumed. */
+/**
+ * Add one explicitly scoped synthetic current profile marker with optional authored manifest/staging fields.
+ * The test metadata drives discovery only; no real task directory, caller approval or operation activation is inferred.
+ */
 function writeTaskProfile(root, directory, extraFields = '') {
     const fields = `activation-scope: isolated documentation review${extraFields ? `\n${extraFields}` : ''}`;
     const profileMetadata = metadata.replace('next-review: none', `next-review: none\n${fields}`);
     write(root, `${directory}/PROFILE.md`, `# Task profile\n${profileMetadata}\n`);
 }
 
-/** Supply only synthetic governance. Bootstrap must not require a matching global
- * source fingerprint or all unrelated documentation diagnostics to be clean. */
+/**
+ * Add synthetic governance sources to a copied fixture for isolated public context delivery tests.
+ * Their prose is identity-bearing fixture data rather than maintained policy; bootstrap must work independently of
+ * a matching global fingerprint or unrelated advisory report findings.
+ */
 function contextFixture(t) {
     const root = fixture(t);
     write(root, 'AGENTS.md', `# Agent routing\n${metadata}\nRead both current policies.\n`);
@@ -134,13 +175,20 @@ function contextFixture(t) {
     return root;
 }
 
-/** Exercise the public CLI and its actual serialized continuation contract. */
+/**
+ * Invoke the public context CLI with selected scope/profile/held-receipt arguments and parse actual serialized delivery.
+ * Require native success while leaving reviewRequired and caller-held decision statements visible for each case's oracle.
+ */
 function context(root, args = []) {
     const result = run(script, ['--root', root, '--context', ...args]);
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
 }
 
+/**
+ * Deliver governance context while unrelated documents contain deliberate global findings.
+ * Require current source identities, no selected/available profiles and no fingerprint or invented authorization.
+ */
 test('context bootstrap accepts no profiles and does not run the global report', t => {
     const root = contextFixture(t);
     write(root, 'docs/UNCLASSIFIED.md', '# RETIRED_CONCEPT\n[Broken](absent.md)\n');
@@ -157,6 +205,10 @@ test('context bootstrap accepts no profiles and does not run the global report',
     assert.deepEqual(JSON.parse(listing.stdout).profiles, []);
 });
 
+/**
+ * Discover one valid profile with an owned reference while requesting no profile selection.
+ * Require its candidate body to be visible without loading the reference or treating discovery as task approval.
+ */
 test('context discovery delivers candidate bodies without selecting or loading their references', t => {
     const root = contextFixture(t);
     writeTaskProfile(root, 'docs/operations-review');
@@ -170,6 +222,10 @@ test('context discovery delivers candidate bodies without selecting or loading t
     assert.equal(report.handoff.authorization, null);
 });
 
+/**
+ * Select a profile explicitly, then resume through a saved receipt carrying synthetic authorization/unresolved statements.
+ * Require direct owned-reference delivery and exact preservation of caller-held scope/decisions without authenticating them.
+ */
 test('selected context loads owned working material and preserves caller-held handoff statements', t => {
     const root = contextFixture(t);
     const profile = 'docs/operations-review/PROFILE.md';
@@ -192,6 +248,10 @@ test('selected context loads owned working material and preserves caller-held ha
     assert.deepEqual(resumed.task, first.task);
 });
 
+/**
+ * Mutate profile/governance/reference/manifest bytes, remove or retire the selected marker and explicitly clear scope.
+ * Require distinct source/selection/scope review findings while retaining held selection until the caller explicitly changes it.
+ */
 test('selected profile changes and disappearance invalidate held context distinctly', t => {
     const root = contextFixture(t);
     const profile = 'docs/operations-review/PROFILE.md';
@@ -225,6 +285,10 @@ test('selected profile changes and disappearance invalidate held context distinc
     assert.ok(changedScope.reviewRequired.some(item => item.type === 'context-scope-changed'));
 });
 
+/**
+ * Resume a receipt still carrying an unresolved review, then replace it with malformed JSON.
+ * Require review-required evidence for both situations instead of laundering stale/conflicting context through fresh hashes.
+ */
 test('context retains unresolved freshness review and reports malformed caller evidence', t => {
     const root = contextFixture(t);
     const first = context(root);
@@ -238,6 +302,10 @@ test('context retains unresolved freshness review and reports malformed caller e
     assert.equal(malformed.state, 'review-required');
 });
 
+/**
+ * Request an escaping owned path and a profile flag outside context mode.
+ * Require a contained-path review finding or explicit CLI rejection rather than implicit profile activation/report fallback.
+ */
 test('context rejects unsafe owned paths and does not silently use report mode for selection', t => {
     const root = contextFixture(t);
     assert.ok(context(root, ['--path', '../outside']).reviewRequired.some(item => item.type === 'invalid-context-path'));
@@ -246,6 +314,10 @@ test('context rejects unsafe owned paths and does not silently use report mode f
     assert.match(result.stderr, /require --context/u);
 });
 
+/**
+ * Mix current, historical, malformed, nonfile and reserved-category profile markers in actual fixture directories.
+ * Require complete marked-directory inventory but only valid current task profiles, with visible role/declaration findings.
+ */
 test('profile declaration inventory includes invalid and inactive markers without claiming canonical owners', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/operations-review');
@@ -264,6 +336,10 @@ test('profile declaration inventory includes invalid and inactive markers withou
     assert.ok(discovered.errors.some(error => error.type === 'task-profile-role-conflict' && error.path === 'docs/features/PROFILE.md'));
 });
 
+/**
+ * On Windows, place a profile marker under a differently cased canonical category.
+ * Require case-consistent role-conflict evidence and no activated temporary profile; other platforms retain their explicit skip.
+ */
 test('Windows case aliases cannot reclassify a canonical category as temporary profile material', {
     skip: process.platform !== 'win32',
 }, t => {
@@ -276,6 +352,10 @@ test('Windows case aliases cannot reclassify a canonical category as temporary p
     assert.ok(discovered.errors.some(error => error.type === 'task-profile-role-conflict'));
 });
 
+/**
+ * Inject a narrowly selected filesystem read failure while leaving real discovery and metadata logic intact.
+ * Require retained temporary-directory ownership, no usable profile and an unavailable finding without disturbing canonical Help.
+ */
 test('unreadable profile metadata remains a finding with its temporary declaration inventory', t => {
     const root = fixture(t);
     const profile = 'docs/operations-review/PROFILE.md';
@@ -286,10 +366,16 @@ test('unreadable profile metadata remains a finding with its temporary declarati
     // Replace only the external filesystem read failure. Production discovery,
     // metadata ownership and declaration inventory remain the actual code path;
     // this does not claim a platform ACL or release rehearsal was performed.
-    t.mock.method(fs, 'readFileSync', function unavailableProfileRead(filename, ...args) {
-        if (filename === path.join(root, profile)) throw Object.assign(new Error('Fixture permission denied'), {code: 'EACCES'});
-        return readFile.call(fs, filename, ...args);
-    });
+    t.mock.method(fs, 'readFileSync',
+
+        /**
+         * Inject an EACCES only for the exact fixture profile read and delegate every other read to the original filesystem method.
+         * This isolates unavailable-metadata handling without pretending to test a platform ACL or replacing production discovery logic.
+         */
+        function unavailableProfileRead(filename, ...args) {
+            if (filename === path.join(root, profile)) throw Object.assign(new Error('Fixture permission denied'), {code: 'EACCES'});
+            return readFile.call(fs, filename, ...args);
+        });
     const discovered = discoverTaskProfiles(root, config);
     assert.deepEqual(discovered.profileDirectories, ['docs/operations-review']);
     assert.equal(discovered.profiles.length, 0);
@@ -297,6 +383,10 @@ test('unreadable profile metadata remains a finding with its temporary declarati
     assert.equal(fs.existsSync(path.join(root, 'docs/user-guide/README.md')), true);
 });
 
+/**
+ * Make one mapped delta payload unreadable through a selected filesystem mock.
+ * Require the valid profile directory to remain discovered while its incomplete delta overlay is withheld with a concrete finding.
+ */
 test('unavailable delta payloads cannot abort the shared optional profile inventory', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/operations-review', 'staging-directory: staged\nreplacement-manifest: boundary.json');
@@ -306,10 +396,16 @@ test('unavailable delta payloads cannot abort the shared optional profile invent
         replacements: [{source, target: 'docs/ARCHITECTURE.md'}]}));
     const config = JSON.parse(fs.readFileSync(path.join(root, 'docs/policies/documentation-check.json'), 'utf8'));
     const readFile = fs.readFileSync;
-    t.mock.method(fs, 'readFileSync', function unavailablePayloadRead(filename, ...args) {
-        if (filename === path.join(root, source)) throw Object.assign(new Error('Fixture read unavailable'), {code: 'EACCES'});
-        return readFile.call(fs, filename, ...args);
-    });
+    t.mock.method(fs, 'readFileSync',
+
+        /**
+         * Inject an unavailable read only for the selected owned delta payload, preserving all other filesystem operations.
+         * The actual profile/manifest parser must retain directory ownership and reject the incomplete overlay rather than abort discovery.
+         */
+        function unavailablePayloadRead(filename, ...args) {
+            if (filename === path.join(root, source)) throw Object.assign(new Error('Fixture read unavailable'), {code: 'EACCES'});
+            return readFile.call(fs, filename, ...args);
+        });
     const discovered = discoverTaskProfiles(root, config);
     assert.deepEqual(discovered.profileDirectories, ['docs/operations-review']);
     assert.equal(discovered.profiles.length, 1);
@@ -317,6 +413,10 @@ test('unavailable delta payloads cannot abort the shared optional profile invent
     assert.ok(discovered.errors.some(error => error.type === 'invalid-profile-delta' && error.path === source));
 });
 
+/**
+ * Create an actual symlink/junction and excluded subtree, then compare ordinary and observed walker output.
+ * Require visitor visibility of redirection without traversal, and allow a scoped visitor to reject that exact entry.
+ */
 test('optional walker visitor sees real redirected entries without changing default traversal', t => {
     const root = fixture(t);
     write(root, 'other-source/HIDDEN.ts', 'export const hidden = true;\n');
@@ -325,6 +425,11 @@ test('optional walker visitor sees real redirected entries without changing defa
     fs.symlinkSync(path.join(root, 'other-source'), redirect, process.platform === 'win32' ? 'junction' : 'dir');
     const ordinary = walkFiles(root, ['ignored']);
     const entries = [];
+
+    /**
+     * Collect actual visitor path/entry/link evidence while preserving the shared walker's returned regular-file inventory.
+     * No redirected directory is traversed and this observer neither changes source entries nor selects a different scanner.
+     */
     function recordVisitedEntry(value) {
         entries.push({relative: value.relative, absolute: value.absolute, redirected: value.entry.isSymbolicLink()});
     }
@@ -333,12 +438,20 @@ test('optional walker visitor sees real redirected entries without changing defa
     assert.equal(entries.some(entry => entry.relative.startsWith('ignored')), false);
     assert.equal(ordinary.includes('src/redirected/HIDDEN.ts'), false);
 
+    /**
+     * Reject actual symlink entries only inside this fixture's selected source subtree.
+     * Other entries remain observable through the same walker, demonstrating optional scoped ownership checks without default traversal drift.
+     */
     function rejectSelectedRedirection(value) {
         if (value.relative.startsWith('src/') && value.entry.isSymbolicLink()) throw new Error('Selected input is redirected');
     }
     assert.throws(() => walkFiles(root, ['ignored'], rejectSelectedRedirection), /Selected input is redirected/u);
 });
 
+/**
+ * Parse original CRLF metadata/delta spans and compare exact slices, then submit malformed/nested/duplicate markers.
+ * Require precise offsets for valid content and no partial block map for any ambiguous payload.
+ */
 test('shared parser preserves metadata and delta CRLF offsets and rejects ambiguous payloads', () => {
     const text = `# Delta\r\n${metadata.replace(/\n/gu, '\r\n')}\r\n<!-- delta:step_1 -->\r\nText.\r\n<!-- /delta:step_1 -->\r\n`;
     const header = parseMetadataBlock(text);
@@ -361,6 +474,10 @@ test('shared parser preserves metadata and delta CRLF offsets and rejects ambigu
     }
 });
 
+/**
+ * Map two owned delta payloads to future guide locations and keep outer links physically profile-relative.
+ * Require staged counterpart resolution only inside payload ranges; later outer/live missing links remain findings.
+ */
 test('delta payload links use final destinations while outer links stay profile-local', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/operations-review', 'staging-directory: staged\nreplacement-manifest: boundary.json');
@@ -390,6 +507,10 @@ test('delta payload links use final destinations while outer links stay profile-
     assert.equal(inspect(root).report.summary.brokenLinks, 1);
 });
 
+/**
+ * Try mapping a staged delta into policy/decision/Help owners, then leave its payload unclosed.
+ * Require canonical-role and malformed-delta findings instead of using a temporary overlay as active governance or runtime Help.
+ */
 test('delta maps preserve governance/runtime roles and reject malformed payload overlays', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/operations-review', 'staging-directory: staged\nreplacement-manifest: boundary.json');
@@ -405,6 +526,10 @@ test('delta maps preserve governance/runtime roles and reject malformed payload 
     expectError(root, 'invalid-profile-delta');
 });
 
+/**
+ * Inspect the clean synthetic baseline before optional generated/local paths exist.
+ * Require no structural findings, no accidental profile activation and exact explicit allowances for missing local outputs.
+ */
 test('structural reporting accepts a clean checkout without generated/local files', t => {
     const root = fixture(t);
     const {result, report} = inspect(root);
@@ -415,6 +540,10 @@ test('structural reporting accepts a clean checkout without generated/local file
     assert.equal(report.allowlistedMissingDocumentedPaths.length, optionalPaths.length);
 });
 
+/**
+ * Create every already allowed optional/local path after recording the clean report.
+ * Require unchanged fingerprint/count semantics while missing-path allowances disappear from the actual existence report.
+ */
 test('creating optional/generated files changes neither reference counts nor fingerprint', t => {
     const root = fixture(t);
     const before = inspect(root).report;
@@ -426,6 +555,10 @@ test('creating optional/generated files changes neither reference counts nor fin
     assert.equal(report.allowlistedMissingDocumentedPaths.length, 0);
 });
 
+/**
+ * Compare a deliberately different guide projection with its clean source reference tree.
+ * Require adjusted occurrence evidence and unchanged configuration, then verify ordinary live mode retains fixed expectations.
+ */
 test('projected path counts account for omitted and repeated references without editing configuration', t => {
     const source = fixture(t);
     const projected = fixture(t);
@@ -452,43 +585,79 @@ test('projected path counts account for omitted and repeated references without 
 
     // The ordinary target report retains fixed counts rather than inheriting a
     // preview-only expectation after this explicitly selected projection mode.
-    assert.equal(inspect(projected).report.errors.filter(function countDrift(error) {
-        return error.type === 'documented-path-allowlist-count-mismatch';
-    }).length, 2);
+    assert.equal(inspect(projected).report.errors.filter(
+
+        /**
+         * Recognize the specific ordinary-report generated/local path count mismatch after a projected preview.
+         * Unrelated source findings cannot satisfy this fixed-expectation oracle or silently carry projection allowances into live mode.
+         */
+        function countDrift(error) {
+            return error.type === 'documented-path-allowlist-count-mismatch';
+        }).length, 2);
 });
 
+/**
+ * Introduce preexisting source count drift and a separate absent target in the projected guide corpus.
+ * Require both inherited mismatch evidence and the actual missing destination instead of letting projection approve either defect.
+ */
 test('a projected report preserves source count drift and genuinely missing target paths', t => {
     const source = fixture(t);
     const projected = fixture(t);
     fs.appendFileSync(path.join(source, 'README.md'), `\n\`${optionalPaths[0]}\`\n`);
     fs.appendFileSync(path.join(projected, 'README.md'), '\n`src/missing-projected.ts`\n');
     const {report} = inspect(projected, true, ['--reference-root', source]);
-    const mismatch = report.errors.find(function sourceCountDrift(error) {
-        return error.type === 'documented-path-allowlist-count-mismatch';
-    });
+    const mismatch = report.errors.find(
+
+        /**
+         * Locate projected count evidence that retains the reference tree's preexisting configured mismatch.
+         * The selected finding exposes original expectation/actual counts instead of allowing a projection to approve its own inherited drift.
+         */
+        function sourceCountDrift(error) {
+            return error.type === 'documented-path-allowlist-count-mismatch';
+        });
     assert.equal(mismatch.repositoryPath, optionalPaths[0]);
     assert.equal(mismatch.referenceExpected, 1);
     assert.equal(mismatch.referenceActual, 2);
     assert.equal(mismatch.actual - mismatch.expected, 1);
-    assert.ok(report.errors.some(function missingFinalPath(error) {
-        return error.type === 'missing-documented-repository-path'
-            && error.repositoryPath === 'src/missing-projected.ts';
-    }));
-    const liveMismatch = inspect(source).report.errors.find(function liveCountDrift(error) {
-        return error.type === 'documented-path-allowlist-count-mismatch';
-    });
+    assert.ok(report.errors.some(
+
+        /**
+         * Recognize the exact genuinely missing target path in the projected report.
+         * Count-delta accounting must not suppress ordinary existence validation for an unrelated authored destination.
+         */
+        function missingFinalPath(error) {
+            return error.type === 'missing-documented-repository-path'
+                && error.repositoryPath === 'src/missing-projected.ts';
+        }));
+    const liveMismatch = inspect(source).report.errors.find(
+
+        /**
+         * Locate the source tree's ordinary configured-count mismatch for comparison with projected evidence.
+         * This oracle checks retained source drift directly rather than trusting the preview's adjusted expectation alone.
+         */
+        function liveCountDrift(error) {
+            return error.type === 'documented-path-allowlist-count-mismatch';
+        });
     assert.equal(liveMismatch.expected, 1);
     assert.equal(liveMismatch.actual, 2);
 });
 
-    test('exact reference counts remain enforced before and after the optional file exists', t => {
-        const root = fixture(t);
-        fs.appendFileSync(path.join(root, 'README.md'), `\n\`${optionalPaths[0]}\`\n`);
-        expectError(root, 'documented-path-allowlist-count-mismatch');
-        write(root, optionalPaths[0], '// generated fixture\n');
-        expectError(root, 'documented-path-allowlist-count-mismatch');
-    });
+/**
+ * Duplicate an allowed authored path reference, then create its optional target.
+ * Require the same configured-count finding in both states because existence cannot excuse reference-ledger drift.
+ */
+test('exact reference counts remain enforced before and after the optional file exists', t => {
+    const root = fixture(t);
+    fs.appendFileSync(path.join(root, 'README.md'), `\n\`${optionalPaths[0]}\`\n`);
+    expectError(root, 'documented-path-allowlist-count-mismatch');
+    write(root, optionalPaths[0], '// generated fixture\n');
+    expectError(root, 'documented-path-allowlist-count-mismatch');
+});
 
+/**
+ * Rewrite a UTF-8 fixture source with CRLF line endings under the configured text normalization.
+ * Require an unchanged fingerprint and normal advisory completion without modifying baseline registration.
+ */
 test('LF and CRLF UTF-8 source yield the same fingerprint', t => {
     const root = fixture(t);
     const source = path.join(root, 'src/feature.ts');
@@ -499,6 +668,10 @@ test('LF and CRLF UTF-8 source yield the same fingerprint', t => {
     assert.equal(report.sourceFingerprint, before);
 });
 
+/**
+ * Fingerprint two binary fixture payloads that differ only in embedded CRLF/LF bytes.
+ * Require distinct identities so text normalization cannot silently rewrite binary evidence.
+ */
 test('binary CRLF bytes are not normalized', t => {
     const root = fixture(t);
     write(root, 'src/binary.fixture', Buffer.from([0xff, 0x00, 0x0d, 0x0a]));
@@ -508,6 +681,10 @@ test('binary CRLF bytes are not normalized', t => {
     assert.notEqual(first, second);
 });
 
+/**
+ * Add configured local settings, IDE, uploads and temporary copied-source/document artifacts.
+ * Require the implementation fingerprint to remain unchanged while shared traversal exclusions keep those outputs outside scope.
+ */
 test('local settings and IDE files are not implementation inputs', t => {
     const root = fixture(t);
     const before = inspect(root).report.sourceFingerprint;
@@ -521,13 +698,17 @@ test('local settings and IDE files are not implementation inputs', t => {
     assert.equal(report.sourceFingerprint, before);
 });
 
+/**
+ * Modify, add and remove authored fixture source across separate observations.
+ * Require source-baseline mismatch findings for each operation while native structural-report status remains advisory.
+ */
 test('source modification, addition and removal each remain visible advisory identity changes', t => {
     const root = fixture(t);
     const original = fs.readFileSync(path.join(root, 'src/feature.ts'));
     fs.appendFileSync(path.join(root, 'src/feature.ts'), '// real source change\n');
-        const {result, report} = inspect(root);
-        assert.equal(result.status, 0);
-        assert.ok(report.errors.some(error => error.type === 'source-baseline-mismatch'));
+    const {result, report} = inspect(root);
+    assert.equal(result.status, 0);
+    assert.ok(report.errors.some(error => error.type === 'source-baseline-mismatch'));
     fs.writeFileSync(path.join(root, 'src/feature.ts'), original);
     write(root, 'src/new-feature.ts', 'export const added = true;\n');
     expectError(root, 'source-baseline-mismatch');
@@ -536,6 +717,10 @@ test('source modification, addition and removal each remain visible advisory ide
     expectError(root, 'source-baseline-mismatch');
 });
 
+/**
+ * Introduce missing source/path/link/script anchors, absent metadata and a stale term together.
+ * Require each independent diagnostic type from the actual report rather than accepting one broad nonclean result.
+ */
 test('reports every independent missing-reference, metadata and stale-term finding in one corpus', t => {
     const root = fixture(t);
     const readme = path.join(root, 'README.md');
@@ -550,6 +735,10 @@ test('reports every independent missing-reference, metadata and stale-term findi
     }
 });
 
+/**
+ * Compare a permitted root guide with an additional unclassified plan-looking document.
+ * Require a concrete classification finding while preserving that document's exact original bytes for human resolution.
+ */
 test('classification accepts the policy root allowlist and reports unclassified files without deleting them', t => {
     const root = fixture(t);
     write(root, 'docs/README.md', `# Documentation\n${metadata}\n`);
@@ -561,6 +750,10 @@ test('classification accepts the policy root allowlist and reports unclassified 
     assert.equal(fs.readFileSync(path.join(root, document), 'utf8'), content);
 });
 
+/**
+ * Place end-user prose, migration-pending material and a formal decision at incompatible physical owners.
+ * Require each ownership finding without moving content or treating a profile as a canonical decision destination.
+ */
 test('classification reports misplaced user help, task amendments and formal decisions', t => {
     const root = fixture(t);
     write(root, 'docs/features/help/TASKS.md', `# User task\n${metadata.replace('audience: test fixture', 'audience: end users')}\n`);
@@ -574,6 +767,10 @@ test('classification reports misplaced user help, task amendments and formal dec
     }
 });
 
+/**
+ * Inspect a concise current plan beside explicitly historical material at its physical history owner.
+ * Require only the active plan to enter syntax review and preserve both current and historical source bytes unchanged.
+ */
 test('active plans keep concise phases while separate historical plans retain their original evidence', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/review-task');
@@ -593,6 +790,10 @@ test('active plans keep concise phases while separate historical plans retain th
     assert.equal(fs.readFileSync(path.join(root, 'docs/review-task/history/IMPLEMENTATION_PLAN.md'), 'utf8'), historical);
 });
 
+/**
+ * Supply mixed result/history/specification payloads at active and misleadingly labeled plan owners.
+ * Require structure/history/detail findings, including receipt-only history, while preserving source and advisory status.
+ */
 test('mixed plans report historical payloads and excessive detail without rewriting files or gating delivery', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/review-task');
@@ -621,6 +822,10 @@ test('mixed plans report historical payloads and excessive detail without rewrit
     assert.ok(inspect(root).report.errors.some(error => error.path === file && error.type === 'implementation-plan-history'));
 });
 
+/**
+ * Remove or corrupt configured plan limits/phase syntax in turn.
+ * Require explicit invalid-config findings without silently disabling active-plan review or changing delivery status.
+ */
 test('missing or invalid plan review configuration remains an explicit advisory finding', t => {
     const root = fixture(t);
     const file = path.join(root, 'docs/policies/documentation-check.json');
@@ -635,6 +840,10 @@ test('missing or invalid plan review configuration remains an explicit advisory 
     }
 });
 
+/**
+ * Discover valid optional profiles before any optional replacement manifest is created.
+ * Require no findings/overlay or generated file, preserving absence as a normal preparation state.
+ */
 test('optional profiles and declared replacement manifests may be absent without findings', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/operations-review');
@@ -647,6 +856,10 @@ test('optional profiles and declared replacement manifests may be absent without
     assert.equal(fs.existsSync(path.join(root, 'docs/second-review/missing.json')), false);
 });
 
+/**
+ * Map owned guide candidates to final paths and resolve their local references against staged counterpart bytes.
+ * Require the overlay only for candidates; a later missing live-guide link must still fail independently.
+ */
 test('an alternate profile resolves candidate links at final locations using staged counterparts', t => {
     const root = fixture(t);
     const directory = 'docs/operations-review';
@@ -673,6 +886,10 @@ test('an alternate profile resolves candidate links at final locations using sta
     assert.ok(live.errors.some(error => error.type === 'broken-link' && error.path === 'README.md'));
 });
 
+/**
+ * Map prose and asset candidates into unclassified or canonical policy/decision/runtime Help owners.
+ * Require each actual ownership finding, including non-Markdown assets, rather than allowing the map to reclassify source authority.
+ */
 test('mapped candidates cannot hide an unapproved root document or stage canonical governance and Help', t => {
     const root = fixture(t);
     const directory = 'docs/entry-review';
@@ -695,6 +912,10 @@ test('mapped candidates cannot hide an unapproved root document or stage canonic
         && error.path === `${directory}/candidates/FIGURE.png`));
 });
 
+/**
+ * Provide an incomplete profile and unreadable replacement JSON in the same corpus.
+ * Require explicit declaration/map findings and no selected staged replacement while retaining advisory process status.
+ */
 test('malformed profiles and replacement JSON remain advisory and grant no overlay', t => {
     const root = fixture(t);
     write(root, 'docs/incomplete-review/PROFILE.md', `# Incomplete profile\n${metadata}\n`);
@@ -707,6 +928,10 @@ test('malformed profiles and replacement JSON remain advisory and grant no overl
     assert.equal(report.summary.stagedReplacements, 0);
 });
 
+/**
+ * Vary staged source/target traversal, drive-relative/stream/backslash paths and malformed records.
+ * Require each unsafe map to publish no overlay, including a manifest path escaping its own profile.
+ */
 test('escaping and noncanonical replacement paths cannot select outside files or an overlay', t => {
     const root = fixture(t);
     const directory = 'docs/path-review';
@@ -734,6 +959,10 @@ test('escaping and noncanonical replacement paths cannot select outside files or
     expectError(root, 'invalid-profile-replacement-map');
 });
 
+/**
+ * Create cross-profile and same-profile destination collisions around an otherwise valid unaffected candidate.
+ * Require duplicate findings and no arbitrary winner, preserving only independent nonconflicting overlay ownership.
+ */
 test('duplicate replacement destinations within and across profiles have no selected winner', t => {
     const root = fixture(t);
     const directories = ['docs/first-review', 'docs/second-review'];
@@ -759,6 +988,10 @@ test('duplicate replacement destinations within and across profiles have no sele
     assert.equal(duplicate.summary.stagedReplacements, 1); // Only the unaffected second profile contributes.
 });
 
+/**
+ * On Windows, resolve case-aliased staged counterparts and then repeat one physical source under another spelling.
+ * Require shared lookup identity and complete conflicting-map rejection; other platforms preserve the explicit case witness skip.
+ */
 test('Windows case aliases share candidate, counterpart and duplicate-source keys', {skip: process.platform !== 'win32'}, t => {
     const root = fixture(t);
     const directory = 'docs/case-review';
@@ -781,6 +1014,10 @@ test('Windows case aliases share candidate, counterpart and duplicate-source key
     assert.equal(report.summary.stagedReplacements, 0);
 });
 
+/**
+ * Add a decision claiming a retired Help source alias and inspect the actual advisory finding.
+ * Require unchanged governing configuration and decision bytes so diagnostics cannot silently resolve policy conflicts.
+ */
 test('decision/source conflicts are reported without rewriting the policy configuration or record', t => {
     const root = fixture(t);
     const configPath = path.join(root, 'docs/policies/documentation-check.json');
@@ -793,6 +1030,11 @@ test('decision/source conflicts are reported without rewriting the policy config
     assert.equal(fs.readFileSync(path.join(root, record), 'utf8'), content);
 });
 
+/**
+ * Build a synthetic fixed English Help corpus and actual checker dependencies in a fresh or already owned fixture tree.
+ * Seed a referenced raster signature, metadata and publication comparison while optional extra prose supplies each case.
+ * New roots register their own cleanup; reused structural roots keep their existing owner and retire only the legacy synthetic index.
+ */
 function helpFixture(t, extra = '', existingRoot) {
     const root = existingRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-help-check-'));
     if (!existingRoot) t.after(() => fs.rmSync(root, {recursive: true, force: true}));
@@ -809,6 +1051,10 @@ function helpFixture(t, extra = '', existingRoot) {
     return root;
 }
 
+/**
+ * Run the actual copied Help checker inside its fixture and parse its structured advisory stdout.
+ * Require no stderr before returning native result/report, so unexpected execution failure cannot be mistaken for ordinary Help findings.
+ */
 function inspectHelp(root) {
     const result = run(path.join(root, 'scripts/check-help-documentation.mjs'), [], root);
     assert.equal(result.stderr, '', result.stderr);
@@ -816,6 +1062,10 @@ function inspectHelp(root) {
     return {result, report};
 }
 
+/**
+ * Run the copied actual Help checker on safe local/external links, literal code and a referenced packaged raster.
+ * Require structured clean advisory output and the expected inspected image count without starting an HTTP application.
+ */
 test('help checker is parseable and accepts metadata, safe links and packaged images', t => {
     const root = helpFixture(t, '[Guide](README.md)\n[Safe](https://example.test/guide)\n`<script>literal</script>`');
     const {result, report} = inspectHelp(root);
@@ -835,6 +1085,11 @@ for (const [name, markdown] of [
     ['SVG image', '![Bad](assets/untrusted.svg)'],
     ['guide outside fixed root', '[Bad](../ARCHITECTURE.md)'],
 ]) {
+
+    /**
+     * Run each supplied unsafe Markdown/URI/asset fixture through the actual Help checker.
+     * Every declared rejection category must produce structured nonclean findings while preserving the diagnostic's advisory exit.
+     */
     test(`help checker rejects ${name}`, t => {
         const {result, report} = inspectHelp(helpFixture(t, markdown));
         assert.equal(result.status, 0);
@@ -843,6 +1098,10 @@ for (const [name, markdown] of [
     });
 }
 
+/**
+ * Remove the owned synthetic Help corpus before invoking the real checker.
+ * Require structured nonclean evidence with its defined advisory exit instead of a fabricated empty successful corpus.
+ */
 test('missing help root is a structured finding with an advisory exit', t => {
     const root = helpFixture(t);
     fs.rmSync(path.join(root, 'docs/user-guide'), {recursive: true});
@@ -851,6 +1110,10 @@ test('missing help root is a structured finding with an advisory exit', t => {
     assert.equal(report.ok, false);
 });
 
+/**
+ * Add one local raster file that no maintained fixture article references.
+ * Require the actual unused-asset finding without deleting or automatically classifying the file.
+ */
 test('unreferenced help assets remain visible findings', t => {
     const root = helpFixture(t);
     write(root, 'docs/user-guide/en/assets/unused.png', Buffer.from([1]));
@@ -859,6 +1122,10 @@ test('unreferenced help assets remain visible findings', t => {
     assert.ok(report.errors.some(error => error.message.includes('not referenced')));
 });
 
+/**
+ * Provide English articles/assets and incomplete translated article/figure references.
+ * Require every corpus to be scanned, explicit complete-article fallback warnings and English asset counts owned only by English prose.
+ */
 test('help report scans each corpus and discloses whole-article English fallback without borrowing figures', t => {
     const root = helpFixture(t);
     write(root, 'docs/user-guide/en/README.md', `# English Help\n${metadata}\n\n![English figure](assets/test.png)\n`);
@@ -875,6 +1142,10 @@ test('help report scans each corpus and discloses whole-article English fallback
     assert.equal(report.referencedAssets['docs/user-guide/en/assets/test.png'], 1);
 });
 
+/**
+ * Add conflicting locale hints across article, inline/full-size figure, root, search and explicit topic links.
+ * Require each local same-language policy finding, including duplicate locale parameters, rather than accepting passive fallback.
+ */
 test('localized article and figure queries cannot reference another language', t => {
     const root = helpFixture(t);
     write(root, 'docs/user-guide/en/README.md', `# Help\n${metadata}\n`);
@@ -886,6 +1157,10 @@ test('localized article and figure queries cannot reference another language', t
     assert.equal(report.errors.filter(error => error.message.includes('retain their own language')).length, 6);
 });
 
+/**
+ * First resolve regional hints to their existing base corpus, then add a separately supported regional catalog and unsupported tag.
+ * Require the first same-corpus references to pass and later distinct/unsupported source selections to fail explicitly.
+ */
 test('same-corpus regional hints remain valid while unsupported or distinct catalog hints reject', t => {
     const root = helpFixture(t);
     write(root, 'docs/user-guide/en/README.md', `# Help\n${metadata}\n\n[Index](/help?locale=en-US)\n![Figure](assets/test.png?locale=en-US)\n`);
@@ -903,6 +1178,10 @@ test('same-corpus regional hints remain valid while unsupported or distinct cata
     assert.equal(invalid.errors.filter(error => error.message.includes('retain their own language')).length, 2);
 });
 
+/**
+ * Put raw HTML, outside-guide and cross-language asset traversal into translated prose with English content available.
+ * Require concrete trust/source findings rather than hiding malformed translation behind English fallback.
+ */
 test('unsafe localized content and cross-corpus traversal remain findings even when English exists', t => {
     const root = helpFixture(t);
     write(root, 'docs/user-guide/en/README.md', `# English Help\n${metadata}\n`);
@@ -916,6 +1195,10 @@ test('unsafe localized content and cross-corpus traversal remain findings even w
     assert.ok(report.errors.some(error => error.file === 'docs/user-guide/de/README.md' && error.message.includes('local packaged asset')));
 });
 
+/**
+ * Replace a translated topic and asset directory with incompatible physical entry kinds.
+ * Require regular-file/directory findings and no absent-topic fallback warning for the present malformed source.
+ */
 test('malformed localized entries remain findings rather than silently borrowing English', t => {
     const root = helpFixture(t);
     write(root, 'docs/user-guide/en/TASK.md', `# English task\n${metadata}\n`);
@@ -930,6 +1213,10 @@ test('malformed localized entries remain findings rather than silently borrowing
     assert.ok(!report.warnings.some(warning => warning.message.includes('TASK.md')));
 });
 
+/**
+ * Vary actual publisher presence, destination spelling, whole-doc versus Help-only copy and canonical comparison declaration.
+ * Require structural publication wiring and independent exact Help comparison without executing packaging or certifying runtime copied bytes.
+ */
 test('Help publication accepts the real publisher declaration and still requires canonical byte comparison', t => {
     const root = helpFixture(t, '', fixture(t));
     const packageData = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

@@ -1,11 +1,19 @@
-import type {
-    TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription,
-} from '../../src/types/TestDomainTypes';
+/**
+ * Exercises independently granted public Packing methods through real versioned operations and persistence.
+ * Stored anonymous context IDs and stateless null context are tested separately from account/Profile actors;
+ * public tokens compare only permitted fields and never substitute for a current method grant. Cases cover
+ * item edits/order/deletion, audience defaults, one administrator, description, header cleanup and discovery,
+ * while detail reads and personal commands stay profile-only. The guarded schema and tracked drain hooks
+ * retain real ORM locks, constraints and writes. Only filesystem unlink is intercepted where explicitly
+ * asserted; these direct operation scenarios do not claim HTTP/session-store or browser coverage.
+ */
+
+import type {TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription} from '../../src/types/tests/TestDomainTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {ApiActor} from '../../src/types/ApiServerTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {ApiActor} from '../../src/types/server/ApiServerTypes';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {insertListAssignment} from '../../src/backend/modules/database/services/ListService';
-import {normalizeListMetadataPatch} from '../../src/backend/controller/entityAdminController';
+import { normalizeListMetadataPatch } from '../../src/backend/controller/entity/properties';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
@@ -27,13 +35,29 @@ import {
 let owner: Profile;
 let target: Profile;
 
+/**
+ * Project the supplied persisted account Profile and existing User relation into a personal operation actor.
+ * This supplies the real owner only where a case needs setup or a contrasting private comparison scope.
+ * No Session persistence, login request or cookie is created, and it does not make a public actor personal.
+ */
 function profileActor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
+
+/**
+ * Build an ApiActor with a fresh stored-context identity or explicitly null stateless context, as requested.
+ * The default stored branch intentionally creates a different UUID on every call so borrowed-token cases
+ * exercise distinct comparison principals. Neither branch carries a Profile or creates a Session row;
+ * method admission and the meaning of the supplied context remain with the production operation.
+ */
 function publicActor(kind: TestPackingPublicActionsKind = 'stored'): ApiActor {
     return {context: kind === 'stored' ? randomUUID() : null};
 }
 
-/** Seed through the production creator, retaining its normal nonediting defaults.
- * Each scenario grants only the native method it actually exercises. */
+/**
+ * Create a real owner-controlled list with native nonediting public defaults and return its saved items/parent ID.
+ * When linked is true, first persist the private parent Event; itemCount selects zero, one or two explicit
+ * item inputs before the actual creator runs. Later cases install only the method grants they examine.
+ * Snapshot reads use the real manager, and no public authorization or expected projection is fabricated.
+ */
 async function fixture(linked = false, itemCount = 2) {
     const eventId = linked ? await createIntegrationEvent(owner.id, 'Private public-action parent') : null;
     const {id} = await packing.createPackingList({
@@ -48,32 +72,69 @@ async function fixture(linked = false, itemCount = 2) {
     return {id, items, eventId};
 }
 
-/** Inspect the wire token only for private-field leakage, not its hash algorithm. */
+/**
+ * Decode the existing field-comparison token envelope and return only its compared field names.
+ * The token comes from a production baseline; this observation protects hidden-field leakage without
+ * asserting the hashing algorithm or treating decoded evidence as permission. Invalid fixture tokens
+ * retain their native decoding failure rather than receiving an invented fallback.
+ */
 function tokenFields(token: string): string[] {
     const decoded = JSON.parse(Buffer.from(token.slice(6, -1), 'base64url').toString('utf8'));
     return Object.keys(decoded.fields);
 }
 
+/**
+ * Initialize the guarded integration schema and persist distinct owner and target account/Profile actors.
+ * No Packing root, administrator mask or baseline is shared between cases; the real creator supplies those.
+ * The tracked setup wrapper retains completion and native failures under the existing hook budget.
+ */
 async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Public Packing owner'});
     target = await persistIntegrationProfile({name: 'Public Packing target'});
 }
-beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 120_000);
+beforeAll(
+
+    /**
+     * Invoke the named guarded schema/account preparation through the tracked integration fixture owner.
+     * Await its real promise under the existing setup budget so later cases cannot race schema initialization.
+     * This hook creates actor records only and does not initialize public comparison state.
+     */
+    async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 120_000);
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
-afterAll(async () => {
-    await drainIntegrationDatabaseFixtures();
-    await closeIntegrationDatabase();
-});
+afterAll(
 
+    /**
+     * Drain registered public Packing operations before closing the file's integration datasource.
+     * Original outcomes remain with their cases while outstanding SQL settles, including failure cleanup.
+     * This hook neither resets another fixture's schema nor cancels work to meet a test deadline.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
+
+/**
+ * Register native-granted public Packing method scenarios in both anonymous and guest contexts.
+ * Cases persist explicit legacy masks and inspect real generated metadata, order, assignment, administrator
+ * and header operations without turning a public comparison token into authentication or permission.
+ * The definition creates no stored public Session; guarded setup and case draining remain with surrounding hooks.
+ */
 describe('native-granted public Packing actions through versioned operations', () => {
+
+    /**
+     * Create a default list and a real assignment before trying each editing/administration operation anonymously.
+     * Every method must reject without a grant, including its minimal baseline, rather than relying on page visibility.
+     * Reload the item and assignment to show rejected public commands did not mutate those actual rows.
+     */
     it.each(['stored'] as const)('denies editing and administration with normal defaults for %s public requests', withIntegrationDatabaseFixture(async kind => {
         const {id, items} = await fixture(false, 1);
         const actor = publicActor(kind);
         await insertListAssignment('packing', items[0].id, target.id);
         const assignment = await AppDataSource.getRepository(PackingAssignment).findOneByOrFail({item: {id: items[0].id}});
 
+        // Ordinary public defaults admit no editing baseline or method; inspect both reads and attempted writes.
         await expect(packing.readPackingItemEditBaseline(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.updatePackingItem(id, items[0].id, {title: 'Denied'}, undefined, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingItemOrderBaseline(id, actor)).rejects.toMatchObject({status: 403});
@@ -89,15 +150,24 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(packing.setPackingHeader(id, undefined, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingDescription(id, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.patchPackingDescription(id, {description: 'Denied'}, undefined, actor)).rejects.toMatchObject({status: 403});
+
+        // Rejected methods must leave the independently reloaded item and assignment intact.
         expect(await packingService.getPackingItemById(items[0].id)).toMatchObject({title: 'Private first title'});
         expect(await packingService.getPackingAssignmentById(assignment.id)).not.toBeNull();
     }));
 
+    /**
+     * Grant the broad public administrator mask and retain an actor with no Profile.
+     * Detail/settings/header reads, creation and personal/lifecycle commands must still require the feature's
+     * actual personal admission. Include one explicit null-context read so a stored public context cannot
+     * be confused with authentication or a stateless context bypass.
+     */
     it.each(['stored'] as const)('keeps private reads and personal commands profile-only despite broad grants for %s requests', withIntegrationDatabaseFixture(async kind => {
         const {id, items} = await fixture(false, 1);
         const actor = publicActor(kind);
         await adminService.updatePerms('packing', id, {public: DEFAULT_PERM.ADMIN});
 
+        // Even a public administrator mask supplies no Profile for private views or personal commands.
         await expect(packing.readPackingList(id, actor)).rejects.toMatchObject({status: 401});
 
         // Null public context has its own positive comparison/write witnesses
@@ -115,6 +185,12 @@ describe('native-granted public Packing actions through versioned operations', (
         expect(() => packing.requirePackingCreation(actor)).toThrowError(expect.objectContaining({status: 401}));
     }));
 
+    /**
+     * Grant only one child description and compare the minimal generated baseline and token field inventory.
+     * Reject borrowed stored/personal evidence, another root and an ungranted title before saving a valid edit.
+     * Revoke that description grant and require both old-token Save and fresh baseline admission to fail,
+     * keeping parent/private values absent throughout the public projection.
+     */
     it('allows only independently granted item fields and binds baselines to the actual public context', withIntegrationDatabaseFixture(async () => {
         const {id, items, eventId} = await fixture(true);
         const foreign = await fixture();
@@ -123,6 +199,7 @@ describe('native-granted public Packing actions through versioned operations', (
         await adminService.updatePerms('packing', id, {public: 0});
         await adminService.updatePerms('packingItem', items[0].id, {public: PERM.EDIT_DESC});
 
+        // Compare only the independently granted child description; validate its generated shape and token field scope.
         const baseline = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
         expect(baseline).toEqual({id: items[0].id, values: {description: 'Original first description'},
             editableFields: ['description'], editToken: expect.any(String)});
@@ -138,12 +215,19 @@ describe('native-granted public Packing actions through versioned operations', (
         await packing.updatePackingItem(id, items[0].id, {description: 'Publicly reviewed'}, baseline.editToken, actor);
         expect(await packingService.getPackingItemById(items[0].id)).toMatchObject({title: 'Private first title', description: 'Publicly reviewed', maxAssignees: 2});
 
+        // Grant removal is a current authorization refusal for both Save and baseline read, regardless of old evidence.
         const latest = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
         await adminService.updatePerms('packingItem', items[0].id, {public: 0});
         await expect(packing.updatePackingItem(id, items[0].id, {description: 'Revoked'}, latest.editToken, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingItemEditBaseline(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Compare plain anonymous and explicit null actors on one granted description without a visitor identity.
+     * Stored/personal evidence, another item/root and an ungranted field must not substitute for that baseline.
+     * Changing projected grants invalidates old evidence; fresh public evidence permits the exact current edit,
+     * and later revocation rejects Save instead of treating the token itself as authority.
+     */
     it('reviews stateless public fields without a principal and never treats its token as permission', withIntegrationDatabaseFixture(async () => {
         const {id, items} = await fixture(true);
         const foreign = await fixture();
@@ -182,6 +266,11 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(packing.updatePackingItem(id, items[0].id, {description: 'Revoked'}, reviewed.editToken, actor)).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Persist two assignments, then reduce capacity/enable Everyone through a public item-edit baseline.
+     * Existing assignments remain intact. A separately authorized order baseline permits reordering only in
+     * its stored public context and becomes stale afterward; grant removal then rejects a new order read.
+     */
     it('retains item counts without a personal profile and independently reviews the public order', withIntegrationDatabaseFixture(async () => {
         const {id, items} = await fixture(true);
         const actor = publicActor();
@@ -194,6 +283,8 @@ describe('native-granted public Packing actions through versioned operations', (
         expect(contractValidator('ListOrderBaseline')(order)).toBe(true);
         await packing.updatePackingItem(id, items[0].id, {title: 'Reviewed title', maxAssignees: 1, requiredByAll: true}, baseline.editToken, actor);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: items[0].id}})).toBe(2);
+
+        // Order has its own reviewed collection and context; a token cannot move to another stored anonymous actor.
         const reversed = order.items.map(item => item.id).reverse();
         await expect(packing.reorderPackingItems(id, {itemIds: reversed}, order.orderToken, publicActor())).rejects.toMatchObject({status: 412});
         await packing.reorderPackingItems(id, {itemIds: reversed}, order.orderToken, actor);
@@ -203,17 +294,26 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(packing.readPackingItemOrderBaseline(id, actor)).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Persist a target assignment and grant public assignment management without item deletion.
+     * Reject a foreign-root handle and the ungranted item delete, then remove the real assignment.
+     * After independently granting item deletion, delete the item and verify its assignment cascade in ORM rows.
+     */
     it('removes only a method-authorized assignment or item within the requested root', withIntegrationDatabaseFixture(async () => {
         const {id, items} = await fixture();
         const foreign = await fixture();
         const actor = publicActor();
         await insertListAssignment('packing', items[0].id, target.id);
         const assignment = await AppDataSource.getRepository(PackingAssignment).findOneByOrFail({item: {id: items[0].id}});
+
+        // Assignment management alone cannot delete the item; root containment is checked before the permitted removal.
         await adminService.updatePerms('packing', id, {public: PERM.MANAGE_ASSIGNMENTS});
         await expect(packing.deletePackingAssignment(foreign.id, String(assignment.id), actor)).rejects.toMatchObject({status: 404});
         await expect(packing.deletePackingItem(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
         await packing.deletePackingAssignment(id, String(assignment.id), actor);
         expect(await packingService.getPackingAssignmentById(assignment.id)).toBeNull();
+
+        // Grant item deletion separately and reload the real assignment cascade rather than assuming removal from status.
         await adminService.updatePerms('packing', id, {public: PERM.ITEM_DELETE});
         await insertListAssignment('packing', items[0].id, target.id);
         await packing.deletePackingItem(id, items[0].id, actor);
@@ -221,11 +321,18 @@ describe('native-granted public Packing actions through versioned operations', (
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: items[0].id}})).toBe(0);
     }));
 
+    /**
+     * For stored and stateless public actors, expose only audience defaults and their field-comparison evidence.
+     * Reject another context, permit independent audience edits from one baseline and reject a stale same-field edit.
+     * Reload exact numeric masks, then remove the method grant so previous evidence cannot authorize another Save.
+     */
     it('compares independent defaults in both actual public contexts', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
         for (const kind of ['stored', 'stateless'] as const) {
             const actor = publicActor(kind);
             await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS, guest: 0, authenticated: 0, participant: 0});
+
+            // Audience fields compare independently; one reviewed audience does not invalidate another unchanged audience.
             const baseline = await packing.readPackingDefaultsBaseline(id, actor);
             expect(Object.keys(baseline)).toEqual(['defaultPermissions', 'editToken']);
             expect(tokenFields(baseline.editToken).sort()).toEqual(['default:authenticated', 'default:guest', 'default:participant', 'default:public']);
@@ -240,10 +347,18 @@ describe('native-granted public Packing actions through versioned operations', (
         }
     }));
 
+    /**
+     * Review one known target's absent grant without disclosing a roster, then distinguish zero from no row.
+     * Wrong targets/contexts and stale add/edit/remove tokens reject; fresh removal remains idempotent.
+     * Regrant after removal and revoke public permission at the end so neither baseline reads nor old Save
+     * evidence outlive actual method authority.
+     */
     it('reviews one administrator without roster disclosure and preserves zero, add, remove and regrant semantics', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
         const actor = publicActor();
         await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS});
+
+        // Absent and zero-valued administrator rows have different comparison fields and persistence identities.
         const empty = await packing.readPackingAdminBaseline(id, target.id, actor);
         expect(empty).toEqual({mask: null, editToken: expect.any(String)});
         expect(tokenFields(empty.editToken)).toEqual(['newAdmin']);
@@ -253,6 +368,8 @@ describe('native-granted public Packing actions through versioned operations', (
         await packing.setPackingAdmin(id, target.id, 0, actor, empty.editToken);
         expect(await adminService.getAdminGrant('packing', id, target.id)).toMatchObject({perms: 0});
         await expect(packing.setPackingAdmin(id, target.id, 0, actor, empty.editToken)).rejects.toMatchObject({status: 412});
+
+        // A fresh zero-row baseline permits editing its mask; stale evidence cannot remove the newly edited grant.
         const zero = await packing.readPackingAdminBaseline(id, target.id, actor);
         expect(zero.mask).toBe(0);
         expect(tokenFields(zero.editToken)).toEqual(['mask']);
@@ -261,6 +378,8 @@ describe('native-granted public Packing actions through versioned operations', (
         const updated = await packing.readPackingAdminBaseline(id, target.id, actor);
         await packing.setPackingAdmin(id, target.id, null, actor, updated.editToken);
         expect(await adminService.getAdminGrant('packing', id, target.id)).toBeNull();
+
+        // Removing an already absent grant is unchanged; a fresh add remains distinct from updating a present row.
         const removed = await packing.readPackingAdminBaseline(id, target.id, actor);
         await expect(packing.setPackingAdmin(id, target.id, null, actor, removed.editToken)).resolves.toEqual({changed: false});
         await packing.setPackingAdmin(id, target.id, PERM.EDIT_TITLE, actor, removed.editToken);
@@ -270,6 +389,12 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(packing.setPackingAdmin(id, target.id, null, actor, removed.editToken)).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Persist an old private header path while projecting only its comparison evidence to the public writer.
+     * Intercept unlink alone, reject borrowed evidence without unlinking, then replace/remove through the real operation.
+     * Assert committed image references and cleanup of the replaced files; empty removal is unchanged, and
+     * revocation rejects a later command. Always restore the external-side-effect spy.
+     */
     it('supplies only header hashes to public writers and retains committed replacement cleanup', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
         const actor = publicActor();
@@ -305,6 +430,11 @@ describe('native-granted public Packing actions through versioned operations', (
         }
     }));
 
+    /**
+     * For both stored and stateless contexts, grant only description and validate the minimal generated baseline.
+     * Reject borrowed and stale evidence, save a reviewed description and normalize an empty string to null.
+     * Reload the unchanged title/parent/lifecycle fields and reject a read after replacing the description grant.
+     */
     it('retains native description and private-field isolation in both public contexts', withIntegrationDatabaseFixture(async () => {
         const {id, eventId} = await fixture(true, 0);
         for (const kind of ['stored', 'stateless'] as const) {
@@ -327,11 +457,18 @@ describe('native-granted public Packing actions through versioned operations', (
         }
     }));
 
+    /**
+     * Search actual persisted accounts and a Guest with public permission management explicitly granted.
+     * The target account must appear, the Guest must not, and result keys exclude email and unrelated identity data.
+     * Revoke the method grant and require a fresh search to fail rather than reusing the previous discovery result.
+     */
     it('keeps scoped administrator discovery grant-bounded and account-only', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
         const actor = publicActor();
         const guest = await userService.createGuest('Public Packing guest must remain undiscoverable');
         await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS});
+
+        // Account-only discovery exposes its documented keys and excludes the separate Guest and account email.
         const options = await packing.searchPackingProfiles(id, 'Public Packing', actor);
         expect(options.some(option => option.profileId === target.id)).toBe(true);
         expect(options.some(option => option.profileId === guest.profile.id)).toBe(false);

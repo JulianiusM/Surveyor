@@ -5,14 +5,21 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {ListAssignOperation, ListUnassignOperation, AssignmentCommand, AssignmentInput, AssignmentOperation, AssignmentRoleRoute, AssignmentRoutePair, AssignmentRouteParameters, AssignmentResult} from '../../types/ApiServerTypes';
+import type {ListAssignOperation, ListUnassignOperation, AssignmentCommand, AssignmentInput, AssignmentOperation, AssignmentRoleRoute, AssignmentRoutePair, AssignmentRouteParameters, AssignmentResult} from '../../types/server/ApiServerTypes';
 import type {Request, RequestHandler, Response, Router} from 'express';
+
+/**
+ * Composes list self-assignment transport from explicit feature operation configurations.
+ * Shared handlers capture the actor and decode generated requests, then retain the feature's
+ * result-first, transactional or invariant receipt timing. Membership/capacity rules and persistence
+ * remain in the supplied business operations rather than being reconstructed from route parameters.
+ */
 
 import {requireApiContext} from '../modules/api/session';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../modules/api/transport';
-import {asyncHandler} from '../modules/lib/asyncHandler';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 
 /**
  * Register the existing list self-assignment methods through one transport owner.

@@ -1,3 +1,10 @@
+/**
+ * Configures Packing document/API guest flow and its feature-specific bootstrap/error projection.
+ * Page admission keeps the existing root/membership/grant snapshot, while controller hooks own commands,
+ * image retention and Event linkage. Receipts remain after successful commands and known duplicate denials
+ * retain their localized document boundary rather than creating another admission implementation.
+ */
+
 import {
     searchEntityEvents, readEventLinkSelection, getEntityViewAdmission,
 } from '../modules/event/linkage';
@@ -6,8 +13,8 @@ import * as controller from '../controller/packingController';
 
 import * as service from '../modules/database/services/PackingService';
 import type {PackingList} from '../modules/database/entities/packing/PackingList';
-import {ApiProblem} from '../modules/api/problem';
-import {ExpectedError} from '../modules/lib/expectedError';
+import {ApiProblem} from '../modules/api/errors';
+import {ExpectedError} from '../modules/lib/errors';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
 
 /** One configuration binds Packing's existing controller/DBAL hooks to both HTTP surfaces. */
@@ -21,6 +28,8 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
         // Adapt DBAL argument order without opening another transaction or losing its manager.
         return service.withPackingReadSnapshot(id, (manager, root) => operation(root, manager));
     },
+
+    /** Evaluate Packing/Event entry on the same root/membership/grant snapshot supplied above. */
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('packing', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
     profiles: {detail: true, duplicate: false, header: true},
@@ -34,6 +43,8 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
     duplicate: controller.readPackingDuplicate,
     detail: controller.readPackingList,
     header: controller.readPackingHeaderPath,
+
+    /** Complete the shared owned-list deletion before the factory builds its existing after-success receipt. */
     remove(id, actor) { return controller.deletePackingList(id, actor); },
     deletion: {profile: true, receipt: 'after-success'},
     operations: {
@@ -50,11 +61,17 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
     },
     document: {
         preload: true, admin: false, duplicatePageEntry: false,
+
+        /** Seed only this request's admitted creation definitions and independent Event selection. */
         seedCreate(state, result) {
             state.packingCreateContext = result.context ?? undefined;
             state.packingSelectedEvent = result.selectedEvent ?? null;
         },
+
+        /** Install the admitted item-copy draft without committing a new list or copying source memberships. */
         seedDuplicate(state, result) { state.packingDuplicate = result; },
+
+        /** Translate only known missing/forbidden duplicate denials for the localized document boundary; preserve other errors. */
         duplicateError(error) {
 
             // Packing historically translates these duplicate denials into its

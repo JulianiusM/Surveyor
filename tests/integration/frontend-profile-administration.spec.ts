@@ -1,8 +1,15 @@
-import type {
-    TestFrontendProfileAdministrationMethod, FrontendProfileAdministrationActor as Actor,
-    FrontendProfileAdministrationSessionProof as SessionProof,
-} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Integrates generated Profile administration and common document entry with the real Express application, Session
+ * store, ORM ownership and prepared installed SSR graphs. Server-issued cookie actors exercise account/guest edits,
+ * default selection, current admission and one-time flash; common/resource documents retain their own status and locale.
+ * Bootstrap decoding inspects emitted state without executing hydration or a real browser, and direct saved fixtures
+ * establish resource ownership separately from each actual HTTP identity journey.
+ */
+
+import type {ProfileManagementContract, ProfileSettingsContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestFrontendProfileAdministrationMethod, FrontendProfileAdministrationActor as Actor, FrontendProfileAdministrationSessionProof as SessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
 import {afterAll, beforeAll, describe, expect, it, vi, afterEach} from 'vitest';
@@ -15,7 +22,7 @@ import {Session} from '../../src/backend/modules/database/entities/session/Sessi
 import {createTranslator} from '../../src/common/localization/translator';
 import settings from '../../src/backend/modules/settings';
 import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
-import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
+import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
     createSurveyWithCombinations, persistIntegrationProfile, registerLocalAccount,
@@ -58,6 +65,7 @@ beforeAll(async function prepareApplicationInfrastructure(): Promise<void> {
     await withIntegrationDatabaseFixture(prepareApplicationListener)();
 });
 
+/** Drain tracked setup/work before closing the owned listener, restoring spies and invoking database teardown. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
 
@@ -151,10 +159,10 @@ async function accountActor(account?: Awaited<ReturnType<typeof registerLocalAcc
     const user = account ?? await registerLocalAccount('p1-profile');
     await userService.activateUser(user.id);
     const agent = createHttpActor();
-    const anonymous = await (await agent.dispatch('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const anonymous = await (await agent.dispatch('/api/v1/session')).json() as SessionViewContract;
     expect((await agent.dispatch('/api/v1/auth/login', 'POST', {username: user.username,
         password: 'initial-secret'}, sessionHeaders(anonymous))).status).toBe(200);
-    const session = await (await agent.dispatch('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const session = await (await agent.dispatch('/api/v1/session')).json() as SessionViewContract;
     return {agent, session, user};
 }
 
@@ -165,11 +173,12 @@ async function readOnlyAccountActor() {
     return accountActor(await readOnlyAccount);
 }
 
+/** Persist a real guest and use its native capability URL to obtain a server-issued Session and public Session view. */
 async function guestActor(): Promise<Actor> {
     const guest = await userService.createGuest(`P1 guest ${randomUUID().slice(0, 8)}`);
     const agent = createHttpActor();
     expect((await agent.dispatch(`/guest/${guest.id}/login/${guest.token}`)).status).toBe(302);
-    const session = await (await agent.dispatch('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const session = await (await agent.dispatch('/api/v1/session')).json() as SessionViewContract;
     return {agent, session};
 }
 
@@ -179,14 +188,19 @@ function profileCommand(actor: Actor, method: TestFrontendProfileAdministrationM
     return actor.agent.dispatch('/api/v1/profiles' + (method === 'PATCH' ? '/current' : ''), method, body, sessionHeaders(proof));
 }
 
+/** Read the actor's generated current-Profile endpoint with its captured context/CSRF pair and require an admitted projection. */
 async function readSettings(actor: Actor) {
     const response = await actor.agent.dispatch('/api/v1/profiles/current', 'GET', undefined,
         sessionHeaders(actor.session));
     expect(response.status).toBe(200);
-    return response.json() as Promise<components['schemas']['ProfileSettings']>;
+    return response.json() as Promise<ProfileSettingsContract>;
 }
 
+/** Register real Profile edit/create/ownership/default journeys through generated commands and actual saved Session actors. */
 describe('versioned profile administration shares current business rules', () => {
+
+    /** Rename the active account Profile, compare API/Session/document identity and create a separate sibling.
+     * Changing defaults must retain the active selection and clear the previous sibling default through the actual shared operation. */
     it('preserves native account edit, document identity and sibling-default creation in one actual journey', withIntegrationDatabaseFixture(async () => {
         const actor = await accountActor();
         const name = '  Renamed account profile  ';
@@ -206,6 +220,8 @@ describe('versioned profile administration shares current business rules', () =>
         const html = await document.text();
         expect((await documentBootstrap(html)).session.activeProfile).toEqual({id: actor.session.activeProfile!.id, name});
         expect(html).toContain('data-frontend-initial-loading');
+
+        // Refresh issued Session evidence before creating a sibling without selecting it.
         actor.session = await (await actor.agent.dispatch('/api/v1/session')).json();
         {
             const name = `Additional ${randomUUID().slice(0, 8)}`;
@@ -223,6 +239,8 @@ describe('versioned profile administration shares current business rules', () =>
         }
     }));
 
+    /** Edit the actual guest's own Profile while refusing account-only roster and sibling creation.
+     * Reload settings/Session and absence of the proposed row to ensure editing does not upgrade the guest identity. */
     it('allows account and guest editing while denying guest roster and creation', withIntegrationDatabaseFixture(async function preservesGuestAdmission() {
         const actor = await guestActor();
         const name = `Edited guest ${randomUUID().slice(0, 8)}`;
@@ -236,20 +254,26 @@ describe('versioned profile administration shares current business rules', () =>
         expect((await (await actor.agent.dispatch('/api/v1/session')).json()).kind).toBe('guest');
     }));
 
+    /** Compare the account's narrow roster, then move its selected Profile to another actual account.
+     * The old Session must fail current ownership before renaming or changing that recipient-owned row. */
     it('projects only the current account roster and rejects a formerly owned profile before writing', withIntegrationDatabaseFixture(async function preservesPrivateOwnership() {
         const actor = await accountActor();
         const recipient = await accountActor();
         const roster = await actor.agent.dispatch('/api/v1/profiles', 'GET', undefined,
             sessionHeaders(actor.session));
-        const projection = await roster.json() as components['schemas']['ProfileManagement'];
+        const projection = await roster.json() as ProfileManagementContract;
         expect(projection.profiles.map(profile => profile.id)).toEqual([actor.session.activeProfile!.id]);
         expect(Object.keys(projection.profiles[0]).sort()).toEqual(['id', 'isDefault', 'name']);
+
+        // Current persisted ownership supersedes an earlier authenticated Session snapshot.
         await userService.moveProfileToUserTx(actor.session.activeProfile!.id, recipient.user.id);
         expect((await profileCommand(actor, 'PATCH', {name: 'Unauthorized rename', isDefault: true})).status).toBe(401);
         expect(await userService.getProfileById(actor.session.activeProfile!.id)).toMatchObject({
             name: actor.session.activeProfile!.name, userId: recipient.user.id});
     }));
 
+    /** Submit retired context, invalid CSRF and malformed/unknown fields through real generated Profile commands.
+     * The compatible saved account may be reused, but each actual Session must retain its unchanged roster after these read-only rejections. */
     it('rejects retired context, invalid CSRF and malformed fields before the existing native operation', withIntegrationDatabaseFixture(async function rejectsInvalidAdmission() {
         const actor = await readOnlyAccountActor();
         const changedProof = {...actor.session, context: 'retired-profile-context-1234567890'};
@@ -263,6 +287,8 @@ describe('versioned profile administration shares current business rules', () =>
         expect((await userService.getProfilesForUser(actor.user.id)).map(profile => profile.name)).toEqual([actor.session.activeProfile!.name]);
     }));
 
+    /** Login the same account independently, switch one Session to a sibling and race complete default/name edits.
+     * Both saved names must survive while actual owner serialization permits only one final default. */
     it('serializes independent sessions selecting different defaults within complete profile edits', withIntegrationDatabaseFixture(async function sharesNativeDefaultTransaction() {
         const first = await accountActor();
         const sibling = await userService.createProfile(first.user.id, 'Independent sibling');
@@ -270,6 +296,8 @@ describe('versioned profile administration shares current business rules', () =>
         expect((await second.agent.dispatch('/api/v1/auth/profile', 'PUT', {profileId: sibling.id},
             sessionHeaders(second.session))).status).toBe(200);
         second.session = await (await second.agent.dispatch('/api/v1/session')).json();
+
+        // Distinct current Session selections compete through the same real account/Profile transaction owner.
         const responses = await Promise.all([
             profileCommand(first, 'PATCH', {name: 'First concurrent profile', isDefault: true}),
             profileCommand(second, 'PATCH', {name: 'Second concurrent profile', isDefault: true}),
@@ -282,7 +310,11 @@ describe('versioned profile administration shares current business rules', () =>
     }));
 });
 
+/** Register emitted document/redirect/bootstrap boundaries while preserving actual anonymous/guest/account admission and native errors. */
 describe('admitted common documents through the actual Express application', () => {
+
+    /** Contrast a cookie-free anonymous Session read with protected creation's deliberate native flash allocation.
+     * Follow the actual login redirect and require its account-required notice to be consumed once without creating a principal. */
     it('carries an account-required notice through a native anonymous session and consumes it once', withIntegrationDatabaseFixture(async function preservesAnonymousFlash() {
         const visitor = createHttpActor();
         const repository = AppDataSource.getRepository(Session);
@@ -317,6 +349,8 @@ describe('admitted common documents through the actual Express application', () 
         expect(await repository.count()).toBe(before + 1);
     }));
 
+    /** Compare the public landing document with a real account's personal dashboard document.
+     * Decoded bootstrap and SSR markers must agree on landing choice versus an interactive Overview shell before hydration. */
     it('keeps public Home at the root and personal Overview at the dashboard path', withIntegrationDatabaseFixture(async function preservesHomeAndOverview() {
         const base = await applicationOrigin();
         const landing = await fetch(`${base}/`);
@@ -339,6 +373,8 @@ describe('admitted common documents through the actual Express application', () 
         expect(landingHtml).toContain('property="og:title"');
     }));
 
+    /** Follow canonical and admitted mixed-case anonymous dashboard redirects, preserving exact return URL and locale.
+     * Native cookie-backed login flash appears once, without an authenticated actor or Overview loading shell. */
     it.each(['/users/dashboard', '/USERS/DASHBOARD/'])(
         'keeps anonymous Dashboard entry %s on the native Login journey', withIntegrationDatabaseFixture(async path => {
             const visitor = createHttpActor();
@@ -363,6 +399,8 @@ describe('admitted common documents through the actual Express application', () 
             expect((await documentBootstrap(await (await visitor.dispatch(destination)).text())).pageNotice).toBeUndefined();
         }));
 
+    /** Exercise the authored mixed-case Profile/account intent matrix using one actual guest Session.
+     * Account-only actions redirect to login while guest edit/delete-account documents retain their distinct admitted bootstrap. */
     it('uses every registered mixed-case Profile intent with one actual Guest Session', withIntegrationDatabaseFixture(async () => {
         const actor = await guestActor();
         for (const [path, admitted] of [
@@ -389,6 +427,8 @@ describe('admitted common documents through the actual Express application', () 
         }
     }));
 
+    /** Disable local entry in fixture settings and follow both admitted mixed-case login/register routes.
+     * Preserve the configured provider destination plus return URL/locale, then restore the original settings projection. */
     it.each(['/USERS/LOGIN/', '/USERS/REGISTER/'])(
         'preserves configured provider entry for admitted mixed-case route %s', withIntegrationDatabaseFixture(async path => {
             const previous = settings.value;
@@ -407,6 +447,9 @@ describe('admitted common documents through the actual Express application', () 
 
     // Each family owns its real creation and two HTTP documents within the
     // ordinary case deadline; sibling fixtures do not consume its assertion time.
+
+    /** Create each real resource family and compare canonical/mixed-case anonymous guest documents.
+     * Only that family's declared guest projection is compared; no login, participant principal or browser hydration is fabricated. */
     it.each(['packing', 'drivers', 'survey', 'activity', 'event'] as const)(
         'retains %s guest resource admission for every admitted case and trailing-slash equivalent', withIntegrationDatabaseFixture(async family => {
 
@@ -433,6 +476,8 @@ describe('admitted common documents through the actual Express application', () 
             expect(guest?.id, family).toBe(id);
         }));
 
+    /** Compare canonical and mixed-case Event administration for an unrelated real guest.
+     * Both must keep the Event owner's forbidden status/catalog key rather than fall through to public participant detail. */
     it('retains denied Event administration admission for an equivalent mixed-case route', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(resourceOwner.id, 'Case-admitted Event');
 
@@ -449,6 +494,8 @@ describe('admitted common documents through the actual Express application', () 
             kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'});
     }));
 
+    /** Request an absent UUID under the admitted uppercase Packing namespace and decode its localized feature-specific absence.
+     * The generic common document must not replace that existing Packing error owner. */
     it('keeps the localized Packing not-found outcome for an admitted uppercase namespace', withIntegrationDatabaseFixture(async () => {
         const visitor = createHttpActor();
         const id = randomUUID();
@@ -459,6 +506,8 @@ describe('admitted common documents through the actual Express application', () 
         expect(state.commonPage).toBeUndefined();
     }));
 
+    /** Force production error presentation and request a genuinely missing document with forged message/stack query values.
+     * Actual HTTP status, SSR content and decoded state must retain a private-safe inert 404; restore the application environment afterward. */
     it('renders an admitted HTML404 without interactive content or query-selected diagnostics', withIntegrationDatabaseFixture(async function rendersSafeMissingDocument() {
         const base = await applicationOrigin();
         const previousEnvironment = application!.get('env');
@@ -482,6 +531,8 @@ describe('admitted common documents through the actual Express application', () 
         } finally { application!.set('env', previousEnvironment); }
     }));
 
+    /** Request a missing Help article in German and retain the feature's own contextual message, error severity and404.
+     * Common document rendering must not substitute a generic API not-found explanation. */
     it('retains the Help owner contextual message and404 in the selected language', withIntegrationDatabaseFixture(async function preservesContextualHelpError() {
         const base = await applicationOrigin();
         const response = await fetch(`${base}/help/p1-missing-article?locale=de`);
@@ -495,6 +546,8 @@ describe('admitted common documents through the actual Express application', () 
             message: createTranslator('de').t('help.notFound')});
     }));
 
+    /** Send malformed percent-encoding through the real Express parameter decoder.
+     * The common rendered error must retain its native400 status rather than classify that transport failure as an internal error. */
     it('preserves the native400 for an Express route-parameter decode failure', withIntegrationDatabaseFixture(async function preservesMalformedParameterStatus() {
         const base = await applicationOrigin();
         const response = await fetch(`${base}/help/%E0%A4%A`);
@@ -506,6 +559,8 @@ describe('admitted common documents through the actual Express application', () 
         expect(state.commonPage).toMatchObject({kind: 'error', status: 400});
     }));
 
+    /** Compare missing API operation, health and absent built-chunk responses on the same actual application.
+     * Their Problem/plain/asset boundaries must remain outside common HTML rendering and successful hydration fallback. */
     it('retains API, health and missing-asset HTTP boundaries outside common documents', withIntegrationDatabaseFixture(async function preservesNonDocumentBoundaries() {
         const base = await applicationOrigin();
         const api = await fetch(`${base}/api/v1/p1-missing-operation`);

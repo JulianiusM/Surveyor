@@ -14,6 +14,14 @@
  * limitations under the License.
  */
 
+/**
+ * Owns explicit reset and minimal local-login fixtures for the disposable E2E MariaDB target.
+ * The selected E2E dotenv/environment config supplies the connection and seeded credentials; the name check
+ * rejects obvious non-E2E targets but does not establish operator authorization by itself. Initialization
+ * clears the target, synchronizes current entities, optionally applies historical migrations and seeds one
+ * active User/Profile pair. This command changes database state and is not an application startup hook.
+ */
+
 import 'reflect-metadata';
 import bcrypt from 'bcryptjs';
 import * as dotenv from 'dotenv';
@@ -54,6 +62,12 @@ export const E2EDataSource = new DataSource({
     logging: false,
 });
 
+/**
+ * Reset the already selected E2E datasource and create the account/Profile used by browser login fixtures.
+ * Await each destructive schema stage before seeding; historical migrations run only for the exact true flag.
+ * Hash the configured fixture password with bcrypt, persist the matching Profile, then close on success.
+ * Failures reach the process-level handler; this function adds no rollback or automatic reset retry.
+ */
 async function main() {
     await E2EDataSource.initialize();
 
@@ -79,8 +93,7 @@ async function main() {
         console.log("Skipped migrations for synchronized E2E schema...")
     }
 
-    // ---- Seed minimal fixture data ----
-    // Example: create a test admin user. Replace with your own seeder logic.
+    // Seed the configured active account after schema preparation; these are fixture credentials, not defaults.
     const userRepo = E2EDataSource.getRepository(User);
     const passwordHash = await bcrypt.hash(process.env.E2E_ADMIN_PASSWORD!, 10);
     const adminUser = await userRepo.save(userRepo.create({
@@ -106,6 +119,10 @@ async function main() {
     console.log('E2E database re-initialized.');
 }
 
+/**
+ * Report the failed reset/seed invocation and exit unsuccessfully for its runner.
+ * Earlier schema or fixture writes may already be durable; this handler never replays initialization.
+ */
 main().catch((err) => {
     console.error(err);
     process.exit(1);

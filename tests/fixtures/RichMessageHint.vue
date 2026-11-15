@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import RichMessage from '../../src/frontend/components/RichMessage.vue';
+// Minimal SSR fixture for the real rich-message named-slot boundary. The plus
+// glyph is supplied as component content; the selected locale owns surrounding text.
+import RichMessage from '../../src/frontend/components/feedback/RichMessage.vue';
 </script>
 
 <template>

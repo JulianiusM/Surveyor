@@ -1,3 +1,15 @@
+
+/**
+ * Exercises versioned Drivers feature operations with real persistence, generated DTO validation and native projection comparison.
+ * Direct controller calls cover response preparation before commit, field/whole-set comparisons, scoped
+ * passenger mutations, current grants, public method baselines, privacy and shared lifecycle adapters.
+ * One schema/account setup supports an ordinary shared item cohort; list-wide/destructive/linked cases
+ * create private roots. Actual deletion and drain ownership isolate retained work without repository mocks.
+ * These tests invoke production operation seams directly rather than sending HTTP, hydrating a browser
+ * or certifying normalized permission activation; native over-capacity assignment retention remains intentional.
+ */
+
+import type {DriversCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as drivers from '../../src/backend/controller/driversController';
@@ -12,9 +24,9 @@ import * as driverService from '../../src/backend/modules/database/services/Driv
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import type {components} from '../../src/types/api/v1';
-import type {ApiActor} from '../../src/types/ApiServerTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+
+import type {ApiActor} from '../../src/types/server/ApiServerTypes';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {createApiRequest} from '../factories/apiActionFactory';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
@@ -26,46 +38,117 @@ let owner: Profile;
 let passenger: Profile;
 let other: Profile;
 
+/**
+ * Project the supplied persisted account-owned Profile into the SessionLike fields read by Drivers operations.
+ * Retain that exact Profile and its existing User relation without creating authentication, cookies or
+ * a mutable Session store. Production operations still admit the actor and current grants; malformed
+ * fixtures are not repaired or silently assigned another Profile by this helper.
+ */
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
 
-function creation(eventId: string | null = null): components['schemas']['DriversCreateInput'] {
+/**
+ * Build a fresh named generated Drivers creation input with the supplied nullable Event association.
+ * Keep fixed title/description and explicit public view/add defaults while all other audience masks
+ * start at zero. This is test input only, with no persistence or authority calculation; the actual
+ * creation operation validates association/account admission and stores its own resulting resource.
+ */
+function creation(eventId: string | null = null): DriversCreateInputContract {
     return {title: 'Shared journeys', description: 'Airport and station', eventId,
         defaultPermissions: {public: PERM.ACCESS_VIEW | PERM.ITEM_ADD, guest: 0, authenticated: 0, participant: 0}};
 }
 
+/**
+ * Create a real Drivers root for owner using the generated input factory and optional Event ID.
+ * Invoke the actual versioned creation operation without an uploaded image and return its saved ID.
+ * No datasource or repository is substituted and production admission/transaction failures propagate;
+ * callers choose private root lifetime versus the separate shared ordinary-item cohort.
+ */
 async function fixture(eventId: string | null = null): Promise<string> {
     return (await drivers.createDriversList(creation(eventId), undefined, actor(owner))).id;
 }
 
 let sharedItemList: string | undefined;
 
-/** Only ordinary item cohorts share this root. Destructive/list-wide and linked
- * lifecycle cases keep private roots. Actual native item deletion removes its
- * assignments; new item UUIDs isolate any retained polymorphic item grants. */
+/**
+ * Reuse one ordinary-item root while clearing its rides and the two test passengers' local admin entries.
+ * Actual native item deletion removes persisted assignment rows; new ride UUIDs prevent retained
+ * polymorphic item grants from selecting a later ride. Return the same root without resetting all
+ * schema/data, so list-wide, destructive and Event-linked cases must keep their own private fixtures.
+ */
 async function itemFixture(): Promise<string> {
     const id = sharedItemList ??= await fixture();
+
+    // Real item deletion retires memberships; unrelated old UUID-scoped grants cannot select newly created rides.
     for (const item of await driverService.getDriversItems(id)) await driverService.deleteDriversItem(item.id);
+
+    // Reset only these two test actors' root-level delegation, preserving the cohort's owner and ordinary defaults.
     for (const profile of [passenger, other]) await adminService.removeAdmin('drivers', id, profile.id);
     return id;
 }
 
+/**
+ * Create one real ride for id using the supplied offering Profile, description and passenger capacity.
+ * Default to the prepared owner, Airport pickup and two places, using the Profile name as the submitted
+ * ride title and the actor helper for the existing account branch. Return the saved item ID; production
+ * item admission, persistence and failures remain with the feature operation rather than this fixture.
+ */
 async function offer(id: string, profile: Profile = owner, description = 'Airport pickup', capacity = 2): Promise<string> {
     return (await drivers.createDriversItem(id, {title: profile.name, description, maxAssignees: capacity}, actor(profile))).id;
 }
 
-beforeAll(async () => {
-    await drainIntegrationDatabaseFixtures();
-    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
-        await initializeIntegrationDatabase();
-        owner = await persistIntegrationProfile({name: 'Journey owner'});
-        passenger = await persistIntegrationProfile({name: 'Journey passenger'});
-        other = await persistIntegrationProfile({name: 'Second passenger'});
+beforeAll(
 
-    })();
-}, 120_000);
-afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+    /**
+     * Drain earlier tracked work before invoking this file's named schema/account preparation fixture.
+     * Await the original tracked promise under the existing hook budget; no timeout extension, SQL retry
+     * or replacement repository is introduced. This hook creates the shared actor basis only, leaving
+     * ordinary/private resource allocation and all behavior assertions inside their individual cases.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await withIntegrationDatabaseFixture(
 
+            /**
+             * Initialize the guarded integration schema and persist three named independent account/Profile actors.
+             * Run inside the existing tracked fixture lifetime so outer setup/teardown waits for SQL settlement.
+             * No Drivers root, query result or application actor context is primed here; cases construct those
+             * through their actual operations, and setup failures keep their native framework verdict.
+             */
+            async function prepareOwnedFixture() {
+                await initializeIntegrationDatabase();
+                owner = await persistIntegrationProfile({name: 'Journey owner'});
+                passenger = await persistIntegrationProfile({name: 'Journey passenger'});
+                other = await persistIntegrationProfile({name: 'Second passenger'});
+
+            })();
+    }, 120_000);
+
+afterAll(
+
+    /**
+     * Drain every tracked Drivers fixture operation before closing the integration datasource.
+     * The connection lifetime remains owned through actual SQL cleanup/settlement after success or failure.
+     * This neither cancels native work nor marks a timed-out case passed, and it performs no new schema
+     * reset or broad filesystem cleanup.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
+
+/**
+ * Register real Drivers operation scenarios for generated projections, comparison-bound edits and native behavior parity.
+ * The cases create their own persisted lists and rides under the file's prepared account actors, then exercise
+ * sharing, capacity, assignment, lifecycle and controlled response-preparation failures through real operations.
+ * This definition installs tests only; database setup/draining remains in the surrounding hooks and no HTTP middleware is run.
+ */
 describe('versioned Drivers production operations', () => {
+
+    /**
+     * Throw from actual metadata/description completion callbacks only after observing their provisional readbacks.
+     * Require the original sentinel rejection and independently reload unchanged title, description and baseline.
+     * These assertions protect precommit response preparation with real transactions, not HTTP transport failure after commit.
+     */
     it('keeps metadata and description response preparation inside their existing transaction', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const session = actor(owner);
@@ -74,21 +157,42 @@ describe('versioned Drivers production operations', () => {
 
         // The real callback observes the saved readback before throwing. The
         // surrounding production transaction must still roll back that write.
-        await expect(drivers.patchDriversMetadata(id, {title: 'Uncommitted title'}, metadata.etag, session, result => {
-            expect(result.data.values.title).toBe('Uncommitted title');
-            throw failure;
-        })).rejects.toBe(failure);
+        await expect(drivers.patchDriversMetadata(id, {title: 'Uncommitted title'}, metadata.etag, session,
+
+            /**
+             * Observe the real metadata transaction's prepared readback and deliberately reject before completion.
+             * Require the submitted uncommitted title in result, then throw the exact case-owned sentinel.
+             * The enclosing assertions reload persistence to prove rollback; this callback supplies no alternative
+             * mutation, response or database implementation.
+             */
+            result => {
+                expect(result.data.values.title).toBe('Uncommitted title');
+                throw failure;
+            })).rejects.toBe(failure);
         expect(await driverService.getDriversListById(id)).toMatchObject({title: 'Shared journeys'});
 
         const description = await drivers.readDriversDescription(id, session);
-        await expect(drivers.patchDriversDescription(id, {description: 'Uncommitted description'}, description.editToken, session, result => {
-            expect(result.description).toBe('Uncommitted description');
-            throw failure;
-        })).rejects.toBe(failure);
+        await expect(drivers.patchDriversDescription(id, {description: 'Uncommitted description'}, description.editToken, session,
+
+            /**
+             * Observe the production description readback while its real write transaction is still provisional.
+             * Require the uncommitted text and throw the same controlled sentinel used by the case.
+             * Subsequent native reads must retain the earlier description and baseline, establishing rollback
+             * rather than merely asserting that response preparation rejected.
+             */
+            result => {
+                expect(result.description).toBe('Uncommitted description');
+                throw failure;
+            })).rejects.toBe(failure);
         expect(await driverService.getDriversListById(id)).toMatchObject({description: 'Airport and station'});
         expect(await drivers.readDriversDescription(id, session)).toEqual(description);
     }));
 
+    /**
+     * Compare root count around a forbidden destination selection and unauthenticated creation attempt.
+     * Then create an admitted root and compare saved ownership/default masks plus its empty versioned view.
+     * Generated input shape and native persistence stay real; rejected input must not leave an orphan list.
+     */
     it('creates with native sharing defaults and rejects unauthorized event selection before persistence', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(DriversList).count();
         const forbidden = await createIntegrationEvent(other.id, 'Private destination');
@@ -102,29 +206,55 @@ describe('versioned Drivers production operations', () => {
         expect((await drivers.readDriversList(id, actor(owner))).data.items).toEqual([]);
     }));
 
+    /**
+     * Reject real creation and assignment completion seams after their provisional work has run.
+     * Require no new root/default-policy effects and no saved passenger or count after the failures.
+     * This checks atomic persistence rollback independently of the thrown response error, without replaying either command.
+     */
     it('rolls back new adapter creation and assignment when declared response preparation fails', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(DriversList).count();
         let createdId: string | undefined;
-        await expect(drivers.createDriversList(creation(), undefined, actor(owner), result => {
+        await expect(drivers.createDriversList(creation(), undefined, actor(owner),
 
-            // This is the adapter's real completion seam. A failed generated
-            // response check must still be able to roll back its shared writes.
-            createdId = result.id;
-            throw new Error('Creation response cannot be prepared');
-        })).rejects.toThrow('Creation response cannot be prepared');
+            /**
+             * Capture the actual provisional created ID, then reject the operation's response preparation boundary.
+             * Throw the case's controlled failure before transaction completion without creating a substitute result.
+             * The surrounding repository/default-policy assertions require all new resource effects to roll back,
+             * so a rejected callback alone cannot satisfy the scenario.
+             */
+            result => {
+
+                // This is the adapter's real completion seam. A failed generated
+                // response check must still be able to roll back its shared writes.
+                createdId = result.id;
+                throw new Error('Creation response cannot be prepared');
+            })).rejects.toThrow('Creation response cannot be prepared');
         expect(createdId).toBeTruthy();
         expect(await AppDataSource.getRepository(DriversList).count()).toBe(before);
         expect(await adminService.getDefaultPerms('drivers', createdId!)).toEqual({});
 
         const id = await itemFixture();
         const itemId = await offer(id);
-        await expect(drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger), () => {
-            throw new Error('Assignment response cannot be prepared');
-        })).rejects.toThrow('Assignment response cannot be prepared');
+        await expect(drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger),
+
+            /**
+             * Reject the actual self-assignment response preparation before its shared transaction can commit.
+             * Throw a controlled error without changing membership or manufacturing a response body.
+             * The enclosing native assignment/count reads must show no saved passenger, protecting atomic
+             * rollback at this real completion seam rather than a mocked persistence call.
+             */
+            () => {
+                throw new Error('Assignment response cannot be prepared');
+            })).rejects.toThrow('Assignment response cannot be prepared');
         expect(await driverService.getDriversAssignments(id, passenger.id)).toEqual([]);
         expect((await drivers.readDriversList(id, actor(owner))).data.items[0].assignedCount).toBe(0);
     }));
 
+    /**
+     * Offer two real rides from one Profile and assign overlapping passengers to establish independent literal counter expectations.
+     * Compare generated view validity and the actual native controller projection over those same rows.
+     * Require stable ride IDs/order while excluding private account/Profile data and unrelated Packing fields from the public result.
+     */
     it('keeps offering profiles, passenger places and distinct summary counts separate across multiple rides', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const first = await offer(id);
@@ -157,6 +287,11 @@ describe('versioned Drivers production operations', () => {
         expect(JSON.stringify(view)).not.toMatch(/requiredByAll|packed/iu);
     }));
 
+    /**
+     * Race two real actors for one remaining place, requiring one fulfillment, one capacity conflict and one persisted assignment.
+     * Repeat the winner's assignment to protect idempotence even when full, then remove it and inspect storage.
+     * The scenario uses native concurrent operations and final rows rather than repository-call counts or a test capacity formula.
+     */
     it('keeps idempotent assignment before capacity and serializes the final passenger place', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const itemId = await offer(id, owner, 'One passenger place', 1);
@@ -176,6 +311,11 @@ describe('versioned Drivers production operations', () => {
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(0);
     }));
 
+    /**
+     * Register a passenger on an Event-linked private list while keeping self-assignment separately denied.
+     * Grant another Profile description editing without page Read, use its narrow method baseline and reject a capacity edit.
+     * Reload the actual item to distinguish page admission, field authority and unchanged unrelated values.
+     */
     it('separates event page admission from passenger and independently granted edit methods', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Registered passengers');
         const id = await fixture(eventId);
@@ -197,6 +337,11 @@ describe('versioned Drivers production operations', () => {
         expect(await driverService.getDriversItemById(itemId)).toMatchObject({description: 'Delegated pickup', maxAssignees: 2});
     }));
 
+    /**
+     * Inspect comparison-field names under read-only and description-only grants, retaining the private stored ride title.
+     * Then exercise a public item method baseline whose token is bound to one exact API actor context.
+     * Wrong-context writes and page reads remain rejected while the admitted description method succeeds independently.
+     */
     it('emits item comparison hashes only for fields the current actor may edit', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const itemId = await offer(id);
@@ -224,6 +369,11 @@ describe('versioned Drivers production operations', () => {
         expect((await driverService.getDriversItemById(itemId)).description).toBe('Publicly delegated pickup');
     }));
 
+    /**
+     * Apply an independent capacity change using an earlier description baseline, then reject stale touched description and missing review.
+     * Also reject a foreign parent and revoked description grant before comparing saved description/capacity.
+     * This protects field-specific current-value comparison and lock-time authority without asserting a global revision protocol.
+     */
     it('reviews only changed ride fields and denies foreign roots or a removed grant', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const itemId = await offer(id);
@@ -247,6 +397,11 @@ describe('versioned Drivers production operations', () => {
         expect(await driverService.getDriversItemById(itemId)).toMatchObject({description: 'Current pickup', maxAssignees: 4});
     }));
 
+    /**
+     * Populate two real passenger rows, then lower the ride's capacity to one through the current admitted update operation.
+     * Require the versioned view and repository to retain both passengers beside the lower maximum.
+     * The fixture preserves intentional native behavior rather than deleting assignments or introducing a new capacity repair.
+     */
     it('retains assignments when inherited native capacity behavior lowers the displayed maximum', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const itemId = await offer(id);
@@ -261,6 +416,11 @@ describe('versioned Drivers production operations', () => {
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(2);
     }));
 
+    /**
+     * Reverse two persisted rides with the current whole-order token, then retry a stale order and an incomplete current set.
+     * Require the distinct comparison/set rejection statuses and independently reload the unchanged successful order.
+     * No partial position writes, optimistic array mutation or relaxed token can satisfy these real persistence assertions.
+     */
     it('reorders the complete reviewed set and rejects a changed set without partial persistence', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const first = await offer(id);
@@ -276,6 +436,11 @@ describe('versioned Drivers production operations', () => {
         expect((await driverService.getDriversItems(id)).map(item => item.id)).toEqual([second, first]);
     }));
 
+    /**
+     * Create a passenger-owned ride with another actor's real assignment and retain its disclosed assignment handle.
+     * Reject foreign-root and unauthorized removal, then delete through admitted operations and recreate membership.
+     * Deleting the offering Profile's ride must remove actual assignment rows, beyond hiding a table entry.
+     */
     it('removes passengers and rides only through their scoped existing operations', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const itemId = await offer(id, passenger);
@@ -295,6 +460,11 @@ describe('versioned Drivers production operations', () => {
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({entity: {id}})).toBe(0);
     }));
 
+    /**
+     * Populate, link, image-reference and archive a source before reading its generated duplicate projection.
+     * Require copied form text but no ride/assignment/image/lifecycle evidence, then create a distinct unlinked active empty root.
+     * Actual persisted source state supplies the exclusion witness; no test-only copy implementation constructs the result.
+     */
     it('duplicates the native form surface while excluding rides, assignments, image, event and lifecycle', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Original parent');
         const id = await fixture(eventId);
@@ -311,6 +481,11 @@ describe('versioned Drivers production operations', () => {
         expect((await drivers.readDriversList(copy.id, actor(owner))).data).toMatchObject({items: [], archived: false, inheritedArchived: false});
     }));
 
+    /**
+     * Use a title-only grant and restricted settings, then link a private Event and independently admit child page Read.
+     * Require the private parent URL to remain absent through actual archive/restore and retained ride data.
+     * Finally reject another actor's root deletion and verify the owner's real deletion, keeping these operations' grants separate.
+     */
     it('shares independent metadata, settings, event links and archive operations without disclosing private parent links', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await offer(id);
@@ -338,6 +513,11 @@ describe('versioned Drivers production operations', () => {
         expect(await driverService.getDriversListById(id)).toBeNull();
     }));
 
+    /**
+     * Give metadata editing without private image Read and require a token-only write baseline with an unchanged no-op.
+     * Change only an uncreated stored path to make that baseline stale, then reject removal and reload the retained reference.
+     * Reset the reference explicitly; no uploaded bytes or unrelated filesystem path is needed to establish this comparison boundary.
+     */
     it('keeps header write baselines independent from private image reads and requires current comparison', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Private header parent');
         const id = await fixture(eventId);

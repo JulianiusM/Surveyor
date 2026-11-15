@@ -1,13 +1,20 @@
+/**
+ * Prepares and sends the shared Vue document shell from an already admitted public bootstrap.
+ * Renderer definitions use the installed module cache or Vite's development loader, while every
+ * render owns fresh application state. Build-authored asset selection, startup fallback and literal
+ * shell insertion stay here; routes retain admission, business completion and response delivery timing.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import type {Response} from 'express';
-import type {FrontendBootstrap, FrontendPreparedDocument} from '../../types/FrontendTypes';
+import type {FrontendBootstrap, FrontendPreparedDocument} from '../../types/shared/FrontendTypes';
 import {createTranslator, localeManifest} from '../../common/localization/translator';
 import {frontendDevelopmentAssets, frontendDevelopmentServer} from './frontendDevelopment';
 import settings from './settings';
 import {escapeHtml} from './lib/util';
-import type {FrontendManifestEntry, FrontendRenderer, FrontendDocumentAssets} from '../../types/FrontendServerTypes';
+import type {FrontendManifestEntry, FrontendRenderer, FrontendDocumentAssets} from '../../types/server/FrontendServerTypes';
 
 const distribution = fs.existsSync(path.join(__dirname, '../../frontend-server/entry-server.mjs'))
     ? path.resolve(__dirname, '../..') : path.resolve(__dirname, '../../../dist');

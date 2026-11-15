@@ -1,3 +1,13 @@
+/**
+ * Loads the optional repository and test-local environment files before application modules initialize in test
+ * workers.
+ * Existing process values win because dotenv uses its default non-overriding behavior; missing TEST_DB fields receive
+ * local fixture defaults.
+ * The selected test connection fields are then copied to the normal DB fields consumed by the production datasource.
+ * This is configuration preparation, not proof of disposable database ownership: schema-changing fixtures must still
+ * enforce their own target guard.
+ */
+
 import path from 'node:path';
 import fs from 'node:fs';
 import dotenv from 'dotenv';

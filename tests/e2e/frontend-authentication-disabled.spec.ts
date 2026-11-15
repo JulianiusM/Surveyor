@@ -1,9 +1,25 @@
+/**
+ * Checks actual document and authored-API identity outcomes with local login and OIDC both disabled.
+ * Read the real Session shell flags, inspect first-hop login/register redirects and native denial pages, then require
+ * the typed local-login-disabled API problem.
+ * A resource-disabled DOM parser reads nested alert text without executing response scripts; the case discovers no
+ * real identity provider and creates no account.
+ */
+
+
+import type {SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {test, expect} from '@playwright/test';
 import {Window} from 'happy-dom';
-import type {components} from '../../src/types/api/v1';
-import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
 
-/** Read actual alert text through nested native/Vue markup without parsing tags as prose. */
+import {commandHeadersForE2E} from '../keywords/transport/http';
+
+/**
+ * Parse supplied native/Vue HTML in a fresh resource-disabled DOM and read the actual danger notice's nested body
+ * text.
+ * Return trimmed visible wording or undefined without executing scripts, loading resources or treating markup as
+ * prose.
+ * Close the owned parser window in finally even for malformed input or unexpected query behavior.
+ */
 function renderedIdentityError(html: string): string | undefined {
     const window = new Window({settings: {enableJavaScriptEvaluation: false,
             disableJavaScriptFileLoading: true, enableCSSFileLoading: false}});
@@ -20,10 +36,11 @@ function renderedIdentityError(html: string): string | undefined {
     }
 }
 
+/** Compare disabled shell flags, first-hop document denials and the typed local-login API rejection. */
 test('disabled authentication configuration preserves native document outcomes and authored API problems', async ({request}) => {
     const response = await request.get('/api/v1/session');
     expect(response.status()).toBe(200);
-    const view = await response.json() as components['schemas']['SessionView'];
+    const view = await response.json() as SessionViewContract;
     expect(response.headers()['x-surveyor-context']).toBe(view.context ?? undefined);
     expect(view.shell.localLoginEnabled).toBe(false);
     expect(view.shell.oidcEnabled).toBe(false);

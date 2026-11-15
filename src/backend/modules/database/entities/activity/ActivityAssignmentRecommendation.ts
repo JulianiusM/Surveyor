@@ -14,23 +14,33 @@
  * limitations under the License.
  */
 
-import type {RecommendationStatus, RecommendationOperation} from '../../../../../types/ActivityTypes';
+/**
+ * Maps saved Activity recommendation review state used by generation, manual staging and Apply.
+ * The row retains the proposed operation, original move source, review status and explicit pairing evidence.
+ * Calculation, conflict checks and conversion into committed assignments remain with recommendation operations.
+ */
+
+import type {RecommendationStatus, RecommendationOperation} from '../../../../../types/server/ActivityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {DefaultUuidEntityItemAssignment} from '../abstract/DefaultUuidEntityItemAssignment';
+import {DefaultUuidEntityItemAssignment} from '../abstract/resources';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivitySlot} from './ActivitySlot';
-export const RECOMMENDATION_STATUS: RecommendationStatus[] = ["PENDING", "APPROVED", "APPLIED", "REJECTED"];
-export const RECOMMENDATION_OPERATION: RecommendationOperation[] = ["ASSIGN", "REASSIGN", "UNASSIGN"];
+import {activityRecommendationOperations, activityRecommendationStatuses} from '../../../../../common/generated/domainChoices';
 
+/**
+ * Stores a UUID proposal attributed to its plan, target slot and Profile, with an optional source slot.
+ * Pending/approved/rejected/applied state does not itself change assignments. pairingKnown and swapGroup
+ * distinguish reviewed pairing intent from coincidentally reciprocal moves; nullable source remains meaningful.
+ */
 @Entity("activity_assignment_recommendations", {schema: "surveyor"})
 export class ActivityAssignmentRecommendation extends DefaultUuidEntityItemAssignment {
-    @Column("simple-enum", {name: "status", enum: RECOMMENDATION_STATUS, default: "PENDING"})
+    @Column("simple-enum", {name: "status", enum: activityRecommendationStatuses, default: "PENDING"})
     status!: RecommendationStatus;
 
     @Column("simple-enum", {
         name: "operation",
-        enum: RECOMMENDATION_OPERATION,
+        enum: activityRecommendationOperations,
         default: "ASSIGN",
     })
     operation!: RecommendationOperation;

@@ -14,17 +14,25 @@
  * limitations under the License.
  */
 
-/** Persist a Profile-specific requirement override, optionally qualified by an Activity role.
- * The null-role case is distinct from a role-specific rule; role deletion cascades only the related stored overrides. */
+/**
+ * Maps personal Activity requirement exceptions used by requirement administration and workload analysis.
+ * An override identifies a Profile and plan, with an optional role distinguishing a general personal
+ * exception from a role-qualified one. The common requirement engine decides which matching input wins.
+ */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
+import type {ParentEntityRelation} from '../../../../../types/server/EntityTypes';
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {NumericProfileBase} from '../abstract/NumericProfileBase';
+import {NumericProfileBase} from '../abstract/profiles';
 
 import {ActivityPlan} from './ActivityPlan';
 import {ActivityRole} from './ActivityRole';
 
+/**
+ * Stores a numeric Profile-owned override with the saved count and actual plan relation.
+ * A null role remains a general exception; deleting a role cascades only rows referencing that role.
+ * Profile and plan deletion retain their existing cascades rather than detaching an anonymous override.
+ */
 @Entity("activity_plan_requirement_overrides", {schema: "surveyor"})
 @Index("uk_plan_participant_role", ["entity", "profile", "role"], {unique: true})
 export class ActivityPlanRequirementOverride extends NumericProfileBase implements ParentEntityRelation {

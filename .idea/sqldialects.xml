@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Selects MariaDB as the project-wide SQL dialect for IDE editing and inspection.
+  This language-service mapping affects how the editor interprets SQL text only.
+  It does not choose the application datasource engine or narrow the actual supported
+  MySQL/MariaDB runtime and migration boundaries owned by the database configuration.
+-->
+
 <project version="4">
   <component name="SqlDialectMappings">
     <file url="PROJECT" dialect="MariaDB" />

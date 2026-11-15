@@ -1,10 +1,21 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
-import {Column, Entity, Index, PrimaryColumn} from 'typeorm';
-import {TrackedBase} from '../abstract/TrackedBase';
-import type {InvoiceProofFileState} from '../../../../../types/InvoicePoolTypes';
 
-/** Retain proof ownership through every invoice/registration/Event cascade.
- * There is deliberately no cascading foreign key to a business record. */
+/**
+ * Maps proof-file ownership that must survive invoice, registration and Event deletion cascades.
+ * Staging, attachment, retry and quarantine metadata let proof operations reconcile physical files
+ * without a cascading foreign key to business records. The proof feature owns byte access,
+ * state transitions, recovery and deletion; this mapping performs none of those operations.
+ */
+
+import {Column, Entity, Index, PrimaryColumn} from 'typeorm';
+import {TrackedBase} from '../abstract/tracking';
+import type {InvoiceProofFileState} from '../../../../../types/server/InvoicePoolTypes';
+
+/**
+ * Stores a tracked path-hash identity and the current proof ownership/recovery state.
+ * Optional owner tokens, retry time and quarantine manifest/path fields retain their distinct
+ * lifetimes. A business-row cascade cannot erase this record and silently orphan its file.
+ */
 @Entity('invoice_proof_files', {schema: 'surveyor'})
 @Index('idx_invoice_proof_files_scan', ['state', 'retryAt'])
 export class InvoiceProofFile extends TrackedBase {

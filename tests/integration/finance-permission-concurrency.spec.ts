@@ -1,14 +1,21 @@
-import type {TestVoidCallback, TestValueFactory} from '../../src/types/TestTypes';
+/**
+ * Exercises Finance management-grant serialization using actual Event/pool locks and saved legacy permissions.
+ * SQL logger milestones coordinate real competing transactions without replacing repositories or inferring lock
+ * acquisition from a started request. Cases cover both revocation orders, supplied-manager grant writers and the
+ * distinct public-management/participant-owned paths; only external SMTP is replaced where delivery is irrelevant.
+ */
+
+import type {TestVoidCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, vi, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as invoiceOperations from '../../src/backend/modules/invoice/invoiceOperations';
-import {withInvoiceManagementEvent} from '../../src/backend/modules/invoice/state';
+import * as invoiceOperations from '../../src/backend/modules/invoice/operations/invoiceOperations';
+import {withInvoiceManagementEvent} from '../../src/backend/modules/invoice/operations/state';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 
 import {PERM} from '../../src/backend/modules/lib/permissions';
@@ -23,6 +30,8 @@ import {
 
 let sharedOwner: Profile;
 let sharedAdministrator: Profile;
+
+/** Track guarded schema preparation and two real account/Profile actors before independent grant/pool stories. */
 beforeAll(async () => {
     await drainIntegrationDatabaseFixtures();
     await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
@@ -32,8 +41,11 @@ beforeAll(async () => {
 
     })();
 });
+
+/** Drain owned database work before closing the shared datasource; observation cleanup remains with its case. */
 afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
+/** Supply a saved direct-call account/Profile actor; this fixture does not simulate authentication or browser evidence. */
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
 
 /** Real grants, Event rows and pool rows establish the same production ownership
@@ -48,6 +60,7 @@ async function grantFixture() {
     return {eventId, event, owner, administrator};
 }
 
+/** Add a real pool to the admitted Event/grant fixture, leaving every competing operation on production writers. */
 async function fixture() {
     const base = await grantFixture();
     const poolId = await eventPoolController.createInvoicePool(base.event, {name: 'Original pool', distribution: 'EQUAL', assignAll: true});
@@ -62,6 +75,8 @@ function observeLocks(eventId: string, poolId?: string) {
     let poolAttempt = false;
     const listeners = new Set<TestVoidCallback>();
     const original = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
+
+    /** Count matching SQL dispatches and wake predicates before forwarding original logging; an attempt is not an acquired lock. */
     const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, runner) => {
         if (query.includes('FOR UPDATE')) {
             if (query.includes('FROM `events`') && parameters?.includes(eventId)) eventAttempts++;
@@ -76,6 +91,8 @@ function observeLocks(eventId: string, poolId?: string) {
         if (ready()) return;
         const reached = Promise.withResolvers<void>();
         const timeout = setTimeout(() => reached.reject(new Error(`Missing Finance lock milestone: ${description}`)), 3000);
+
+        /** Resolve this waiter only when its actual observed attempt predicate is satisfied. */
         function changed(): void { if (ready()) reached.resolve(); }
         listeners.add(changed);
         try { await reached.promise; }
@@ -85,7 +102,11 @@ function observeLocks(eventId: string, poolId?: string) {
         pool: () => waitFor(() => poolAttempt, 'pool attempt'), stop: () => observer.mockRestore()};
 }
 
+/** Register both Event-fence orderings and actual grant-writer variants before checking independent participant/public authority. */
 describe('Finance management authorization under the Event fence', () => {
+
+    /** Hold the Event before a Finance write reaches its current-authority fence, revoke there and commit first.
+     * The waiting operation must reject on its locked recheck and leave its requested pool edit unapplied. */
     it('rejects a previously admitted write when revocation commits before its Event lock', withIntegrationDatabaseFixture(async () => {
         const {eventId, poolId, administrator} = await fixture();
         const blocker = AppDataSource.createQueryRunner();
@@ -112,6 +133,8 @@ describe('Finance management authorization under the Event fence', () => {
         }
     }));
 
+    /** Block Finance at its pool after it owns the Event, then attempt standalone or supplied-manager revocation.
+     * The admitted edit must finish before revocation, preserving the actual serialized pool result and final removed grant. */
     it.each(['standalone', 'active manager'] as const)('holds an authorized write before a later %s revocation', withIntegrationDatabaseFixture(async mode => {
         const {eventId, poolId, administrator} = await fixture();
         const blocker = AppDataSource.createQueryRunner();
@@ -145,12 +168,16 @@ describe('Finance management authorization under the Event fence', () => {
         }
     }));
 
+    /** Hold a genuinely authorized Event operation while each actual administrator/default writer receives an active manager.
+     * Observe its lock attempt and unchanged grants before release, then require only that selected writer's persisted effect. */
     it.each(['add', 'remove', 'update', 'defaults'] as const)('coordinates the %s writer on its supplied active manager', withIntegrationDatabaseFixture(async action => {
         const {eventId, administrator} = await grantFixture();
         const additional = await persistIntegrationProfile({name: 'Additional Finance administrator'});
         await adminService.updatePerms('event', eventId, {public: PERM.MANAGE_ASSIGNMENTS});
         const entered = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
+
+        /** Retain the real Event transaction after its current-grant check until the competing writer's attempt is observed. */
         const held = withInvoiceManagementEvent({eventId, actor: actor(administrator)}, async function holdAuthorizedOperation() {
             entered.resolve();
             await release.promise;
@@ -160,6 +187,8 @@ describe('Finance management authorization under the Event fence', () => {
         try {
             await Promise.race([entered.promise, held]);
             observed = observeLocks(eventId);
+
+            /** Invoke the selected production grant writer on the actual transaction manager, preserving its Event-lock coordination. */
             written = AppDataSource.transaction(async function writeGrant(manager) {
                 switch (action) {
                     case 'add': return adminService.addAdmin('event', eventId, additional.id, 0, undefined, manager);
@@ -185,11 +214,15 @@ describe('Finance management authorization under the Event fence', () => {
         }
     }));
 
+    /** Exercise a public management create, then revoke management while retaining registered participants' own invoice/coverage paths.
+     * Actual ownership and saved invoice/takeover outcomes, rather than organizer-page access, determine those later operations. */
     it('preserves public management and participant-owned operations as distinct grants', withIntegrationDatabaseFixture(async () => {
         const {eventId, event, poolId, owner, administrator} = await fixture();
         await adminService.updatePerms('event', eventId, {public: PERM.MANAGE_ASSIGNMENTS});
         const publicPool = await eventPoolController.createEventFinancePool(eventId, {name: 'Public method pool', distribution: 'EQUAL'}, {});
         expect((await invoiceService.getPoolWithInvoices(publicPool))!.name).toBe('Public method pool');
+
+        // Removing management leaves only each real registration's participant-owned finance authority.
         await adminService.updatePerms('event', eventId, {public: 0});
         await adminService.removeAdmin('event', eventId, administrator.id);
         await registerEventAttendance(event.id, owner, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains GitToolBox's versioned blame-settings state for the Surveyor IDE project.
+  This file currently stores only the plugin configuration version and no blame overrides.
+  It does not alter repository commits, Git attributes or application source behavior;
+  the GitToolBox plugin owns interpretation of the persisted component.
+-->
+
 <project version="4">
   <component name="GitToolBoxBlameSettings">
     <option name="version" value="2" />

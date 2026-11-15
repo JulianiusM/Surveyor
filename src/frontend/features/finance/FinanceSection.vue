@@ -1,41 +1,54 @@
 <script setup lang="ts">
-import type {
-    FinanceSectionProps, FinanceSectionBreakdownRefresh, FinanceSectionEditorPoolIdKind,
-    FinanceSectionReviewInvoiceAction, FinanceInvoice as Invoice, FinanceShare as Share,
-} from '../../../types/FrontendFinanceReviewTypes';
-import type {components} from '../../../types/api/v1';
+
+/**
+ * Composes Event Finance's separately admitted participant or organizer projection, saved ledgers and feature dialogs.
+ * The Event parent supplies audience/enabled lifetime; useEventSection owns current Finance data under
+ * actor/Event/intent/locale keys. Same-audience locale transitions may retain mounted drafts, while
+ * source/actor/denial retirement releases private selections and locale aliases. Each pool editor
+ * retains its own form/command, with a shared draft registry informing calculation review. This
+ * section keeps disclosure/read-selection identity and explicit frozen settlement/retraction intent,
+ * without recomputing financial allocations. Saved shares, current inputs, pending takeovers and
+ * recorded transfers remain distinct. Feature/server owners retain validation, authority, arithmetic
+ * and persistence; section refresh updates saved delivery rather than replaying any financial command.
+ */
+
+
+
+import type {FinancePoolContract} from '../../../types/shared/ApiSchemas';
+import type {FinanceSectionProps, FinanceSectionBreakdownRefresh, FinanceSectionEditorPoolIdKind, FinanceSectionReviewInvoiceAction, FinanceInvoice as Invoice, FinanceShare as Share} from '../../../types/browser/FrontendFinanceReviewTypes';
+
 import {computed, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
-import {eventKeys} from '../../app/queryKeys';
-import {evictQueryFamilies} from '../../app/queryCache';
-import {isReadDenial} from '../../app/transport';
-import {useCommand} from '../../composables/command';
-import {useEventSection} from '../event/useEventSection';
+import {eventKeys} from '../../app/queries/queryKeys';
+import {evictQueryFamilies} from '../../app/queries/queryCache';
+import {isReadDenial} from '../../app/transport/transport';
+import {useCommand} from '../../composables/commands/command';
+import {useEventSection} from '../event/reading/useEventSection';
 import {useFinanceApi} from './api';
-import {provideFinanceDrafts} from './drafts';
-import {financeMoney} from './presentation';
-import FinanceBreakdown from './FinanceBreakdown.vue';
-import FinanceCoverage from './FinanceCoverage.vue';
-import FinanceHistory from './FinanceHistory.vue';
-import FinanceShares from './FinanceShares.vue';
-import FinanceSubmission from './FinanceSubmission.vue';
-import FinanceTotals from './FinanceTotals.vue';
-import FinancePoolActions from './FinancePoolActions.vue';
-import FinancePoolEditor from './FinancePoolEditor.vue';
-import FinanceOrganizerInvoice from './FinanceOrganizerInvoice.vue';
-import FinanceInvoiceReview from './FinanceInvoiceReview.vue';
-import FinanceAssignments from './FinanceAssignments.vue';
-import FinanceAdjustments from './FinanceAdjustments.vue';
-import FinanceTakeovers from './FinanceTakeovers.vue';
-import FinancePoolOutputs from './FinancePoolOutputs.vue';
-import FinanceSettlement from './FinanceSettlement.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import AppAccordionButton from '../../components/AppAccordionButton.vue';
-import AppDialog from '../../components/AppDialog.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
+import {provideFinanceDrafts} from './pools/drafts';
+import {financeMoney} from './presentation/presentation';
+import FinanceBreakdown from './settlement/FinanceBreakdown.vue';
+import FinanceCoverage from './settlement/FinanceCoverage.vue';
+import FinanceHistory from './invoices/FinanceHistory.vue';
+import FinanceShares from './settlement/FinanceShares.vue';
+import FinanceSubmission from './invoices/FinanceSubmission.vue';
+import FinanceTotals from './settlement/FinanceTotals.vue';
+import FinancePoolActions from './pools/FinancePoolActions.vue';
+import FinancePoolEditor from './pools/FinancePoolEditor.vue';
+import FinanceOrganizerInvoice from './invoices/FinanceOrganizerInvoice.vue';
+import FinanceInvoiceReview from './invoices/FinanceInvoiceReview.vue';
+import FinanceAssignments from './pools/FinanceAssignments.vue';
+import FinanceAdjustments from './pools/FinanceAdjustments.vue';
+import FinanceTakeovers from './pools/FinanceTakeovers.vue';
+import FinancePoolOutputs from './settlement/FinancePoolOutputs.vue';
+import FinanceSettlement from './settlement/FinanceSettlement.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import AppAccordionButton from '../../components/navigation/AppAccordionButton.vue';
+import AppDialog from '../../components/navigation/AppDialog.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
 
 // Event admission enables this independent private projection. Participant and
 // organizer reads never share a representation, even for an actor with both roles.
@@ -80,12 +93,22 @@ watch(section.denied, value => {if (value) retireLocalState();});
 watch(section.query.error, retireDeniedFinance, {flush: 'sync'});
 watch(section.data, retireMissingSelection);
 
+/**
+ * Read this Event's current participant/organizer Finance projection using supplied captured scope and section signal.
+ * Delegate to the existing audience-specific API rather than sharing its representation
+ * with another role. The section/transport retain admission/cancellation and validation;
+ * this GET neither calculates shares nor issues an invoice, payment or pool command.
+ */
 function readFinance(scope: Parameters<typeof api.read>[2], signal: AbortSignal) {
     return api.read(props.eventId, props.admin, scope, signal);
 }
 
-/** Locale changes retain this audience's mounted draft from the same admitted
- * Query; actor, Event and intent changes must start a separate form lifetime. */
+/**
+ * Determine whether previous/current Finance query keys differ only at their final locale segment.
+ * Require identical length and every source/actor/Event/intent segment before allowing
+ * shared read retention. Cache registration remains independently checked by the section
+ * owner; this predicate admits no cross-audience or replacement-actor projection.
+ */
 function retainLocaleSnapshot(previousKey: readonly unknown[], currentKey: readonly unknown[]): boolean {
 
     // Only the final locale segment may differ. No data crosses a source/actor
@@ -94,8 +117,12 @@ function retainLocaleSnapshot(previousKey: readonly unknown[], currentKey: reado
         && previousKey.slice(0, -1).every((part, index) => part === currentKey[index]);
 }
 
-/** One finance denial retires every cached locale of this private audience,
- * while preserving the producing observer's explicit error/recovery surface. */
+/**
+ * Retire every cached locale of this private Finance audience after a validated read denial.
+ * Evict the actor/Event/intent family while preserving the producing observer's explicit
+ * error/recovery surface. Ordinary failures retain their data/read owners; localized
+ * aliases cannot revive a withdrawn grant and no saved financial data is deleted.
+ */
 function retireDeniedFinance(failure: Error | null): void {
     if (!isReadDenial(failure)) return;
 
@@ -104,8 +131,12 @@ function retireDeniedFinance(failure: Error | null): void {
         [eventKeys.finance(context.session.value?.context, props.eventId, props.admin)], 'all', key.value);
 }
 
-/** Release private read selections at source/actor retirement. Normal saved-data
- * refresh preserves disclosure state and the independently owned invoice draft. */
+/**
+ * Release private selection, captured dialog intents and disclosure-node references on actual source/actor retirement.
+ * Clear section-local opening/pending presentation without copying a replacement saved
+ * projection. Normal saved-data refresh retains disclosure and independent child drafts;
+ * this reset sends no financial command and proves no rollback of pending/unknown work.
+ */
 function retireLocalState(): void {
     selectedShareId.value = null; retraction.value = null; openPools.value = new Set();
     invoiceHistories.clear();
@@ -114,8 +145,12 @@ function retireLocalState(): void {
     settlement.value = null; settlementPending.value = false;
 }
 
-/** Fresh authority removes dialogs whose original saved row is no longer
- * admitted; surviving read-only selections follow the current projection. */
+/**
+ * Release a selected breakdown ID absent from current saved shares and a retraction whose invoice lost eligibility.
+ * A surviving read-only selection resolves fresh values from current data; retraction
+ * keeps its captured values/revision until no longer retractable. Other feature dialogs
+ * retain their own current-row validation rather than being retargeted by this watcher.
+ */
 function retireMissingSelection(): void {
 
     // A retraction review deliberately keeps its captured values/revision until
@@ -123,24 +158,46 @@ function retireMissingSelection(): void {
     if (selectedShareId.value && !selection.value) selectedShareId.value = null;
     if (retraction.value && !section.data.value?.invoices.some(invoice => invoice.id === retraction.value?.id && invoice.canRetract)) retraction.value = null;
 }
+
+/**
+ * Toggle the supplied pool ID in this section's local disclosure Set.
+ * Publish a copied Set so Vue tracks the changed opening without modifying a saved pool
+ * or selecting another editor. Disclosure affects presentation only and supplies no
+ * pool management, invoice or settlement authority.
+ */
 function togglePool(poolId: string): void {
     const next = new Set(openPools.value);
     if (next.has(poolId)) next.delete(poolId); else next.add(poolId);
     openPools.value = next;
 }
 
-/** Select only this admitted pool's invoices for its editor and history. */
+/**
+ * Select current admitted invoices whose saved pool ID matches the supplied pool.
+ * Return existing row references or an empty collection before data is available.
+ * This groups editor/history inputs without deriving review status, duplicating saved
+ * rows or fetching another audience's invoices.
+ */
 function invoicesForPool(poolId: string): Invoice[] {
     return section.data.value?.invoices.filter(invoice => invoice.poolId === poolId) ?? [];
 }
 
-/** Select this pool's admitted saved shares for context, ledger and outputs. */
+/**
+ * Select this pool's currently admitted saved shares for ledger, context and output presentation.
+ * Return existing row references without recomputing allocations or payment balances.
+ * The saved projection remains section-owned, and grouping grants no authority to
+ * settle, recalculate or inspect another participant's private accounting.
+ */
 function sharesForPool(poolId: string): Share[] {
     return section.data.value?.shares.filter(share => share.poolId === poolId) ?? [];
 }
 
-/** Use the shared saved-summary component presence rather than a balance guess. */
-function hasPreviousSettlement(pool: components['schemas']['FinancePool']): boolean {
+/**
+ * Detect previous settlement context from the supplied pool's actual saved-summary metric membership.
+ * Use presence of paymentCreditAmount rather than a net balance guess, preserving
+ * opposite credits whose total is zero. This matches shared saved-column presentation
+ * and neither derives payments nor changes recorded transfers.
+ */
+function hasPreviousSettlement(pool: FinancePoolContract): boolean {
 
     // The domain summary retains this key when any saved payer has nonzero
     // rounded prior credit, including opposite credits whose total is zero.
@@ -148,14 +205,24 @@ function hasPreviousSettlement(pool: components['schemas']['FinancePool']): bool
     return pool.summary?.saved.some(metric => metric.key === 'paymentCreditAmount') ?? false;
 }
 
-/** Match the history disclosure without adding another saved-data owner. */
-function invoiceHistoryOpen(pool: components['schemas']['FinancePool']): boolean {
+/**
+ * Choose the existing default invoice-history disclosure for the supplied saved pool.
+ * Nonclosed pools open history; closed pools prioritize shares unless a current invoice
+ * still needs review. The mounted native details element retains ordinary reader
+ * interaction, and this predicate changes no invoice status or saved pool state.
+ */
+function invoiceHistoryOpen(pool: FinancePoolContract): boolean {
 
     // Closed pools prioritize saved shares unless an invoice still needs review.
     return pool.status !== 'CLOSED' || invoicesForPool(pool.id).some(invoice => invoice.status === 'NEW');
 }
 
-/** Describe the complete admitted invoice history before its ledger is opened. */
+/**
+ * Describe the supplied pool's complete admitted invoice count and any NEW-review count before disclosure.
+ * Use the existing localized caption variants independently of ledger search/pagination.
+ * The caption performs no approval decision, financial total calculation or request
+ * and cannot make a closed pool's folded pending review disappear from its wording.
+ */
 function invoiceHistoryCaption(poolId: string): string {
     const invoices = invoicesForPool(poolId);
     const awaitingReview = invoices.filter(invoice => invoice.status === 'NEW').length;
@@ -166,7 +233,12 @@ function invoiceHistoryCaption(poolId: string): string {
         : messages.value.t('finance.invoiceCaption', {count: invoices.length});
 }
 
-/** Retain actual disclosure refs only for the currently mounted pool surfaces. */
+/**
+ * Retain only the supplied pool's currently mounted native details node from Vue's ref callback.
+ * Store an actual HTMLDetailsElement or remove its reference when released. No saved
+ * invoice data or reader choice is copied, and a retired node cannot remain a later
+ * explicit History target after its pool surface unmounts.
+ */
 function rememberInvoiceHistory(poolId: string, element: unknown): void {
 
     // Vue releases each ref on removal; these nodes never outlive their ledger.
@@ -174,7 +246,12 @@ function rememberInvoiceHistory(poolId: string, element: unknown): void {
     else invoiceHistories.delete(poolId);
 }
 
-/** Confirmed expense and recovery inspection reveal their admitted saved ledger. */
+/**
+ * Open the supplied admitted pool's existing disclosure and invoice-history details after explicit History intent.
+ * Add the pool opening and set its currently retained native node open when present.
+ * This reveals the existing mounted ledger without refreshing data, copying invoices
+ * or changing saved review state or another reader-selected disclosure.
+ */
 function revealPoolHistory(poolId: string): void {
     openPools.value.add(poolId);
 
@@ -182,10 +259,21 @@ function revealPoolHistory(poolId: string): void {
     const disclosure = invoiceHistories.get(poolId);
     if (disclosure) disclosure.open = true;
 }
+
+/**
+ * Select the supplied admitted share ID for read-only breakdown only while section actions are available.
+ * The computed selection resolves its current saved row and the child owns lazy
+ * breakdown read/recovery. No amount is captured as a second live balance store and
+ * this intent sends no settlement or recalculation command.
+ */
 function inspect(share: Share): void { if (available.isAvailable()) selectedShareId.value = share.id; }
 
-/** Capture the organizer's signed saved row before opening confirmation.
- * Revalidation can update current facts without replacing the reviewed intent. */
+/**
+ * Open organizer settlement review from a currently admitted nonzero signed saved share.
+ * Require organizer/section admission and no existing settlement pending marker, then
+ * clone the reviewed row so later saved reads cannot retarget its intent. The child
+ * and server retain current evidence, amount/marker confirmation and actual transfer authority.
+ */
 function beginSettlement(share: Share): void {
     if (!props.admin || !available.isAvailable() || settlementPending.value || Number(share.amount) === 0) return;
 
@@ -193,13 +281,31 @@ function beginSettlement(share: Share): void {
     // command repeats authorization on the server against the captured share ID.
     settlement.value = {...share};
 }
+
+/**
+ * Release this section's captured settlement selection and its local pending presentation after child close intent.
+ * The settlement component owns departure/command guards before emitting that intent.
+ * This callback sends no payment write or rollback and does not acknowledge an unrelated
+ * financial receipt or change the saved share balance.
+ */
 function closeSettlement(): void {settlement.value = null; settlementPending.value = false;}
+
+/**
+ * Capture a participant's own admitted retractable invoice for explicit retraction review.
+ * Require current section action admission and participant audience, then clone its
+ * saved identity/values/revision. Opening dispatches no write; later current eligibility
+ * and server comparison remain mandatory before persistence.
+ */
 function beginRetraction(invoice: Invoice): void {
     if (available.isAvailable() && !props.admin && invoice.canRetract) retraction.value = {...invoice};
 }
 
-/** Select an admitted invoice for the shared review's single frozen capture.
- * Saved query objects are replaced, never edited by these dialog fields. */
+/**
+ * Select the supplied admitted organizer invoice/action for the shared review component's frozen opening capture.
+ * Require organizer/current section admission and retain the selected reference rather
+ * than editing Query data. The mounted review owns exact revision/intent and current-
+ * row validation through later saved reads; opening itself approves or rejects nothing.
+ */
 function beginReview(invoice: Invoice, action: FinanceSectionReviewInvoiceAction['action']): void {
     if (!props.admin || !available.isAvailable()) return;
 
@@ -207,16 +313,41 @@ function beginReview(invoice: Invoice, action: FinanceSectionReviewInvoiceAction
     // evidence/revision once and owns that capture through later saved reads.
     review.value = {invoice, action};
 }
+
+/**
+ * Open the supplied organizer pool editor kind only while current section actions are available.
+ * Retain pool/kind selection, leaving each mounted editor's lexical draft/command owner
+ * independent of sibling dialogs. Selecting an editor grants no new backend method
+ * authority and performs no settings, allocation or invoice write.
+ */
 function editPool(poolId: string, kind: FinanceSectionEditorPoolIdKind['kind']): void {
     if (props.admin && available.isAvailable()) editor.value = {poolId, kind};
 }
+
+/**
+ * Open organizer takeover editing for the supplied pool and exact payer shortcut when locally admitted.
+ * Retain those identities as dialog intent; the takeover owner validates current choices
+ * and saved-input recovery before adopting another payer. This callback changes no
+ * coverage mapping, applied share or recorded payment.
+ */
 function editCoverage(poolId: string, payerId: string): void {
     if (props.admin && available.isAvailable()) editor.value = {poolId, kind: 'takeovers', payerId};
 }
+
+/**
+ * Release retraction display only when this section command is neither pending nor recovering.
+ * The shared receipt remains rendered outside the closed dialog if its outcome still
+ * needs recovery. This local close neither repeats retraction nor treats unknown
+ * delivery as nonpersistence or changes another invoice's state.
+ */
 function closeRetraction(): void { if (!command.pending.value && !command.recovering.value) retraction.value = null; }
 
-/** Retract the reviewed original participant submission with its captured pool
- * revision; a subsequent saved read never substitutes a different invoice. */
+/**
+ * Retract the captured participant invoice only with current section admission and participant audience.
+ * Use its captured pool/invoice revision in this Event section through one existing shared command.
+ * Confirmed persistence releases the review; failure or uncertainty retains its intent
+ * and no subsequent saved read can substitute another invoice or replay the write.
+ */
 async function retract(): Promise<void> {
     const invoice = retraction.value;
     if (!invoice || !available.isAvailable() || props.admin) return;
@@ -227,8 +358,12 @@ async function retract(): Promise<void> {
     if (result) retraction.value = null;
 }
 
-/** Open the shared final gate for this admitted own-history invoice.
- * The review keeps its captured identity and owns the participant command. */
+/**
+ * Open the shared final Close gate for the supplied admitted participant-history invoice when its canClose flag permits.
+ * Retain its selected row/action without dispatching a command. The shared review
+ * owns capture, current comparison and participant-specific API operation; this gate
+ * never silently adopts organizer authority or treats cancellation as completion.
+ */
 function closeInvoice(invoice: Invoice): void {
     if (!available.isAvailable() || props.admin || !invoice.canClose) return;
 
@@ -237,8 +372,12 @@ function closeInvoice(invoice: Invoice): void {
     review.value = {invoice, action: 'close'};
 }
 
-/** Refresh saved ledgers for one deliberate initiating surface. Command recovery
- * and breakdown delivery finish before that surface releases its pending state. */
+/**
+ * Refresh saved Finance delivery for the supplied deliberate initiating surface when the shared read action permits.
+ * Retain only its display key through protected command reconciliation and release
+ * that marker in finally. The read/command owners preserve actor authority and
+ * confirmed/unknown distinctions, so sibling controls cannot claim its pending focus.
+ */
 async function refresh(source = 'section'): Promise<void> {
     if (!refreshAction.isAvailable()) return;
 
@@ -250,8 +389,12 @@ async function refresh(source = 'section'): Promise<void> {
     } finally { refreshingControl.value = null; }
 }
 
-/** One explicit section read updates every saved ledger without replaying its
- * commands. A visible breakdown participates; unselected rows remain lazy. */
+/**
+ * Refresh the section's one audience projection, then reapply explicit ledger presentation and any visible breakdown read.
+ * Increment display refresh version only after the section read succeeds, leaving
+ * unselected breakdowns lazy. Routine command refresh uses its narrower existing
+ * path; this operation replays no settlement, invoice or pool command.
+ */
 async function readSavedLedgers(): Promise<void> {
     await section.refresh();
 
@@ -260,6 +403,13 @@ async function readSavedLedgers(): Promise<void> {
     refreshVersion.value++;
     await breakdown.value?.refresh();
 }
+
+/**
+ * Reveal the participant's existing submission/history accordion after an explicit child History intent.
+ * Keep the same mounted form/ledger and their independent draft/receipt lifetimes.
+ * This presentation change performs no invoice read or write by itself and supplies
+ * no submission, retraction or settlement permission.
+ */
 function revealHistory(): void { submissionOpen.value = true; }
 </script>
 

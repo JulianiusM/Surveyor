@@ -14,22 +14,29 @@
  * limitations under the License.
  */
 
-/** Persist a Profile's Yes/No/Maybe answer to one recurring Survey combination.
- * Both numeric combination and UUID Survey relations are stored; response admission and containment remain Survey-feature work. */
+/**
+ * Maps one Profile's saved answers used by Survey ballot replacement and named results.
+ * The API-authored answer vocabulary supplies persisted enum values with the historical storage order.
+ * Survey operations validate combination containment and perform their existing replacement sequence.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import type {SurveyAnswer} from '../../../../../types/SurveyTypes';
-import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
+import type {SurveyAnswer} from '../../../../../types/shared/SurveyTypes';
+import {DefaultNumericEntityItemAssignment} from '../abstract/resources';
 import {Survey} from './Survey';
 import {SurveyCombination} from './SurveyCombination';
+import {surveyAnswerGroups} from '../../../../../common/generated/domainChoices';
 
-export const SURVEY_ANSWERS: SurveyAnswer[] = ["yes", "no", "maybe"];
-
+/**
+ * Stores a numeric Profile assignment with a numeric combination key and UUID Survey key.
+ * Both foreign keys cascade deletion and updates; the saved answer defaults to no.
+ * An absent/null answer remains a distinct operation-level concern rather than a newly invented vote.
+ */
 @Entity("survey_responses", {schema: "surveyor"})
 export class SurveyResponse extends DefaultNumericEntityItemAssignment<number> {
     @Column("simple-enum", {
         name: "answer",
-        enum: SURVEY_ANSWERS,
+        enum: surveyAnswerGroups.storage,
         default: "no",
     })
     answer!: SurveyAnswer;

@@ -14,13 +14,21 @@
  * limitations under the License.
  */
 
-/** Persist a guest login credential and optional contact address for the identity feature.
- * Its one Profile carries domain participation; this row does not itself hold entity grants or choose an active Session. */
+/**
+ * Maps guest credentials used by guest login, link recovery and account/Profile lifecycle operations.
+ * The credential row retains username, optional email and a unique token; domain participation
+ * belongs to its Profile. Identity operations select Sessions and grant no authority from this mapping alone.
+ */
 
 import {Column, Entity, OneToOne} from 'typeorm';
-import {UuidBase} from '../abstract/UuidBase';
+import {UuidBase} from '../abstract/tracking';
 import {Profile} from './Profile';
 
+/**
+ * Stores a tracked UUID credential with the inverse one-to-one Profile relationship.
+ * The token is credential evidence and must retain its exact spelling; it is not a resource UUID.
+ * Guest deletion/control changes follow the Profile relation and the identity feature's existing lifecycle.
+ */
 @Entity("guests", {schema: "surveyor"})
 export class Guest extends UuidBase {
     @Column("varchar", {name: "username", length: 50})

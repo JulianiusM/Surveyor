@@ -1,8 +1,19 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendContext} from '../../src/types/FrontendUiTypes';
+
+/** Exercise Rules requirements through real draft, coverage, query and parent-page consumers.
+ * Controlled HTTP/paging failures expose retained-page leases, dirty reconciliation and explicit override
+ * removal; local analysis and acknowledged UI state establish neither saved database values nor new grants. */
+
+import type {
+    ActivityRequirementsContract,
+    ActivityRequirementsInputContract,
+    ActivityViewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendContext} from '../../src/types/browser/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -12,16 +23,16 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {activityKeys} from '../../src/frontend/app/queryKeys';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
-import ActivityRequirements from '../../src/frontend/features/activity/ActivityRequirements.vue';
+import {activityKeys} from '../../src/frontend/app/queries/queryKeys';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
+import ActivityRequirements from '../../src/frontend/features/activity/requirements/ActivityRequirements.vue';
 import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue';
-import * as requirementDraft from '../../src/frontend/features/activity/requirements';
+import * as requirementDraft from '../../src/frontend/features/activity/requirements/requirements';
 
 const planId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const outsideId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'activity-requirement-context-123456', csrfToken: 'activity-requirement-csrf-123456', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: {id: profileId, name: 'Alex'},
     profiles: [{id: profileId, name: 'Alex'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
@@ -29,7 +40,7 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
 };
 
 /** One admitted linked-event settings projection; no ORM or native frontend is imported. */
-function configuration(): components['schemas']['ActivityRequirements'] {
+function configuration(): ActivityRequirementsContract {
     return {
         plan: {id: planId, assignmentMode: 'REQUIRED', generalRequiredShifts: 2, roundingMode: 'CEIL', bindingDeadline: null,
             startDate: '2030-06-01', endDate: '2030-06-02', allowOverfillAfterFull: false, allowExternalAssignees: false,
@@ -47,7 +58,7 @@ function configuration(): components['schemas']['ActivityRequirements'] {
 
 /** Admit the real Rules child through its production schedule parent. Both
  * projections describe the same fixture participants, dates and slot capacity. */
-function linkedPlan(config: components['schemas']['ActivityRequirements']): components['schemas']['ActivityView'] {
+function linkedPlan(config: ActivityRequirementsContract): ActivityViewContract {
 
     // Recommendations stay outside this requirement-form journey; entering the
     // parent must perform only its detail and independent requirement GETs.
@@ -79,12 +90,15 @@ afterEach(async () => {
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
 });
+
+/** Encode a controlled same-actor JSON/status result while retaining the generated response boundary. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context}});
 }
 
-/** Exercise production query, draft, generated transport and command owners with
- * substituted HTTP delivery. Persistence belongs to integration and built E2E. */
+/** Mount Rules directly or through its actual Activity parent against the supplied HTTP handler.
+ * Optional preparation configures this fixture's context before mount; await the selected readiness marker.
+ * Registered teardown unmounts before stopping document observation and canceling/clearing local queries. */
 async function mounted(handler: TestValueCallback<Request, Promise<Response>>, component: Component = ActivityRequirements,
     readySelector = '#requirementForm', prepare?: TestValueConsumer<FrontendContext>) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -137,6 +151,8 @@ describe('Activity requirements production frontend', () => {
         expect(context.queryClient.getQueryData(previousKey)).toBeUndefined();
         expect(root.find('[data-requirement-readonly]').exists()).toBe(false);
 
+        /** Supply only the first bounded page and fail later reads so the real retained-query lease,
+         * rather than a replacement DTO, owns the visible prior-page table. */
         async function readPage(input: Request): Promise<Response> {
             if (Number(new URL(input.url).searchParams.get('page')) > 1) throw new TypeError('Temporary page failure');
             return json({...saved, paging: {readOnly: true, section: 'stays', page: 1, pages: 2,
@@ -187,6 +203,8 @@ describe('Activity requirements production frontend', () => {
             expect(root.find('[data-requirement-readonly]').exists()).toBe(false);
             expect(previous.getObserversCount()).toBe(0);
 
+            /** Keep the original resource's first page readable; later pages/resources fail so actual
+             * cache denial or route retirement must release its registered observer lease. */
             async function readPage(input: Request): Promise<Response> {
                 const url = new URL(input.url);
                 if (Number(url.searchParams.get('page')) > 1 || !url.pathname.includes(planId)) throw new TypeError('Temporary page failure');
@@ -410,10 +428,10 @@ describe('Activity requirements production frontend', () => {
 
     it('calculates only a draft and saves zero personal overrides through the generated operation', async () => {
         let saved = configuration();
-        const writes: components['schemas']['ActivityRequirementsInput'][] = [];
+        const writes: ActivityRequirementsInputContract[] = [];
         const {wrapper} = await mounted(async request => {
             if (request.method === 'GET') return json(saved);
-            const input = await request.json() as components['schemas']['ActivityRequirementsInput'];
+            const input = await request.json() as ActivityRequirementsInputContract;
             writes.push(input);
             saved = {...saved, plan: {...saved.plan, ...input}, roleRequirements: input.roleRequirements,
                 stayRequirements: input.stayRequirements, overrides: input.overrides.map(row => ({...row, profileName: null}))};
@@ -474,10 +492,10 @@ describe('Activity requirements production frontend', () => {
         let saved = configuration();
         if (!hasTargets) saved.overrideTargets = [];
         saved.overrides = [{id: '8', profileId: outsideId, profileName: 'Former participant', roleId: null, requiredShifts: 0}];
-        const writes: components['schemas']['ActivityRequirementsInput'][] = [];
+        const writes: ActivityRequirementsInputContract[] = [];
         const {wrapper} = await mounted(async request => {
             if (request.method === 'GET') return json(saved);
-            const input = await request.json() as components['schemas']['ActivityRequirementsInput'];
+            const input = await request.json() as ActivityRequirementsInputContract;
             writes.push(input);
             saved = {...saved, overrides: []};
             return json({changed: true});
@@ -499,10 +517,10 @@ describe('Activity requirements production frontend', () => {
     it('keeps an unconfirmed explicit removal in the draft until save succeeds or reload is accepted', async () => {
         const saved = configuration();
         saved.overrides = [{id: '8', profileId: outsideId, profileName: 'Former participant', roleId: null, requiredShifts: 0}];
-        const writes: components['schemas']['ActivityRequirementsInput'][] = [];
+        const writes: ActivityRequirementsInputContract[] = [];
         const {wrapper} = await mounted(async request => {
             if (request.method === 'GET') return json(saved);
-            writes.push(await request.json() as components['schemas']['ActivityRequirementsInput']);
+            writes.push(await request.json() as ActivityRequirementsInputContract);
             return new Response(JSON.stringify({type: 'about:blank', title: 'Invalid settings', status: 400,
                 detail: 'Reload these requirements before saving.', requestId: 'override-removal-rejected'}),
                 {status: 400, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
@@ -523,13 +541,13 @@ describe('Activity requirements production frontend', () => {
     it('does not resend confirmed removal IDs after a failed follow-up read', async () => {
         const saved = configuration();
         saved.overrides = [{id: '8', profileId: outsideId, profileName: 'Former participant', roleId: null, requiredShifts: 0}];
-        const writes: components['schemas']['ActivityRequirementsInput'][] = [];
+        const writes: ActivityRequirementsInputContract[] = [];
         const {wrapper} = await mounted(async request => {
             if (request.method === 'GET') {
                 if (writes.length) throw new TypeError('Network unavailable');
                 return json(saved);
             }
-            writes.push(await request.json() as components['schemas']['ActivityRequirementsInput']);
+            writes.push(await request.json() as ActivityRequirementsInputContract);
             return json({changed: true});
         }, undefined, undefined, context => {
             context.queryClient.setQueryDefaults(activityKeys.requirements(session.context, planId), {retry: false});

@@ -1,21 +1,31 @@
+/**
+ * Adapts generated identity/Profile API operations to the existing business and Session completion owners.
+ * Captured old-context admission precedes commands; reply preparation occurs at each established commit
+ * boundary and delivery adopts only committed staging. Local-login configuration, credential/mail
+ * budgets and provider logout outcomes remain distinct from resource permissions and command retries.
+ */
+
 import type {
-    ProfileWorkflowWorkflowKind, FrontendProfileAdministrationView,
-} from '../../../../types/IdentityPresentationTypes';
-import type {IdentityLinkOptions} from '../../../../types/IdentityTypes';
+    IdentityResultContract,
+    ProfileMigrationTokenContract,
+    ProfileWorkflowCompletionContract,
+} from '../../../../types/shared/ApiSchemas';
+import type {ProfileWorkflowWorkflowKind, FrontendProfileAdministrationView} from '../../../../types/shared/IdentityPresentationTypes';
+import type {IdentityLinkOptions} from '../../../../types/server/IdentityTypes';
 import {Router, type Request, type Response} from 'express';
 import * as userController from '../../../controller/userController';
-import {ApiProblem} from '../../../modules/api/problem';
+import {ApiProblem} from '../../../modules/api/errors';
 import {
     committedSessionView, prepareAccountRegistrationReplies, prepareIdentityReply, requireApiContext,
 } from '../../../modules/api/session';
 import {
     prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
-import {asyncHandler} from '../../../modules/lib/asyncHandler';
+import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
 import settings from '../../../modules/settings';
 import {getIdentityAdmission} from '../../../middleware/identityAdmission';
-import type {ApiOperationId} from '../../../../types/ApiTypes';
-import type {components} from '../../../../types/api/v1';
+import type {ApiOperationId} from '../../../../types/shared/ApiTypes';
+
 
 const router = Router();
 
@@ -31,7 +41,7 @@ router.post('/profiles/migration/token', asyncHandler(async function requestProf
     await admit(req, res, 'requestProfileMigrationToken');
 
     /** Prepare the public capability response while its replacement may still roll back. */
-    function prepareToken(result: components['schemas']['ProfileMigrationToken']) {
+    function prepareToken(result: ProfileMigrationTokenContract) {
         return prepareValidatedJson(req, 'requestProfileMigrationToken', 200, result);
     }
     const result = await userController.requestProfileMigrationToken(req.apiActor!, prepareToken);
@@ -43,7 +53,7 @@ router.post('/profiles/migration/execute', asyncHandler(async function executeId
     await admit(req, res, 'executeIdentityProfileMigration');
 
     /** Validate and serialize before transfer/cleanup commit, leaving only HTTP delivery afterward. */
-    function prepareMigration(result: components['schemas']['ProfileWorkflowCompletion']) {
+    function prepareMigration(result: ProfileWorkflowCompletionContract) {
         return prepareValidatedJson(req, 'executeIdentityProfileMigration', 200, result, result.resultingContext);
     }
     const result = await userController.executeIdentityProfileMigration(req, req.body.token, prepareMigration);
@@ -62,13 +72,14 @@ router.delete('/account', asyncHandler(async function deleteIdentityAccount(req,
     await admit(req, res, 'deleteIdentityAccount');
 
     /** Prepare account/local-session completion before its database and Session writes commit. */
-    function prepareDeletion(result: components['schemas']['ProfileWorkflowCompletion']) {
+    function prepareDeletion(result: ProfileWorkflowCompletionContract) {
         return prepareValidatedJson(req, 'deleteIdentityAccount', 200, result, result.resultingContext);
     }
     const result = await userController.deleteIdentityAccount(req, req.body, prepareDeletion);
     sendPreparedJson(req, res, result);
 }));
 
+/** Reject locally configured account/password operations before their business work, without disabling guest or provider workflows. */
 function requireLocalLogin(): void {
     if (!settings.value.localLoginEnabled) throw new ApiProblem('LOCAL_LOGIN_DISABLED');
 }
@@ -82,12 +93,12 @@ async function admit(req: Request, res: Response, operation: ApiOperationId): Pr
 /** Reply from the completed transition's own evidence, without reloading a later tab's actor. */
 async function sendIdentity(req: Request, res: Response, operation: Extract<ApiOperationId, 'logoutIdentity'>,
     personalLink: string | null = null, redirect: string | null = null,
-    providerLogout?: components['schemas']['IdentityResult']['providerLogout']): Promise<void> {
+    providerLogout?: IdentityResultContract['providerLogout']): Promise<void> {
 
     // Provider logout currently persists its authoritative transition before its
     // receipt. A later store read belongs to another actor and cannot replace it.
     const session = committedSessionView(req);
-    const result: components['schemas']['IdentityResult'] = {session, personalLink, redirect, ...(providerLogout ? {providerLogout} : {})};
+    const result: IdentityResultContract = {session, personalLink, redirect, ...(providerLogout ? {providerLogout} : {})};
     req.apiActor = {context: session.context, auth: req.session.auth, profile: req.session.profile};
     sendValidatedJson(req, res, operation, 200, result);
 }
@@ -99,6 +110,8 @@ router.post('/auth/login', asyncHandler(async function loginIdentity(req, res) {
 
     // Credential validation and result preparation finish before the locked
     // identity write. Adopt only its committed detached receipt for delivery.
+
+    /** Validate the admitted login's public projection from isolated staging before its stored identity commits. */
     function prepareLoginReply(staged: Request['session']) {
         return prepareIdentityReply(req, staged, 'loginIdentity');
     }
@@ -158,6 +171,7 @@ router.post('/auth/logout', asyncHandler(/** Admit the captured logout command,
             outcome.redirect === settings.value.rootUrl ? null : outcome.redirect, outcome.providerLogout);
     }));
 
+/** Admit signup/mail budgets and deliver preprepared creation evidence; signup itself does not log in or replace the actor. */
 router.post('/auth/register', asyncHandler(async function registerAccount(req, res) {
     await admit(req, res, 'registerAccount');
     requireLocalLogin();
@@ -176,6 +190,7 @@ router.post('/auth/register', asyncHandler(async function registerAccount(req, r
     sendPreparedJson(req, res, committed.result);
 }));
 
+/** Request reset mail through the identity owner with generic known/unknown-account confirmation and separately admitted recipient work. */
 router.post('/auth/forgot-password', asyncHandler(async function requestPasswordReset(req, res) {
     await admit(req, res, 'requestPasswordReset');
     requireLocalLogin();
@@ -190,6 +205,7 @@ router.post('/auth/forgot-password', asyncHandler(async function requestPassword
     sendPreparedJson(req, res, committed.result);
 }));
 
+/** Read the token's present validity without consuming it or guaranteeing its later reset command can still succeed. */
 router.get('/auth/reset-password', asyncHandler(async function checkPasswordReset(req, res) {
     await admit(req, res, 'checkPasswordReset');
     requireLocalLogin();
@@ -200,6 +216,7 @@ router.get('/auth/reset-password', asyncHandler(async function checkPasswordRese
     sendValidatedJson(req, res, 'checkPasswordReset', 200, {valid: true});
 }));
 
+/** Complete password/token consumption with a prepared acknowledgement, preserving the current actor rather than performing a login. */
 router.post('/auth/reset-password', asyncHandler(async function resetAccountPassword(req, res) {
     await admit(req, res, 'resetAccountPassword');
     requireLocalLogin();
@@ -215,6 +232,7 @@ router.post('/auth/reset-password', asyncHandler(async function resetAccountPass
     sendPreparedJson(req, res, committed.result);
 }));
 
+/** Consume one activation token with precommit confirmation while preserving the request actor and its Session JSON. */
 router.post('/auth/activate', asyncHandler(async function activateIdentity(req, res) {
     await admit(req, res, 'activateIdentity');
     requireLocalLogin();
@@ -237,6 +255,8 @@ router.post('/auth/guest-login', asyncHandler(async function loginGuestIdentity(
 
     // Reuse token admission on the locked connection; output failure cannot
     // rotate the original request or leak authority into Express autosave.
+
+    /** Prepare only the guest token transition's public Session reply before its locked completion commits. */
     function prepareGuestLoginReply(staged: Request['session']) {
         return prepareIdentityReply(req, staged, 'loginGuestIdentity');
     }
@@ -246,6 +266,7 @@ router.post('/auth/guest-login', asyncHandler(async function loginGuestIdentity(
     sendPreparedJson(req, res, committed.result);
 }));
 
+/** Normalize a recovery address for the existing mail workflow and return only its generic acknowledgement, without exposing matched guests. */
 router.post('/auth/guest-recovery', asyncHandler(async function recoverGuestIdentity(req, res) {
     await admit(req, res, 'recoverGuestIdentity');
     await userController.recoverGuestAccount(req.body.email.trim().toLowerCase(),
@@ -253,6 +274,7 @@ router.post('/auth/guest-recovery', asyncHandler(async function recoverGuestIden
     sendValidatedJson(req, res, 'recoverGuestIdentity', 200, {changed: true});
 }));
 
+/** Apply the explicit guest-lookup budget before delivering this operation's declared normalized-address existence result. */
 router.post('/auth/guest-email-exists', asyncHandler(async function findGuestEmail(req, res) {
     await admit(req, res, 'findGuestEmail');
     await getIdentityAdmission().guestLookup(req, res);
@@ -265,6 +287,8 @@ router.put('/auth/profile', asyncHandler(async function switchIdentityProfile(re
 
     // Profile ownership, public projection and the stored rotation share one
     // completion; there is no postcommit mutable-actor read or second save.
+
+    /** Validate the chosen owned Profile's public Session projection before its rotation becomes durable. */
     function prepareProfileReply(staged: Request['session']) {
         return prepareIdentityReply(req, staged, 'switchIdentityProfile');
     }

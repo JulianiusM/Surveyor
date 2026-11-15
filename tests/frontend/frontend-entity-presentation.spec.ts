@@ -1,20 +1,33 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+
+/**
+ * Exercises actual shared header, roster/counter and archival controls at their Event/Activity/Packing consumers.
+ * Controlled validated projections distinguish omitted protected fields from admitted zero/null values, keep
+ * image versions/object URLs with their real feature lifetime, and bind pending actions to the initiating card.
+ * Separate write/read promises preserve confirmed-action finality and explicit recovery while real confirmation
+ * and generated transport remain active. Fixture replies establish no server permission or persisted archive change.
+ */
+
 import type {
-    FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused,
-} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
+    ActivitySettingsContract,
+    EventSettingsContract,
+    OverviewCardContract,
+    PackingListViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused} from '../../src/types/tests/TestFrontendTypes';
+
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent} from 'vue';
-import EntityHeader from '../../src/frontend/components/EntityHeader.vue';
-import EntityListCounters from '../../src/frontend/components/EntityListCounters.vue';
+import EntityHeader from '../../src/frontend/components/entity/EntityHeader.vue';
+import EntityListCounters from '../../src/frontend/components/entity/EntityListCounters.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
-import EventSettings from '../../src/frontend/features/event/EventSettings.vue';
-import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
-import ActivitySettings from '../../src/frontend/features/activity/ActivitySettings.vue';
+import EventSettings from '../../src/frontend/features/event/settings/EventSettings.vue';
+import EventThingsToDo from '../../src/frontend/features/event/reading/EventThingsToDo.vue';
+import ActivitySettings from '../../src/frontend/features/activity/settings/ActivitySettings.vue';
 import PackingPage from '../../src/frontend/features/packing/PackingPage.vue';
-import {eventKeys, packingKeys} from '../../src/frontend/app/queryKeys';
+import {eventKeys, packingKeys} from '../../src/frontend/app/queries/queryKeys';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 import {frontendEventJson, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
@@ -37,7 +50,8 @@ function json(value: unknown): Response {
     return response;
 }
 
-function createPackingView(): components['schemas']['PackingListView'] {
+/** Build the controlled Packing detail/header/action projection, including its admitted parent link and settings capability. */
+function createPackingView(): PackingListViewContract {
     return {
         entityType: 'packing', id: frontendEventId, title: 'Packing header', description: null,
         headerUrl: `/api/v1/packing-lists/${frontendEventId}/header`, headerVersion: 'header-one',
@@ -179,13 +193,13 @@ describe('shared displayed entity header consumers', () => {
 
             if (kind === 'event') {
 
-            // One actual shared-header consumer retains the complete URL release lifetime.
-            view.headerUrl = null;
-            view.headerVersion = null;
-            await mounted.context.queryClient.refetchQueries({queryKey: key, exact: true});
-            await flushPromises();
-            expect(header.find('img').exists()).toBe(false);
-            expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:shared-entity-header');
+                // One actual shared-header consumer retains the complete URL release lifetime.
+                view.headerUrl = null;
+                view.headerVersion = null;
+                await mounted.context.queryClient.refetchQueries({queryKey: key, exact: true});
+                await flushPromises();
+                expect(header.find('img').exists()).toBe(false);
+                expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:shared-entity-header');
                 Object.assign(view.capabilities, {settings: true});
                 mounted.router.addRoute({path: '/event/:eventId/admin', component: defineComponent({template: '<p>Dashboard route</p>'})});
                 await mounted.router.push('/event/' + frontendEventId + '/admin'); await flushPromises();
@@ -241,7 +255,7 @@ describe('shared automatic archival consumers', () => {
             let finishRead!: TestValueConsumer<Response>;
             const write = new Promise<Response>(resolve => { finishWrite = resolve; });
             const read = new Promise<Response>(resolve => { finishRead = resolve; });
-            const selected: components['schemas']['OverviewCard'] = {
+            const selected: OverviewCardContract = {
                 id: childId, type: 'activity', title: 'Menu Activity', description: null,
                 url: `/activity/${childId}`, headerUrl: null, headerVersion: null, eventContext: null,
                 visibility: 'default', overviewHidden: false, archived: false, inheritedArchived: false,
@@ -253,6 +267,12 @@ describe('shared automatic archival consumers', () => {
             let freshRead = false;
             let recovery = false;
             const mounted = await mountFrontendEvent(EventThingsToDo,
+
+                /**
+                 * Capture the exact child-specific mutation and independently hold its following section read.
+                 * Recovery returns the controlled cards without another write, so a sibling sharing the UUID
+                 * cannot satisfy initiating-card progress or command-finality assertions.
+                 */
                 async function deliverChildGesture(request): Promise<Response> {
                     if (request.method !== 'GET') {
                         writes++;
@@ -326,7 +346,7 @@ describe('shared automatic archival consumers', () => {
 
     it.each(['Activity settings', 'Event settings'] as const)(
         'shares scheduled restore consent through %s while retaining Event wording', async function preservesScheduledRestore(consumer) {
-            const eventSettings: components['schemas']['EventSettings'] = {
+            const eventSettings: EventSettingsContract = {
                 id: frontendEventId, title: 'Archived scheduled root', settingsToken: '"settings"',
                 headerUrl: null, headerVersion: null, editableFields: [], access: null,
                 capabilities: {editHeader: false, managePermissions: false, duplicate: false, remove: false,
@@ -337,15 +357,18 @@ describe('shared automatic archival consumers', () => {
             // Activity emits a field-comparison token and its own metadata-field
             // vocabulary. Preserve both contracts rather than admitting Event's
             // broader token and field types through a common fixture.
-            const activitySettings: components['schemas']['ActivitySettings'] = {...eventSettings,
+            const activitySettings: ActivitySettingsContract = {...eventSettings,
                 settingsToken: '"edit-settings"', editableFields: [], currentEvent: null,
                 capabilities: {...eventSettings.capabilities, linkEvent: false, export: false},
                 archive: {...eventSettings.archive, hasAutomaticSchedule: true}};
             const settings = consumer === 'Activity settings' ? activitySettings : eventSettings;
             const writes: string[] = [];
 
-            /** Retain actual dated-root settings callers and generated transport.
-             * A confirmed write changes their subsequent admitted HTTP read. */
+            /**
+             * Capture the actual restore POST and replace only this fixture's subsequent archive/capability read.
+             * Shared settings and generated transport still decide consent/dispatch; this callback performs no
+             * real restoration, scheduling or database permission decision.
+             */
             async function restoreScheduledResource(request: Request): Promise<Response> {
                 if (request.method === 'POST') {
                     writes.push(new URL(request.url).pathname);
@@ -395,14 +418,14 @@ describe('shared automatic archival consumers', () => {
         async consumer => {
             let paused = true;
             const writes: FrontendEntityPresentationWritesPathPaused[] = [];
-            const settings: components['schemas']['EventSettings'] = {
+            const settings: EventSettingsContract = {
                 id: frontendEventId, title: 'Scheduled Event', settingsToken: '"settings"',
                 headerUrl: null, headerVersion: null, editableFields: [], access: null,
                 capabilities: {editHeader: false, managePermissions: false, duplicate: false, remove: false,
                     manageArchive: true, archive: false, restore: false, manageAutomation: true},
                 archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: true, eventUrl: null},
             };
-            const card: components['schemas']['OverviewCard'] = {
+            const card: OverviewCardContract = {
                 id: childId, type: 'activity', title: 'Scheduled child', description: null,
                 url: `/activity/${childId}`, headerUrl: null, headerVersion: null, eventContext: null,
                 visibility: 'default', overviewHidden: false, archived: false, inheritedArchived: false,
@@ -410,6 +433,8 @@ describe('shared automatic archival consumers', () => {
                 children: null, automation: {paused: true, canManage: true},
             };
             const mounted = await mountFrontendEvent(consumer === 'settings' ? EventSettings : EventThingsToDo,
+
+                /** Observe the actual pause/resume PUT and return its controlled state on later GETs; confirmation and command admission remain production-owned. */
                 async request => {
                     if (request.method === 'PUT') {
                         const input = await request.json() as FrontendEntityPresentationInputPaused;

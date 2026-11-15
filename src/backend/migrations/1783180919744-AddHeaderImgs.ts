@@ -14,13 +14,32 @@
  * limitations under the License.
  */
 
-import {MigrationInterface, QueryRunner} from 'typeorm';
-import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migration-helper';
+/**
+ * Adds stored header-image references to the five existing resource roots used by shared header presentation.
+ * The upgrade conditionally adds nullable path columns, preserving existing roots and any already prepared
+ * column. Reversal checks every affected root for retained header values before dropping any column.
+ * This historical schema migration performs no upload, filesystem cleanup or content validation; TypeORM
+ * loads it through the generated migration registry and the settings-aware operational wrapper.
+ */
 
+import {MigrationInterface, QueryRunner} from 'typeorm';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
+
+/**
+ * Owns the historical header_img schema transition for Drivers, Packing, Event, Activity and Survey roots.
+ * Its stable TypeORM name and table order describe one upgrade/reversal, while shared migration guards
+ * provide conditional schema access and no-loss admission. Header bytes and their feature lifecycle remain
+ * outside this class; a populated reference prevents reversal rather than being cleared to fit older code.
+ */
 export class AddHeaderImgs1783180919744 implements MigrationInterface {
     name = 'AddHeaderImgs1783180919744'
 
-    /** Add optional header storage to the five existing entity roots. */
+    /**
+     * Add nullable varchar(255) header_img columns to the five roots using the supplied migration runner.
+     * Visit the historical table order and delegate conditional addition so a column prepared earlier is retained.
+     * No saved row or image file is copied or deleted, and existing column definitions are not normalized here.
+     * Schema/helper failures propagate; the method does not certify that earlier DDL was rolled back.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // Keep the historical table order; conditional addition also tolerates a
@@ -33,12 +52,18 @@ export class AddHeaderImgs1783180919744 implements MigrationInterface {
             "surveys",
         ];
 
+        // Conditional additions preserve any header column already prepared by the documented schema bootstrap.
         for (const table of tables) {
             await addColumnIfNotExists(queryRunner, table, "header_img", "varchar(255)", "NULL");
         }
     }
 
-    /** Remove unused header columns only when every feature root can retain all saved data. */
+    /**
+     * Retire the five header_img columns only after the supplied runner proves every present value is null.
+     * Preflight the complete reverse-order table list before the first drop so a later populated root cannot
+     * produce a partially admitted reversal. Conditional drops then remove unused storage without filesystem
+     * work; retained references or database errors reject rather than discard user state.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Check every root before the first drop; a later populated feature must not leave a partially reversed schema.
@@ -55,6 +80,7 @@ export class AddHeaderImgs1783180919744 implements MigrationInterface {
             reason: 'saved header references require this schema',
         })));
 
+        // Every retained root has passed admission; remove only the now-unused path storage in historical reverse order.
         for (const table of tables) {
             await dropColumnIfExists(queryRunner, table, "header_img");
         }

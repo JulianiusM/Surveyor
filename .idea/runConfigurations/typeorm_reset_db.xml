@@ -1,3 +1,11 @@
+<!--
+  Exposes the existing package.json typeorm:reset-db script through the IDE npm runner.
+  That script generates the entity index, drops the selected schema, synchronizes it and
+  runs migrations using the normal migration datasource configuration. This saved entry
+  selects a destructive database command; it neither supplies a dedicated E2E target nor
+  establishes authorization or a safe target merely by being present.
+-->
+
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="typeorm:reset-db" type="js.build_tools.npm" nameIsGenerated="true">
     <package-json value="$PROJECT_DIR$/package.json" />

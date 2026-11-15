@@ -1,5 +1,11 @@
-import type {PermissionStorageMigrationMode, PermissionStorageMigrationCount} from '../../src/types/TestMigrationTypes';
-import type {MigrationCheckMetadata} from '../../src/types/MigrationTypes';
+/**
+ * Rehearses the frozen seven-table normalized permission migration without activating its runtime readers or
+ * converting live legacy grants. Actual physical keys, CHECK ownership, FKs, data and native partial-DDL failures
+ * are compared with independent snapshots. Additive upgrade and empty/unextended reversal have different
+ * preservation requirements on this guarded disposable schema.
+ */
+import type {PermissionStorageMigrationMode, PermissionStorageMigrationCount} from '../../src/types/tests/TestMigrationTypes';
+import type {MigrationCheckMetadata} from '../../src/types/server/MigrationTypes';
 import type {QueryRunner} from 'typeorm';
 import {QueryFailedError, TableForeignKey, TableIndex} from 'typeorm';
 import {randomUUID} from 'node:crypto';
@@ -104,9 +110,21 @@ async function expectLegacyPreserved() {
 
 // Complete database snapshots plus real CREATE/ALTER work exceed unit-test deadlines on this
 // Windows/MariaDB fixture. Explicit bounded budgets do not cancel or suppress failed assertions.
+
+/**
+ * Inspect bootstrap/retry compatibility and strict no-loss reversal against real normalized storage and retained
+ * legacy sentinels.
+ */
 describe('final direct permission migration', {timeout: 60_000}, () => {
+
+    /** Initialize the guarded schema and retained business/legacy-grant fixtures through tracked setup. */
     beforeAll(async () => {
         await drainIntegrationDatabaseFixtures();
+
+        /**
+         * Acquire the admitted runner and persist actual owner/root/item/source evidence before migration behavior
+         * starts.
+         */
         await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
 
             // Initialization checks the dedicated disposable TEST_DB_NAME. All subsequent DDL uses
@@ -146,12 +164,17 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     beforeEach(drainIntegrationDatabaseFixtures, 300_000);
     afterEach(drainIntegrationDatabaseFixtures);
 
+    /** Drain fixture work and release the held runner before closing this file’s database owner. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
         if (runner && !runner.isReleased) await runner.release();
         await closeIntegrationDatabase();
     }, 300_000);
 
+    /**
+     * Compare synchronized metadata with real down/up over a populated legacy predecessor, retaining complete
+     * unrelated schema and rows.
+     */
     it('[mysql] accepts synchronized bootstrap and upgrades the populated preceding schema to equivalent real constraints', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const synchronized = await permissionSchema();
         const existing = await existingDatabaseSnapshot();
@@ -178,6 +201,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }), 120_000);
 
+    /**
+     * Remove only the final dependent table and require retry to reconstruct that missing suffix without rewriting
+     * surviving evidence.
+     */
     it('recovers an interrupted additive application without rewriting surviving tables or source rows', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const complete = await permissionSchema();
 
@@ -189,6 +216,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         await expectLegacyPreserved();
     }));
 
+    /**
+     * Inspect actual compact policy columns, ordered tuple primary keys and byte-key storage rather than scalar
+     * decision tables.
+     */
     it('[mysql] creates compact policy columns and exact UTF-8 binary pair keys without scalar decision tables', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
 
         // Physical key order and tracking belong to this real migration
@@ -232,6 +263,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Persist trailing-space and additional-responsibility byte identities separately, retain them on retry and
+     * refuse populated reversal.
+     */
     it('preserves distinct trailing-space and additional responsibility identities in the real tuple primary key', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const pairs = [['future.capability', 'review'], ['future.capability ', 'review'],
         ['future.capability', 'review '], ['future.capability', '第五责任']] as const;
@@ -255,6 +290,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Create a same-named CHECK on another table and verify it cannot become owned JSON validity or reversal
+     * evidence.
+     */
     it('[mysql] keeps JSON check ownership separate from an unrelated table with the same constraint name', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         await runner.query(`CREATE TABLE permission_json_check_peer (id int NOT NULL,
                 CONSTRAINT policy_json CHECK (id > 0)) ENGINE=InnoDB`);
@@ -271,12 +310,21 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Make definition reads unavailable only after owned CHECKs disappear and require creation/repeated empty
+     * reversal without querying nonexistent definitions.
+     */
     it('creates the real schema without querying unavailable definitions when no owned CHECK exists', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const complete = await permissionSchema();
         const realQuery = runner.query.bind(runner);
         let definitionsUnavailable = false;
         let definitionReads = 0;
         const observer = vi.spyOn(runner, 'query').mockImplementation(async (...args: Parameters<typeof runner.query>) => {
+
+            /**
+             * Delegate real SQL except for deliberately unavailable CHECK-definition reads, counting any forbidden
+             * read.
+             */
             if (definitionsUnavailable && args[0].includes('information_schema.CHECK_CONSTRAINTS')) {
                 definitionReads++;
                 throw new Error('CHECK definitions are unavailable in this fixture');
@@ -302,6 +350,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Retain a real owned CHECK but remove/blank/fail its definition evidence; both directions must refuse before
+     * observed DDL.
+     */
     it.each(['unavailable', 'missing', 'empty'] as const)
         ('refuses %s definitions for a real CHECK before any DDL and preserves the retained schema', withIntegrationDatabaseFixture(async function ownedMigrationCase(mode) {
             const realQuery = runner.query.bind(runner);
@@ -311,6 +363,11 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             let checkCreated = false;
             let definitionReads = 0;
             const observer = vi.spyOn(runner, 'query').mockImplementation(async (...args: Parameters<typeof runner.query>) => {
+
+                /**
+                 * Observe DDL during inspection and substitute only selected CHECK-definition evidence while other
+                 * SQL remains real.
+                 */
                 if (inspectDefinitions && /^\s*(?:CREATE|ALTER|DROP)\s/i.test(args[0])) ddl.push(args[0]);
                 if (inspectDefinitions && args[0].includes('information_schema.CHECK_CONSTRAINTS')) {
                     definitionReads++;
@@ -345,6 +402,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             }
         }));
 
+    /**
+     * Remove actual canonical JSON validity and retain another table’s valid CHECK to require owner-specific
+     * refusal.
+     */
     it('refuses unchecked canonical text instead of borrowing another table\'s JSON validity proof', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const groups = (await runner.getTable('permission_groups'))!.clone();
         const canonical = groups.findColumnByName('policy_json')!;
@@ -370,6 +431,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Retain independent later ordinary-index and nullable-column additions on upgrade while refusing destructive
+     * reversal.
+     */
     it('permits harmless future schema additions during historical bootstrap without discarding them', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
 
         // First isolate the ordinary-index-only refusal; another future
@@ -401,6 +466,9 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Persist a later nullable Profile relation and retain its definition/data on upgrade plus refused reversal.
+     */
     it('preserves a future-only nullable FK and its saved data while refusing destructive down', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         await addFutureProfileReference('permission_groups', 'future_profile_id', 'idx_permission_groups_future_profile',
             'fk_permission_groups_future_profile', 'SET NULL');
@@ -422,6 +490,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /** Install a creator-lifetime FK on an owned link field and refuse before filling any missing target. */
     it('refuses a creator-lifecycle FK on an owned link column before creating any missing target', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         await runner.query(`ALTER TABLE permission_links ADD INDEX idx_forbidden_creator (issuer_profile_id),
                 ADD CONSTRAINT fk_forbidden_creator FOREIGN KEY (issuer_profile_id)
@@ -443,6 +512,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Install a later creator cascade, retain saved fixed operations and refuse before recreating a deliberately
+     * absent target.
+     */
     it('refuses a future-column creator cascade before creating a missing target and preserves saved fixed operations', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         await addFutureProfileReference('permission_links', 'future_creator_profile_id', 'idx_future_link_creator',
             'fk_future_link_creator', 'CASCADE');
@@ -469,6 +542,9 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Add restrictive owned-column uniqueness and require refusal before any missing normalized table is created.
+     */
     it.each([{table: 'permission_groups', column: 'name'}, {table: 'permission_links', column: 'issuer_profile_id'}])(
         'refuses an extra unique key on $table ($column) before any missing target CREATE', withIntegrationDatabaseFixture(async function ownedMigrationCase({table, column}) {
             await runner.query(`ALTER TABLE ${table} ADD UNIQUE INDEX idx_forbidden_owned_unique (${column})`);
@@ -498,6 +574,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             }
         }));
 
+    /**
+     * Retain a redundant full-identity unique key and saved Group on upgrade while refusing to discard future
+     * structure.
+     */
     it('preserves a redundant owned-column unique key without discarding future schema or data', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
 
         // Including the full existing primary key adds no restriction to independently
@@ -520,6 +600,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Alter actual prefix/FULLTEXT/index components and require physical preflight refusal before creating another
+     * target.
+     */
     it.each([
         {case: 'required token index prefix',
             alter: 'ALTER TABLE permission_links DROP INDEX uk_permission_link_token, ADD UNIQUE INDEX uk_permission_link_token (token(1))',
@@ -548,6 +632,9 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Narrow an owned column and remove a dependent table to require refusal before repairing the missing suffix.
+     */
     it('refuses incompatible owned columns before creating another missing table', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         await runner.query('ALTER TABLE `permission_groups` MODIFY COLUMN `name` varchar(64) NOT NULL');
         await runner.query('DROP TABLE `permission_link_pairs`');
@@ -562,6 +649,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /** Retain a later real CHECK/trigger on additive upgrade and refuse reversal that would discard it. */
     it.each(['check', 'trigger'] as const)('preserves a later %s on up and refuses destructive down', withIntegrationDatabaseFixture(async function ownedMigrationCase(kind) {
 
         // Up never writes existing rows or alters existing tables, so later current-schema
@@ -584,6 +672,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Persist separate numeric policy namespaces with audit/creator fields and retain all evidence on retry and
+     * refused reversal.
+     */
     it('retains distinct numeric policy namespaces, tracking and attribution across retry and rollback refusal', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const instant = new Date('2026-01-01T12:00:00.000Z');
         const data = inlinePolicyData('packing');
@@ -614,6 +706,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Compare actual legacy Profile FK storage/actions while keeping fixed-link lifetime independent from its
+     * issuer.
+     */
     it('matches actual legacy Profile storage/actions and leaves link definitions independent from issuer lifetime', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const baseline = (await runner.getTable('entity_admin_assignments'))!;
         const target = (await runner.getTable('permission_personal_policies'))!;
@@ -638,6 +734,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             .some(key => key.columnNames.includes('issuer_profile_id'))).toBe(false);
     }));
 
+    /**
+     * Create a case-distinct external dependent under the explicitly required physical name mode and refuse
+     * destructive reversal.
+     */
     it('refuses a case-distinct external dependent in the same disposable schema before any destructive DDL', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const [{mode}] = await runner.query('SELECT @@lower_case_table_names AS mode') as Array<PermissionStorageMigrationMode>;
         expect(Number(mode), 'Case-sensitive migration coverage requires lower_case_table_names=0').toBe(0);
@@ -660,6 +760,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /** Retain an uppercase-only physical lookalike while creating every actual canonical target owner. */
     it('keeps an uppercase-only lookalike distinct from the actual target owner during bootstrap', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const [{mode}] = await runner.query('SELECT @@lower_case_table_names AS mode') as Array<PermissionStorageMigrationMode>;
         expect(Number(mode), 'Case-sensitive migration coverage requires lower_case_table_names=0').toBe(0);
@@ -695,6 +796,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }), 30_000);
 
+    /**
+     * Inject a real schema-name race after the first committed CREATE, inspect native failure/prefix preservation
+     * and retry after scoped removal.
+     */
     it('preserves evidence and recovers after an actual native DDL failure midway through the CREATE prefix', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const complete = await permissionSchema();
         const sourceBefore = await existingDatabaseSnapshot();
@@ -706,6 +811,8 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
 
         // Insert a genuine metadata race only after the first real CREATE has committed.
         // No SQL result or error is fabricated: the database rejects the later duplicate FK name.
+
+        /** Delegate real SQL and add the genuine FK-name collision only after the first target CREATE succeeds. */
         const observer = vi.spyOn(runner, 'query').mockImplementation(async (...args: Parameters<typeof runner.query>) => {
             const result = await realQuery(...args);
             if (!injected && args[0].startsWith('CREATE TABLE `permission_personal_policies`')) {
@@ -739,6 +846,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         expect(await existingDatabaseSnapshot()).toEqual(sourceBefore);
     }), 30_000);
 
+    /** Alter actual Profile-FK actions and refuse before creating the missing dependent table. */
     it('refuses mismatched real Profile FK actions before creating a missing dependent table', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const key = (await runner.getTable('permission_personal_policies'))!.foreignKeys
             .find(foreignKey => foreignKey.columnNames.includes('profile_id'))!;
@@ -761,6 +869,10 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Seed a real orphan while checks are temporarily disabled, restore checks and require preflight data validation
+     * despite the declared FK.
+     */
     it('detects existing orphan FK evidence even if a constraint was previously installed with checks disabled', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const invalidProfileId = randomUUID();
         const data = inlinePolicyData('packing');
@@ -788,6 +900,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /** Occupy a required FK name in a foreign physical owner and refuse before target creation. */
     it('refuses a foreign owner occupying a required FK name before any target CREATE', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const id = (await runner.getTable('profiles'))!.findColumnByName('id')!;
         const columnType = id.type + (id.length ? `(${id.length})` : '');
@@ -804,6 +917,9 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /**
+     * Reference an empty owned Group from an unrelated table and refuse reversal before any normalized table drops.
+     */
     it('refuses an ordinary external FK owner before dropping any empty normalized tables', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const id = (await runner.getTable('permission_groups'))!.findColumnByName('id')!;
         const columnType = id.type + (id.length ? `(${id.length})` : '');

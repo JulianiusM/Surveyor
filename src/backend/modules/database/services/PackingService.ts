@@ -1,4 +1,4 @@
-import type {ItemAssignmentCount} from '../../../../types/UtilTypes';
+import type {ItemAssignmentCount} from '../../../../types/shared/UtilityTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -16,12 +16,19 @@ import type {ItemAssignmentCount} from '../../../../types/UtilTypes';
  * limitations under the License.
  */
 
-// TypeORM-based implementation of the packing list module
-import type {PackingAssignmentAction, PackingSnapshotReader} from '../../../../types/PackingTypes';
+/**
+ * Owns Packing root, item and assignment persistence and coherent read/lock callbacks.
+ * Shared ListService supplies membership mechanics; Packing retains Everyone fields and its existing
+ * shared-root-before-item assignment lock order. Controllers supply normalized admitted commands,
+ * comparisons and receipts; the shared membership feature owns capacity and idempotency decisions.
+ * DBAL preserves the supplied manager and adds no actor policy.
+ */
+
+import type {PackingAssignmentAction, PackingSnapshotReader} from '../../../../types/server/PackingTypes';
 import {type EntityManager} from 'typeorm';
 import {assertListAssignmentRoot, deleteListMemberships, getLockedListAssignment} from './ListService';
-import type {BasicEntityPropertyPatch} from '../../../../types/EntityTypes';
-import {generateUniqueId, groupByUuid, sameUuid, uuidKey} from '../../lib/util';
+import type {BasicEntityPropertyPatch} from '../../../../types/server/EntityTypes';
+import {generateUniqueId, groupByUuid, sameUuid, uuidKey} from '../../lib/identity/uuid';
 import {sqlUuidEqual} from '../utils/textComparison';
 import {AppDataSource} from '../dataSource';
 import {PackingAssignment} from '../entities/packing/PackingAssignment';
@@ -29,7 +36,8 @@ import {PackingItem} from '../entities/packing/PackingItem';
 import {PackingList} from '../entities/packing/PackingList';
 
 import * as entityAdminService from './EntityAdminService';
-import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
+import {preparedRootReference} from './EntityLifecycleService';
+import {RootIdentityScopeError} from '../errors';
 import { profileReference } from './UserService';
 
 // Packing Lists
@@ -105,6 +113,7 @@ export async function createPackingListTx(
     return manager ? persist(manager) : AppDataSource.transaction(persist);
 }
 
+/** Persist the admitted title through the existing sparse root writer on the default manager. */
 export async function updatePackingListTitle(listId: string, title: string) {
     await updatePackingListProperties(listId, {title}, AppDataSource.manager);
 }
@@ -114,14 +123,17 @@ export async function deletePackingList(listId: string, manager: EntityManager =
     await manager.getRepository(PackingList).delete({id: listId});
 }
 
+/** Read the nullable root and parent on the default manager; callers choose missing-row and access outcomes. */
 export async function getPackingListById(listId: string) {
     return getPackingSnapshotRoot(AppDataSource.manager, listId);
 }
 
+/** Discover roots owned by this Profile without broadening the result to administrator or participation relationships. */
 export async function getPackingListByProfileId(profileId: string) {
     return await AppDataSource.getRepository(PackingList).findBy({owner: {id: profileId}});
 }
 
+/** Persist the caller-selected description through the existing sparse root writer without form normalization. */
 export async function updatePackingListDescription(listId: string, description: string) {
     await updatePackingListProperties(listId, {description}, AppDataSource.manager);
 }
@@ -132,12 +144,14 @@ export async function updateHeaderImage(listId: string, headerImg?: string | nul
     await manager.getRepository(PackingList).update(listId, {headerImg});
 }
 
+/** Discover roots with the shared owner/administrator predicate used by personal visibility writes. */
 export async function getManagedLists(profileId: string) {
 
     // Use the same ownership/administration predicate as personal visibility writes.
     return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(PackingList), 'packing', profileId).getMany();
 }
 
+/** Resolve the shared saved-assignment participation query for overview discovery. */
 export async function getPackingListByParticipant(profileId: string) {
     return getPackingParticipationQuery(profileId).getMany();
 }
@@ -292,13 +306,15 @@ export async function getLastPackingItemNumber(listId: string, manager: EntityMa
  * items to proceed together, while v1 retains its exclusive root/order protection.
  *
  * Direct unassignment and administrator removal keep their original unlocked
- * DELETEs. Missing/deleted rows remain nullable for the controller's existing
- * missing-item, idempotency and capacity decisions; this DBAL does not own errors.
+ * DELETEs. Missing/deleted rows remain nullable for caller admission; the shared
+ * membership feature owns idempotency and capacity decisions outside this DBAL.
  */
 export async function withPackingAssignmentLock<T>(
     itemId: string, profileId: string,
     action: PackingAssignmentAction<T>,
 ): Promise<T> {
+
+    /** Discover the immutable parent, acquire root then item locks, and supply nullable current membership evidence. */
     async function readLocked(manager: EntityManager): Promise<T> {
 
         // Packing items are never reparented. The initial discovery chooses only
@@ -378,6 +394,7 @@ export async function deletePackingAssignment(assignId: string, manager: EntityM
     await manager.getRepository(PackingAssignment).delete(assignId);
 }
 
+/** Store the admitted Everyone flag only; feature interpretation and existing assignment retention stay with callers. */
 export async function togglePackingItemRequiredByAll(itemId: string, flag: boolean) {
     await AppDataSource.getRepository(PackingItem).update(itemId, {requiredByAll: flag});
 }
@@ -394,6 +411,8 @@ export async function getPackingSnapshotRoot(manager: EntityManager, id: string)
 
 /** Keep root, membership, ACL evaluation, items and assignment counts in one repeatable read snapshot. */
 export async function withPackingReadSnapshot<T>(id: string, read: PackingSnapshotReader<T>): Promise<T> {
+
+    /** Supply the nullable root and same repeatable-read manager to the caller's page/evidence preparation. */
     async function readSnapshot(manager: EntityManager): Promise<T> {
         return read(manager, await getPackingSnapshotRoot(manager, id));
     }

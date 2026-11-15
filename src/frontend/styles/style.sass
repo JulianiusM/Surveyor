@@ -1,3 +1,10 @@
+// Composes the installed accordion/timezone base and shared feature styling used before and after Vue hydration.
+// Rules cover settings geometry, Survey sticky identities, Activity slots/requirements/recommendations and
+// finance invoice/pool/share review surfaces. Financial desktop tables retain bounded scroll/sticky layers,
+// while existing tablet/phone breakpoints present labeled cards without changing row identity or content.
+// Local clipping, wrapping and progress overlays preserve reachable controls and actual pending lifetimes;
+// feature components remain the owners of state, admission, calculation, selection and command behavior.
+
 @use "accordion"
 @use "timezone-select"
 
@@ -596,6 +603,9 @@
   .pool-factor-field
     max-width: 8rem
 
+// Invoice evidence uses a wide desktop ledger; the following breakpoints retain the same cells as labeled cards.
+// Source rows, review inputs and actions stay mounted while their presentation adapts to available width.
+
 .invoice-ledger
   min-width: 0
 
@@ -730,6 +740,9 @@
 
       .btn
         flex: 1 1 50%
+
+// Activity rules and participant status each keep their own bounded scroll owner, so coverage and draft controls
+// remain reachable without turning the surrounding page into a second horizontal or vertical list viewport.
 
 .assignments-list
   max-height: 240px

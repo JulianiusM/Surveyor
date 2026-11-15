@@ -1,13 +1,35 @@
+/**
+ * Exercises Profile creation, selection and editing through the built browser UI and actual persisted API projections.
+ * The workflow proves that creation preserves the active Profile, roster switching selects the new identity, and
+ * editing saves both name and default choice.
+ * Browser-side observations record semantic controls, computed presentation and footer geometry at desktop/mobile
+ * sizes; independent assertions check actual translations, onward routes, usability and refresh.
+ * No response or Session is mocked. The runner owns the page and prepared database, and each viewport's error observer
+ * is removed even on failure.
+ */
+
+
+import type {SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {test, expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import type {components} from '../../src/types/api/v1';
+
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {commandHeadersForE2E, expectUsableFrontendLayout, loginForE2E} from '../keywords/e2eCoreKeywords';
+import {commandHeadersForE2E} from '../keywords/transport/http';
+import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {loginForE2E} from '../keywords/identity/commands';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
-/** Record actual form/footer content, state, paint and raw responsive geometry. */
+/**
+ * Observe the actual Profile form and footer inside the browser's current saved-profile document.
+ * Read semantic controls, values, computed styles and relative/raw geometry without changing DOM state or constructing
+ * an expected layout.
+ * Return serializable evidence for independent responsive wording, state and usability assertions; required
+ * form/footer elements must already exist.
+ */
 function profilePresentation() {
+
+    // Capture the current saved form state and real element bounds before deriving comparable observations.
     const form = document.querySelector<HTMLFormElement>('form:has(#name)')!;
     const footer = document.querySelector('footer')!;
     const formBounds = form.getBoundingClientRect();
@@ -27,6 +49,8 @@ function profilePresentation() {
         }
     }
     const links = [];
+
+    // Keep footer link wording and destinations alongside their actual geometry, independently from form controls.
     for (const link of footer.querySelectorAll<HTMLAnchorElement>('a')) {
         links.push({...presentation(link, footerBounds), href: link.href});
     }
@@ -41,7 +65,12 @@ function profilePresentation() {
             pageBottomGap: Math.round(document.documentElement.scrollHeight - footerBounds.bottom - window.scrollY)},
     };
 
-    /** Normalize template whitespace without discarding visible wording. */
+    /**
+     * Read this element's rendered innerText and normalize whitespace while retaining visible wording and block
+     * boundaries.
+     * Return plain comparable text without interpreting markup, translating labels or changing the node.
+     * The caller supplies a real rendered element; this browser helper does not select an expected message.
+     */
     function text(element: HTMLElement): string {
 
         // innerText preserves rendered block boundaries. textContent would join
@@ -49,9 +78,17 @@ function profilePresentation() {
         return element.innerText.replace(/\s+/gu, ' ').trim();
     }
 
-    /** Relative coordinates exclude intentional navigation-shell positioning;
-     * fonts, wrapping, spacing and control appearance remain fully comparable. */
+    /**
+     * Capture the supplied real element's bounds, visible text and computed appearance relative to the selected origin
+     * rectangle.
+     * Return dimensions, font/line metrics, colors and display state without moving the element or normalizing away
+     * wrapping differences.
+     * Relative coordinates exclude shell positioning while the footer observation separately retains its absolute
+     * position.
+     */
     function presentation(element: HTMLElement, origin: DOMRect) {
+
+        // Preserve rendered dimensions and computed appearance; only coordinates are made relative to the selected origin.
         const bounds = element.getBoundingClientRect();
         const style = getComputedStyle(element);
         return {text: text(element), x: bounds.x - origin.x, y: bounds.y - origin.y,
@@ -61,12 +98,17 @@ function profilePresentation() {
     }
 }
 
+/**
+ * Use the real browser to create a distinct Profile, verify active identity is unchanged, then switch through its saved roster row.
+ * Edit name/default state and independently reread persistence before checking desktop/mobile controls, translated wording, navigation and refresh.
+ * Retain actual hydration and browser errors, attach raw geometry evidence, and release each error listener even when an assertion fails.
+ */
 test('profile creation, switching and editing share the built application and native persistence', async ({page}, testInfo) => {
     await loginForE2E(page.request, createE2ELogin());
-    const before = await (await page.request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const before = await (await page.request.get('/api/v1/session')).json() as SessionViewContract;
     const name = `P1 profile ${randomUUID().slice(0, 8)}`;
 
-    // Confirm the native creation first, then read its separate display data.
+    // Complete creation through the built UI, then read its separately delivered display data.
     // Creating another profile must not switch the active profile.
     await page.goto('/users/profile/create?locale=en');
     await waitForFrontendHydration(page);
@@ -77,7 +119,7 @@ test('profile creation, switching and editing share the built application and na
     const created = await createdResponse;
     expect(created.status()).toBe(200);
     expect(await created.json()).toEqual({changed: true});
-    const afterCreation = await (await page.request.get('/api/v1/session')).json() as components['schemas']['SessionView'];
+    const afterCreation = await (await page.request.get('/api/v1/session')).json() as SessionViewContract;
     expect(afterCreation.activeProfile?.id).toBe(before.activeProfile?.id);
     await expect(page).toHaveURL(/\/users\/profile\/manage/u);
     const profileRow = page.locator('main li').filter({hasText: name});
@@ -111,6 +153,13 @@ test('profile creation, switching and editing share the built application and na
         await page.setViewportSize(viewport);
         const saved = savedProfile;
         const browserErrors: string[] = [];
+
+        /**
+         * Record a real browser pageerror message in this viewport's local observation list.
+         * Do not swallow an application exception, alter its message or decide whether it is expected.
+         * The case removes this exact listener in finally and independently requires the captured list to remain
+         * empty.
+         */
         function recordError(error: Error): void {browserErrors.push(error.message);}
         page.on('pageerror', recordError);
         try {

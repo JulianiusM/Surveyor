@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
-import type {TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {FrontendShellNavigationHappyDOM} from '../../src/types/TestFrontendTypes';
+
+/** Exercise the actual shell, Help routes and shared notice/dialog presentation with local contexts.
+ * Controlled HTTP, clocks and visibility geometry expose receipt expiry, disclosure, locale/navigation
+ * races and retained drafts; browser tests separately own native document navigation and layout. */
+
+import type {HelpPageDataContract, ProblemContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+import type {FrontendShellNavigationHappyDOM} from '../../src/types/tests/TestFrontendTypes';
 import type {Component} from 'vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -15,29 +21,32 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import App from '../../src/frontend/app/App.vue';
-import AppHeader from '../../src/frontend/components/AppHeader.vue';
+import AppHeader from '../../src/frontend/components/shell/AppHeader.vue';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
-import FormField from '../../src/frontend/components/FormField.vue';
-import PageMessage from '../../src/frontend/components/PageMessage.vue';
-import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
-import AppDialog from '../../src/frontend/components/AppDialog.vue';
+import FormField from '../../src/frontend/components/forms/FormField.vue';
+import PageMessage from '../../src/frontend/components/feedback/PageMessage.vue';
+import StatusNotice from '../../src/frontend/components/feedback/StatusNotice.vue';
+import AppDialog from '../../src/frontend/components/navigation/AppDialog.vue';
 import {resolveContextualHelpUrl} from '../../src/common/lib/helpNavigation';
 import {createTranslator} from '../../src/common/localization/translator';
-import {noticeTargetKey, useFeedbackError} from '../../src/frontend/composables/feedback';
+import {noticeTargetKey, useFeedbackError} from '../../src/frontend/composables/commands/feedback';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {render} from '../../src/frontend/app/entry-server';
 import {helpRoutes} from '../../src/frontend/routes/help';
 
-const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'shell-context-1234567890',
+const session: SessionViewContract & TestSessionProof = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'shell-context-1234567890',
     csrfToken: 'shell-csrf-1234567890', locale: 'en', activeProfile: null, profiles: [],
     loginUrl: '/users/login', logoutUrl: null, shell: {version: 'fixture-version', imprintUrl: '/fixture-imprint',
         privacyPolicyUrl: '/fixture-privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
 const footerText = ' Powered bySurveyor vfixture-version • Licensed under Apache-2.0 • Imprint • Privacy Policy';
-const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Fixture guide', content: '<h2 id="fixture-task">A synthetic task</h2>',
+const help: HelpPageDataContract = {locale: 'en', title: 'Fixture guide', content: '<h2 id="fixture-task">A synthetic task</h2>',
     currentDoc: 'fixture.md', docsList: [{name: 'fixture', title: 'Fixture guide', path: 'fixture.md', url: '/help/fixture'}],
     docsGroups: [{title: 'Fixture group', docs: [{name: 'fixture', title: 'Fixture guide', path: 'fixture.md', url: '/help/fixture'}]}],
     toc: [{id: 'fixture-task', title: 'A synthetic task', level: 2}]};
 
+/** Mount an initialized App/Help tree with the selected bootstrap and HTTP boundary.
+ * Return the real router/context for deliberate navigation, identity and receipt changes; each case
+ * owns unmount/cache cleanup. This helper does not run the production startup/hydration gate. */
 async function renderHelp(data = help, url = '/help?doc=fixture', requestFetch?: typeof fetch,
     bootstrap: Partial<FrontendBootstrap> = {}) {
     const context = createFrontendContext({session, help: data, initialUrl: url, ...bootstrap}, true, requestFetch ?? readLoadedHelp);
@@ -68,7 +77,7 @@ async function renderHelp(data = help, url = '/help?doc=fixture', requestFetch?:
 
 /** Supply the public Help DTO for the requested presentation language at the
  * HTTP seam. No application lookup, renderer or locale policy is replaced. */
-function helpResponse(request: Request, data = help, context: components['schemas']['SessionView']['context'] = session.context): Response {
+function helpResponse(request: Request, data = help, context: SessionViewContract['context'] = session.context): Response {
     return new Response(JSON.stringify({...data, locale: request.headers.get('X-Surveyor-Locale') ?? data.locale}), {
         headers: {'Content-Type': 'application/json', ...(context === null ? {} : {'X-Surveyor-Context': context})},
     });
@@ -170,7 +179,7 @@ describe('native shell and help presentation contract', () => {
     it('server-renders coexisting initial receipts inside one shared notification stack', async () => {
         const personalLink = 'https://example.test/guest/login/fixture/private-return';
         const profile = {id: '22222222-2222-4222-8222-222222222222', name: 'Guest'};
-        const guest: components['schemas']['SessionView'] = {...session, kind: 'guest',
+        const guest: SessionViewContract = {...session, kind: 'guest',
             activeProfile: profile, profiles: [profile], logoutUrl: '/users/logout'};
         const result = await render('/help?doc=fixture', {session: guest, help, personalLink,
             pageNotice: {kind: 'info', messageKey: 'auth.accountRequired'}});
@@ -532,8 +541,11 @@ describe('native shell and help presentation contract', () => {
         const locale = 'en';
         let missing = true;
         const data = {...help, locale};
-        const problem: components['schemas']['Problem'] = {type: 'urn:surveyor:problem:not-found', title: 'Synthetic missing document',
+        const problem: ProblemContract = {type: 'urn:surveyor:problem:not-found', title: 'Synthetic missing document',
             detail: 'Synthetic missing document', status: 404, code: 'NOT_FOUND', messageKey: 'api:errors.NOT_FOUND', params: {}, requestId: 'fixture-request'};
+
+        /** Return a validated missing-document problem until explicit recovery enables a normal Help
+         * read; the real query/page owns denial presentation and language changes. */
         async function readHelp(input: RequestInfo | URL): Promise<Response> {
             if (!(input instanceof Request)) throw new Error('Expected the actual Help request.');
             if (!missing) return helpResponse(input, data);
@@ -575,6 +587,8 @@ describe('native shell and help presentation contract', () => {
     });
 
     it('retains the existing Help read warning and confirmed article when a 404 response is unvalidated', async () => {
+
+        /** Supply an intentionally incomplete 404 problem: its status alone cannot revoke the article. */
         async function readHelp(): Promise<Response> {
             return new Response(JSON.stringify({status: 404, detail: 'Synthetic unconfirmed read failure'}), {
                 status: 404, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context},
@@ -666,9 +680,9 @@ describe('native shell and help presentation contract', () => {
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
         const profile = {id: '22222222-2222-4222-8222-222222222222', name: 'Owner'};
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
+        const account: SessionViewContract = {...session, kind: 'account',
             activeProfile: profile, profiles: [profile, {id: '33333333-3333-4333-8333-333333333333', name: 'Other profile'}], logoutUrl: '/users/logout'};
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Request failed', status: 403,
+        const problem: ProblemContract = {type: 'about:blank', title: 'Request failed', status: 403,
             detail: 'Review the request.', requestId: 'header-logout-rejection', code: 'CSRF_INVALID',
             messageKey: 'api:errors.CSRF_INVALID', params: {}};
 
@@ -916,6 +930,9 @@ describe('native shell and help presentation contract', () => {
     });
 
     it.each([false, true])('keeps a pending lazy navigation when the locale response arrives (navigation first: %s)', async navigationFirst => {
+
+        // Hold the preference response and component delivery independently so
+        // both invocation orders exercise the real router's pending destination.
         let finishLocale!: TestValueConsumer<Response>;
         const request = vi.fn(() => new Promise<Response>(resolve => { finishLocale = resolve; }));
         const {wrapper, context, router} = await renderHelp(help, '/help?locale=en', request);
@@ -946,6 +963,9 @@ describe('native shell and help presentation contract', () => {
     });
 
     it('synchronizes the new help destination after its lazy navigation settles', async () => {
+
+        // Confirm the preference while the new Help component remains in flight;
+        // URL synchronization must use that eventual destination's query/hash.
         let finishLocale!: TestValueConsumer<Response>;
         const request = vi.fn(() => new Promise<Response>(resolve => { finishLocale = resolve; }));
         const {wrapper, context, router} = await renderHelp(help, '/help?locale=en', request);

@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-09
+last-verified: 2026-11-15
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current actual approval scopes and input provenance; superseded execution and adoption narratives consolidated separately; no new design approval
+verification-scope: actual single-case Git timing diagnostic and prior repair approvals; scope and provenance retained; no performance implementation approval
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
 next-review: authority-change-or-independent-reconciliation
 -->
@@ -16,7 +16,58 @@ to their original conversation, not another answer with the same identifier. An 
 change or passing check supplies no approval. Superseded instructions, implementation findings and execution
 evidence are consolidated in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: final verification and protected-file waiver — 2026-11-15
+
+The maintainer explicitly replied **R1: approved** and **R2: approved** to the final answer requesting these two
+separate decisions. R1 adds sixty minutes to the shared broad-verification allowance, making seventy minutes total,
+while retaining the establishment's 1,959,904 ms of consumption and every focused attempt. It authorizes admission
+of the original one final complete batch: native `test:all`, followed by prepared `test:mysql` only after successful
+native build and test-contract preparation. The admitted batch finishes naturally, including its declared children,
+even if its estimate or remaining allowance is exceeded. It grants no additional broad repetitions or test-budget changes.
+
+R2 waives only the required explanatory comments in the tracked, protected `.codex/config.toml`. Preserve its current
+bytes and filesystem protections; the four reviewed comments remain unapplied. This is an explicit one-file exception
+to the 9 November explanation requirement, not an exemption for other authored files or permission to change settings.
+The earlier filesystem-denied attempt and original rule remain preserved in history. Neither decision authorizes
+later permission activation, installed-data conversion or an independent design departure.
+
+**Additional complete opportunity, later 15 November approval:** the maintainer subsequently replied **R1: approved**
+to the separate final answer titled "One additional complete verification opportunity". This extends the original
+establishment/final limit by exactly one further complete batch, with unchanged source and full selection. It retains
+the 4,200,000 ms shared allowance, 4,029,464 ms consumed and all nineteen focused invocations; no minutes or attempt
+resets were approved. After verifying fresh isolated fixtures, three ten-second CPU observations must each show at
+least 75% idle capacity before admission. A busy preflight starts no broad command and schedules no automatic retry.
+Successful admission covers native `test:all` followed by prerequisite-gated prepared `test:mysql`, with distinct
+reports, complete result collection and owned cleanup. The admitted batch finishes naturally even beyond the
+remaining admission allowance. Earlier failures, the one-file waiver and all later-phase boundaries remain intact.
+
+**Normal workstation load correction, subsequent 15 November instruction:** the maintainer rejected the quiet-window
+premise, identified IDE and agent activity as normal base load, and instructed the agent to perform the work. This
+supersedes the 75%-idle entry condition and the request to wait for a quiet host. The already approved additional
+complete opportunity remains unused and authorized under the retained allowance and attempt history. Complete the
+bounded test-orchestration failure repair for ordinary workstation load, then review and admit that full batch.
+Preserve all selected cases, assertions, framework budgets, database isolation and natural child completion. This
+instruction grants no application redesign, installed-data operation, later-phase activation or allowance reset.
+
+**Single performance diagnostic, latest 15 November approval:** the maintainer replied **R1: approved.** to the final
+answer titled "One performance diagnostic". This authorizes exactly one execution of the existing staged-file checker
+Node test with Git's timing log, retaining its assertions, native budgets and first focused attempt. Record the native
+verdict and timings, then identify one evidence-based proposal or establish that no avoidable bottleneck was found.
+This grants no performance implementation, full-suite repetition, allowance increase or user/production Git
+configuration change. The functional repair evidence, actual failed native verdicts and all prior boundaries remain.
+
 ## Operative amendment: repository-wide conformance repair — 2026-11-08
+
+**Explicit follow-up correction — 2026-11-09:** the maintainer states that the previous run failed and directs
+inspection of every repository file, a full saved plan, and independent critical review after each completed step.
+The correction permits mundane abstract/error classes in dedicated family owners, requires subdomains in large
+modules, one shared frontend/backend/API contract with meaningful generated aliases and separate test declarations,
+and substantive explanations of every file, class, method and logical implementation step. Amend the policy and
+correct the earlier over-separation. The 25 actual review responsibilities remain; labels alone are not reviews.
+The request prospectively authorizes one full establishment run after implementation and one final full-suite run,
+with no more than three bounded local repair attempts per failing case. Investigate and admit each exact batch
+under the relative-phase procedure, and let active admitted work finish. Earlier run evidence is retained; no
+installed-data operation, independent design departure or later permission activation is authorized.
 
 The maintainer explicitly directs finishing incomplete authorized implementation and correcting all listed
 violations throughout the repository, including pre-existing occurrences. Review every type/interface and
@@ -30,7 +81,8 @@ acceptance. The maintainer requires 25 review-then-correct passes and permits at
 for this repair. Root coordinates actual independent reviews and the shared execution/attempt records.
 A run count does not grant additional relative time: the Development Policy's
 [broad allowance and focused-repair rules](../policies/DEVELOPMENT_POLICY.md#broad-verification-relative-allowances-and-focused-repair-2026-11-07)
-govern further admission. No additional prospective broad-loop extension is recorded here.
+govern further admission. The explicit 9 November follow-up above supplies its two prospective run purposes;
+earlier consumed allowance remains historical evidence rather than a prohibition on those newly authorized runs.
 
 General repair wording grants no independent policy/design departure, installed-data mutation, performance
 optimization or later-phase activation. Preserve actual approval boundaries and resolve genuine conflicts directly.

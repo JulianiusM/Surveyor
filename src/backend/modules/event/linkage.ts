@@ -1,7 +1,10 @@
-import type {
-    EventDateReference, EntityContextInvalidation, ReviewedEventContextValidation, EventLinkOption,
-    EventLinkOptionsQuery, EventLinkOptionsResult, EventPropertyDateInput,
-} from '../../../types/EventTypes';
+/** Own Event attachment discovery, reviewed relationship changes and current Event date/deadline context.
+ * Feature controllers reuse one destination-admission policy and opaque actor/filter-scoped cursor search.
+ * Locked association changes evaluate pre-change authority, persist the relationship and invalidate dependent
+ * inheritance/recommendation evidence on the supplied manager. Guarded normalized permission-source entries
+ * remain staged independently of live legacy routing; shared DBAL owners retain identity, parent and root locks. */
+
+import type {EventDateReference, EntityContextInvalidation, ReviewedEventContextValidation, EventLinkOption, EventLinkOptionsQuery, EventLinkOptionsResult, EventPropertyDateInput} from '../../../types/server/EventTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -20,31 +23,23 @@ import type {
  */
 
 import Joi from 'joi';
-import {presentEventPickerOption, presentEventPickerOptions} from './presentation';
+import {presentEventPickerOption, presentEventPickerOptions} from './reading/presentation';
 import crypto from 'node:crypto';
 import settings from '../settings';
 import type {EntityManager} from 'typeorm';
 import type {Event} from '../database/entities/event/Event';
 
-import type {
-    EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange,
-    PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange,
-    PermissionInheritanceOutcome, PermissionAdministrationContext, PermissionPair, PermissionPairResult,
-    PermissionResourceReference, PermissionStoredPair,
-} from '../../../types/PermissionTypes';
-import type {
-    EntityEventChangeResult, EntityMutationCompletion, EntityPropertyPresentation,
-} from '../../../types/EntityTypes';
-import type {EntityBase, EntityViewAdmission} from '../../../types/UserTypes';
-import type {EntityType} from '../../../types/UtilTypes';
-import type {LockedArchiveContext} from '../../../types/ArchiveTypes';
-import {
-    eventMethodCandidatePermission, eventMethodPermission, mayPerformEventMethod, entityPermissionKey, can,
-    entityMethodPermission, evaluateEntities, evaluateSubject, getEntityPermissionQueryScope,
-} from '../permissionEngine';
-import {rewriteISOToZone, sameUuid, uuidKey, validateCalendarDate} from '../lib/util';
-import {requireSessionProfileId} from '../lib/session';
-import {APIError} from '../lib/apiError';
+import type {EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome, PermissionAdministrationContext, PermissionPair, PermissionPairResult, PermissionResourceReference, PermissionStoredPair} from '../../../types/server/PermissionTypes';
+import type {EntityEventChangeResult, EntityMutationCompletion, EntityPropertyPresentation} from '../../../types/server/EntityTypes';
+import type {EntityBase, EntityViewAdmission} from '../../../types/server/UserTypes';
+import type {EntityType} from '../../../types/shared/UtilityTypes';
+import type {LockedArchiveContext} from '../../../types/server/ArchiveTypes';
+import {eventMethodCandidatePermission, eventMethodPermission, mayPerformEventMethod, entityMethodPermission} from '../permissions/legacy/declarations';
+import {entityPermissionKey, can, evaluateEntities, evaluateSubject, getEntityPermissionQueryScope} from '../permissions/legacy/evaluation';
+import {rewriteISOToZone, validateCalendarDate} from '../lib/calendar';
+import {sameUuid, uuidKey} from '../lib/identity/uuid';
+import {requireSessionProfileId} from '../lib/identity/session';
+import {APIError} from '../lib/errors';
 import * as eventService from '../database/services/EventService';
 import * as lifecycleService from '../database/services/EntityLifecycleService';
 import {clearPermissionAcceptedPairs} from '../database/services/PermissionStorageService';
@@ -56,11 +51,11 @@ import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {
     capturePermissionAdministrationSession, loadPermissionAuthority, permissionAuthorityAllows,
     qualifiesPermissionInspection, requirePermissionCellAuthority, withPermissionAdministration,
-} from '../permissions/administration';
-import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/resolution';
-import {readStoredPermissionPairs} from '../permissions/catalogue';
+} from '../permissions/management/administration';
+import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/evaluation/resolution';
+import {readStoredPermissionPairs} from '../permissions/catalogue/catalogue';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
-import {isUuidIdentity} from '../lib/util';
+import {isUuidIdentity} from '../lib/identity/uuid';
 import {readPermissionConnection} from '../database/services/EntityAdminService';
 import {replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
 
@@ -151,6 +146,8 @@ export function decodeEventCursor<Position>(token: string, scope: string): Posit
     }
 }
 
+/** Project one already admitted Event into selector metadata, with current deadline/archive display flags.
+ * Return no permission or private attendance data; discovery does not authorize a later attachment write. */
 export function projectEventLinkOption(event: Event): EventLinkOption {
     return {
         id: event.id, title: event.title, description: event.description ?? undefined,

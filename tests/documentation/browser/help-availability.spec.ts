@@ -1,3 +1,12 @@
+/**
+ * Checks the maintained Help index's actual HTTP availability and expected heading under the advisory browser
+ * configuration.
+ * Finite public-page fixtures declare status/text expectations, and each case reads the real response using exact or
+ * contains matching as declared.
+ * These corpus-content observations are documentation advice; they start no independent server and do not replace
+ * application behavior tests.
+ */
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -22,11 +31,11 @@ const helpAvailabilityCases = [
         expectedText: '<h1 id="surveyor-user-guide">Surveyor User Guide</h1>'}),
 ];
 
-// Canary: groups related smoke checks so a maintainer can understand the protected workflow quickly.
+// Keep the actual index response and its maintained heading in one advisory group.
 test.describe('maintained help availability (advisory)', () => {
     for (const pageCase of helpAvailabilityCases) {
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+        // Compare the declared status and visible response text without rendering a replacement page.
         test(pageCase.description, async ({request}) => {
             const response = await request.get(pageCase.path);
             const body = await response.text();

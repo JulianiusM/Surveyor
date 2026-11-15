@@ -1,35 +1,46 @@
 <script setup lang="ts">
+
+/**
+ * Owns the mounted Packing list, its personal browser Packed checklist and feature adapters for shared list commands.
+ * Shared detail/command owners retain saved rows, read recovery, departure protection and uncertain
+ * HTTP outcomes; this page keeps lexical Quick Add fields, settings selection and initiating controls.
+ * Inline edits submit one reviewed sparse field, while Everyone restores the saved switch until an
+ * admitted read confirms change. Packed preferences are independent of server assignments: established
+ * list/item storage keys intentionally span Profiles, but failed-write fallback belongs only to the
+ * current mounted actor/list and offers explicit local recovery. Shared capacity/assignee/reorder
+ * controls retain their existing presentation; server owners retain grants, persistence, assignment
+ * limits and deletion. Refresh never replays failed browser preference writes or HTTP commands.
+ */
+
+
 import {listCapacityState} from '../../../common/lib/listCapacity';
-import type {
-    PackingPageFreshItemTitle, PackingApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues,
-    PackingInlineField,
-} from '../../../types/FrontendListTypes';
+import type {PackingPageFreshItemTitle, PackingApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, PackingInlineField} from '../../../types/browser/FrontendListTypes';
 import {computed, onBeforeUnmount, onMounted, onUpdated, reactive, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {usePackingApi} from './api';
 import {useFrontend} from '../../app/context';
-import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
-import {overviewKeys, packingKeys} from '../../app/queryKeys';
-import {usePageTitle} from '../../composables/pageTitle';
+import {evictQueryFamilies, retireQueryFamily} from '../../app/queries/queryCache';
+import {overviewKeys, packingKeys} from '../../app/queries/queryKeys';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {readPacked, writePacked} from './packed';
-import {listProblemKey, useListCommands, useListDetail} from '../../composables/listDetail';
-import {useListReorder} from '../../composables/listReorder';
-import {useListActions} from '../../composables/listActions';
-import {usePendingFocus} from '../../composables/pendingFocus';
-import ActionButton from '../../components/ActionButton.vue';
-import InlineCell from '../../components/InlineCell.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import EntityDetailReadState from '../../components/EntityDetailReadState.vue';
+import {listProblemKey, useListCommands, useListDetail} from '../../composables/entity/listDetail';
+import {useListReorder} from '../../composables/entity/listReorder';
+import {useListActions} from '../../composables/entity/listActions';
+import {usePendingFocus} from '../../composables/presentation/pendingFocus';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import InlineCell from '../../components/forms/InlineCell.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import EntityDetailReadState from '../../components/entity/EntityDetailReadState.vue';
 import PackingSettings from './PackingSettings.vue';
-import EntityHeader from '../../components/EntityHeader.vue';
-import EntityDescription from '../../components/EntityDescription.vue';
-import EntityAssignees from '../../components/EntityAssignees.vue';
-import EntityAssignmentActions from '../../components/EntityAssignmentActions.vue';
-import EntityQuickAdd from '../../components/EntityQuickAdd.vue';
-import EntityListCounters from '../../components/EntityListCounters.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import FormField from '../../components/FormField.vue';
+import EntityHeader from '../../components/entity/EntityHeader.vue';
+import EntityDescription from '../../components/entity/EntityDescription.vue';
+import EntityAssignees from '../../components/entity/EntityAssignees.vue';
+import EntityAssignmentActions from '../../components/entity/EntityAssignmentActions.vue';
+import EntityQuickAdd from '../../components/entity/EntityQuickAdd.vue';
+import EntityListCounters from '../../components/entity/EntityListCounters.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import FormField from '../../components/forms/FormField.vue';
 
 const route = useRoute();
 const context = useFrontend();
@@ -102,6 +113,13 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
     assign: (itemId, assigned, scope) => api.assign(listId.value, itemId, assigned, scope),
     removeItem: (itemId, scope) => api.deleteItem(listId.value, itemId, scope),
     removeAssignment: (assignmentId, scope) => api.removeAssignment(listId.value, assignmentId, scope),
+
+    /**
+     * Collect current Packing Quick Add fields when the shared list-action owner dispatches under scope.
+     * Retain raw title/description and the existing numeric/blank-capacity fallback, with
+     * Everyone initially false. Root-creation row trimming stays with its separate feature
+     * collector; the actual API/server own item identity, validation, creator and persistence.
+     */
     addItem(scope) {
 
         // Keep Packing's raw Quick Add fields and optional blank-capacity default.
@@ -109,6 +127,13 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
         return api.addItem(listId.value, {title: freshItem.title, description: freshItem.description,
             maxAssignees: Number(freshItem.maxAssignees) || 1, requiredByAll: false}, scope);
     },
+
+    /**
+     * Release this page's lexical Quick Add title/description/capacity to their empty/default seed.
+     * The shared action owner chooses when confirmed creation or deliberate review permits
+     * release. This callback changes no saved item or Packed preference and does not treat
+     * a missing command response as proof that creation failed.
+     */
     resetItem() { Object.assign(freshItem, {title: '', description: '', maxAssignees: 1}); },
     messages: {assigned: 'packing.itemAssigned', unassigned: 'packing.itemUnassigned',
         confirmDelete: 'packing.confirmDeleteItem', deleted: 'packing.itemDeleted'},
@@ -122,14 +147,30 @@ onUpdated(retireDetachedRequiredControl);
 onBeforeUnmount(retireRequiredControl);
 watch([listId, context.epoch, () => context.session.value?.context], retireRequiredControl, {flush: 'sync'});
 
+/**
+ * Release the retained DOM reference for this page's Everyone switch pending-focus interaction.
+ * The shared focus owner no longer has that control as a restoration target after
+ * actor/resource/unmount retirement. Clearing the reference changes no saved Everyone
+ * value, admitted command receipt or replacement row's checkbox state.
+ */
 function retireRequiredControl(): void { requiredControl.value = null; }
+
+/**
+ * Release the retained Everyone switch only when its actual DOM node is disconnected after rendering.
+ * Keep a still-connected initiator available for shared next-tick focus restoration
+ * even after its pending marker settles. This DOM ownership check stores no row value
+ * and neither cancels persistence nor focuses another actor's replacement control.
+ */
 function retireDetachedRequiredControl(): void {
     if (requiredControl.value && !requiredControl.value.isConnected) retireRequiredControl();
 }
 
-/** Packed state is optional browser-local presentation using the keys.
- * SSR never probes browser storage. A rejected getter becomes an unavailable
- * receipt, keeping shared commands usable while the page visibly explains failure. */
+/**
+ * Obtain optional browser localStorage without touching browser globals during SSR.
+ * A rejected storage getter becomes an absent facility, allowing normal Packed read/write
+ * helpers to expose unavailable evidence safely. No exception text enters UI and this
+ * lookup performs no preference mutation, HTTP request or shared assignment operation.
+ */
 function storage(): Storage | undefined {
     try {
         return context.browser ? window.localStorage : undefined;
@@ -138,8 +179,13 @@ function storage(): Storage | undefined {
     }
 }
 
-/** Reconcile admitted rows with readable storage while retaining only current-tab failure fallback.
- * Healthy missing keys remain unchecked; outstanding failed writes keep the user's explicit value. */
+/**
+ * Reconcile current admitted items with readable browser storage while preserving current-tab failed-write choices.
+ * Require live actor/list admission, read healthy keys independently and retain a row's
+ * local value when its read is unavailable or an explicit write remains pending. Prune
+ * retired item IDs and publish availability evidence; background reconciliation retries
+ * no write and does not turn a healthy missing key into a storage failure.
+ */
 function loadPacked(): void {
     if (!mayChangePacked()) return;
     const currentStorage = storage();
@@ -168,16 +214,24 @@ function loadPacked(): void {
 watch(() => items.value.map((item) => item.id).join('|'), loadPacked);
 watch([listId, context.epoch, () => context.session.value?.context], resetPacked, {flush: 'sync'});
 
-/** Temporary preference evidence belongs to this mounted actor/list visit only.
- * Persisted keys retain their cross-profile behavior after a fresh mount. */
+/**
+ * Release current mounted actor/list Packed values, failed-write identities and unavailable-read evidence.
+ * Use this local reset for actual retirement rather than deleting established persisted
+ * keys, whose cross-Profile behavior remains deliberate. Saved server items/assignments
+ * and another mount's readable browser preferences remain untouched.
+ */
 function resetPacked(): void {
     packed.value = {};
     pendingPackedWrites.clear();
     packedReadFailed.value = false;
 }
 
-/** Admit personal preference work only for this live actor and currently rendered list/row.
- * Detached DOM listeners can run after navigation, deletion or unmount without a visible notice. */
+/**
+ * Admit personal preference work only for a browser, live list detail and the originally captured actor scope.
+ * Require current delivered list identity and, when supplied, a still-admitted item ID.
+ * Ordinary same-resource read failure may retain usable data; denial/retirement/foreign
+ * rows close this local gate without granting any server assignment authority.
+ */
 function mayChangePacked(itemId?: string): boolean {
 
     // Retained same-resource content stays usable during ordinary server-read
@@ -186,8 +240,12 @@ function mayChangePacked(itemId?: string): boolean {
     return itemId === undefined || items.value.some(item => item.id === itemId);
 }
 
-/** Bind user-initiated preference work to its live rendered control as well as current admission.
- * A retired checkbox or Retry must never act on a later list's pending personal choices. */
+/**
+ * Bind a supplied checkbox/Retry event to both current preference admission and its connected rendered list control.
+ * Use currentTarget so a child click retains the actual invoker, then require its
+ * Packed list data tag to match. Detached or former-list controls cannot affect later
+ * local choices, and this predicate itself writes no preference or server state.
+ */
 function mayChangePackedFrom(event: Event, itemId?: string): boolean {
     if (!mayChangePacked(itemId)) return false;
 
@@ -197,8 +255,12 @@ function mayChangePackedFrom(event: Event, itemId?: string): boolean {
     return !!control?.isConnected && control.dataset.packedList === listId.value;
 }
 
-/** Explicit recovery retries only unsaved personal checks, then verifies readable storage.
- * It makes no HTTP request and leaves the durable warning in place for any remaining failure. */
+/**
+ * Retry only explicit failed Packed changes after the live current-list Retry control is admitted.
+ * First reconcile/prune retired rows, then write each remaining chosen local value and
+ * remove only successful pending identities. Read again to establish actual recovered
+ * availability; no HTTP request, untouched-row save or automatic background retry occurs.
+ */
 function retryPackedStorage(event: MouseEvent): void {
     if (!mayChangePackedFrom(event)) return;
 
@@ -229,6 +291,13 @@ watch(listId, () => {
     Object.assign(freshItem, {title: '', description: '', maxAssignees: 1});
     loadPacked();
 });
+
+/**
+ * Close settings and release temporary Packed fallback immediately after a supplied detail denial.
+ * Retire this actor/list's private resource family while preserving observed error-only
+ * queries needed for same-route recovery, then evict related Event/Overview discovery.
+ * Persisted browser keys and shared command outcome lifetime remain separate.
+ */
 function revokeAccess(failure: Error): void {
     editorOpen.value = false;
 
@@ -246,9 +315,12 @@ function revokeAccess(failure: Error): void {
     void evictQueryFamilies(context.queryClient, [packingKeys.events(actor), overviewKeys.all(actor)]);
 }
 
-/** Retire settings authority independently of detail admission. A fresh list read
- * decides which page/self-membership actions remain available; cancellation and
- * route/actor checks prevent this retired editor from refreshing another list. */
+/**
+ * Close Packing settings and retire only its private editor family through shared safe detail recovery.
+ * Pass current list identity to fence actor/route replacement. Settings withdrawal does
+ * not itself deny independent page/self-membership access or clear personal browser
+ * preferences; actual current admission is supplied by the following list read.
+ */
 async function settingsAccessLost(): Promise<void> {
     editorOpen.value = false;
     const actor = context.session.value?.context;
@@ -257,7 +329,12 @@ async function settingsAccessLost(): Promise<void> {
 }
 onMounted(loadPacked);
 
-/** Apply the personal checkbox immediately, retaining failed persistence as visible pending work. */
+/**
+ * Apply the supplied admitted live checkbox's selected value to personal Packed state immediately.
+ * Attempt its established list/item browser key once, retaining only failed write identity
+ * for visible explicit recovery. Server assignments never change, and storage quota/
+ * security failure does not silently erase the user's current-tab choice.
+ */
 function togglePacked(itemId: string, event: Event): void {
     if (!mayChangePackedFrom(event, itemId)) return;
     const checkbox = event.currentTarget as HTMLInputElement;
@@ -272,9 +349,12 @@ function togglePacked(itemId: string, event: Event): void {
 
 
 
-/** Adapt one reviewed inline field without replacing unrelated item values.
- * The editor supplies its captured token; raw capacity input is deliberately
- * left to the shared server/SQL boundary instead of coerced by this component. */
+/**
+ * Submit exactly the supplied saved item's InlineCell field/value/token through shared command handling.
+ * Retain an editable empty title, normalize only an empty optional description to null
+ * and keep capacity as raw lexical input for server/SQL conversion. Sibling fields and
+ * Packed state are not collected; server authority/comparison remain mandatory.
+ */
 async function patch(
     item: Item,
     field: PackingInlineField,
@@ -298,9 +378,13 @@ async function patch(
     ));
 }
 
-/** Capture the requested Everyone value while displaying the last admitted row.
- * The existing item token protects this sparse write; a later admitted list read
- * supplies a replacement shared value, rather than an optimistic checkbox. */
+/**
+ * Capture the supplied native Everyone switch's requested value/token while immediately restoring its admitted saved value.
+ * Require current action, field capability and comparison token before one sparse
+ * command. Retain that initiating DOM control for shared pending focus and release
+ * the pending tag in finally; only a later admitted read replaces saved checkbox state,
+ * without optimistic change or automatic replay after rejection/uncertainty.
+ */
 async function toggleRequired(item: Item, event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const value = input.checked;
@@ -323,6 +407,13 @@ async function toggleRequired(item: Item, event: Event): Promise<void> {
 const reorder = useListReorder({
     available: () => !!data.value?.capabilities?.reorder && !!data.value.orderToken && !blocked.value && !editing.value,
     ids: () => items.value.map(item => item.id), token: () => data.value?.orderToken,
+
+    /**
+     * Dispatch the shared reorder owner's complete currently displayed item ID order and captured token.
+     * Reuse existing API/shared command refresh and unknown-result handling. Packing's
+     * Everyone-first display grouping remains feature-owned; this adapter makes no second
+     * saved order store, optimistic DOM persistence or automatic retry.
+     */
     submit: (ids, token) => command.run(scope => api.reorder(listId.value, ids, token, scope), true, false,
         {success: 'common.orderSaved'}),
 });

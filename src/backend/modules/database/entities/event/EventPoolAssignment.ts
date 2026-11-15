@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-/** Persist a registration's pool participation weight and exemption choice.
- * These are calculation inputs, distinct from saved shares and payments; the finance feature interprets their effect. */
+/**
+ * Maps the participation settings consumed by invoice-pool calculations and enrollment editing.
+ * A registration's weight factor and exemption choice are inputs, distinct from saved calculated
+ * shares, settlement state and payer takeovers. Finance operations validate and interpret those inputs.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 
+/**
+ * Stores a numeric link between one pool and registration, both with cascading relations.
+ * Factor zero removes shared-weight contribution; exemption skips automatic share calculation
+ * without erasing independently applicable manual surcharges.
+ */
 @Entity("event_invoice_assignments", {schema: "surveyor"})
 export class EventPoolAssignment extends NumericBase {
     @ManyToOne(() => EventInvoicePool, (pool) => pool.assignments, {onDelete: "CASCADE", onUpdate: "CASCADE"})

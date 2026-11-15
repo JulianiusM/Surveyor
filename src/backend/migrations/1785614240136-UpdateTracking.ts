@@ -14,14 +14,33 @@
  * limitations under the License.
  */
 
-import {MigrationInterface, QueryRunner} from 'typeorm';
-import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migration-helper';
-import type {TrackingColumnDefinition, TrackingColumnReference} from '../../types/MigrationTypes';
+/**
+ * Aligns historical audit timestamps across identity, Activity, list, Event/finance, permission and Survey tables.
+ * The upgrade adds missing created/updated fields and applies the recorded microsecond/default definitions.
+ * The reverse path first proves every timestamp still fits its predecessor precision/nullability and that
+ * newly added columns retain no saved evidence. Frozen column inventories own this migration's schema
+ * generation; current entity tracking bases are deliberately not imported as a moving schema definition.
+ */
 
+import {MigrationInterface, QueryRunner} from 'typeorm';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
+import type {TrackingColumnDefinition, TrackingColumnReference} from '../../types/server/MigrationTypes';
+
+/**
+ * Owns the historical transition to timestamp(6) audit storage under one stable migration identity.
+ * TypeORM supplies the connected runner; explicit ordered DDL changes established fields after conditional
+ * additions. Reversal preserves the separate predecessor defaults and refuses nonrepresentable evidence
+ * before any restore/drop, without changing application audit policy or manufacturing replacement times.
+ */
 export class UpdateTracking1785614240136 implements MigrationInterface {
     name = 'UpdateTracking1785614240136'
 
-    /** Add missing tracking columns and align existing timestamps to microseconds. */
+    /**
+     * Add the listed missing tracking columns, then apply historical timestamp(6) precision/default changes.
+     * The supplied runner first delegates conditional additions and then executes each frozen ALTER in order,
+     * including the declared automatic-update behavior. No generic live-entity discovery chooses columns and
+     * no explicit row backfill is issued; native schema/conversion failures propagate through the runner.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // Install previously absent columns first, then apply the explicit historic
@@ -95,6 +114,8 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
         for (const {table, column, params} of columnsToAdd) {
             await addColumnIfNotExists(queryRunner, table, column, 'timestamp(6)', params);
         }
+
+        // Identity audit fields gain microsecond defaults and automatic update timestamps before feature records.
         await queryRunner.query(`ALTER TABLE \`guests\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`guests\`
@@ -103,6 +124,8 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`users\`
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+
+        // Preserve the frozen Drivers item, assignment and root definitions as one feature's tracking transition.
         await queryRunner.query(`ALTER TABLE \`drivers_items\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`drivers_items\`
@@ -115,6 +138,8 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`drivers_lists\`
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+
+        // Packing keeps its own historical item/root order and does not borrow a live shared entity definition.
         await queryRunner.query(`ALTER TABLE \`packing_items\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`packing_items\`
@@ -127,6 +152,8 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`packing_lists\`
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+
+        // Event registration-link, registration and root fields receive their declared timestamp precision/defaults.
         await queryRunner.query(`ALTER TABLE \`event_reg_links\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`event_reg_links\`
@@ -137,6 +164,8 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`events\`
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+
+        // Activity audit conversion retains the historical sequence across slots, recommendation data and assignments.
         await queryRunner.query(`ALTER TABLE \`activity_slots\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`activity_slots\`
@@ -163,6 +192,8 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`activity_assignments\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
+
+        // Financial evidence receives tracking metadata without recalculating a settlement or replacing invoice values.
         await queryRunner.query(`ALTER TABLE \`event_invoice_shares\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`event_invoice_surcharges\`
@@ -179,10 +210,14 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`event_invoices\`
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+
+        // Legacy administrator attribution retains its own tracking fields before the final Survey-table transitions.
         await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+
+        // Survey response, combination and root audit fields complete the frozen upgrade inventory.
         await queryRunner.query(`ALTER TABLE \`survey_responses\`
             CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
         await queryRunner.query(`ALTER TABLE \`survey_responses\`
@@ -197,7 +232,12 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
     }
 
-    /** Restore the previous timestamp definitions and remove newly added columns. */
+    /**
+     * Restore the frozen timestamp(0) definitions and retire only the columns introduced by this migration.
+     * Before any DDL, the supplied runner checks every retained timestamp for fractional precision or nullability
+     * loss and every retiring column for nonnull evidence. After admission, restore in recorded order and then
+     * conditionally drop added columns; no timestamp is rounded, nulled or cleared to bypass refusal.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // One frozen definition list owns both precision admission and the original ordered DDL transition.

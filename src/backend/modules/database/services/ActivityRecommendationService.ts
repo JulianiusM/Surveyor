@@ -14,21 +14,22 @@
  * limitations under the License.
  */
 
+/**
+ * Persists Activity recommendation rows and their explicit review-state changes.
+ * Plan arguments are physical root keys already selected by callers; loaded endpoint relations are
+ * checked for plan consistency. Feature owners retain recommendation validity, reconciliation, locking
+ * and admission. Optional managers preserve their transaction; standalone replacement opens its own.
+ */
+
+import {ActivityRecommendationScopeError} from '../errors';
 import {EntityManager, In} from 'typeorm';
-import type {RecommendationInput} from '../../../../types/ActivityTypes';
+import type {RecommendationInput} from '../../../../types/server/ActivityTypes';
 import {AppDataSource} from '../dataSource';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import {preparedRootReference} from './EntityLifecycleService';
 
-import {sameUuid} from '../../lib/util';
+import {sameUuid} from '../../lib/identity/uuid';
 
-/** Loaded recommendation relations must describe this row's own plan before maintenance consumes them. */
-class ActivityRecommendationScopeError extends Error {
-    constructor() {
-        super('Stored Activity recommendation references are inconsistent');
-        this.name = 'ActivityRecommendationScopeError';
-    }
-}
 
 /** Validate only already-loaded references, preserving missing/nullable relation fallbacks. */
 function assertRecommendationReferences(rows: readonly ActivityAssignmentRecommendation[]): void {
@@ -44,8 +45,8 @@ function assertRecommendationReferences(rows: readonly ActivityAssignmentRecomme
     }
 }
 
-/** DBAL-only recommendation reads/writes. Reconciliation and validity decisions belong to the feature.
- * All plan keys are actual physical keys already loaded or held by the caller. */
+/** Load one plan's saved review rows with endpoints and Profile, rejecting inconsistent loaded slot references.
+ * Missing nullable relations retain their established fallback; no status selection or actor admission is added. */
 export async function getRecommendations(planId: string, manager: EntityManager = AppDataSource.manager) {
     const rows = await manager.getRepository(ActivityAssignmentRecommendation).find({
         where: {entity: preparedRootReference(planId)}, relations: {item: true, sourceItem: true, profile: true},
@@ -54,7 +55,7 @@ export async function getRecommendations(planId: string, manager: EntityManager 
     return rows;
 }
 
-/** Read sibling review rows in one query; the controller chooses which states reserve time. */
+/** Read sibling review rows in one query; the calling feature chooses which states reserve time. */
 export async function getRecommendationsForPlans(planIds: string[], manager: EntityManager = AppDataSource.manager) {
     if (!planIds.length) return [];
     const rows = await manager.getRepository(ActivityAssignmentRecommendation).find({
@@ -71,7 +72,9 @@ export async function invalidateGeneratedRecommendations(manager: EntityManager,
     });
 }
 
-/** Save caller-selected rows without interpreting manual, reviewed, or rejection-memory policy. */
+/** Save caller-selected rows with existing status/operation, boolean and nullable pairing defaults.
+ * Preserve supplied row identities and the distinction between unknown and explicit pairing evidence;
+ * an empty batch performs no save. The caller owns validated scope, history policy and transaction admission. */
 export async function saveRecommendations(
     planId: string, recommendations: RecommendationInput[], manager: EntityManager = AppDataSource.manager,
 ): Promise<void> {
@@ -87,10 +90,12 @@ export async function saveRecommendations(
     if (rows.length) await repo.save(rows);
 }
 
-/** Replace a validated snapshot atomically; reuse the controller transaction when supplied. */
+/** Replace a validated snapshot atomically; reuse the feature operation's transaction when supplied. */
 export async function replaceRecommendations(
     planId: string, recommendations: RecommendationInput[], manager?: EntityManager,
 ): Promise<void> {
+
+    /** Delete this plan's rows and save the replacement on the same selected manager. */
     async function replaceRows(transaction: EntityManager): Promise<void> {
         await transaction.getRepository(ActivityAssignmentRecommendation).delete({entity: {id: planId}});
         await saveRecommendations(planId, recommendations, transaction);
@@ -99,6 +104,7 @@ export async function replaceRecommendations(
     else await AppDataSource.transaction(replaceRows);
 }
 
+/** Mark selected rows of this plan APPLIED and hidden on the supplied manager; an empty selection is a no-op. */
 export async function markRecommendationsApplied(planId: string, ids: string[], manager: EntityManager = AppDataSource.manager): Promise<void> {
     if (!ids.length) return;
     await manager.getRepository(ActivityAssignmentRecommendation).update(
@@ -106,11 +112,13 @@ export async function markRecommendationsApplied(planId: string, ids: string[], 
     );
 }
 
+/** Delete only the selected row identities belonging to this plan through the default manager. */
 export async function deleteRecommendations(planId: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await AppDataSource.getRepository(ActivityAssignmentRecommendation).delete({id: In(ids), entity: preparedRootReference(planId)});
 }
 
+/** Record REJECTED for selected same-plan rows without changing their hidden/manual history fields. */
 export async function markRecommendationsRejected(planId: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await AppDataSource.getRepository(ActivityAssignmentRecommendation).update(

@@ -1,20 +1,32 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestFrontendFinanceMode, TestFrontendFinanceLocaleDelivery} from '../../src/types/TestInvoiceTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendContext} from '../../src/types/FrontendUiTypes';
+
+/** Exercise participant/organizer Finance reads, ledgers and invoice drafts through actual mounted owners.
+ * Controlled HTTP exposes private/locale cache lifetimes and following reads; selected submission cases
+ * substitute upload-method outcomes/progress and parent-refresh promises, so they do not prove XHR or persistence. */
+
+import type {
+    FinanceBreakdownContract,
+    FinanceInvoiceContract,
+    FinancePoolContract,
+    FinanceShareContract,
+    FinanceViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {TestFrontendFinanceMode, TestFrontendFinanceLocaleDelivery} from '../../src/types/tests/TestInvoiceTypes';
+
+import type {FrontendContext} from '../../src/types/browser/FrontendUiTypes';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {DOMWrapper} from '@vue/test-utils';
 import FinanceSection from '../../src/frontend/features/finance/FinanceSection.vue';
-import FinanceSubmission from '../../src/frontend/features/finance/FinanceSubmission.vue';
-import FinanceCoverage from '../../src/frontend/features/finance/FinanceCoverage.vue';
-import FinanceShares from '../../src/frontend/features/finance/FinanceShares.vue';
-import FinanceHistory from '../../src/frontend/features/finance/FinanceHistory.vue';
-import FinanceBreakdown from '../../src/frontend/features/finance/FinanceBreakdown.vue';
-import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
-import {eventKeys} from '../../src/frontend/app/queryKeys';
+import FinanceSubmission from '../../src/frontend/features/finance/invoices/FinanceSubmission.vue';
+import FinanceCoverage from '../../src/frontend/features/finance/settlement/FinanceCoverage.vue';
+import FinanceShares from '../../src/frontend/features/finance/settlement/FinanceShares.vue';
+import FinanceHistory from '../../src/frontend/features/finance/invoices/FinanceHistory.vue';
+import FinanceBreakdown from '../../src/frontend/features/finance/settlement/FinanceBreakdown.vue';
+import StatusNotice from '../../src/frontend/components/feedback/StatusNotice.vue';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
+import {eventKeys} from '../../src/frontend/app/queries/queryKeys';
 import {createFrontendEventSession, frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {
@@ -27,18 +39,18 @@ beforeAll(() => prepareFrontendInputContracts([
 ]));
 
 const poolId = '22222222-2222-4222-8222-222222222222';
-const pool: components['schemas']['FinancePool'] = {id: poolId, name: '<Saved pool>', description: 'Saved costs', status: 'OPEN',
+const pool: FinancePoolContract = {id: poolId, name: '<Saved pool>', description: 'Saved costs', status: 'OPEN',
     isDefault: true, needsRecalculation: false, hasPendingTakeovers: false, revision: 7, canSubmit: true, summary: null,
     calculation: null, exampleCalculation: null, coverageKnown: true, coverageGroups: [], pendingCoverageGroups: [], assignedCount: 1, assignAll: true};
-const invoice: components['schemas']['FinanceInvoice'] = {id: '12', poolId, poolName: pool.name, revision: 7, status: 'NEW',
+const invoice: FinanceInvoiceContract = {id: '12', poolId, poolName: pool.name, revision: 7, status: 'NEW',
     amount: '10.00', description: '<Original evidence>', correctedAmount: null, correctedDescription: null, rejectionReason: null,
     createdAt: '2026-10-20T10:00:00Z', organizerRecorded: false, recordedByName: null, participantName: 'Payer',
     participantEmail: null, proofOriginalName: 'proof.pdf', proofUrl: '/api/proof-output', canRetract: true, canClose: false};
-const share: components['schemas']['FinanceShare'] = {id: '2', poolId, poolName: pool.name, payerName: 'Payer', notes: ['<Saved note>'],
+const share: FinanceShareContract = {id: '2', poolId, poolName: pool.name, payerName: 'Payer', notes: ['<Saved note>'],
     needsRecalculation: true, amount: '-4.00', status: 'refund', statusLabel: 'Refund due', isPaid: false, caption: 'Refund to receive',
     settledShareNotice: null, coveredNames: [], coverageKnown: true};
-const snapshot: components['schemas']['FinanceView'] = {audience: 'participant', registrationId: '7', pools: [pool], invoices: [invoice], shares: [share]};
-const breakdown: components['schemas']['FinanceBreakdown'] = {components: [{key: 'shareAmount', label: 'Calculated balance', amount: '-4.00'}],
+const snapshot: FinanceViewContract = {audience: 'participant', registrationId: '7', pools: [pool], invoices: [invoice], shares: [share]};
+const breakdown: FinanceBreakdownContract = {components: [{key: 'shareAmount', label: 'Calculated balance', amount: '-4.00'}],
     calculation: {title: 'Your saved calculation', sections: [{key: 'own', title: '<Saved participant>', metrics: [{label: 'Attendance', value: '2'}]}]},
     notes: ['<Saved note>'], statusLabel: 'Refund due', needsRecalculation: true, settledShareNotice: null};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
@@ -109,7 +121,7 @@ describe('P7 finance saved reads and participant invoices', () => {
     });
 
     it.each([true])('keeps organizer management visible with header creation and native context (empty=%s)', async empty => {
-        const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
+        const organizer: FinanceViewContract = {...snapshot, audience: 'organizer', registrationId: null,
             pools: empty ? [] : [pool], invoices: [], shares: []};
         const {wrapper, context, request} = await mountFinance(async () => json(organizer), true);
         const header = wrapper.get('[data-finance-management-header]');
@@ -255,7 +267,7 @@ describe('P7 finance saved reads and participant invoices', () => {
             // multipart uploads in E2E. Every admitted row remains mounted while
             // only 25 are visible; exercise both paging and the real status/search
             // binding before the retained-filter snapshot checks below.
-            const states: components['schemas']['FinanceInvoice']['status'][] = ['NEW', 'APPROVED', 'REJECTED', 'CLOSED', 'RETRACTED'];
+            const states: FinanceInvoiceContract['status'][] = ['NEW', 'APPROVED', 'REJECTED', 'CLOSED', 'RETRACTED'];
             const invoices = Array.from({length: 27}, (_, index) => ({...invoice, id: String(100 + index),
                 description: `History receipt ${index}`, status: states[index % states.length]!, canRetract: false}));
             const original = structuredClone(invoices);
@@ -517,13 +529,13 @@ describe('P7 finance saved reads and participant invoices', () => {
         const pools = Array.from({length: 27}, (_, index) => ({...pool,
             id: `22222222-2222-4222-8222-${String(index + 1).padStart(12, '0')}`,
             name: `Pool ${String(index).padStart(3, '0')}`, status: 'CLOSED' as const, canSubmit: false}));
-        const shares: components['schemas']['FinanceShare'][] = pools.map((savedPool, index) => ({...share,
+        const shares: FinanceShareContract[] = pools.map((savedPool, index) => ({...share,
             id: String(index + 1), poolId: savedPool.id, poolName: savedPool.name, payerName: 'Returning participant',
             amount: (((index + 1) / 100) * (index % 3 === 1 ? -1 : 1)).toFixed(2),
             isPaid: index % 3 === 2, status: index % 3 === 2 ? 'settled' : index % 3 === 1 ? 'refund' : 'due',
             statusLabel: index % 3 === 2 ? 'Paid' : index % 3 === 1 ? 'Refund due' : 'Payment due',
             needsRecalculation: false, notes: [`Receipt ${String(index).padStart(3, '0')}`]}));
-        const saved: components['schemas']['FinanceView'] = {...snapshot, pools, shares, invoices: []};
+        const saved: FinanceViewContract = {...snapshot, pools, shares, invoices: []};
         const original = structuredClone(saved);
         const detail = {...breakdown, needsRecalculation: false, statusLabel: 'Paid', notes: ['Receipt 026'],
             components: [{key: 'shareAmount', label: 'Calculated balance', amount: '0.27'}],
@@ -618,7 +630,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         const organizer = {...snapshot, audience: 'organizer', registrationId: null,
             pools: [{...pool, status: 'CLOSED', canSubmit: false,
                 summary: {primary: [{key: 'totalAmount', label: 'Invoice costs', amount: '20.00'}], details: [], saved: []}}],
-            invoices: [{...invoice, organizerRecorded: true, participantName: null, recordedByName: 'Recorder', proofUrl: null, proofOriginalName: null}]} as components['schemas']['FinanceView'];
+            invoices: [{...invoice, organizerRecorded: true, participantName: null, recordedByName: 'Recorder', proofUrl: null, proofOriginalName: null}]} as FinanceViewContract;
         const {wrapper, request} = await mountFinance(async () => json(organizer), true);
         expect(new URL((request.mock.calls[0]![0] as Request).url).pathname).toBe(`/api/v1/events/${eventId}/finance/organizer`);
         await wrapper.get('[data-finance-pool] .accordion-button').trigger('click');
@@ -639,7 +651,7 @@ describe('P7 finance saved reads and participant invoices', () => {
             {id: '33333333-3333-4333-8333-333333333333', poolStatus: 'CLOSED', invoiceStatus: 'NEW', open: true},
             {id: '44444444-4444-4444-8444-444444444444', poolStatus: 'OPEN', invoiceStatus: 'APPROVED', open: true},
         ] as const;
-        const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
+        const organizer: FinanceViewContract = {...snapshot, audience: 'organizer', registrationId: null,
             pools: variants.map(variant => ({...pool, id: variant.id, status: variant.poolStatus, canSubmit: false})),
             invoices: variants.map((variant, index) => ({...invoice, id: String(12 + index), poolId: variant.id, status: variant.invoiceStatus}))};
         const {wrapper, request} = await mountFinance(async () => json(organizer), true);
@@ -667,7 +679,7 @@ describe('P7 finance saved reads and participant invoices', () => {
     });
 
     it('keeps complete persistent pending-change guidance and associates PDF outputs with saved shares', async () => {
-        const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
+        const organizer: FinanceViewContract = {...snapshot, audience: 'organizer', registrationId: null,
             pools: [{...pool, status: 'CLOSED', canSubmit: false, needsRecalculation: true, hasPendingTakeovers: true}],
             invoices: [{...invoice, status: 'APPROVED'}]};
         const {wrapper, context, request} = await mountFinance(async () => json(organizer), true);
@@ -710,7 +722,7 @@ describe('P7 finance saved reads and participant invoices', () => {
 
     it('reveals the same closed-pool invoice ledger after a confirmed organizer expense', async () => {
         let saved = false;
-        const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
+        const organizer: FinanceViewContract = {...snapshot, audience: 'organizer', registrationId: null,
             pools: [{...pool, status: 'CLOSED', canSubmit: false}], invoices: [{...invoice, status: 'APPROVED'}]};
         const {wrapper, context, request} = await mountFinance(async () => json({...organizer, invoices: saved
                 ? [...organizer.invoices, {...invoice, id: '13', status: 'APPROVED', organizerRecorded: true}]
@@ -718,6 +730,9 @@ describe('P7 finance saved reads and participant invoices', () => {
 
         // XHR upload delivery has its own transport tests. This presentation
         // scenario retains the real form, command and following admitted GET.
+
+        /** Acknowledge only the selected organizer upload operation and update later HTTP fixture data;
+         * this substitutes XHR delivery while retaining the real form, command and following GET. */
         const upload = vi.spyOn(context.api, 'uploadJson').mockImplementation(async (operation, path) => {
             expect(operation).toBe('recordEventOrganizerInvoice');
             expect(path).toBe(`/events/${eventId}/finance/pools/${poolId}/invoices/organizer`);
@@ -750,7 +765,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         {previous: '0.00', expected: true},
         {previous: '-5.00', expected: true},
     ]).filter(row => row.previous !== '-5.00'))('uses saved component presence for prior-settlement context, including net-zero credits ($previous)', async ({previous, expected}) => {
-        const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
+        const organizer: FinanceViewContract = {...snapshot, audience: 'organizer', registrationId: null,
             pools: [{...pool, status: 'CLOSED', canSubmit: false, needsRecalculation: true,
                 summary: {primary: [], details: [], saved: previous === undefined ? []
                         : [{key: 'paymentCreditAmount', label: 'Previously settled', amount: previous}]}}]};
@@ -769,7 +784,7 @@ describe('P7 finance saved reads and participant invoices', () => {
     });
 
     it('explains a closed pool with no generated shares without inventing a ledger or PDF output', async () => {
-        const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
+        const organizer: FinanceViewContract = {...snapshot, audience: 'organizer', registrationId: null,
             pools: [{...pool, status: 'CLOSED', canSubmit: false}], shares: []};
         const {wrapper} = await mountFinance(async () => json(organizer), true);
         await wrapper.get('[data-finance-pool] .accordion-button').trigger('click');
@@ -834,6 +849,9 @@ describe('P7 finance saved reads and participant invoices', () => {
         cleanups.push(mounted.dispose);
         const upload = vi.spyOn(mounted.context.api, 'uploadJson');
         let reject: (TestValueConsumer<unknown>) | undefined;
+
+        /** Inspect the collected payload, report partial transfer and hold rejection independently of
+         * progress. This method seam exercises UI finality rather than real upload transport/validation. */
         upload.mockImplementation(async (_operation, _path, form, _validate, _scope, progress) => {
             expect(JSON.parse(form.get('data') as string)).toEqual({amount: '13.5', description: 'Changed before submission'});
             progress(5, 10);
@@ -867,6 +885,8 @@ describe('P7 finance saved reads and participant invoices', () => {
     it('locks unknown submission until history inspection and explicit review, without replay', async () => {
         let holdRefresh = false;
         let finishRefresh: (TestVoidCallback) | undefined;
+
+        /** Hold only the supplied parent inspection promise; no GET or saved invoice is manufactured here. */
         const refresh = vi.fn(async () => {
             if (holdRefresh) await new Promise<void>(resolve => {finishRefresh = resolve;});
         });

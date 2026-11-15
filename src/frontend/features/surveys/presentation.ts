@@ -1,9 +1,21 @@
-import type {SurveyAnswer, WeekDay} from '../../../types/SurveyTypes';
-import type {components} from '../../../types/api/v1';
+/**
+ * Owns Survey display identities and the shared weekday/answer presentation maps.
+ * Creation and collaborative combination editors identify recurring choices by weekday plus occurrence, while
+ * ballot and named-result components share answer colors without changing submitted values. The maps name
+ * catalog entries and styles only; ballot replacement, combination uniqueness and access remain server-owned.
+ */
 
-/** Creation and collaborative additions identify a recurring choice by both
- * saved fields. Local row keys and server IDs are independent DOM identities. */
-export function combinationIdentity(combination: components['schemas']['SurveyCombinationInput']): string {
+
+import type {SurveyCombinationInputContract} from '../../../types/shared/ApiSchemas';
+import type {SurveyAnswer, WeekDay} from '../../../types/shared/SurveyTypes';
+
+
+/**
+ * Build the local display identity of an admitted recurring weekday/occurrence pair.
+ * Both values come from the generated Survey combination contract and are joined verbatim with a slash.
+ * The key is independent of a persisted row ID or a creation-row DOM key and performs no duplicate admission.
+ */
+export function combinationIdentity(combination: SurveyCombinationInputContract): string {
     return combination.weekday + '/' + combination.nthWeek;
 }
 

@@ -1,7 +1,3 @@
-import type {
-    ListType, ListRootAction, ListRootRows, ListItemRows, ListAssignmentRows, ListItemRootReference,
-} from '../../../../types/ListTypes';
-
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -18,7 +14,19 @@ import type {
  * limitations under the License.
  */
 
-import type {EventStorageAction} from '../../../../types/EventTypes';
+/**
+ * Owns shared native persistence mechanics for Packing and Drivers roots, items and memberships.
+ * Feature operations choose authority, capacity/idempotency decisions and response preparation; these
+ * helpers only lock/query existing rows, validate physical relationship scope, insert/delete memberships
+ * or hold the optional Event during creation. Preserve original root-only versus item-lock coordination,
+ * READ COMMITTED transactions and the direct unlocked removal path. UUID comparison shares existing
+ * identity/prepared-reference owners without rewriting stored FKs, loading unrelated Profiles or making
+ * DBAL responsible for feature/HTTP rejections, archival policy or new permission authority.
+ */
+
+import type {ListType, ListRootAction, ListRootRows, ListItemRows, ListAssignmentRows, ListItemRootReference} from '../../../../types/server/ListTypes';
+
+import type {EventStorageAction} from '../../../../types/server/EventTypes';
 import type {EntityManager} from 'typeorm';
 
 import {AppDataSource} from '../dataSource';
@@ -29,15 +37,21 @@ import {DriversList} from '../entities/drivers/DriversList';
 import {DriversItem} from '../entities/drivers/DriversItem';
 import {DriversAssignment} from '../entities/drivers/DriversAssignment';
 import {Event} from '../entities/event/Event';
-import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
+import {preparedRootReference} from './EntityLifecycleService';
+import {RootIdentityScopeError} from '../errors';
 import { profileReference } from './UserService';
-import {sameUuid} from '../../lib/util';
+import {sameUuid} from '../../lib/identity/uuid';
 
 const rootTargets = {packing: PackingList, drivers: DriversList};
 const itemTargets = {packing: PackingItem, drivers: DriversItem};
 const assignmentTargets = {packing: PackingAssignment, drivers: DriversAssignment};
 
-/** Refuse a selected membership whose raw Root FK disagrees with its already-loaded item. */
+/**
+ * Verify one loaded membership's raw Root FK against its already loaded item before a feature mutation.
+ * A missing row or absent item relation is left for the caller's normal handling; a present item with
+ * missing or unequal membership root identity raises RootIdentityScopeError. The comparison preserves
+ * physical spelling and performs no lookup, delete or feature permission decision.
+ */
 export function assertListAssignmentRoot(row: PackingAssignment | DriversAssignment | null): void {
 
     // The item supplies the existing removal scope; trusting only its hydrated
@@ -45,9 +59,20 @@ export function assertListAssignmentRoot(row: PackingAssignment | DriversAssignm
     if (row?.item && (!row.entityId || !sameUuid(row.entityId, row.item.entityId))) throw new RootIdentityScopeError();
 }
 
-/** Keep the original root-only lock and READ COMMITTED transaction around the caller's operation. */
+/**
+ * Run the supplied list-family operation on a READ COMMITTED transaction with its selected root exclusively locked.
+ * Resolve id through the existing prepared reference and pass the loaded root or null plus manager to
+ * the caller. The callback owns absence, business checks and writes; its result or failure determines
+ * normal commit/rollback. This owner locks no parent and adds no independent admission or retry.
+ */
 export async function withListRootLock<Type extends ListType, Result>(type: Type, id: string,
     operation: ListRootAction<Type, Result>): Promise<Result> {
+
+    /**
+     * Load the enclosing family/root identity under a pessimistic write lock on the transaction manager.
+     * Pass that actual row or null to the captured operation and preserve its awaited result/failure for
+     * the outer transaction. No parent lock, fallback root, permission check or feature rejection is added.
+     */
     async function readLocked(manager: EntityManager): Promise<Result> {
 
         // This lock covers only the selected root; the caller decides absence and writes.
@@ -58,7 +83,13 @@ export async function withListRootLock<Type extends ListType, Result>(type: Type
     return AppDataSource.transaction('READ COMMITTED', readLocked);
 }
 
-/** Read capacity and personal membership under the existing exclusive item lock without deciding policy. */
+/**
+ * Load the selected family/item under its existing exclusive lock and prepare membership/count evidence.
+ * Use the actual item's stored parent plus item ID to scope both the optional Profile membership and
+ * complete count. Missing item gives null membership and zero count; absent Profile skips only personal
+ * lookup. Return the row, existing membership and count on the supplied manager, leaving capacity,
+ * idempotency, parent lock ordering and feature failure selection to the caller.
+ */
 export async function getLockedListAssignment<Type extends ListType>(type: Type,
     manager: EntityManager, itemId: string, profileId?: string) {
 
@@ -67,15 +98,22 @@ export async function getLockedListAssignment<Type extends ListType>(type: Type,
         .findOne({where: {id: itemId}, lock: {mode: 'pessimistic_write'}});
     const repository = manager.getRepository<PackingAssignment | DriversAssignment>(assignmentTargets[type]);
 
-    // Capacity and idempotency use the selected item's actual stored parent.
-    // Collation-expanded assignment FKs cannot consume capacity or authorize a retry.
+    // Capacity is scoped to the actual item's prepared Root reference; personal membership also uses
+    // the existing Profile UUID-value predicate. The item relation keeps its native predicate.
     const scope = item ? {item: {id: item.id}, entity: preparedRootReference(item.entityId)} : null;
     const existing = scope && profileId ? await repository.findOneBy({...scope, profile: profileReference(profileId)}) : null;
     const count = scope ? await repository.countBy(scope) : 0;
     return {item: item as ListItemRows[Type] | null, existing: existing as ListAssignmentRows[Type] | null, count};
 }
 
-/** Remove the selected actor's memberships with the original unlocked DELETE and prepared raw item scope. */
+/**
+ * Delete the supplied actor's memberships for one actual list item and return the native affected count.
+ * An empty Profile ID or absent item returns zero. Reuse an optional held item, otherwise read only its
+ * raw ID/Root FK without starting a transaction or taking a new root/Profile lock. Reject inconsistent
+ * item identity or missing Root FK, then scope the DELETE by actual item, prepared parent and Profile
+ * UUID value. Preserve historical duplicate removal and stored spelling; no Profile lookup, capacity
+ * decision or feature-level response is manufactured.
+ */
 export async function deleteListMemberships(type: ListType, itemId: string, profileId: string,
     manager: EntityManager = AppDataSource.manager, heldItem?: Pick<PackingItem, 'id' | 'entityId'>): Promise<number> {
     if (!profileId) return 0;
@@ -99,7 +137,13 @@ export async function deleteListMemberships(type: ListType, itemId: string, prof
     return result.affected ?? 0;
 }
 
-/** Insert the controller-approved relationship and retain native missing-row/constraint diagnostics. */
+/**
+ * Insert the caller-approved item/Profile membership using the supplied manager or default application manager.
+ * Load the actual item's parent through the original findOneByOrFail, then create/save the same item,
+ * Profile and Root tuple through the family repository. Native missing-row/FK/constraint errors remain
+ * unchanged. This helper acquires no independent transaction or permission/capacity check; callers hold
+ * the appropriate assignment lock and decide whether insertion is valid.
+ */
 export async function insertListAssignment(type: ListType, itemId: string, profileId: string,
     manager: EntityManager = AppDataSource.manager): Promise<void> {
 
@@ -109,9 +153,22 @@ export async function insertListAssignment(type: ListType, itemId: string, profi
     await repository.save(repository.create({item: {id: itemId}, profile: {id: profileId}, entity: {id: item.entityId}}));
 }
 
-/** Hold the selected parent through the existing creation/default/receipt operation; standalone remains nullable. */
+/**
+ * Run the supplied root/default/receipt creation operation within one READ COMMITTED transaction.
+ * When eventId is present, exclusively lock that prepared Event reference first; otherwise pass null.
+ * The caller decides absent-parent/link admission and performs all creation/preparation before commit.
+ * Return its result or propagate its failure for rollback, without adding defaults, creating a Profile
+ * or choosing a feature-specific response inside DBAL.
+ */
 export async function withListCreationTransaction<Result>(eventId: string | null,
     operation: EventStorageAction<Result>): Promise<Result> {
+
+    /**
+     * Acquire the enclosing optional Event lock before invoking the captured creation operation on manager.
+     * Pass the actual Event or null unchanged so feature admission owns missing/destination decisions and
+     * new rows use its physical key. Preserve the caller's result/failure inside the outer transaction;
+     * this callback creates no root, applies no permission defaults and starts no nested transaction.
+     */
     async function createLocked(manager: EntityManager): Promise<Result> {
 
         // Take the same optional parent lock before invoking any caller-owned creation.

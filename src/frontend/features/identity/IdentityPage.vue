@@ -1,4 +1,25 @@
 <script setup lang="ts">
+
+/**
+ * Owns account/Guest sign-in, registration, password recovery/reset, activation and Guest mail-recovery presentation.
+ * Shared identity-page admission selects configured local/provider entry and safe return paths; validated
+ * document/command denials take precedence over a generic shell redirect. The mounted form alone owns
+ * credentials and unfinished text. Registration/reset share generated Unicode/UTF-8 password policy,
+ * while Login retains its distinct existing credential/native rules. Reset-token reads use one-time
+ * document admission and cancellation/current-actor fences; confirmed completion cannot be reconstructed
+ * from URL alone. Shared command/identity/navigation owners retain finality, unknown delivery and
+ * read-only recovery. Server owners retain credential validation, token consumption, account/mail
+ * effects and Session transitions; client labels and local field validity never confer those authorities.
+ */
+
+
+
+import type {
+    IdentityResultContract,
+    MutationResultContract,
+    PasswordResetCheckContract,
+    ProblemContract,
+} from '../../../types/shared/ApiSchemas';
 import {
     fieldAttributes as registrationFields,
 } from '../../../../.generated/api/v1/browser/validateRegistrationInput.mjs';
@@ -6,21 +27,21 @@ import {fieldAttributes as loginFields} from '../../../../.generated/api/v1/brow
 import {computed, onMounted, reactive, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import type {WatchCallback} from 'vue';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {FrontendIdentityOperation} from '../../../types/IdentityPresentationTypes';
-import type {components} from '../../../types/api/v1';
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
+import type {FrontendIdentityOperation} from '../../../types/shared/IdentityPresentationTypes';
+
 import {useActionState, useFrontend} from '../../app/context';
-import {useCommand} from '../../composables/command';
-import {problemMessage, useReadRetry, useReadRetryAt} from '../../composables/feedback';
-import {usePageTitle} from '../../composables/pageTitle';
-import {completeIdentityEntry, completePageEntry, useConfirmedNavigation} from '../../composables/pageEntry';
-import FormField from '../../components/FormField.vue';
-import ActionButton from '../../components/ActionButton.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import PageMessage from '../../components/PageMessage.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import {ApiFailure} from '../../app/apiFailure';
-import {ObsoleteRequestError} from '../../app/obsoleteRequestError';
+import {useCommand} from '../../composables/commands/command';
+import {problemMessage, useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {completeIdentityEntry, completePageEntry, useConfirmedNavigation} from '../../composables/navigation/pageEntry';
+import FormField from '../../components/forms/FormField.vue';
+import ActionButton from '../../components/feedback/ActionButton.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import {ApiFailure} from '../../app/transport/errors';
+import {ObsoleteRequestError} from '../../app/transport/errors';
 import {
     frontendDocumentUrl, frontendIdentityMessageFeedback, frontendIdentityPageEntry, frontendIdentityProblemKey,
     isNewPasswordValid, passwordCriteria, safeFrontendReturn,
@@ -61,7 +82,7 @@ const registrationEmailFailed = ref(false);
 const finishedMessage = computed(() => mode.value === 'register'
     ? registrationEmailFailed.value ? 'auth.registeredEmailFailed' : 'auth.registered'
     : mode.value === 'forgot' ? 'auth.resetSent' : 'auth.resetDone');
-const identityConfigurationProblem = shallowRef<components['schemas']['Problem'] | null>(null);
+const identityConfigurationProblem = shallowRef<ProblemContract | null>(null);
 
 // A URL is not evidence that a command succeeded. Enhanced completion is an in-memory
 // receipt scoped to its actor and exact destination. Returning after another
@@ -106,12 +127,22 @@ const formLocation = computed(() => {
 });
 watch(() => [mode.value, formLocation.value], resetForm);
 
-/** Every entered field participates in the same leave/reload policy, including password-only drafts. */
+/**
+ * Report any entered identity field while this visit has no local or retained confirmed completion.
+ * Password-only, username-only and recovery-email drafts share the same departure
+ * protection. This predicate does not normalize credentials, validate identity or infer
+ * command success from a destination URL.
+ */
 function isDirty(): boolean {
     return !finished.value && !pageCompleted.value && Object.values(fields).some(Boolean);
 }
 
-/** A committed route change releases the old draft; a cancelled guard never reaches this watcher. */
+/**
+ * Release the old form after its committed mode/return-destination change passes route guards.
+ * Acknowledge local command state, clear fields/completion/configuration presentation
+ * and reset password guidance. An admitted browser activation visit retains its existing
+ * explicit submit lifecycle; cancelled navigation never reaches this watcher.
+ */
 function resetForm(): void {
     command.acknowledge();
     clearFields();
@@ -122,13 +153,22 @@ function resetForm(): void {
     if (mode.value === 'activate' && context.browser && !identityDenial.value) void submit();
 }
 
-/** Clear secrets and other form values together after committed departure or confirmed submission. */
+/**
+ * Release all mounted identity credentials and other text fields together after accepted departure or confirmed submission.
+ * Restore empty username/password/repetition/display-name/email without touching saved
+ * accounts or Session state. Callers own release timing; local validation or unknown
+ * delivery does not become permission to erase an unfinished secret here.
+ */
 function clearFields(): void {
     Object.assign(fields, {username: '', password: '', passwordRepeat: '', displayname: '', email: ''});
 }
 
-/** Rejected forms never redisplay credentials. Release only secrets after an actual
- * server rejection; local validation and unknown delivery retain the user's mounted input. */
+/**
+ * Release password/repetition only for an actual confirmed ApiFailure rejection belonging to current captured scope.
+ * Retain other form input and promote a validated disabled-local-login problem into this
+ * visit's full admission error presentation. Local validation, obsolete responses and
+ * unconfirmed delivery do not enter this secret-clearing path.
+ */
 function acceptIdentityRejection(failure: unknown, scope: FrontendRequestScope): void {
     if (!(failure instanceof ApiFailure) || !failure.confirmedRejection || !context.isCurrent(scope)) return;
     fields.password = '';
@@ -166,14 +206,19 @@ const identityDenial = computed(() => {
     return null;
 });
 
-/** OIDC entry is a document navigation, preserving the configured-provider owner. */
+/**
+ * Hand off to the configured document provider entry only for a requested browser redirect outcome.
+ * Use the already selected shared admission URL rather than reproducing OIDC protocol
+ * logic. This navigation issues no local identity command and ordinary trusted denial
+ * precedence is decided before the watcher requests the handoff.
+ */
 function enterConfiguredProvider(redirect: boolean): void {
     const entry = configuredEntry.value;
     if (redirect && context.browser && entry.kind === 'redirect') window.location.assign(entry.url);
 }
 watch(needsOidc, enterConfiguredProvider, {immediate: true});
 
-const resetAdmission = shallowRef<components['schemas']['PasswordResetCheck'] | components['schemas']['Problem'] | null>(null);
+const resetAdmission = shallowRef<PasswordResetCheckContract | ProblemContract | null>(null);
 
 // Keep the actual read failure so server cooldowns and validated diagnostics survive
 // presentation. A boolean would allow enabled Retry while the transport still waits.
@@ -189,16 +234,33 @@ watch(() => [mode.value, route.params.token, initialDocument.value, context.epoc
     refreshResetAdmission, {immediate: true});
 watch(context.readsReady, resumeResetAdmission);
 
-/** A route opened during bootstrap waits for dispatch admission. Existing token
- * authority and its mounted password draft survive ordinary session revalidation. */
+/**
+ * Resume a reset route opened during bootstrap only when read admission becomes ready and no result/failure exists.
+ * Advance its local read-attempt trigger for the ordinary watcher; retain any existing
+ * admission and mounted password draft during Session revalidation. This callback neither
+ * consumes the reset token nor resubmits a password command.
+ */
 function resumeResetAdmission(admitted: boolean): void {
     if (admitted && mode.value === 'reset' && !resetAdmission.value && !resetReadFailure.value) resetAttempt.value++;
 }
 
-/** A reused reset route gets fresh admission; cleanup prevents an old token read reopening its form. */
+/**
+ * Read current reset-token admission for the watched route with an owned cancellation/current-actor fence.
+ * Register cleanup before retiring prior result/error state, use matching initial
+ * document evidence once and preserve exact confirmed success without rechecking a
+ * consumed token. Later reads distinguish validated denial from cooldown/transport
+ * failure; obsolete responses cannot reopen another token's form.
+ */
 async function refreshResetAdmission(_value: unknown, _previous: unknown, onCleanup: Parameters<WatchCallback>[2]): Promise<void> {
     const abort = new AbortController();
     let current = true;
+
+    /**
+     * Retire only the enclosing reset-admission watch invocation and abort its owned request.
+     * The current flag prevents late result/error adoption after route or dependency
+     * replacement. This cleanup neither consumes a token nor cancels an admitted password
+     * write, and it provides no rollback or command-retry evidence.
+     */
     function cancelRead(): void {
         current = false;
         abort.abort();
@@ -239,24 +301,43 @@ const resetDenial = computed(() => {
 const blocked = computed(() => command.action.disabled.value || !!confirmedNavigation.target.value);
 const resetRetryAction = useActionState({eligible: mayRetryReset});
 
+/**
+ * Permit explicit reset-admission retry only with current read/cooldown admission and a retained read failure.
+ * The action increments a watch trigger rather than dispatching mutation. Validated
+ * denial and confirmed completion retain separate presentation, and this predicate
+ * changes no token, password input or saved identity.
+ */
 function mayRetryReset(): boolean {
     return context.mayRead() && resetRetryAvailable.value && !!resetReadFailure.value;
 }
 
-/** Checking a token is read-only. Honor its existing cooldown and current actor before
- * requesting another admission; never consume the token or replay password submission. */
+/**
+ * Trigger another read-only reset-token admission attempt only when its dedicated action is available.
+ * Reuse the watcher cancellation/scope/cooldown path instead of consuming the token
+ * or replaying password submission. Failed or obsolete reads keep their real outcome
+ * with the admission owner and do not prove the password command failed.
+ */
 function retryResetAdmission(): void {
     if (resetRetryAction.isAvailable()) resetAttempt.value++;
 }
 
-/** Check identity authority without replaying mail, registration or sign-in commands. */
+/**
+ * Reconcile current identity authority through shared protected Session-read recovery.
+ * Keep pending/unknown command outcomes and mounted input under the existing owner.
+ * This deliberate read never repeats mail, registration, token activation or sign-in,
+ * and an unchanged Session is not proof of noncompletion.
+ */
 async function refreshIdentityState(): Promise<void> {
     await command.recover();
 }
 
-/** API codes remain stable while each form selects its established wording.
- * Both bootstrap denials and enhanced commands use the same validated projection. */
-function identityProblemKey(problem: components['schemas']['Problem']) {
+/**
+ * Select this form operation's established local message key from a supplied validated API problem code.
+ * Reuse the shared server/browser identity presentation mapping for initial denials and
+ * enhanced commands. No exception prose or submitted credential becomes a message key,
+ * and choosing wording changes no status, authority or persistence outcome.
+ */
+function identityProblemKey(problem: ProblemContract) {
     return frontendIdentityProblemKey(mode.value, problem.code);
 }
 
@@ -312,7 +393,14 @@ const titleIcon = computed(() => presentation.value.icon);
 const submitLabel = computed(() => messages.value.t(presentation.value.submit));
 const submitIcon = computed(() => presentation.value.submitIcon);
 
-/** Dispatch the current form through one command owner after local, feature-specific validation. */
+/**
+ * Dispatch one currently admitted identity form after shared blocking and operation-specific local validation.
+ * Registration/reset require the generated new-password policy and matching repetition;
+ * Login/Guest login retain separate existing credential admission. Confirmed sign-in
+ * uses shared identity completion, while confirmed registration/mail/reset release input
+ * and activation retains navigation to Login. Unknown delivery never automatically
+ * replays a consumed token, created account or mail operation.
+ */
 async function submit(): Promise<void> {
 
     // A confirmed command awaiting destination delivery can only retry navigation.
@@ -359,8 +447,13 @@ async function submit(): Promise<void> {
     }
 }
 
-/** Sign-in commands keep the entered credentials within the captured request scope. */
-async function signIn(scope: FrontendRequestScope): Promise<components['schemas']['IdentityResult']> {
+/**
+ * Perform account credentials or route-bound Guest bearer sign-in under the supplied captured command scope.
+ * Return the actual identity result; an awaited confirmed rejection invokes current-
+ * scope secret release before propagating unchanged. The server owns credential/token
+ * validation and Session transition, with no local identity guess or retry.
+ */
+async function signIn(scope: FrontendRequestScope): Promise<IdentityResultContract> {
     try {
         if (mode.value === 'guest-login') {
             return await context.api.guestLogin({guestId: String(route.params.guestId), token: String(route.params.token)}, scope);
@@ -372,9 +465,13 @@ async function signIn(scope: FrontendRequestScope): Promise<components['schemas'
     }
 }
 
-/** Dispatch registration, reset-mail, activation or password reset in the captured
- * actor scope. Await rejection here to preserve secret-clearing behavior;
- * invalid reset tokens retire admission, while unconfirmed delivery remains unknown. */
+/**
+ * Dispatch this form's registration, reset-mail, activation or password-reset operation under shared command scope.
+ * Await inside the rejection boundary so actual current confirmed failures release
+ * secrets. An invalid reset token retires its admitted form, while unknown delivery
+ * remains unresolved. The API/server retain account creation, mail and token effects;
+ * this adapter does not normalize passwords or automatically replay them.
+ */
 async function submitIdentityForm(scope: FrontendRequestScope) {
     try {
 
@@ -408,8 +505,12 @@ async function submitIdentityForm(scope: FrontendRequestScope) {
     }
 }
 
-/** Recovery completes on the full message surface. Unknown delivery preserves the
- * mounted form and its values; only confirmation releases those values and departure guards. */
+/**
+ * Send one Guest recovery-mail command from the current mounted form when unblocked.
+ * Capture scope/origin and keep its distinct initiating-button lifetime through finally.
+ * Confirmed delivery releases input and completes the existing success destination;
+ * rejection or unknown delivery retains values and never resends mail during navigation recovery.
+ */
 async function recover(): Promise<void> {
     if (blocked.value) return;
     const scope = context.capture();
@@ -427,7 +528,13 @@ async function recover(): Promise<void> {
     } finally { recoveringAccess.value = false; }
 }
 
-function requestRecovery(scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
+/**
+ * Dispatch the current displayed recovery email and safe return destination under command-provided scope.
+ * Retain this form's existing email spelling rather than imposing another component's
+ * normalizer. The actual recovery API owns lookup/mail policy, while the enclosing
+ * command owns input release, feedback and confirmed destination handling.
+ */
+function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultContract> {
     return context.api.recoverGuest({email: fields.email, next: next.value}, scope);
 }
 onMounted(() => {

@@ -5,23 +5,29 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+/**
+ * Coordinates shared entity lifecycle presentation, manual archive/restore commands and scheduled sweeps.
+ * Pure archive policy owns inheritance/cutoffs; the DBAL owns coherent snapshots, lock order and writes.
+ * This feature checks current root/parent authority and prepares requested receipts before commit,
+ * keeping private placement, automatic scheduling and permanent deletion as distinct operations.
+ */
+
 import Joi from 'joi';
 import type {EntityManager} from 'typeorm';
 import {archiveKey, automaticArchiveCutoff, isEffectivelyArchived, validateArchiveAfterDays} from './archive/policy';
-import {ApiProblem, declaredApiProblem} from './api/problem';
-import {APIError} from './lib/apiError';
-import {requireSessionProfileId} from './lib/session';
-import {entityPermissionKey, evaluateEntities, isOwner} from './permissionEngine';
-import {sameUuid, uuidKey, createHourlyJob} from './lib/util';
+import {ApiProblem} from './api/errors';
+import {declaredApiProblem} from './api/problem';
+import {APIError} from './lib/errors';
+import {requireSessionProfileId} from './lib/identity/session';
+import {entityPermissionKey, evaluateEntities, isOwner} from './permissions/legacy/evaluation';
+import {sameUuid, uuidKey} from './lib/identity/uuid';
+import {createHourlyJob} from './lib/jobs';
 import * as lifecycleService from './database/services/EntityLifecycleService';
 import * as userService from './database/services/UserService';
-import type {
-    ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, ArchiveState, ArchiveTarget, LockedArchiveContext,
-    PersonalVisibility, ArchiveAutomationPatch,
-} from '../../types/ArchiveTypes';
-import type {EntityDescriptor, PermView, SessionLike} from '../../types/PermissionTypes';
-import type {EntityMutationCompletion} from '../../types/EntityTypes';
-import type {Entity} from '../../types/UserTypes';
+import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, ArchiveState, ArchiveTarget, LockedArchiveContext, PersonalVisibility, ArchiveAutomationPatch} from '../../types/server/ArchiveTypes';
+import type {EntityDescriptor, PermView, SessionLike} from '../../types/server/PermissionTypes';
+import type {EntityMutationCompletion} from '../../types/server/EntityTypes';
+import type {Entity} from '../../types/server/UserTypes';
 import settings from './settings';
 
 // These guards are local to this application process. Database eligibility checks
@@ -58,6 +64,7 @@ export async function runEntityArchival(now: Date = new Date()): Promise<number>
     }
 }
 
+/** Report the shared job's rejected sweep through its existing operational error channel without retrying the write. */
 function reportArchivalFailure(error: unknown): void {
     console.error('[entity-archival] Archival failed:', error);
 }
@@ -265,7 +272,7 @@ async function requireArchiveManagement(reference: ArchiveReference, root: Archi
     if (!allowed) throw new APIError('Not allowed to manage archival', {}, 403);
 }
 
-/** The controller owns the independent-schedule rule; stored dates remain database data. */
+/** Independent schedules exist only for standalone Event/Activity roots; this feature interprets the stored parent relation without writing it. */
 function hasIndependentSchedule(reference: ArchiveReference, root: ArchiveTarget): boolean {
     return (reference.type === 'event' || reference.type === 'activity') && root.eventId === null;
 }
@@ -359,6 +366,8 @@ export async function setAutomaticArchival<Result>(reference: ArchiveReference, 
     const schema = Joi.object<ArchiveAutomationPatch>({paused: Joi.boolean().required()}).unknown(false);
     const value = validateArchiveBody(schema, body);
     requireSessionProfileId(session);
+
+    /** Check the locked root and schedule, persist only its pause flag, then prepare an optional result before this transaction commits. */
     async function setPauseLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
         const root = requireLockedArchiveRoot(context);
         await requireArchiveManagement(reference, root, session, manager);

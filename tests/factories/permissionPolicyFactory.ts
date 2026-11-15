@@ -1,7 +1,13 @@
-import type {
-    PermissionCapabilityId, PermissionPolicyTarget, PermissionResourceType, PermissionCell, PermissionPolicyDraft,
-    PermissionPresetResourceType, PermissionTaskPresetId,
-} from '../../src/types/PermissionTypes';
+/**
+ * Owns independently stated finite permission-initializer and manual-preset expectations plus a detached draft
+ * builder.
+ * Expected common meanings, deliberately unselected Uses and host-specific starter/preset contents are test evidence,
+ * not copied calls to the production initializer.
+ * The draft builder clones target/cells without evaluating an actor, reading storage or inferring effective authority.
+ * Adding a catalogue entry must not silently expand these deliberate creation or task selections.
+ */
+
+import type {PermissionCapabilityId, PermissionPolicyTarget, PermissionResourceType, PermissionCell, PermissionPolicyDraft, PermissionPresetResourceType, PermissionTaskPresetId} from '../../src/types/server/PermissionTypes';
 
 export const settledPermissionResourceTypes = ['packing', 'drivers', 'activity'] as const;
 
@@ -53,7 +59,12 @@ export const expectedPermissionPresets: Readonly<Record<PermissionPresetResource
     },
 };
 
-/** Build one local policy without an actor, evaluator, database or implied effective authority. */
+/**
+ * Build a detached local policy draft for the supplied resource type, target, cells and optional resource ID.
+ * The audience/Profile target and every cell are shallow-cloned so later fixture edits do not mutate the caller's
+ * originals.
+ * No actor is evaluated, no default or implicit grant is added, and nothing is read from or written to policy storage.
+ */
 export function createPermissionPolicyFixture(resourceType: PermissionResourceType = 'packing',
     cells: readonly PermissionCell[] = [],
     target: PermissionPolicyTarget = {kind: 'audience', audience: 'profile'}, resourceId?: string): PermissionPolicyDraft {

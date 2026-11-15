@@ -1,13 +1,15 @@
+/** Compose Packing document/header routes and translate only its known localized admission failures.
+ * The shared guest flow and controller retain entry policy; unexpected failures continue to the outer boundary. */
+
 import type {NextFunction, Request, Response} from 'express';
 import {renderFrontend} from '../modules/frontendRenderer';
-import {ExpectedError} from '../modules/lib/expectedError';
+import {ExpectedError} from '../modules/lib/errors';
 import {createGuestFlowHeaderRouter, createGuestFlowRouter} from '../middleware/guestFlowFactory';
 import {packingFlow} from './packingFlow';
 import {bootstrap} from '../middleware/frontendDocuments';
 
 const router = createGuestFlowRouter(packingFlow);
 
-/** Preserve existing packing statuses while rendering only known, localized admission messages. */
 router.use(/** Render only recognized Packing admission failures with their
  * existing status and localized safe message. Other errors and rendering failures
  * keep the outer boundary, without exposing the protected page. */

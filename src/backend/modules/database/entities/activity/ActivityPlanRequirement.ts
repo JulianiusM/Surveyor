@@ -14,17 +14,25 @@
  * limitations under the License.
  */
 
-/** Persist a required-shift count for one actual Activity plan/role pair.
- * Plan and role lifetimes cascade this input; workload calculation and permission checks remain outside the entity mapping. */
+/**
+ * Maps Activity role-specific required-shift inputs used by saved requirement analysis and editing.
+ * The plan/role pair selects one configured count; participant overrides and stay-duration rules have
+ * separate owners. Calculations resolve precedence and feature operations validate the submitted scope.
+ */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
+import type {ParentEntityRelation} from '../../../../../types/server/EntityTypes';
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivityRole} from './ActivityRole';
 
+/**
+ * Stores one numeric required-shift count, unique for the actual plan and role pair.
+ * Both relations cascade so removing a plan or role removes its meaningless requirement input.
+ * The mapping does not combine multiple roles or recalculate anyone's saved assignments.
+ */
 @Entity("activity_plan_requirements", {schema: "surveyor"})
 @Index("uk_plan_role", ["entity", "role"], {unique: true})
 export class ActivityPlanRequirement extends NumericBase implements ParentEntityRelation {

@@ -1,8 +1,19 @@
 // @vitest-environment happy-dom
-import type {TestVoidCallback, TestValueConsumer, TestValueFactory, TestIdentifierRow} from '../../src/types/TestTypes';
-import type {FrontendCommandRecoveryResolveWriteValueChanged} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
+
+/**
+ * Exercises actual command outcome, reconciliation and draft/departure ownership through mounted composables.
+ * Controlled operations, following reads and selected real-transport replies distinguish definite rejection,
+ * confirmed writes, unknown outcomes and actor/owner retirement. Separate held promises protect an admitted
+ * command through its write/read lifetime while deliberate read recovery never replays the operation.
+ * These synthetic outcomes and Session projections establish client handling only, without proving server
+ * persistence, authorization, actual logout or a complete native-browser departure.
+ */
+
+import type {ProblemContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestVoidCallback, TestValueConsumer, TestValueFactory, TestIdentifierRow} from '../../src/types/tests/TestTypes';
+import type {FrontendCommandRecoveryResolveWriteValueChanged} from '../../src/types/tests/TestFrontendTypes';
+
+import type {FrontendRequestScope} from '../../src/types/browser/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import * as inputPolicy from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -12,15 +23,15 @@ import {defineComponent, nextTick, onBeforeUnmount, ref, shallowRef} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
-import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
-import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
-import {useCommand} from '../../src/frontend/composables/command';
-import {presentAction} from '../../src/frontend/composables/listActions';
-import {useSettingsAccessRetirement} from '../../src/frontend/composables/listDetail';
-import CommandFeedback from '../../src/frontend/components/CommandFeedback.vue';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
+import {InvalidInputError} from '../../src/frontend/app/transport/errors';
+import {ObsoleteRequestError} from '../../src/frontend/app/transport/errors';
+import {useCommand} from '../../src/frontend/composables/commands/command';
+import {presentAction} from '../../src/frontend/composables/entity/listActions';
+import {useSettingsAccessRetirement} from '../../src/frontend/composables/entity/listDetail';
+import CommandFeedback from '../../src/frontend/components/feedback/CommandFeedback.vue';
 
-const session: components['schemas']['SessionView'] = {
+const session: SessionViewContract = {
     kind: 'account', context: 'command-context-1234567890', csrfToken: 'command-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: '11111111-1111-4111-8111-111111111111', name: 'Owner'}, profiles: [],
@@ -58,6 +69,12 @@ describe('initiating action presentation', () => {
     });
 });
 
+/**
+ * Mount the real command owner with optional explicit-review behavior and controlled transport delivery.
+ * Mark this isolated context initialized and supply an observable no-op refresh so cases independently choose
+ * operation and following-read outcomes. Return the real command/context/wrapper plus refresh observer and
+ * register local unmount/query/update cleanup; startup admission and server writes remain outside the fixture.
+ */
 async function mountedCommand(review = false, request?: typeof fetch) {
     const context = createFrontendContext({session}, false, request);
 
@@ -67,6 +84,8 @@ async function mountedCommand(review = false, request?: typeof fetch) {
     const refresh = vi.fn(async (): Promise<void> => undefined);
     let command!: ReturnType<typeof useCommand>;
     const component = defineComponent({
+
+        /** Bind the actual mounted command composable to the controlled refresh; no fixture state machine substitutes for its outcome/guards. */
         setup() { command = useCommand(refresh, review); return {command}; },
         template: '<section><input value="Form draft" />'
             + '<p v-if="command.error.value" data-command-diagnostic>{{ command.error.value }}</p>'
@@ -82,17 +101,26 @@ async function mountedCommand(review = false, request?: typeof fetch) {
     return {context, command, refresh, wrapper};
 }
 
-/** Remove the actual command-root component while its HTTP operation is outstanding.
- * The router/context remain mounted, as they do when a denied read closes an editor. */
+/**
+ * Mount an explicitly reviewable command inside a separately removable editor with the supplied reconciliation read.
+ * Return its visibility ref, real command/router/context so a case can unmount only the editor during held work.
+ * The enclosing page survives as when a denied read closes an editor; production command/draft owners must retain
+ * or release leases themselves, while suite cleanup unmounts the remaining tree and clears local query/update state.
+ */
 async function mountedRetirableCommand(refresh: TestValueFactory<Promise<unknown>> = async () => undefined) {
     const context = createFrontendContext({session}, false);
     context.hydrated.value = true;
     const visible = ref(true);
     let command!: ReturnType<typeof useCommand>;
     const editor = defineComponent({
+
+        /** Capture this actual editor-owned command before the enclosing case optionally retires the component. */
         setup() { command = useCommand(refresh, true); return {}; }, template: '<p>Editor</p>',
     });
-    const page = defineComponent({components: {Editor: editor}, setup() { return {visible}; },
+    const page = defineComponent({components: {Editor: editor},
+
+        /** Expose only local editor visibility; the real mounted command handles outstanding work after unmount. */
+        setup() { return {visible}; },
         template: '<Editor v-if="visible" />'});
     const router = createRouter({history: createMemoryHistory(), routes: [
             {path: '/', component: page}, {path: '/away', component: defineComponent({template: '<p>Away</p>'})},
@@ -106,6 +134,7 @@ async function mountedRetirableCommand(refresh: TestValueFactory<Promise<unknown
     return {context, command, router, visible};
 }
 
+/** Dispatch one cancellable beforeunload event and return its observed prevention state; no document is actually left or reloaded. */
 function unloadAttempt(): Event {
     const event = new Event('beforeunload', {cancelable: true});
     window.dispatchEvent(event);
@@ -220,6 +249,8 @@ describe('reconcile-only commands', () => {
         let active = true;
         let retire!: ReturnType<typeof useSettingsAccessRetirement>;
         const owner = mount(defineComponent({
+
+            /** Bind actual Settings retirement to this mounted owner's activity/read callback, then mark it inactive on real unmount. */
             setup() {
                 retire = useSettingsAccessRetirement({active: () => active, refresh});
                 onBeforeUnmount(() => { active = false; });
@@ -332,6 +363,8 @@ describe('reconcile-only commands', () => {
         await draft.setValue('Retained unknown command draft');
         draft.element.focus();
         draft.element.setSelectionRange(3, 11);
+
+        /** Dispatch the actual generated logout transport with its captured scope so validated/unknown reply classification stays production-owned. */
         function submitLogout(scope: FrontendRequestScope) { return context.api.logout(scope); }
         const write = vi.fn(submitLogout);
 
@@ -797,6 +830,8 @@ describe('reconcile-only commands', () => {
         let childCommand!: ReturnType<typeof useCommand>;
         const identityGuard = vi.spyOn(context, 'registerIdentityGuard');
         const child = defineComponent({
+
+            /** Register the real child command with its independent dirty/unknown wording; its parent contributes a separate mounted draft. */
             setup() {
                 childCommand = useCommand(refresh, true, {dirty: () => childDirty.value,
                     unknownMessage: 'auth.leaveUnknown'});
@@ -806,6 +841,8 @@ describe('reconcile-only commands', () => {
         });
         const parent = defineComponent({
             components: {ChildDraft: child},
+
+            /** Register the real parent command before mounting the child, leaving aggregate departure/identity admission with production owners. */
             setup() {
                 parentCommand = useCommand(refresh, false, {dirty: () => parentDirty.value,
                     unknownMessage: 'draft.leaveUnknown'});
@@ -857,7 +894,7 @@ describe('reconcile-only commands', () => {
 
     it('changes known server and local validation messages with the mounted form language', async () => {
         const {command, context} = await mountedCommand();
-        const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Request failed',
+        const problem: ProblemContract = {type: 'about:blank', title: 'Request failed',
             status: 400, detail: 'English server detail', requestId: 'command-validation', code: 'VALIDATION_FAILED',
             messageKey: 'api:errors.VALIDATION_FAILED', params: {}};
         await command.run(async () => { throw new ApiFailure(400, problem); });

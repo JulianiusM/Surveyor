@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: P0 current-source domain operation, permission adoption and conversion inventory; no runtime conformance or installed-data claim
-source-anchors: docs/permission-rework/PROFILE.md; src/backend/routes/packingFlow.ts; src/backend/routes/driversFlow.ts; src/backend/routes/activityFlow.ts; src/backend/routes/eventFlow.ts; src/backend/routes/api/v1/packing.ts; src/backend/routes/api/v1/drivers.ts; src/backend/routes/api/v1/activity.ts; src/backend/routes/api/v1/events.ts; src/backend/routes/api/v1/finance.ts; src/backend/controller/packingController.ts; src/backend/controller/driversController.ts; src/backend/controller/activityController.ts; src/backend/controller/eventController.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/event/linkage.ts; src/backend/modules/activity/autoAssignment.ts; src/backend/modules/activity/recommendations.ts; src/backend/modules/invoice/state.ts; contracts/api/v1/packing.yaml; contracts/api/v1/drivers.yaml; contracts/api/v1/activity.yaml; contracts/api/v1/events.yaml; contracts/api/v1/finance.yaml; contracts/api/v1/auth.yaml
+source-anchors: docs/permission-rework/PROFILE.md; src/backend/routes/packingFlow.ts; src/backend/routes/driversFlow.ts; src/backend/routes/activityFlow.ts; src/backend/routes/eventFlow.ts; src/backend/routes/api/v1/packing.ts; src/backend/routes/api/v1/drivers.ts; src/backend/routes/api/v1/activity.ts; src/backend/routes/api/v1/events.ts; src/backend/routes/api/v1/finance.ts; src/backend/controller/packingController.ts; src/backend/controller/driversController.ts; src/backend/controller/activityController.ts; src/backend/controller/eventController.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/event/linkage.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/invoice/operations/state.ts; contracts/api/v1/packing.yaml; contracts/api/v1/drivers.yaml; contracts/api/v1/activity.yaml; contracts/api/v1/events.yaml; contracts/api/v1/finance.yaml; contracts/api/v1/auth.yaml
 next-review: domain-source-change-or-next-authorized-permission-phase
 -->
 
@@ -59,12 +59,15 @@ at `/:eventId/finance`. Document and API flows use the same controller operation
 implementation. [adminApiFactory](../../src/backend/middleware/adminApiFactory.ts),
 [assignFlowFactory](../../src/backend/middleware/assignFlowFactory.ts) and
 [entityHeaderUpdateHandler](../../src/backend/middleware/entityHeaderUpdateHandler.ts) retain explicit admission,
-actor/context checks, validation and response preparation. Shared declaration contracts remain in `src/types/*.d.ts`;
-authored wire schemas remain in `contracts/api/v1/`, with generated consumers regenerated rather than hand edited.
+actor/context checks, validation and response preparation. Shared declaration contracts live under `src/types/shared/`;
+private server/browser, test-only and tooling declarations retain their separate owners under `src/types/`.
+Authored wire schemas remain in `contracts/api/v1/`, with generated consumers regenerated rather than hand edited.
 
 Feature business rules belong in existing modules; controllers coordinate admission and responses; Services own
 queries, transactions and persistence. In particular, shared permission-administration decisions already belong to
-`permissionEngine`, matching item request coordination to `entityAdminController`, Event links to `event/linkage`,
+`permissions/legacy/administrators` and `permissions/legacy/defaults`, matching item request coordination to
+`controller/lists/{authority,reading,commands}.ts`, shared administration request adapters to
+`controller/entity/access.ts`, property adapters to `controller/entity/properties.ts`, Event links to `event/linkage`,
 list metadata/membership to `lists/metadata` and `lists/membership`, Activity work to `modules/activity`, and finance
 to `modules/invoice`. P0 does not authorize moving these responsibilities or introducing forwarding layers.
 
@@ -117,7 +120,7 @@ duplicate own relationships through the correct DBAL. `lists/metadata` checks fi
 same supplied manager; permission work must not turn DBAL into a second interpreter.
 
 Packing/Drivers item records inherit saved `profileId` through
-[UuidProfileEntityItem](../../src/backend/modules/database/entities/abstract/UuidProfileEntityItem.ts). Initial Packing items
+[UuidProfileEntityItem](../../src/backend/modules/database/entities/abstract/profiles.ts). Initial Packing items
 can have no stored owner: `createPackingListTx` does not set a Profile for those rows. The target must use actual saved
 relationships and must not infer ownership from parent creator, assignment or policy header. Drivers participation
 query deliberately includes both providers and passengers; provider ownership consumes no passenger capacity.
@@ -134,11 +137,11 @@ authorized conversion; neither omission of installed evidence nor a new root gra
 
 The [Activity router](../../src/backend/routes/api/v1/activity.ts),
 [controller](../../src/backend/controller/activityController.ts) and [contract](../../contracts/api/v1/activity.yaml)
-define these operations. Existing feature owners are [slots](../../src/backend/modules/activity/slots.ts),
-[autoAssignment](../../src/backend/modules/activity/autoAssignment.ts),
-[recommendations](../../src/backend/modules/activity/recommendations.ts),
-[recommendationJobs](../../src/backend/modules/activity/recommendationJobs.ts),
-[availability](../../src/backend/modules/activity/availability.ts) and
+define these operations. Existing feature owners are [slots](../../src/backend/modules/activity/participation/slots.ts),
+[autoAssignment](../../src/backend/modules/activity/allocation/autoAssignment.ts),
+[recommendations](../../src/backend/modules/activity/recommendations/recommendations.ts),
+[recommendationJobs](../../src/backend/modules/activity/recommendations/recommendationJobs.ts),
+[availability](../../src/backend/modules/activity/participation/availability.ts) and
 [ActivityService](../../src/backend/modules/database/services/ActivityService.ts). Route suffixes are relative to
 `/api/v1/activity-plans`.
 
@@ -192,7 +195,7 @@ operations; it does not implement that separate feature or wait for a hypothetic
 
 Evidence owners are [Event API router](../../src/backend/routes/api/v1/events.ts),
 [Event controller](../../src/backend/controller/eventController.ts), [Event contract](../../contracts/api/v1/events.yaml),
-[registration](../../src/backend/modules/event/registration.ts), [linkage](../../src/backend/modules/event/linkage.ts)
+[registration](../../src/backend/modules/event/participation/registration.ts), [linkage](../../src/backend/modules/event/linkage.ts)
 and [EventService](../../src/backend/modules/database/services/EventService.ts). Route suffixes are relative to
 `/api/v1/events`. Existing Event rules stay the integration boundary; unrelated Event redesign is not a P0 prerequisite.
 
@@ -241,7 +244,7 @@ This implementation specification does not reopen shared capability meaning or p
 
 Evidence owners are [finance router](../../src/backend/routes/api/v1/finance.ts),
 [eventPoolController](../../src/backend/controller/eventPoolController.ts), [finance contract](../../contracts/api/v1/finance.yaml),
-[invoice state](../../src/backend/modules/invoice/state.ts),
+[invoice state](../../src/backend/modules/invoice/operations/state.ts),
 [EventInvoiceService](../../src/backend/modules/database/services/EventInvoiceService.ts) and the existing
 [invoice feature](../../src/backend/modules/invoice/). Finance remains source-owned; information gating and
 contribution readers reuse its saved evidence/calculation/presentation rather than calculating new shares.

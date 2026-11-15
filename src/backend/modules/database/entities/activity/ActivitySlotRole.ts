@@ -14,17 +14,25 @@
  * limitations under the License.
  */
 
-/** Persist a role offered by one Activity slot and its optional capacity.
- * Slot/role uniqueness and cascading relations support the allocation model; assignment admission stays with Activity operations. */
+/**
+ * Maps the roles offered by Activity slots for role selection, capacity checks and requirement analysis.
+ * An offer is separate from a participant's assigned-role link; its quantity limits that specific
+ * slot/role combination. Activity operations decide which changes and assignments are admitted.
+ */
 
-import type {ParentItemRelation} from '../../../../../types/EntityTypes';
+import type {ParentItemRelation} from '../../../../../types/server/EntityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId, Unique} from 'typeorm';
 
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {ActivityRole} from './ActivityRole';
 import {ActivitySlot} from './ActivitySlot';
 
+/**
+ * Stores a numeric unique slot/role link and its saved maximum quantity.
+ * Both relations cascade deletion and updates so removed slots or roles cannot retain offers.
+ * The mapping neither creates plan roles nor assigns a Profile to the offered work.
+ */
 @Unique("unique_act_slot_role_map", ["item", "role"])
 @Entity("activity_slot_role", {schema: "surveyor"})
 export class ActivitySlotRole extends NumericBase implements ParentItemRelation {

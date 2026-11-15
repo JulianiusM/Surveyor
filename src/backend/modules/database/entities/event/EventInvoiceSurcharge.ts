@@ -14,14 +14,21 @@
  * limitations under the License.
  */
 
+/**
+ * Maps participant-specific signed adjustments used while planning and calculating an invoice pool.
+ * A positive amount is an extra charge and a negative one a rebate, accompanied by a required note.
+ * Finance operations determine eligibility, payer coverage and whether the shared total is offset.
+ */
+
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {NumericBase} from '../abstract/NumericBase';
+import {NumericBase} from '../abstract/tracking';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 
 /**
- * Signed adjustment assigned to a participant. Negative amounts are rebates.
- * This is paid only by the participant (or their covering payer) rather than split evenly.
+ * Stores a numeric adjustment linked to the actual pool and registration with cascading lifetimes.
+ * subtractFromPool independently controls the shared-pool offset; the amount is not automatically
+ * split across other participants merely because it belongs to the pool.
  */
 @Entity("event_invoice_surcharges", {schema: "surveyor"})
 export class EventInvoiceSurcharge extends NumericBase {

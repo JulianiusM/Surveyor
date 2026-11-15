@@ -1,12 +1,18 @@
-import type {
-    InvoiceWorkflowsInvoiceContext as InvoiceContext, InvoiceSubmissionCase,
-} from '../../src/types/TestInvoiceTypes';
-import type {TestSqlQueryMatcher} from '../../src/types/TestMigrationTypes';
-import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/retention';
-import {savePoolTakeovers} from '../../src/backend/modules/invoice/takeovers';
-import {invoiceSettledShareImpact} from '../../src/backend/modules/invoice/coverage';
-import * as invoiceOperations from '../../src/backend/modules/invoice/invoiceOperations';
-import * as poolOperations from '../../src/backend/modules/invoice/poolOperations';
+/**
+ * Exercises native invoice evidence/review/retention and pool calculation/settlement workflows on actual ORM rows.
+ * Historical migration stories retain physical definitions and existing ledgers; later cases distinguish current
+ * inputs, applied snapshots, signed payments/refunds, participant allocation and staged coverage notices. Real SQL
+ * schedules coordinate competing writers, while only external mail delivery is replaced. Literal accounting oracles
+ * complement saved-row comparisons; seeded legacy snapshots are explicit fixture conditions, not installed-data inspection.
+ */
+
+import type {InvoiceWorkflowsInvoiceContext as InvoiceContext, InvoiceSubmissionCase} from '../../src/types/tests/TestInvoiceTypes';
+import type {TestSqlQueryMatcher} from '../../src/types/tests/TestMigrationTypes';
+import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/proofs/retention';
+import {savePoolTakeovers} from '../../src/backend/modules/invoice/operations/takeovers';
+import {invoiceSettledShareImpact} from '../../src/backend/modules/invoice/calculation/coverage';
+import * as invoiceOperations from '../../src/backend/modules/invoice/operations/invoiceOperations';
+import * as poolOperations from '../../src/backend/modules/invoice/operations/poolOperations';
 import {Request} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,6 +74,8 @@ async function createInvoiceContext(title: string, subtractPersonalInvoices?: bo
     return {event, poolId};
 }
 
+/** Create exclusively owned proof bytes and submit them through the native participant operation, returning its saved invoice ID.
+ * Track only the newly written file; production input/proof validation, persistence and confirmation preparation remain intact. */
 async function submitInvoice(context: InvoiceContext, submission: InvoiceSubmissionCase = createInvoiceSubmissionCase()): Promise<number> {
     await fs.promises.mkdir(path.dirname(submission.proofPath), {recursive: true});
 
@@ -98,10 +106,12 @@ async function prepareInvoiceFixture(): Promise<void> {
     calculationThird = await persistIntegrationProfile({name: 'Calculation third participant'});
 }
 
+/** Run schema and shared-actor setup as one tracked operation, preserving its existing hook budget. */
 beforeAll(async () => {
     await withIntegrationDatabaseFixture(prepareInvoiceFixture)();
 }, 120_000);
 
+/** Drain previous work, isolate mail observations and prepare only the concurrency story's genuinely calculated predecessor. */
 beforeEach(async ({task}) => {
     await drainIntegrationDatabaseFixtures();
     sendEmail.mockClear();
@@ -117,6 +127,7 @@ beforeEach(async ({task}) => {
     }
 });
 
+/** Drain owned work and best-effort remove tracked proofs; nested finalizers retain database-close and mail-restoration attempts. */
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
     try {
@@ -127,7 +138,11 @@ afterAll(async () => {
     }
 });
 
+/** Register actual migration refusal/upgrade rehearsals before later stories introduce unrelated schema fixture state. */
 describe('historical finance migrations before unrelated fixture state', () => {
+
+    /** Refuse factor downgrade with a current saved calculation, then repeat upgrade without changing paid shares or other pool evidence.
+     * Compare complete reloaded ledgers as well as identities/flags so retry cannot silently reset settlement. */
     it('refuses factor rollback on current calculations and preserves closed shares and payments through upgrade retries', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createCalculationContext('Migration preservation');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -157,6 +172,8 @@ describe('historical finance migrations before unrelated fixture state', () => {
         }
     }));
 
+    /** Refuse snapshot downgrade with current settlement evidence and retain payments through repeated upgrade/recalculation.
+     * Separately seed a genuine no-snapshot legacy baseline and require local-input rollback refusal without mutating that evidence. */
     it('retains current settlement evidence and rejects rollback of a deliberate migrated legacy baseline', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId} = await createCalculationContext('Settlement migration');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -212,6 +229,8 @@ describe('historical finance migrations before unrelated fixture state', () => {
         }
     }));
 
+    /** Round-trip the rounding migration around a deliberately older snapshot and compare one-time revision/staleness changes.
+     * Saved shares remain intact until deliberate recalculation publishes the current setting and carried payment credit. */
     it('migrates rounding once without rewriting settlements or declaring a legacy snapshot current', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId} = await createCalculationContext('Rounding migration');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -255,7 +274,11 @@ describe('historical finance migrations before unrelated fixture state', () => {
     }));
 });
 
+/** Register real participant submission/review/proof lifetimes, with SMTP substitution only at the delivery boundary. */
 describe('invoice review and retention workflows', () => {
+
+    /** Hold external confirmation mail and require the native submission to return its actual NEW invoice before delivery settles.
+     * A bounded completion observation preserves failure while cleanup releases/drains any still-owned submission. */
     it('completes submission while the confirmation email is still pending', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Slow confirmation');
         const delivery = Promise.withResolvers<void>();
@@ -280,6 +303,8 @@ describe('invoice review and retention workflows', () => {
         }
     }));
 
+    /** Submit real proof/evidence and reload its NEW invoice, then inspect the confirmation requested from the external mail boundary.
+     * Saved amount/description and independent recipient/receipt literals protect both history and message preparation. */
     it('confirms a participant invoice submission by email', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Submission confirmation');
         const submission = createInvoiceSubmissionCase();
@@ -302,6 +327,8 @@ describe('invoice review and retention workflows', () => {
         );
     }));
 
+    /** Approve a submitted invoice with separate amount/description corrections and reload effective pool totals.
+     * Original evidence stays saved, while the notification reflects the actual accepted override. */
     it('accepts organizer corrections and emails the effective invoice amount', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Accepted correction');
         const invoiceId = await submitInvoice(context);
@@ -338,6 +365,8 @@ describe('invoice review and retention workflows', () => {
         );
     }));
 
+    /** Reject real submitted evidence and require saved rejection history plus continued access to its proof bytes.
+     * The participant notification must carry the organizer's actual reason rather than deleting or replacing the original invoice. */
     it('retains a rejected invoice, its proof, and the organizer reason in history', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Rejected invoice');
         const submission = createInvoiceSubmissionCase();
@@ -371,6 +400,8 @@ describe('invoice review and retention workflows', () => {
         );
     }));
 
+    /** Create independent older/newer Event evidence and invoke actual retention at an explicit reference instant.
+     * Only the expired invoice and its owned proof disappear; newer saved evidence remains readable. */
     it('deletes invoice records and proofs once the configured event retention window passes', withIntegrationDatabaseFixture(async () => {
         const expiredContext = await createInvoiceContext('Expired invoice');
         const retainedContext = await createInvoiceContext('Retained invoice');
@@ -433,7 +464,11 @@ async function createTakeoverContext(title: string) {
     return {...context, third, thirdId};
 }
 
+/** Register allocation-scope cleanup with real historical dependent rows and independently retained invoices/attendance. */
 describe('pool assignment adjustment cleanup', () => {
+
+    /** Seed historical out-of-scope dependents through real DBAL, then clear the final explicit allocation through the feature.
+     * Empty membership must prune coverage/adjustments without falling back to all Event members or deleting invoice/attendance evidence. */
     it('prunes seeded stale takeovers and surcharges when the final explicit assignment is cleared', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId, invoiceId} = await createCalculationContext('Final explicit allocation');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [firstId], []);
@@ -441,6 +476,8 @@ describe('pool assignment adjustment cleanup', () => {
 
         // Reproduce historical stale dependents with real ORM rows. Ordinary business
         // admission correctly rejects adding these for the now unassigned second member.
+
+        /** Persist only the deliberate stale dependency condition on the actual transaction manager, bypassing normal feature admission. */
         await AppDataSource.transaction(async function seedHistoricalAllocation(manager) {
             await invoiceService.insertTakeovers(poolId, [{payerId: firstId, beneficiaryId: secondId}], manager);
             await invoiceService.saveSurcharge(poolId, secondId, -3, 'Historical unassigned rebate', false, manager);
@@ -462,6 +499,8 @@ describe('pool assignment adjustment cleanup', () => {
             .toEqual([firstId, secondId].sort((left, right) => left - right));
     }));
 
+    /** Reduce a real three-member allocation after coverage and signed adjustments have been saved.
+     * Eligible dependent rows retain their physical identities/content; only removed-member dependents are pruned. */
     it('retains eligible adjustment rows and prunes only dependencies outside the new allocation', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId, thirdId, invoiceId} = await createTakeoverContext('Retained explicit allocation');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [firstId, secondId, thirdId], []);
@@ -492,7 +531,11 @@ describe('pool assignment adjustment cleanup', () => {
     }));
 });
 
+/** Register coverage planning/application/rollback and known/unknown legacy provenance with actual committed ledgers. */
 describe('staged takeover notifications', () => {
+
+    /** Disable participant submissions and reject participant coverage at both adapter/locked feature boundaries.
+     * Authorized organizer planning remains valid before first calculation and sends its immediate relationship notices once. */
     it('blocks participant coverage changes while participant invoices are disabled but immediately applies organizer planning edits', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Organizer invoice coverage');
         const open = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -518,6 +561,8 @@ describe('staged takeover notifications', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.status).toBe('CLOSED');
     }));
 
+    /** Save open-pool coverage with duplicate beneficiary input, then repeat its equivalent request and calculate.
+     * Only the first relationship change requests notices; the applied snapshot retains the same deduplicated pair without replay. */
     it('notifies open-pool edits immediately once and does not replay them at first calculation', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Immediate coverage');
         sendEmail.mockClear();
@@ -541,6 +586,8 @@ describe('staged takeover notifications', () => {
             .toEqual([{payerRegistrationId: firstId, beneficiaryRegistrationId: secondId}]);
     }));
 
+    /** Stage repeated coverage edits after closure without replacing frozen shares/snapshot or requesting mail.
+     * Recalculation must publish the final pair before notification observers reload it, and unchanged recalculation sends no repeat. */
     it('keeps closed edits pending and sends only the final applied delta after the calculation commits', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Deferred coverage');
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'EQUAL', sendCalculationEmails: false});
@@ -562,8 +609,14 @@ describe('staged takeover notifications', () => {
 
         // Observe the public DBAL at the mail boundary: each recipient sees the committed snapshot.
         const observations: Promise<EventInvoicePool | null>[] = [];
+
+        /** Begin a real public DBAL read at each external notification request and retain its snapshot for post-operation assertions. */
         function observeCommittedNotice(): Promise<void> {
-            observations.push(invoiceService.getPoolWithInvoices(poolId));
+            const observation = invoiceService.getPoolWithInvoices(poolId);
+            observations.push(observation);
+
+            // Observe early rejection immediately; the unchanged Promise remains the later assertion's actual outcome.
+            void observation.catch(() => undefined);
             return Promise.resolve();
         }
         sendEmail.mockImplementation(observeCommittedNotice);
@@ -580,6 +633,9 @@ describe('staged takeover notifications', () => {
                 expect(committed!.shares[0]).toMatchObject({registrationId: firstId, baseShareAmount: 100});
             }
         } finally {
+
+            // Every started read belongs to this case even when recalculation or a preceding assertion rejects.
+            await Promise.allSettled(observations);
             sendEmail.mockResolvedValue(undefined);
         }
 
@@ -589,6 +645,8 @@ describe('staged takeover notifications', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Stage equivalent remove/readd coverage and later roll back a real pending removal after recording settlement.
+     * Neither no-op application nor rollback sends notices, and restoring inputs preserves current paid shares/snapshot. */
     it('does not notify remove-and-readd changes or rollback, and preserves current settlement records', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Coverage rollback');
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
@@ -619,6 +677,8 @@ describe('staged takeover notifications', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Remove, restore and finally reassign a beneficiary before recalculation, retaining only the final applied delta.
+     * Old payer, new payer and beneficiary each receive one coherent relationship notice with the actual organizer attribution. */
     it('notifies final reassignment once per recipient without reporting intermediate staged responsibilities', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId, thirdId, third} = await createTakeoverContext('Reassigned coverage');
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
@@ -653,6 +713,8 @@ describe('staged takeover notifications', () => {
             .toEqual([{payerRegistrationId: thirdId, beneficiaryRegistrationId: secondId}]);
     }));
 
+    /** Change coverage after preview and reject recalculation using that old revision.
+     * Saved shares/snapshot stay applied, current inputs remain pending and no speculative relationship notice is requested. */
     it('does not apply or notify staged coverage from an outdated preview', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Stale coverage preview');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -670,6 +732,8 @@ describe('staged takeover notifications', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Explicitly model an installation with saved shares but no historical snapshot, then apply current coverage.
+     * The new snapshot records actual current pairs without inventing an earlier applied delta to notify. */
     it('establishes a legacy snapshot without guessing historic applied coverage or sending speculative notices', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Legacy coverage');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -685,6 +749,8 @@ describe('staged takeover notifications', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Remove only the older snapshot's explicit coverage list while retaining its numeric contribution provenance.
+     * Both rollback and later recalculation must resolve those proved applied pairs, preserving shares and notifying only actual removal. */
     it('uses frozen contribution attribution when a legacy snapshot lacks its explicit takeover list', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Legacy attributed coverage');
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
@@ -722,6 +788,8 @@ describe('staged takeover notifications', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationSnapshot!.takeovers).toEqual([]);
     }));
 
+    /** Remove both historical coverage sources from an explicit legacy snapshot and stage a current pair.
+     * Rollback must refuse before mutation; a new calculation may establish current evidence without speculative historical notices. */
     it('does not guess applied coverage from a legacy snapshot that has neither saved coverage source', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Legacy missing evidence');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -749,6 +817,8 @@ describe('staged takeover notifications', () => {
     }));
 });
 
+/** Persist one Profile/registration per supplied stay length and an actual nights-based pool with an accepted fixed cost.
+ * Return real registration IDs in input order so independent numeric literals can address distinct saved calculation classes. */
 async function createRosterCalculationContext(title: string, nights: number[]) {
     const eventId = await createIntegrationEvent(organizer.id, title, nights.length);
     await eventService.updateEventDates(eventId, '2027-06-01', '2027-06-05');
@@ -769,7 +839,11 @@ async function createRosterCalculationContext(title: string, nights: number[]) {
     return context;
 }
 
+/** Register signed correcting-credit lifetimes and mandatory notices independently of optional bulk/coverage notifications. */
 describe('retained settled share responsibility', () => {
+
+    /** Exempt or cover a genuinely settled payer, preview/apply its signed correcting credit and settle the resulting transfer.
+     * Literal positive/refund paths check marker cleanup, retained-versus-removed zero rows and repeated no-op silence. */
     it.each([
         {change: 'exempt', refunded: false, sendEmails: false},
         {change: 'covered', refunded: false, sendEmails: false},
@@ -884,6 +958,8 @@ describe('retained settled share responsibility', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Apply one paid-to-exempt responsibility change while requesting optional bulk mail too.
+     * The affected payer receives exactly its mandatory financial notice, while only the other recipient gets ordinary calculation mail. */
     it('deduplicates the mandatory responsibility notice when bulk calculation mail is enabled', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId} = await createCalculationContext('Bulk responsibility deduplication', false);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -907,6 +983,8 @@ describe('retained settled share responsibility', () => {
             && call[1] === 'Your invoice pool recalculated')).toHaveLength(1);
     }));
 
+    /** Carry a recorded negative refund through coverage and payer reassignment, then repay its correcting balance.
+     * Required financial history/notices persist only while credit remains active; later relationship changes cannot resurrect them. */
     it('notifies a refunded payer during active-credit reassignment and clears the marker after repayment', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId, thirdId} = await createTakeoverContext('Retained refund reassignment');
 
@@ -968,7 +1046,11 @@ describe('retained settled share responsibility', () => {
     }));
 });
 
+/** Register persisted numeric classes, current-input revisions, signed settlement, read-only preview and deliberate rollback/recalculation. */
 describe('invoice pool factors, rebates, and recalculation', () => {
+
+    /** Persist a mixed-stay roster with weighted factors, exemption, signed adjustments and combined payers.
+     * Independently derived upward-rounded literals check the real input mapping and committed money/snapshot, complementing pure calculator tests. */
     it('persists the mixed-stay roster calculation, covered shares and exemption with upward rounding', withIntegrationDatabaseFixture(async () => {
 
         // Numeric permutations run against the pure production calculator. This representative
@@ -1018,6 +1100,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.shares.reduce((sum, share) => sum + Math.round(share.shareAmount * 100), 0)).toBe(Math.round(expected.net * 100));
     }), 30_000);
 
+    /** Reject invalid factor precision/range, calculate actual shares and distinguish blocked participant edits from organizer rebates.
+     * Invoice reimbursement leaves calculation inputs unchanged, while a real adjustment/deletion invalidates later allocation. */
     it('validates factors and signed rebates and keeps participant changes closed after calculation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Validated adjustments');
         for (const factor of [-1, NaN, Infinity, 1001, 1.00001]) {
@@ -1047,10 +1131,14 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.needsRecalculation).toBeTruthy();
     }));
 
+    /** Change attendance and add a real registrant after saving a nondefault participant factor and calculated pool.
+     * Existing factor identity/value survives, new/default members receive factor one and the calculation becomes pending. */
     it('gives default factors to new participants without resetting existing factors on attendance updates', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Default factors');
         await poolOperations.saveInvoicePoolAssignments(poolId, true, true, false, [], [], {[firstId]: 1.5});
         await eventPoolController.closePool(event, poolId);
+
+        // New registration and an existing member's attendance edit must not rebuild saved nondefault factors.
         const extra = await persistIntegrationProfile({name: 'Late factor participant'});
         await registerEventAttendance(event.id, extra, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         await eventService.register(event.id, '2027-06-01', '2027-06-02', participant.id);
@@ -1062,6 +1150,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.assignments.find((assignment) => ![firstId, secondId].includes(assignment.registrationId))!.factor).toBe(1);
     }));
 
+    /** Apply independent weighted costs, redistributed/additional adjustments and personal credit, then combine payer responsibility.
+     * Literal saved amounts check each accounting class; toggling credit afterward changes only its actual credit contribution. */
     it('combines weighted base costs, redistributed adjustments, additional rebates, credits, and takeovers', withIntegrationDatabaseFixture(async () => {
         const context = await createCalculationContext('Weighted adjustments');
         const {firstId, secondId, poolId, event} = context;
@@ -1071,6 +1161,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.savePoolSurcharge(poolId, firstId, 10, 'Extra service', false);
         await poolOperations.savePoolSurcharge(poolId, secondId, -5, 'Organizer rebate', false);
 
+        // The first applied ledger keeps weighted base, redistributed amounts, extra charges and personal credit distinct.
         await eventPoolController.closePool(event, poolId);
         let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool).toMatchObject({invoiceAmount: 100, payableAmount: 90, additionalAmount: 5, totalAmount: 105});
@@ -1082,6 +1173,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         });
         expect(pool.shares.find((share) => share.registrationId === secondId)!.note).toContain('Rebate');
 
+
+        // Staged coverage leaves those saved rows until a new calculation combines responsibility under one payer.
         await savePoolTakeovers(poolId, firstId, [secondId], true);
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool.needsRecalculation).toBeTruthy();
@@ -1101,6 +1194,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             invoiceCreditAmount: 0, shareAmount: 105});
     }));
 
+    /** Calculate actual TIME_BASED/NIGHTS factor variants against independent rounded-cent expectations.
+     * Reloaded share amounts and their summed cents protect persisted weighting/rounding rather than a copied calculator result. */
     it.each([
         ['TIME_BASED', 64.29, 35.72],
         ['NIGHTS', 60, 40],
@@ -1115,6 +1210,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.shares.reduce((sum, share) => sum + Math.round(share.shareAmount * 100), 0)).toBe(Math.round((firstAmount + secondAmount) * 100));
     }));
 
+    /** Stage invalid zero-weight inputs after closure while retaining payable saved shares and current settlement edits.
+     * Failed recalculation preserves that ledger; corrected factors deliberately replace it with carried credit and current unpaid remainders. */
     it('preserves saved shares after edits, allows payments, and keeps the closed calculation on failure', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Closed editing');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -1124,6 +1221,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const firstShareId = pool.shares.find((share) => share.registrationId === firstId)!.id;
         await poolOperations.recordShareSettlement(poolId, firstShareId, true);
 
+        // Invalid current weights cannot erase the last calculated payable rows or prevent settlement marker changes.
         await eventPoolController.updatePoolAssignments(event, poolId, {
             assignAll: true, subtractPersonalInvoices: false, participantFactors: {[firstId]: 0, [secondId]: 0},
         });
@@ -1137,6 +1235,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await expect(eventPoolController.recalculatePool(event, poolId)).rejects.toThrow('positive factor');
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares.some((share) => share.isPaid)).toBeTruthy();
 
+        // Once current weights are valid, replacement carries the actual prior payment into a new unpaid remainder.
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await eventPoolController.recalculatePool(event, poolId);
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -1150,6 +1249,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.needsRecalculation).toBeTruthy();
     }));
 
+    /** Save rounding=false and a later settings patch omitting that field, then reject the old reviewed revision.
+     * Fresh preview/application must preserve the chosen setting and independent downward cent/rounding-difference literals. */
     it('persists a rounding change, invalidates an earlier preview, and preserves its value when omitted from later settings', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Pool rounding setting');
         await poolOperations.saveInvoicePoolSettings(poolId, 'TIME_BASED');
@@ -1157,6 +1258,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(before.roundUpShares).toBeTruthy();
+
+        // Persist an explicit rounding choice, then omit it from an unrelated patch before challenging the old preview.
         const oldPreview = await eventPoolController.previewPool(event, poolId);
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'TIME_BASED', roundUpShares: false});
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'TIME_BASED', description: 'Rounding retained'});
@@ -1165,6 +1268,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(stale.needsRecalculation).toBeTruthy();
         expect(stale.shares).toEqual(before.shares);
         await expect(eventPoolController.recalculatePool(event, poolId, {expectedRevision: oldPreview.revision, sendEmails: false})).rejects.toThrow(/changed|revision|out of date/i);
+
+        // Independent rounded-cent literals check the newly reviewed projection before it becomes the saved snapshot.
         const preview = await eventPoolController.previewPool(event, poolId);
         expect(preview.roundUpShares).toBe(false);
         expect(preview.shares.find(share => share.registrationId === firstId)!.baseShareAmount).toBe(64.28);
@@ -1177,6 +1282,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(recalculated.calculationSnapshot!.settings.roundUpShares).toBe(false);
     }));
 
+    /** Record successive real payments across factor/adjustment changes and repeat calculations without adding credit twice.
+     * Undo uses only the current saved share's settlement marker, retaining earlier carried transfers and the correct remaining total. */
     it('carries settled payments once across repeated recalculations and only undoes the current payment', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Cumulative payments', false);
         await eventPoolController.closePool(event, poolId);
@@ -1213,6 +1320,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(finalPool.outstandingAmount).toBe(50);
     }));
 
+    /** Recalculate paid positive/refund cases with changed factors twice and require the new nonzero remainder to be unpaid.
+     * Individual/list ORM projections and actual physical paid columns must agree on marker/timestamp clearing. */
     it.each([false, true])('persists a nonzero recalculated remainder as unpaid after signed settlement (invoice credit=%s)', withIntegrationDatabaseFixture(async (subtractPersonalInvoices) => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Persisted remainder state', subtractPersonalInvoices);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -1224,6 +1333,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             [secondId]: subtractPersonalInvoices ? 1.5 : 0.5,
         });
 
+        // Repeat the same projection and inspect both ORM reads and physical marker bytes after each commit.
         for (let calculation = 0; calculation < 2; calculation++) {
             await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
             const share = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((row) => row.registrationId === firstId)!;
@@ -1241,6 +1351,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         }
     }));
 
+    /** Compare individual and Event-list DBAL graph loading with an explicit real joined ORM read after calculation/payment/pending edits.
+     * Normalize only row encounter order; calculation evidence, dependent identities and hydrated registration relationships must match. */
     it('loads complete calculation and payment relations consistently for individual pools and event lists', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Pool relation loading');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
@@ -1252,6 +1364,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.recordShareSettlement(poolId, beforePayment.shares[0].id, true);
         await poolOperations.savePoolSurcharge(poolId, secondId, 1, 'Pending input', false);
 
+        // Independent load strategies must hydrate the same complete current inputs and frozen paid ledger.
         const loaded = (await invoiceService.getPoolWithInvoices(poolId))!;
         const listed = (await invoiceService.listPools(event.id)).find((pool) => pool.id === poolId)!;
         const joined = (await AppDataSource.getRepository(EventInvoicePool).findOne({
@@ -1261,6 +1374,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
                 surcharges: {registration: true}, takeovers: {payerRegistration: true, beneficiaryRegistration: true},
             },
         }))!;
+
+        /** Project the same financial fields and stable dependent-row order from each independently loaded graph. */
         const normalize = (pool: EventInvoicePool) => ({
             eventId: pool.eventId, calculationRevision: pool.calculationRevision,
             needsRecalculation: pool.needsRecalculation, calculationSnapshot: pool.calculationSnapshot,
@@ -1281,8 +1396,12 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(loaded.takeovers[0].beneficiaryRegistration.id).toBe(secondId);
     }));
 
+    /** Keep creation's personal-credit default, record real negative payouts and change factors across repeated calculations.
+     * Independent signed literals distinguish another refund from money the participant must repay. */
     it('carries signed payouts and distinguishes a further refund from an amount to pay back', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Signed payout history');
+
+        /** Reload this participant's current share after each actual calculation or settlement, avoiding an obsolete row identity. */
         const firstShare = async () => (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
 
         // This case intentionally keeps creation's omitted credit=true default.
@@ -1302,12 +1421,16 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(await firstShare()).toMatchObject({baseShareAmount: 75, invoiceCreditAmount: 100, paymentCreditAmount: -75, shareAmount: 50});
     }));
 
+    /** Remove a genuinely paid participant from current explicit allocation and calculate the remaining member's responsibility.
+     * The removed payer retains only its own correcting credit/refund, unchanged by another identical calculation. */
     it('retains the actual payer\'s payment when removed from allocation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Paid allocation removal');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
         let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         await poolOperations.recordShareSettlement(poolId, pool.shares.find((share) => share.registrationId === firstId)!.id, true);
+
+        // Clearing the payer's current allocation cannot transfer its recorded payment to the remaining member.
         await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [secondId], []);
         await eventPoolController.recalculatePool(event, poolId);
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -1322,6 +1445,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             .toMatchObject({paymentCreditAmount: 50, shareAmount: -50});
     }));
 
+    /** Settle the only allocated participant, then deliberately clear every current assignment.
+     * Preview/application must retain a credit-only refund and aggregate credit even though no ordinary allocation remains. */
     it('keeps a credit-only refund when every participant is removed from a fully settled allocation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createInvoiceContext('Empty settled allocation');
         const registrationId = (await eventService.getRegistrationFor(participant.id, event.id))!.id;
@@ -1332,6 +1457,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.recordShareSettlement(poolId, calculated.shares[0].id, true);
         await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [], []);
 
+        // An empty allocation still needs the actual recorded transfer's correcting refund row.
         const preview = await eventPoolController.previewPool(event, poolId);
         expect(preview.shares).toHaveLength(1);
         expect(preview.shares[0]).toMatchObject({registrationId, baseShareAmount: 0, paymentCreditAmount: 10, shareAmount: -10});
@@ -1343,10 +1469,14 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(refunded.creditAmount).toBe(10);
     }));
 
+    /** Omit factors from a later assignment save and add a redistributed adjustment exceeding counted invoices.
+     * Saved factors remain authoritative and independently expected negative distributable/share values must not be clamped away. */
     it('retains factors during assignment updates and recalculates signed shared totals without clamping', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Signed shared total');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
+
+        // Redistributing more than counted cost deliberately makes the shared distributable amount negative.
         await eventPoolController.addPoolSurcharge(event, poolId, {registrationId: firstId, amount: 120, note: 'Expense assigned directly', subtractFromPool: true});
         await eventPoolController.closePool(event, poolId);
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -1356,12 +1486,16 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.assignments.find((assignment) => assignment.registrationId === firstId)!.factor).toBe(1.5);
     }));
 
+    /** Approve a previously pending real invoice after a pool calculation and inspect its pending marker plus unchanged applied share.
+     * Only deliberate recalculation may include that newly counted cost in saved remaining amounts. */
     it('requires recalculation when an invoice is approved after the pool has closed', withIntegrationDatabaseFixture(async () => {
         const context = await createCalculationContext('Late invoice review');
         const {poolId, event, firstId} = context;
         const pendingId = await submitInvoice(context, createInvoiceSubmissionCase({amount: 20}));
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
+
+        // Count a real pending invoice only after the first ledger has frozen its earlier cost inputs.
         await invoiceOperations.acceptSavedInvoice(poolId, pendingId);
         const stale = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(stale.needsRecalculation).toBeTruthy();
@@ -1370,17 +1504,23 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!.shareAmount).toBe(60);
     }));
 
+    /** Change actual settings after calculation and call the commit operation with its earlier revision.
+     * Reject before replacing saved share identities, retaining the true pending-input invalidation. */
     it('rejects stale calculation revisions without replacing shares or losing invalidation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createCalculationContext('Concurrent edit');
         await eventPoolController.closePool(event, poolId);
         const snapshot = (await invoiceService.getPoolWithInvoices(poolId))!;
         await poolOperations.saveInvoicePoolSettings(poolId, 'NIGHTS');
+
+        // An old revision may not publish even an empty replacement after actual current inputs have changed.
         await expect(poolOperations.commitPoolCalculation(poolId, [], [], true, snapshot.calculationRevision)).rejects.toThrow('inputs changed');
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool.needsRecalculation).toBeTruthy();
         expect(pool.shares.map((share) => share.id)).toEqual(snapshot.shares.map((share) => share.id));
     }));
 
+    /** Preview changed factors/rebate after a recorded payment and compare the entire saved financial boundary before/after the read.
+     * Applying that reviewed revision must persist the exact projected accounting components without optional mail. */
     it('previews without changing shares or payments and commits the same projected remaining amounts', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Read-only preview');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -1392,6 +1532,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         sendEmail.mockClear();
 
+        // Preview is read-only even when settlement credit and pending current inputs differ from saved shares.
         const preview = await eventPoolController.previewPool(event, poolId);
         const afterPreview = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(preview.revision).toBe(before.calculationRevision);
@@ -1405,6 +1546,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(afterPreview.needsRecalculation).toBe(before.needsRecalculation);
         expect(sendEmail).not.toHaveBeenCalled();
 
+        // Deliberate application uses that exact reviewed revision and persists each projected financial component.
         await eventPoolController.recalculatePool(event, poolId, {expectedRevision: preview.revision, sendEmails: false});
         const committed = (await invoiceService.getPoolWithInvoices(poolId))!;
         for (const projected of preview.shares) {
@@ -1419,6 +1561,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Record settlement after preview and reject calculation/notification attempts carrying its old revision.
+     * Current saved IDs, paid marker and calculation validity remain intact, with no obsolete mail request. */
     it('rejects a preview revision after a payment changes, preserving the newly recorded settlement', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId} = await createCalculationContext('Payment after preview');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -1426,6 +1570,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const preview = await eventPoolController.previewPool(event, poolId);
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         const first = pool.shares.find((share) => share.registrationId === firstId)!;
+
+        // Settlement advances current-value comparison even though it does not invalidate the saved allocation.
         await poolOperations.recordShareSettlement(poolId, first.id, true);
         await expect(eventPoolController.recalculatePool(event, poolId, {expectedRevision: preview.revision}))
             .rejects.toThrow(/changed|preview|revision/i);
@@ -1439,6 +1585,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Change every pool-local settings/allocation/adjustment family after calculation and record a current payment.
+     * Reviewed rollback restores the applied inputs while retaining saved shares, current settlement and numeric explanation silently. */
     it('restores the last calculated pool settings and allocations without replacing shares or current payments', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Rollback local changes');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
@@ -1446,6 +1594,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await savePoolTakeovers(poolId, firstId, [secondId], true);
         await eventPoolController.closePool(event, poolId);
         const calculated = (await invoiceService.getPoolWithInvoices(poolId))!;
+
+        // Change only pool-owned input families before recording a current payment on the still-applied ledger.
         await poolOperations.saveInvoicePoolSettings(poolId, 'NIGHTS', 'Changed description', false, false);
         await poolOperations.saveInvoicePoolAssignments(poolId, true, false, true, [firstId], [firstId], {[firstId]: 2});
         await poolOperations.deletePoolSurcharge(poolId, calculated.surcharges[0].id);
@@ -1454,6 +1604,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         sendEmail.mockClear();
 
+        // Restore reviewed pool-local values without replacing paid rows or sending calculation notices.
         await eventPoolController.rollbackPoolChanges(event, poolId, {expectedRevision: before.calculationRevision});
         const restored = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(restored).toMatchObject({
@@ -1479,6 +1630,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(sendEmail).not.toHaveBeenCalled();
     }));
 
+    /** Change local inputs plus external attendance and counted invoices, then roll back only the pool-owned inputs.
+     * External truth and frozen shares/explanation survive, so the restored calculation correctly remains pending. */
     it('keeps external attendance and approved invoices when rolling back pool edits and remains stale', withIntegrationDatabaseFixture(async () => {
         const context = await createCalculationContext('Rollback with external changes');
         const {poolId, event, firstId} = context;
@@ -1503,6 +1656,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(restored.shares).toEqual(before.shares);
     }));
 
+    /** Toggle saved calculation-mail preference and exercise opposite per-operation overrides.
+     * Delivery requests follow each deliberate override without rewriting the persisted preference for later calculations. */
     it('honors the saved calculation-email preference and an explicit override for one calculation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createCalculationContext('Optional calculation emails');
         expect((await invoiceService.getPoolWithInvoices(poolId))!.sendCalculationEmails).toBeTruthy();
@@ -1522,6 +1677,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.sendCalculationEmails).toBeTruthy();
     }));
 
+    /** Notify a stale-but-applied paid ledger, then recalculate and notify its new remaining balance.
+     * Messages must describe their actual saved state; notification alone cannot replace shares, revisions or settlement. */
     it('resends saved settled and remaining balances without recalculating or undoing payment records', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Manual settlement emails');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
@@ -1556,6 +1713,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         });
     }));
 
+    /** Hold a real factor writer after its pool lock and observe the attendance writer attempting that same lock before release.
+     * Both current values must survive serialization and deliberately recalculate together; cleanup drains actual transactions. */
     it(concurrentAttendanceCase, withIntegrationDatabaseFixture(async () => {
         if (!concurrentAttendanceContext) throw new Error('Concurrent attendance predecessor was not prepared');
         const {poolId, event, firstId} = concurrentAttendanceContext;

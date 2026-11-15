@@ -14,9 +14,15 @@
  * limitations under the License.
  */
 
-import type {SettingCoercion, SettingEnvironmentEntry, Settings} from '../../types/SettingsTypes';
+/**
+ * Owns runtime settings defaults, CSV names/coercion and the existing environment precedence.
+ * Dotenv selection occurs at import; explicit store.read initializes effective settings before
+ * database/application consumers start. Operational budgets are validated after overlays, while
+ * the public API shell selects its own small projection rather than exposing this private store.
+ */
 
-// src/settings-csv.ts
+import type {SettingCoercion, SettingEnvironmentEntry, Settings} from '../../types/server/SettingsTypes';
+
 import * as dotenv from 'dotenv';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -361,9 +367,11 @@ function applyEnvOverrides(target: Settings): void {
     }
 }
 
+/** Retain one mutable settings object across explicit reads/writes; callers own startup ordering and must observe initialized before dependent work. */
 export class SettingsStore {
     private readonly _settings: Settings = {...defaults};
 
+    /** Expose this store's actual current settings reference without reading files, applying overlays or implicitly initializing it. */
     get value(): Settings {
         return this._settings;
     }
@@ -416,6 +424,7 @@ export class SettingsStore {
         this._settings.initialized = true;
     }
 
+    /** Serialize only mapped settings to the selected CSV in declaration order, including private values; filesystem failures propagate and no initialization/overlay occurs. */
     async write(file = this._settings.file): Promise<void> {
         const reverse = Object.fromEntries(
             Object.entries(keyMap).map(([csv, key]) => [key, csv])

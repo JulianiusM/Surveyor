@@ -1,3 +1,15 @@
+
+/**
+ * Exercises versioned Survey operations with actual account/Guest Profiles, recurring choices and persisted ballots.
+ * Direct controller calls protect standalone creation, collaborative choice/vote admission, ballot
+ * replacement, generated response shape/privacy, owner-only settings/lifecycle and real Overview cards.
+ * Survey results intentionally disclose participating Profile identities/names while excluding account
+ * and Guest credentials. The guarded schema/actor fixture and tracked case/drain lifecycle retain real
+ * ORM constraints/cascades. These are direct operation tests, not HTTP/browser journeys; sequential
+ * ballot replacement is not claimed as atomic concurrent replacement, and Survey gains no general mask/admin model.
+ */
+
+import type {SurveyCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import * as surveys from '../../src/backend/controller/surveyController';
@@ -13,8 +25,8 @@ import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import {readOverview} from '../../src/backend/controller/userController';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {components} from '../../src/types/api/v1';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
+
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -25,36 +37,90 @@ let owner: Profile;
 let participant: Profile;
 let guest: Profile;
 
+/**
+ * Project the supplied persisted Profile into the SessionLike account branch used by Survey operations.
+ * Use its Guest relation when present, otherwise its existing User relation, retaining the exact Profile.
+ * This constructs no Session store, authentication exchange or cookie; actual account/owner admission
+ * stays with the invoked production operation and is not inferred from a fixture cast.
+ */
 function actor(profile: Profile): SessionLike {
     return {profile, auth: profile.guest ? {guest: profile.guest} : {user: profile.user!}};
 }
 
-function creation(): components['schemas']['SurveyCreateInput'] {
+/**
+ * Build a fresh generated Survey creation input with a fixed title, description and two recurring choices.
+ * Keep Monday/first and Friday/last as explicit independent fixture values rather than deriving them
+ * from the read projection. This helper persists nothing and supplies no sharing masks, Event relation
+ * or ownership decision; the real creation operation owns those feature constraints.
+ */
+function creation(): SurveyCreateInputContract {
     return {title: 'Monthly gathering', description: 'Choose the recurring day', combinations: [
             {weekday: 'MON', nthWeek: '1'}, {weekday: 'FRI', nthWeek: 'LAST'},
         ]};
 }
 
+/**
+ * Create a real standalone Survey for the prepared account owner and return its saved ID.
+ * Use the generated input factory and actual versioned feature creator without an uploaded image.
+ * No repository, transaction or authorization implementation is substituted; production validation/
+ * persistence failures propagate and each caller retains its own Survey/ballot scope.
+ */
 async function fixture(): Promise<string> {
     return (await surveys.createSurvey(creation(), undefined, actor(owner))).id;
 }
 
+/**
+ * Initialize the guarded schema and persist the account owner, account voter and separate Guest/Profile voter.
+ * Use real ORM entities, a fresh Guest token and production-shaped account factory records; no
+ * Survey, ballot or response cache is precomputed. The enclosing tracked hook owns completion and
+ * teardown, with native setup failures preserved rather than replaced by synthetic identity evidence.
+ */
 async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Survey owner'});
     participant = await persistIntegrationProfile({name: 'Account participant'});
+
+    // A real registered Guest/Profile is a distinct collaboration actor, with credentials excluded from result projection.
     const identity = await AppDataSource.getRepository(Guest).save({username: 'Registered guest', token: randomUUID()});
     guest = await AppDataSource.getRepository(Profile).save({name: 'Guest participant', guest: identity});
 }
-beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 120_000);
+beforeAll(
+
+    /**
+     * Invoke the named schema/account/Guest preparation through the existing tracked integration fixture owner.
+     * Await its original promise under the unchanged hook budget so setup remains observable to drain
+     * hooks. This creates the shared actor basis only, without making a request, rendering a Survey or
+     * priming a case's membership/result projection.
+     */
+    async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 120_000);
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
-afterAll(async () => {
-    await drainIntegrationDatabaseFixtures();
-    await closeIntegrationDatabase();
-});
+afterAll(
 
+    /**
+     * Drain every tracked Survey case/setup operation before closing this file's integration datasource.
+     * Real SQL settlement remains awaited on success and failure; no operation is cancelled, retried or
+     * reported passed by teardown. The hook adds no schema reset or filesystem sweep and retains the
+     * next suite's independent responsibility to prepare its guarded fixture.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
+
+/**
+ * Register versioned Survey operations against real standalone Survey, choice, account and Guest persistence.
+ * Cases preserve native recurring choices and ballot replacement while challenging foreign choices, private
+ * result fields, account-only creation, owner-only management and current Overview/lifecycle projections.
+ * Each case retains its own rows and assertions under guarded hooks; this definition installs no HTTP middleware or normalized cutover.
+ */
 describe('versioned Survey production operations', () => {
+
+    /**
+     * Reject unauthenticated creation without increasing the actual Survey count, then create the admitted owner's root.
+     * Compare saved ownership, exact recurring choices and generated view capabilities/empty ballots.
+     * Event linkage, general permission/default masks and administrator fields must remain outside this standalone feature projection.
+     */
     it('creates a standalone survey with recurring choices and no general sharing setup', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(Survey).count();
         await expect(surveys.createSurvey(creation(), undefined, {})).rejects.toMatchObject({status: 401});
@@ -74,6 +140,11 @@ describe('versioned Survey production operations', () => {
         }
     }));
 
+    /**
+     * Compare account and registered Guest collaboration on one persisted Survey while rejecting an anonymous read.
+     * Both admitted actors can add recurring choices and vote but cannot read owner settings.
+     * The actual choice/result reads distinguish collaboration from owner management without introducing a general sharing mask.
+     */
     it('admits account and registered guest combinations without owner management authority', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await expect(surveys.readSurvey(id, {})).rejects.toMatchObject({status: 401});
@@ -88,6 +159,11 @@ describe('versioned Survey production operations', () => {
         expect(await surveyService.getResponsesSorted(id)).toEqual({});
     }));
 
+    /**
+     * Save one valid ballot, then submit a choice belonging to another real Survey.
+     * Require semantic rejection before the original ballot is replaced and verify the foreign Survey remains unanswered.
+     * Independent current reads protect parent scoping and retained persistence, beyond a rejected promise alone.
+     */
     it('rejects a foreign choice before replacing an existing ballot', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const foreignId = await fixture();
@@ -100,6 +176,11 @@ describe('versioned Survey production operations', () => {
         expect(await surveyService.getResponsesSorted(foreignId)).toEqual({});
     }));
 
+    /**
+     * Add a recurring choice as one actor and repeat it from a second actor's potentially stale view.
+     * Exercise the real uniqueness boundary and require the declared conflict identity/status.
+     * Reload all choices to retain the previous collection plus exactly one matching recurrence rather than mocking a duplicate detector.
+     */
     it('identifies an already saved recurring choice as a known rejection while preserving every saved choice', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const combination = {weekday: 'WED', nthWeek: '3'} as const;
@@ -114,6 +195,11 @@ describe('versioned Survey production operations', () => {
         expect(saved.filter(item => item.weekday === 'WED' && item.nthWeek === '3')).toHaveLength(1);
     }));
 
+    /**
+     * Replace one Profile's actual ballot while retaining another Profile's independent answers and named results.
+     * Empty answers clear only the current ballot; the native scoped deletion owner is then exercised against a newly saved response.
+     * These sequential persistence witnesses protect omission/isolation and do not claim atomic concurrent replacement or a revision protocol.
+     */
     it('replaces omitted answers, preserves the other profile and clears an empty ballot', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const [first, second] = (await surveys.readSurvey(id, actor(participant))).data.combinations;
@@ -145,6 +231,11 @@ describe('versioned Survey production operations', () => {
             ]});
     }));
 
+    /**
+     * Save a Guest's real answer and compare the versioned named response with native database result values.
+     * Validate the generated Survey view while retaining the reader's empty own-answer projection.
+     * Profile identity/name disclosure is intentional here; owner/account links, credentials and the actual Guest token must remain absent.
+     */
     it('projects named native results while excluding unrelated account and guest secrets', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const choice = (await surveys.readSurvey(id, actor(guest))).data.combinations[0]!;
@@ -161,6 +252,11 @@ describe('versioned Survey production operations', () => {
         }
     }));
 
+    /**
+     * Move stored Survey ownership to the real Guest Profile and read its admitted duplicate draft.
+     * Require the create-entry journey to redirect and direct creation to reject that Guest despite ownership.
+     * This distinguishes retained owner preview authority from the separate full-account creation policy without inventing a new owner kind.
+     */
     it('admits an owning guest duplicate draft while keeping its eventual creation account-only', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
 
@@ -175,6 +271,11 @@ describe('versioned Survey production operations', () => {
         await expect(surveys.createSurvey(creation(), undefined, actor(guest))).rejects.toMatchObject({status: 403});
     }));
 
+    /**
+     * Persist a uniquely searchable Survey, image reference and a Guest No ballot before reading real owner/participant Overview regions.
+     * Compare standalone card identity, image route and independently allowed lifecycle actions with generated validation.
+     * Archive the root and require its moved owner card while preserving the Guest ballot; No remains participation without ownership or an Event parent.
+     */
     it('projects owned and participating Surveys through the real Overview with migrated standalone actions and images', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const title = `Overview survey ${id}`;
@@ -211,6 +312,11 @@ describe('versioned Survey production operations', () => {
         expect((await surveys.readSurvey(id, actor(guest))).data.ownAnswers).toEqual({[choice.id]: 'no'});
     }));
 
+    /**
+     * Reject nonowner metadata/archive commands, then apply actual owner metadata and explicit archival transitions.
+     * Require undated lifecycle facts while Guest voting and collaborative choice addition remain usable during archival.
+     * Restore without losing the saved ballot and reject automatic scheduling, preserving Survey's standalone lifecycle semantics.
+     */
     it('keeps properties and archive owner-only without suspending participant ballots', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const rootCount = await AppDataSource.getRepository(Survey).count();
@@ -220,6 +326,8 @@ describe('versioned Survey production operations', () => {
         expect(await AppDataSource.getRepository(Survey).findOneByOrFail({id}))
             .toMatchObject({title: 'Updated gathering', ownerId: owner.id});
         expect(await AppDataSource.getRepository(Survey).count()).toBe(rootCount);
+
+        // Archival changes placement while preserving collaborative voting and choice addition on the same saved root.
         await surveys.setSurveyArchived(id, true, actor(owner));
         expect((await surveys.readSurvey(id, actor(guest))).data).toMatchObject({title: 'Updated gathering', archived: true});
         const reference = {type: 'survey' as const, id};
@@ -229,6 +337,8 @@ describe('versioned Survey production operations', () => {
         await surveys.submitSurveyBallot(id, {answers: {[choice.id]: 'yes'}}, actor(guest));
         await surveys.addSurveyCombination(id, {weekday: 'SUN', nthWeek: '4'}, actor(participant));
         expect((await surveys.readSurvey(id, actor(owner))).data.responses).toHaveLength(1);
+
+        // Explicit restore retains the ballot; undated Surveys still cannot acquire an automatic date schedule.
         await surveys.setSurveyArchived(id, false, actor(owner));
         expect((await surveys.readSurvey(id, actor(owner))).data.archived).toBe(false);
         expect((await getArchiveStates([reference])).get(archiveKey(reference)))
@@ -238,6 +348,11 @@ describe('versioned Survey production operations', () => {
         await expect(setAutomaticArchival(reference, {paused: false}, actor(owner))).rejects.toThrow();
     }));
 
+    /**
+     * Persist a Guest answer and verify the versioned string choice ID still refers to a numeric native relation.
+     * Reject the Guest's delete while keeping the root, then delete as owner through the actual operation.
+     * Independent repositories must contain no child choices or responses afterward, proving cascade removal beyond a missing root view.
+     */
     it('deletes only for the owner and cascades survey choices and ballots', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const choice = (await surveys.readSurvey(id, actor(guest))).data.combinations[0]!;

@@ -14,18 +14,24 @@
  * limitations under the License.
  */
 
-// src/backend/modules/database/entities/common/EntityPermissions.ts
-
-/** Persist the active legacy audience permission mask for one typed entity identity.
- * Audience uniqueness and numeric masks remain legacy-engine inputs until the separately authorized coherent conversion. */
+/**
+ * Maps the active legacy audience masks used by the existing permission engine and management flows.
+ * Each typed resource/audience row retains its numeric grant mask. Target permission families are
+ * separate dormant storage until their authorized conversion and coherent reader cutover.
+ */
 
 import {Column, Entity, Index} from 'typeorm';
-import type {Audience} from '../../../../../types/PermissionTypes';
-import type {CombEntityType} from '../../../../../types/UtilTypes';
-import {NumericBase} from '../abstract/NumericBase';
+import type {Audience} from '../../../../../types/server/PermissionTypes';
+import type {CombEntityType} from '../../../../../types/shared/UtilityTypes';
+import {NumericBase} from '../abstract/tracking';
 
 export const ENTITY_PERM_AUDIENCE: Audience[] = ["participant", "guest", "authenticated", "public"];
 
+/**
+ * Stores a numeric audience row unique by entity type, entity ID and legacy audience.
+ * Existing participant/guest/authenticated/public enum spellings remain physical legacy values.
+ * Loading a missing row or zero mask does not create a new stored Deny or normalized policy.
+ */
 @Entity("entity_permissions")
 @Index("uk_entity_perm_audience", ["entityType", "entityId", "audience"], {unique: true})
 export class EntityPermissions extends NumericBase {

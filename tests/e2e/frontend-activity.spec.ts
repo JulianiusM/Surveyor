@@ -1,13 +1,22 @@
-import type {TestHttpRequestAddress} from '../../src/types/TestFrontendTypes';
-import type {Locale} from '../../src/types/LocalizationTypes';
+/**
+ * Exercises the built Activity application through real HTTP fixtures, browser controls and independent saved reads.
+ * Journeys cover creation/duplication, membership and roles, reviewed overlaps, text/slot editing and shared settings.
+ * Document markers and navigation observations distinguish enhanced transitions from reloads; alternate guest contexts
+ * retain separate authority. One recovery case changes only delivery of a genuine detail response, leaving entry and
+ * persistence real. Presentation checks retain selected viewport evidence rather than proving every responsive size.
+ */
+
+import type {TestHttpRequestAddress} from '../../src/types/tests/TestFrontendTypes';
+import type {Locale} from '../../src/types/shared/LocalizationTypes';
 import {patchActivitySlotForE2E, createActivityRoleForE2E} from '../keywords/frontendActivityE2EKeywords';
-import {commandHeadersForE2E, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
+import {commandHeadersForE2E} from '../keywords/transport/http';
+import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {expect, test, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createTranslator} from '../../src/common/localization/translator';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {loginForE2E} from '../keywords/e2eCoreKeywords';
+import {loginForE2E} from '../keywords/identity/commands';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {
@@ -41,6 +50,9 @@ async function selectCreationLocale(page: Page, from: Locale, to: Locale): Promi
 }
 
 for (const width of [390]) {
+
+    /** Inspect real saved schedule/editor surfaces and translate the same unsaved creation controls before discarding them.
+     * Retained element/value checks and browser-error observations complement the selected presentation measurements. */
     test(`shows Activity schedule, participant status and editing dialogs at ${width}px`, async ({page}, info) => {
         test.setTimeout(60000);
         await page.setViewportSize({width, height: 900});
@@ -58,7 +70,7 @@ for (const width of [390]) {
         expect((await page.request.post(`/api/v1/activity-plans/${plan.id}/text-fields`, {headers: await commandHeadersForE2E(page.request), data: {title: 'Kitchen notes', text: 'Bring clean towels.\nCheck the cupboard.'}})).status()).toBe(200);
         await page.request.get('/users/profile');
 
-{
+        {
             const label = 'vue';
             await page.goto('/activity/create?locale=en', {waitUntil: 'domcontentloaded'});
             {
@@ -142,6 +154,8 @@ for (const width of [390]) {
     });
 }
 
+/** Submit real image/slot input, then duplicate an assigned source and compare the saved copy's fresh identities and empty participation.
+ * Multipart receipts, independent API reads and the original document marker check actual browser adoption. */
 test('creates and duplicates dated Activity slots through multipart commands in the same document', async ({page}) => {
     await loginForE2E(page.request, createE2ELogin());
     const title = `P5 SPA duties ${randomUUID().slice(0, 8)}`;
@@ -181,6 +195,9 @@ test('creates and duplicates dated Activity slots through multipart commands in 
         day: '2030-06-01', startTime: '08:00:00', endTime: '09:00:00', maxAssignees: 2, assignedCount: 0});
     expect(await (await page.request.get(original.headerUrl!, {headers: await frontendEventHeaders(page.request)})).body())
         .toEqual(readFileSync('src/public/img/logo.png'));
+
+    // Copy a genuinely assigned source, so empty copied membership is distinct
+    // from merely creating another already-empty plan.
     await observeActivityCommand(page, id, `/slots/${original.slots[0]!.id}/self-assignment`, 'PUT',
         () => page.locator('[data-action="assign"]').click());
     expect((await readActivityForE2E(page.request, id)).slots[0]!.assignedCount).toBe(1);
@@ -196,6 +213,9 @@ test('creates and duplicates dated Activity slots through multipart commands in 
     await expect(page.locator('#create-header')).toHaveValue('');
     await expect(page.locator('#slotArea .slot')).toHaveCount(1);
     await expect(page.locator('#slotArea .slot').getByPlaceholder('Title', {exact: true})).toHaveValue('Breakfast duty');
+
+    // Duplicate submits the visible copied draft as a new real creation command.
+    // Reload its resulting identities independently of the rendered form values.
     await page.locator('#title').fill(`${title} copy`);
     const duplicated = page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname === '/api/v1/activity-plans');
@@ -214,6 +234,8 @@ test('creates and duplicates dated Activity slots through multipart commands in 
     expect(navigation).toEqual([]);
 });
 
+/** Mutate membership, lexical slot capacity and shared text while retaining the selected filter and original document.
+ * Saved reads verify each effect; an owned popup separately checks the authorized printable schedule. */
 test('retains schedule filters across assignments, edits shared text and slot details, and exports a separate document', async ({page}) => {
     page.on('dialog', dialog => dialog.accept());
     const plan = await createActivityForE2E(page.request);
@@ -308,6 +330,8 @@ test('retains schedule filters across assignments, edits shared text and slot de
     expect(navigation).toEqual([]);
 });
 
+/** Exhaust genuine detail delivery retries after successful entry, then deliberately refresh the same failed read.
+ * Require saved content without a browser-observed domain mutation, new document or fabricated initial projection. */
 test('recovers a cold Activity detail failure through manual Refresh in the same document', async function recoverColdActivity({page}) {
     const plan = await createActivityForE2E(page.request);
     await page.goto(`/users/dashboard?locale=en&owner_main_q=${encodeURIComponent(plan.title)}`, {waitUntil: 'domcontentloaded'});
@@ -332,6 +356,9 @@ test('recovers a cold Activity detail failure through manual Refresh in the same
     const pattern = `**/api/v1/activity-plans/${plan.id}`;
     let unavailable = true;
     let detailReads = 0;
+
+    /** Fetch the actual admitted detail, substituting only its delivered status/body while failure is selected.
+     * Continue ordinary delivery after recovery and let the enclosing finally remove this route owner. */
     async function deliverActivityDetail(route: Route): Promise<void> {
         detailReads++;
         if (!unavailable) { await route.continue(); return; }
@@ -376,6 +403,8 @@ test('recovers a cold Activity detail failure through manual Refresh in the same
     } finally { await page.unroute(pattern, deliverActivityDetail); }
 });
 
+/** Remove the final assignment through a separate real API client, then refresh the mounted participant panel.
+ * Its disappearance must select Schedule without a browser command; later deliberate Join alone restores participation. */
 test('restores Schedule after a refreshed participant roster disappears without replaying writes', async function recoverParticipantPanel({page}) {
     const plan = await createActivityForE2E(page.request);
     const first = plan.view.slots[0]!;
@@ -459,6 +488,8 @@ test('restores Schedule after a refreshed participant roster disappears without 
     }
 });
 
+/** Cancel a real overlap preview, change a sibling commitment and reject the old confirmation digest before a fresh explicit review.
+ * Independent saved assignment counts distinguish retained warnings from an applied or automatically replayed command. */
 test('requires a fresh overlap review after cancellation or changed sibling commitments', async ({page}, info) => {
     await page.setViewportSize({width: 390, height: 900});
     const {target, sibling} = await createActivityOverlapForE2E(page.request);
@@ -499,6 +530,8 @@ test('requires a fresh overlap review after cancellation or changed sibling comm
     expect((await readActivityForE2E(page.request, sibling.id)).slots.filter(value => value.selfAssigned)).toHaveLength(2);
 });
 
+/** Exercise role-only membership and ordinary signup separately before organizer assignment, saved order and slot create/delete commands.
+ * Equal timeboxes isolate the position ordering contract; real saved reads retain role/assignment identities and total counts. */
 test('keeps named roles distinct from slot membership and persists organizer role changes, reordering and slot CRUD', async ({page}) => {
     page.on('dialog', dialog => dialog.accept());
     const plan = await createActivityForE2E(page.request);
@@ -616,6 +649,8 @@ test('keeps named roles distinct from slot membership and persists organizer rol
     }
 });
 
+/** Admit a separate guest to the public schedule while withholding participant details and the independently protected print output.
+ * Compare both real API projection and crafted document rejection, then close only the owned guest context. */
 test('redacts the unauthorized participant projection and never offers a printable schedule without its grant', async ({page, browser, baseURL}) => {
     const plan = await createActivityForE2E(page.request);
     await assignActivityForE2E(page.request, plan.id, plan.view.slots[0]!.id);
@@ -650,6 +685,8 @@ test('redacts the unauthorized participant projection and never offers a printab
     }
 });
 
+/** Save shared settings, image bytes, archival automation and Event linkage through actual controls before permanent deletion.
+ * Saved settings/detail reads, completed recommendation entry and the original document marker check the distinct owner lifetimes. */
 test('adopts shared Activity settings for metadata, image, archive and permanent deletion in one document', async ({page}) => {
     page.on('dialog', dialog => dialog.accept());
     const event = await createFrontendEventFixture(page.request);

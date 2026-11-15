@@ -1,3 +1,8 @@
+# Owns explicit release publication of the source revision verified by the reusable CI workflow.
+# The caller retains CI's ordinary default tier, then prepares one version-only commit/tag locally, builds a production
+# archive and verifies its source receipt before atomic leased Git publication. Documentation inclusion stays advisory;
+# GitHub release creation/upload follows publication, and prereleases remain draft until their asset step completes.
+# This workflow publishes release artifacts and references without deploying an application or migrating installed data.
 name: Manual Release
 
 on:
@@ -13,13 +18,13 @@ permissions:
 
 jobs:
 
-  # 1) Full CI verification on the selected branch/commit
+  # Reuse CI's ordinary default tier for the selected source; no full-tier override is supplied by this caller.
   ci:
-    name: Run full CI on selected branch
+    name: Run CI on selected source
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 
-  # 2) If CI passes, bump version, tag, build, and create release
+  # After CI succeeds, keep the version commit/tag local until the complete source-bound archive is ready to publish.
   release:
     name: Bump version, tag, build & create release
     needs: ci

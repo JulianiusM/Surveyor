@@ -1,5 +1,9 @@
 # Identity administration exposes deliberate projections rather than ORM/session rows.
 # Read-only preview is separate from inherited transfer/deletion document commands.
+# Owns Profile API creation, editing, management and migration-preview contracts for identity workflows.
+# Backend adapters and browser forms generate the same submitted fields and admitted projection shapes.
+# Actual account/Profile control, transfer validation and completion persistence remain with shared identity owners.
+# A valid payload or preview representation supplies no authority to mutate another identity or reuse stale context.
 schemas:
   ProfileSettings:
     type: object

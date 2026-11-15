@@ -1,4 +1,10 @@
-/** Compile the authored OpenAPI contract into types and eval-free validators for both runtimes. */
+/**
+ * Owns compilation of the authored API v1 contract into shared TypeScript shapes, operation metadata and standalone validators.
+ * Repository generation validates local references, command policies, request/response usage and finite runtime choices
+ * before publishing paired server/browser outputs. Browser reads allow additive response fields while request graphs stay
+ * strict. Check mode compares exact generated artifacts without output writes, while temporary bundling files are still
+ * created and retired. Neither mode starts the application or accesses application data.
+ */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -23,7 +29,11 @@ const policyHeaders = new Set(['x-surveyor-context', 'x-csrf-token', 'if-match']
 const methods = new Set(['get', 'post', 'put', 'patch', 'delete']);
 const banner = '// Generated from contracts/api/v1; do not edit.\n';
 
-/** Reject remote and escaping references before handing any document to a resolver. */
+/**
+ * Recursively inspect a parsed authored value for references leaving the fixed contract source directory.
+ * sourceFile supplies the owner for relative filenames; schemes, absolute paths and escaping targets throw before
+ * a resolver runs. This admission checks reference locations, while later bundling validates their actual targets.
+ */
 function inspectReferences(value, sourceFile) {
     if (!value || typeof value !== 'object') return;
 
@@ -41,7 +51,11 @@ function inspectReferences(value, sourceFile) {
     for (const nested of Object.values(value)) inspectReferences(nested, sourceFile);
 }
 
-/** Resolve references only within the already bundled document. */
+/**
+ * Follow a value's local JSON Pointer references inside the supplied already bundled document.
+ * Decode escaped pointer members and recurse through aliases; missing or still-external references throw.
+ * Return nonreference values unchanged, leaving graph validation and authored request-role discovery separate.
+ */
 function resolve(document, value) {
     if (!value?.$ref) return value;
     if (!value.$ref.startsWith('#/')) throw new Error(`Unbundled reference: ${value.$ref}`);
@@ -53,7 +67,12 @@ function resolve(document, value) {
     return resolve(document, found);
 }
 
-/** Ajv receives exactly the contract vocabulary; only reference destinations are rewritten. */
+/**
+ * Copy a schema value into the selected standalone Ajv graph identified by id.
+ * Rewrite component references, remove generation-only annotations and optionally permit additive response fields;
+ * params subtrees retain strict closed shapes even in that response graph. Scalars/arrays and other validation
+ * vocabulary remain intact, so request compilation receives the authored constraints without coercion or defaults.
+ */
 function validatorSchema(value, id, additive = false, insideParameters = false) {
 
     // Preserve arrays and scalar vocabulary before rewriting object/reference nodes.
@@ -98,17 +117,28 @@ function validatorSchema(value, id, additive = false, insideParameters = false) 
     return result;
 }
 
-/** Require operations to name shared authored schemas rather than invent inline DTOs. */
+/**
+ * Extract the component name from an operation's exact bundled schema reference.
+ * Inline or noncomponent shapes throw instead of creating an independent transport DTO. Operation processing uses
+ * the returned identity for validator selection and generated manifest/type contracts.
+ */
 function schemaName(schema) {
     const prefix = '#/components/schemas/';
     if (!schema?.$ref?.startsWith(prefix)) throw new Error('Operations must reference a named schema');
     return schema.$ref.slice(prefix.length);
 }
 
-/** Derive a validator identifier from the already validated nonempty operation name. */
+/**
+ * Uppercase the initial character of an already admitted nonempty operation identity for derived validator names.
+ * The operation traversal owns presence/uniqueness checks; this formatting helper changes no contract identity or schema.
+ */
 function upperFirst(value) { return value[0].toUpperCase() + value.slice(1); }
 
-/** Compile the shared UTF-8 measurement into both standalone validation runtimes. */
+/**
+ * Emit the custom UTF-8 maximum check through Ajv's supplied keyword compilation context.
+ * Embed the exact bundled common measurement function as a standalone scope value, then compare bytes with schemaCode.
+ * Both runtime graphs share this implementation; no second byte algorithm or runtime compiler dependency is introduced.
+ */
 function compileUtf8Maximum(context) {
     const {data, schemaCode} = context;
 
@@ -119,15 +149,27 @@ function compileUtf8Maximum(context) {
     context.fail(_`${measure}(${data}) > ${schemaCode}`);
 }
 
+/**
+ * Emit Ajv's static keyword diagnostic message using the authored UTF-8 byte limit expression.
+ * The generated wording describes a validator failure; user-facing localized diagnostics consume the structured limit.
+ */
 function utf8MaximumMessage({schemaCode}) {
     return str`must NOT exceed ${schemaCode} UTF-8 bytes`;
 }
 
+/**
+ * Emit the structured limit parameter for an Ajv UTF-8 maximum failure.
+ * Preserve schemaCode as generated code so field diagnostics report the originating constraint rather than a copied bound.
+ */
 function utf8MaximumParameters({schemaCode}) {
     return _`{limit: ${schemaCode}}`;
 }
 
-/** Parameter containers are derived transport shapes, not separately authored DTOs. */
+/**
+ * Derive closed path/query/header parameter containers from the operation's resolved authored parameters.
+ * Preserve each required flag and schema while omitting common policy headers admitted by middleware separately.
+ * Always include all three containers; the result supplies structural transport validation without feature defaults.
+ */
 function parameterSchema(parameters) {
     const properties = {};
     for (const group of ['path', 'query', 'header']) {
@@ -147,9 +189,12 @@ function parameterSchema(parameters) {
     return {type: 'object', additionalProperties: false, required: ['path', 'query', 'header'], properties};
 }
 
-/** Follow authored request schema identities before bundling can coalesce aliases.
- * Named response aliases retain their own direct-validator role, while each
- * request and its nested references still use the existing strict graph. */
+/**
+ * Discover request-versus-response schema usage from the original local documents before bundling merges aliases.
+ * Resolve actual path/operation/parameter/body ownership and nested schema references, preserving property-leaf selection.
+ * Direct request usage wins for a mixed identity; response-only aliases keep additive direct validators even when their
+ * targets also serve commands. Return the request export names for later graph selection, without executing contract data.
+ */
 function authoredRequestSchemas(documents, entryFile) {
     const requested = new Set();
     const responded = new Set();
@@ -157,7 +202,11 @@ function authoredRequestSchemas(documents, entryFile) {
     const responseVisits = new Set();
     const entry = documents.get(entryFile);
 
-    /** Resolve one local/external pointer with the source document it actually owns. */
+    /**
+     * Resolve one admitted cross-document/local reference against sourceFile and return its actual owner and pointer identity.
+     * Follow intermediate aliases while traversing property members, rejecting missing targets, unsupported fragments
+     * and recursive intermediate alias chains. Selecting a leaf never marks its enclosing schema as request usage.
+     */
     function reference(value, sourceFile, aliases = new Set()) {
         const [relative, fragment = ''] = value.split('#');
         let filename = path.resolve(path.dirname(sourceFile), relative || path.basename(sourceFile));
@@ -188,8 +237,11 @@ function authoredRequestSchemas(documents, entryFile) {
         return {value: target, filename, members: resolvedMembers, identity: filename + '#/' + resolvedPointer};
     }
 
-    /** Wrapper references select the actual path, parameter or body declaration;
-     * they do not themselves turn a response schema into a request schema. */
+    /**
+     * Resolve reference wrappers around one transport declaration and retain the final source filename.
+     * Detect repeated wrapper identities rather than looping. This locates path/parameter/body declarations without
+     * classifying their reference wrapper as a payload schema or assigning it request-validator strictness.
+     */
     function declaration(value, sourceFile) {
         const chain = new Set();
         while (value?.$ref) {
@@ -202,8 +254,11 @@ function authoredRequestSchemas(documents, entryFile) {
         return {value, filename: sourceFile};
     }
 
-    /** Mark the exact referenced node before descending. A property reference
-     * never marks its enclosing response, and recursive graphs terminate here. */
+    /**
+     * Record exact schema reference identities reached by a request or response value, then traverse their nested values.
+     * identities is the destination role set; visited prevents repeated expansion of recursive graphs. Property references
+     * select only their actual target node, keeping the enclosing response declaration's direct-validator role intact.
+     */
     function include(value, sourceFile, identities, visited) {
         if (!value || typeof value !== 'object') return;
         if (typeof value.$ref === 'string') {
@@ -314,21 +369,31 @@ const utf8Module = await build({stdin: {contents: utf8Source, loader: 'ts', sour
     bundle: true, write: false, platform: 'neutral', format: 'esm', target: 'es2022', legalComments: 'none'});
 const {utf8ByteLength} = await import(`data:text/javascript;base64,${Buffer.from(utf8Module.outputFiles[0].text).toString('base64')}`);
 
-/** Derive runtime option data from annotated authored enums, independently of
- * bundler aliases. Metadata selects exports/groups; the enum owns allowed values.
- * Invalid or incomplete grouping fails before any generated file is published. */
+/**
+ * Collect runtime choice exports from explicit annotations on finite string enums in original documents.
+ * Validate JavaScript export identities, unique enum values and optional exhaustive nonoverlapping named presentation/storage groups.
+ * Return literal data for shared generated tuples; aliases do not create another owner, and malformed metadata throws
+ * before publishing any output rather than letting server/browser choices drift from their authored API vocabulary.
+ */
 function runtimeChoiceDeclarations(documents) {
     const declarations = new Map();
     const reserved = new Set('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield'.split(' '));
 
-    /** Reserve a valid unique runtime export before emitting executable text. */
+    /**
+     * Reserve name with its enum/group literal after checking JavaScript identifier syntax, reserved words and uniqueness.
+     * Invalid or competing export names throw before executable source is assembled; values are serialized as data later.
+     */
     function reserve(name, value) {
         if (typeof name !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(name) || reserved.has(name)
             || declarations.has(name)) throw new Error('Runtime choice exports must have unique JavaScript identifiers');
         declarations.set(name, value);
     }
 
-    /** Visit original documents once. References do not create another enum owner. */
+    /**
+     * Traverse one parsed source value and validate any runtime-choice annotation against its exact containing enum.
+     * source labels failures for maintainers; nested literal values are visited without resolving references or duplicating
+     * alias ownership. Optional groups must cover every enum member exactly once before their export is reserved.
+     */
     function inspect(value, source) {
         if (!value || typeof value !== 'object') return;
         const annotation = value['x-surveyor-runtime-choices'];
@@ -357,8 +422,8 @@ function runtimeChoiceDeclarations(documents) {
                     grouped.push(...choices);
                 }
 
-                // A value belongs to one presentation group, including text-only
-                // choices. Missing/duplicate membership cannot disappear in the UI.
+                // A value belongs to one named presentation/storage group, including text-only
+                // choices. Missing/duplicate membership cannot silently change either consumer's vocabulary.
                 if (grouped.length !== value.enum.length || new Set(grouped).size !== grouped.length) {
                     throw new Error(`Runtime choice groups must partition their enum: ${source}`);
                 }
@@ -403,6 +468,11 @@ if (document.openapi !== '3.1.1' || document.jsonSchemaDialect !== 'https://json
 }
 
 const schemas = document.components.schemas;
+
+// Operation metadata and its shared declarations use the same authored finite vocabularies.
+// Keep admission field-based: extension keys remain permitted and GET still requires the read classification.
+const retryPolicies = resolve(document, schemas.ApiRetryPolicy).enum;
+const preconditions = resolve(document, schemas.ApiPrecondition).enum;
 const derivedSchemas = {};
 const requestSchemas = new Set(authoredRequests.names);
 const authoredExports = authoredDocuments.get(path.join(sourceDirectory, 'openapi.yaml')).components.schemas;
@@ -460,8 +530,8 @@ for (const [route, unresolvedPathItem] of Object.entries(document.paths)) {
         derivedSchemas[parametersName] = parameterSchema(parameters);
         requestSchemas.add(parametersName);
         const policy = operation['x-surveyor-command'];
-        if (!policy || !['read', 'natural-idempotent', 'reconcile-only'].includes(policy.retryPolicy)
-            || !['none', 'metadata', 'item', 'order', 'settings'].includes(policy.precondition)
+        if (!policy || !retryPolicies.includes(policy.retryPolicy)
+            || !preconditions.includes(policy.precondition)
             || (method === 'get') !== (policy.retryPolicy === 'read')) {
             throw new Error(`Missing or invalid authored command policy: ${operation.operationId}`);
         }
@@ -483,9 +553,11 @@ for (const variant of schemas.Problem.oneOf) {
         ...(variant['x-surveyor-controller-status-override'] === true ? {controllerStatusOverride: true} : {})});
 }
 
-/** Only authored Problem variants can retain a controller's legacy status override.
- * Validate the annotation before stripping it from standalone schema compilation;
- * no code-name whitelist or second Event-cause inventory participates. */
+/**
+ * Recursively require the controller-status override annotation to be boolean and belong to an actual Problem variant.
+ * The collected variant identities supply placement authority; misplaced or malformed annotations throw before schema
+ * compilation strips this metadata. No feature-name whitelist or duplicate controller-cause registry is maintained here.
+ */
 function validateControllerStatusOverrides(value) {
     if (!value || typeof value !== 'object') return;
 
@@ -502,17 +574,22 @@ if (typeof apiCompatibility !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/u.test(apiCo
 const manifest = {sourceHash: sourceHash.digest('hex'), apiCompatibility, schemas: Object.keys(schemas), operations, problems};
 const allSchemas = {...schemas, ...derivedSchemas};
 
-/** Add only automatic bundled names reached by actual request graphs.
- * Explicit exports keep their authored alias role above. Following through a
- * response-only explicit alias cannot turn that alias's direct validator strict. */
+/**
+ * Mark automatically bundled schema names reached from one actual request root, using visited to terminate graph cycles.
+ * Explicit exports retain the authored request/response role already discovered; traversing a response-only alias does
+ * not make its own direct validator strict. Nested request references still enter the strict graph where actually used.
+ */
 function includeAutomaticRequestSchemas(name, visited = new Set()) {
     if (!name || visited.has(name)) return;
     visited.add(name);
     if (!Object.hasOwn(authoredExports, name)) requestSchemas.add(name);
     include(allSchemas[name]);
 
-    /** Only an exact named reference selects the whole declaration. A property
-     * reference visits its selected leaf without marking the enclosing shape. */
+    /**
+     * Traverse the selected bundled request value and dispatch exact component references to graph classification.
+     * For property pointers, follow intermediate aliases only to the chosen leaf; unsupported reference prefixes throw.
+     * This keeps the containing schema's independent direct-validator role unchanged while admitting its used leaf.
+     */
     function include(value) {
         if (!value || typeof value !== 'object') return;
         if (typeof value.$ref === 'string') {
@@ -602,14 +679,16 @@ const operationInputs = operations.map(operation => {
 });
 output.set(`${artifactDirectory}/openapi.json`, `${JSON.stringify(document, null, 2)}\n`);
 output.set(`${artifactDirectory}/operations.json`, `${JSON.stringify(manifest, null, 2)}\n`);
-output.set('src/types/api/v1.d.ts', banner + astToString(await openapiTS(document)));
+output.set('src/types/shared/api/v1.d.ts', banner + astToString(await openapiTS(document)));
 
 // Small policy metadata belongs in the shell; feature validators remain separate lazy modules below.
 output.set(`${artifactDirectory}/policy.mjs`, banner + `export const apiCompatibility = ${JSON.stringify(apiCompatibility)};\nexport const operationPolicies = ${JSON.stringify(Object.fromEntries(
     operations.map(operation => [operation.operationId, {successStatuses: operation.successStatuses, ...operation.policy}])))};\n`);
-output.set(`${artifactDirectory}/policy.d.mts`, banner + "import type {operations} from '../../../src/types/api/v1.js';\n"
+output.set(`${artifactDirectory}/policy.d.mts`, banner + "import type {operations} from '../../../src/types/shared/api/v1.js';\n"
+    + "import type {ApiCommandPolicyContract} from '../../../src/types/shared/ApiSchemas.js';\n"
+    + "import type {ApiOperationContract} from '../../../src/types/shared/ApiTypes.js';\n"
     + `export const apiCompatibility: ${JSON.stringify(apiCompatibility)};\n`
-    + "export const operationPolicies: Record<keyof operations, {successStatuses: readonly number[]; retryPolicy: 'read' | 'natural-idempotent' | 'reconcile-only'; precondition: 'none' | 'metadata' | 'item' | 'order' | 'settings'}>;\n");
+    + "export const operationPolicies: Record<keyof operations, ApiCommandPolicyContract & {successStatuses: Readonly<ApiOperationContract['successStatuses']>}>;\n");
 
 // Literal imports keep each validator lazy and visible to the frontend bundler.
 // This is generated operation metadata, not a second authored request registry.
@@ -629,7 +708,7 @@ output.set(`${artifactDirectory}/policy.mjs`, output.get(`${artifactDirectory}/p
     + 'export function loadInputValidator(name) { return inputValidators[name](); }\n');
 output.set(`${artifactDirectory}/policy.d.mts`, output.get(`${artifactDirectory}/policy.d.mts`)
     + `export const parameterFieldAttributes: ${JSON.stringify(parameterFieldAttributes)};\n`
-    + "import type {GeneratedValidator} from '../../../src/types/api/validation-v1.js';\n"
+    + "import type {GeneratedValidator} from '../../../src/types/shared/api/validation-v1.js';\n"
     + "export const operationInputs: readonly {operationId: keyof operations; method: string; path: string; mediaType: string | null; bodyValidator: string | null; parametersValidator: string; headersValidator: string; policyHeaders: readonly string[]; binaryParts: readonly string[]; parameters: readonly {in: 'path' | 'query' | 'header'; name: string; type?: string}[]}[];\n"
     + 'export function loadInputValidator(name: string): Promise<GeneratedValidator<unknown>>;\n');
 
@@ -645,15 +724,18 @@ for (const input of operationInputs) if (input.bodyValidator && !Object.hasOwn(s
 }
 for (const name of headerValidatorNames.values()) declarations += `    ${name.slice('validate'.length)}: unknown;\n`;
 declarations += '}\nexport type ValidatorSet = { [K in keyof ValidationSchemas as `validate${K}`]: GeneratedValidator<ValidationSchemas[K]>; };\n';
-output.set('src/types/api/validation-v1.d.ts', declarations);
+output.set('src/types/shared/api/validation-v1.d.ts', declarations);
 
 // Direct browser export roles come from the authored graph above. Both compiled
 // graphs still contain every definition: nested request references stay strict,
 // and a response-only alias stays additive even when bundling reuses its target.
 
-/** Bundle one lazy browser validator using the same compiled schema graph.
- * These independent builds may run concurrently; all results are collected before
- * the normal output/check phase publishes or compares any generated artifact. */
+/**
+ * Compile and bundle one named standalone browser validator from reference in the already prepared Ajv graph.
+ * Add paired runtime/declaration artifacts and authored native-field attributes to output, with no runtime Ajv compiler.
+ * Independent builds may run concurrently; callers await all of them before normal publication/check comparison.
+ * Compilation/bundling failures propagate before this generator publishes the collected output map.
+ */
 async function bundleBrowserValidator(exportName, reference, ajv, output) {
 
     // Standalone code carries its own referenced shapes and helpers. No Ajv compiler
@@ -671,14 +753,16 @@ async function bundleBrowserValidator(exportName, reference, ajv, output) {
         ([field, value]) => `readonly ${JSON.stringify(field)}: {${Object.entries(value).map(([key, bound]) => `readonly ${key}: ${bound}`).join(';')}}`).join(';')}};\n` : '';
     output.set(`${artifactDirectory}/browser/${exportName}.mjs`, banner + result.outputFiles[0].text + attributeCode);
     output.set(`${artifactDirectory}/browser/${exportName}.d.mts`, banner
-        + `import type {ValidatorSet} from '../../../../src/types/api/validation-v1.js';\n`
+        + `import type {ValidatorSet} from '../../../../src/types/shared/api/validation-v1.js';\n`
         + `export const ${exportName}: ValidatorSet['${exportName}'];\n` + attributeTypes);
 }
 
-/** Project declared top-level request string bounds for matching native controls.
- * This is static metadata beside the owning lazy validator, never another schema
- * compiler. Native maxlength retains browser UTF-16 behavior while JSON validation
- * keeps its existing code-point semantics and business checks remain server-owned. */
+/**
+ * Project explicitly authored top-level maxLength constraints for a selected request schema's native controls.
+ * Response-only names return no attributes; references resolve through the same bundled graph. This static metadata
+ * preserves native maxlength's UTF-16 behavior while JSON validation retains code-point semantics, and introduces
+ * neither inferred database limits nor automatic field rendering or business validation.
+ */
 function nativeFieldAttributes(name) {
     if (!requestSchemas.has(name)) return {};
     const schema = resolve(document, allSchemas[name]);
@@ -735,7 +819,7 @@ for (const browser of [false, true]) {
         target: browser ? 'es2022' : 'node24', legalComments: 'none'});
     const basename = browser ? 'browser' : 'server';
     output.set(`${artifactDirectory}/${basename}.${browser ? 'mjs' : 'cjs'}`, banner + bundled.outputFiles[0].text);
-    let signatures = `${banner}import type {ValidatorSet} from '../../../src/types/api/validation-v1.js';\n`;
+    let signatures = `${banner}import type {ValidatorSet} from '../../../src/types/shared/api/validation-v1.js';\n`;
     for (const name of Object.keys(allSchemas)) signatures += `export const validate${name}: ValidatorSet['validate${name}'];\n`;
     output.set(`${artifactDirectory}/${basename}.d.${browser ? 'mts' : 'cts'}`, signatures);
     if (browser) {
@@ -750,9 +834,11 @@ for (const browser of [false, true]) {
     }
 }
 
-/** Inspect the physical browser directory without accepting redirected ancestors.
- * Reuse this check before publication and deletion; file IDs distinguish even
- * differently cased directories on case-sensitive Windows volumes. */
+/**
+ * Inspect the physical selected output root and each ancestor down to its browser validator directory.
+ * Require actual nonsymlink directories and return the leaf's bigint device/inode identity for later cleanup checks.
+ * Filesystem or redirection failures throw; the caller may have canonicalized an explicit root alias beforehand.
+ */
 async function inspectBrowserDirectory(actualRoot) {
 
     // The selected output root may be an explicit alias, already canonicalized
@@ -772,9 +858,12 @@ async function inspectBrowserDirectory(actualRoot) {
     return {directory: directories.at(-1), identity};
 }
 
-/** Find retired direct browser outputs without changing them. Expected files
- * are skipped before reading; foreign files, links and nested trees stay outside
- * this generator's cleanup. Validate the real directory before publication. */
+/**
+ * Inventory retired direct browser validator files owned by this generator without deleting anything.
+ * Absent output yields an empty inventory; existing paths must pass physical-directory inspection. Exclude current
+ * names and case aliases to the same file identity, foreign banners, links and nested trees. Return verified directory
+ * identity plus owned obsolete filenames so publication can finish before cleanup rechecks and removes them.
+ */
 async function obsoleteBrowserValidators() {
     const directory = path.join(outputRoot, artifactDirectory, 'browser');
     let information;
@@ -845,7 +934,7 @@ for (const [relative, content] of output) {
 }
 
 // Retire old modules only after every current artifact is complete. Check mode
-// remains read-only, including when it reports an obsolete generated module.
+// never writes generated outputs, including when it reports an obsolete generated module.
 for (const filename of obsolete.files) {
     if (check) throw new Error(`Obsolete generated browser validator: ${filename}`);
     const destination = path.join(obsolete.directory, filename);

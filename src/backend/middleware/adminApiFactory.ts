@@ -14,17 +14,24 @@
  * limitations under the License.
  */
 
+/**
+ * Composes the finite shared administrator, property, lifecycle and Profile-search HTTP routes.
+ * Feature configurations supply generated operation identities and existing controller calls; this
+ * owner preserves admission, rate limiting and each command's response-preparation boundary.
+ * Resource policy, transaction locks and Session completion remain with their existing owners.
+ */
+
 import rateLimit from 'express-rate-limit';
 import type {Request, RequestHandler, Response, Router} from 'express';
-import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityAdminApiConfiguration, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration, UserSearchApiConfiguration} from '../../types/ApiServerTypes';
-import type {SessionLike} from '../../types/PermissionTypes';
-import type {EntityType} from '../../types/UtilTypes';
+import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityAdminApiConfiguration, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration, UserSearchApiConfiguration} from '../../types/server/ApiServerTypes';
+import type {SessionLike} from '../../types/server/PermissionTypes';
+import type {EntityType} from '../../types/shared/UtilityTypes';
 import {requireApiContext} from '../modules/api/session';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../modules/api/transport';
-import {asyncHandler} from '../modules/lib/asyncHandler';
-import {APIError} from '../modules/lib/apiError';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
+import {APIError} from '../modules/lib/errors';
 
 /** Administrator discovery shares one per-IP search budget across feature routes.
  * This is a transport limit, not a permission decision. Routes admit their

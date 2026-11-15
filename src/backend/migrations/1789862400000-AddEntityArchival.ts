@@ -5,12 +5,22 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+/**
+ * Introduces direct resource archival, dated-root automatic-archive pauses and personal visibility preferences.
+ * Newly added fields default to active/unpaused; existing fields retain their state. The application
+ * computes inherited archival and schedule eligibility rather than this migration backfilling dates.
+ * Preference rows use actual Profile encoding
+ * with a cascading Profile FK and polymorphic resource identity without a root FK. Reversal preflights
+ * all saved archival, pause and preference evidence before removing this schema; no files or business rows are deleted.
+ */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists, columnExists, createIndexIfNotExists, dropColumnIfExists, dropIndexIfExists,
-    dropMigrationTable, migrationColumnDefinition, migrationReferenceColumn, recordMigrationGeneratedColumn,
-    tableExists,
-} from '../modules/database/utils/migration-helper';
+    addColumnIfNotExists, createIndexIfNotExists, dropColumnIfExists, dropIndexIfExists, dropMigrationTable,
+    recordMigrationGeneratedColumn
+} from '../modules/database/utils/migrations/schemaCommands';
+import {columnExists, tableExists} from '../modules/database/utils/migrations/metadata';
+import {migrationColumnDefinition, migrationReferenceColumn} from '../modules/database/utils/migrations/columns';
 
 // Match the root entities that inherit BaseEntity.archivedAt. Nested records keep
 // their existing relations and lifecycle; this migration neither moves nor deletes them.
@@ -20,11 +30,22 @@ const ROOT_TABLES = ['events', 'activity_plans', 'packing_lists', 'drivers_lists
 const DATED_TABLES = ['events', 'activity_plans'];
 const PREFERENCES = 'entity_visibility_preferences';
 
+/**
+ * Owns the historical archival/visibility schema under its stable migration identity.
+ * The supplied runner adds conditional lifecycle fields/indexes and creates missing personal preference
+ * storage compatible with current-schema bootstrap. Its reverse path requires empty/default lifecycle
+ * state before dependent indexes and columns are dropped, preserving retained preferences even for deleted roots.
+ */
 export class AddEntityArchival1789862400000 implements MigrationInterface {
     name = 'AddEntityArchival1789862400000';
 
-    /** Add resumable lifecycle/schedule metadata and private visibility storage
-     * with parent-compatible UUID columns and defaults preserving current state. */
+    /**
+     * Add direct archival fields, dated-root pause/index metadata and missing personal visibility storage.
+     * Use the supplied runner: newly added fields default to active/unpaused, while prepared columns retain
+     * their stored state. Existing tables/columns are not reset by their conditional creation helpers.
+     * Match the preference Profile relation's physical storage, nullable lifetime and generated bookkeeping;
+     * missing parent metadata rejects, and this method performs no eligibility sweep, archival command or file work.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
 
         // NULL means no direct archival. Adding the nullable column leaves existing
@@ -34,6 +55,8 @@ export class AddEntityArchival1789862400000 implements MigrationInterface {
                 await addColumnIfNotExists(queryRunner, table, 'archived_at', 'datetime', 'NULL');
             }
         }
+
+        // Dated roots gain independent scheduling metadata; undated roots have no automatic-date sweep index.
         for (const table of DATED_TABLES) {
             if (!await tableExists(queryRunner, table)) {
                 continue;
@@ -90,8 +113,12 @@ export class AddEntityArchival1789862400000 implements MigrationInterface {
         }
     }
 
-    /** Check all organizer/private state before any MariaDB DDL, then remove
-     * only archival preferences, dependent indexes and lifecycle columns in order. */
+    /**
+     * Retire archival storage only after all affected roots, pauses and personal preferences pass no-loss checks.
+     * The supplied runner rejects any archived root, nonzero pause or preference row before the first DDL,
+     * including preferences for deleted resources. Then remove the empty preference table, schedule indexes/
+     * pause columns and root timestamps in dependency order, without deleting business records or file references.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
 
         // Preflight every table before any DDL: MariaDB implicitly commits schema changes.
@@ -125,6 +152,8 @@ export class AddEntityArchival1789862400000 implements MigrationInterface {
                 throw new Error('Cannot revert archival while personal visibility preferences exist. Reset them explicitly first.');
             }
         }
+
+        // All lifecycle and private preference checks have completed before any dependent schema is removed.
         if (await tableExists(queryRunner, PREFERENCES)) {
             await dropMigrationTable(queryRunner, PREFERENCES);
         }
@@ -135,6 +164,7 @@ export class AddEntityArchival1789862400000 implements MigrationInterface {
             await dropIndexIfExists(queryRunner, table, `idx_${table}_auto_archive`);
             await dropColumnIfExists(queryRunner, table, 'auto_archive_paused');
         }
+
         for (const table of ROOT_TABLES) {
             await dropColumnIfExists(queryRunner, table, 'archived_at');
         }

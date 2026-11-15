@@ -1,14 +1,23 @@
-import type {
-    FrontendActivityAdvancedJob, TestHttpRequestAddress, FrontendActivityAdvancedWorkspaceAutoGenerationJob,
-} from '../../src/types/TestFrontendTypes';
-import type {TestTitledIdentifierRow} from '../../src/types/TestTypes';
-import type {FrontendActivityAdvancedSessionActiveProfile} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises built Activity requirements and recommendation workspaces with real saved Event/participant context.
+ * Browser journeys distinguish local drafts, saved review provenance, queued generation and explicitly confirmed
+ * application, including independent reciprocal swaps and changing sibling overlaps. Selected German/mobile and
+ * desktop geometry/focus checks use the same real fixtures. The Reload schedule holds only genuine HTTP response
+ * delivery; generation completion evidence does not identify whether a native worker or source fallback executed it.
+ */
+
+import type {ActivityRecommendationReviewContract} from '../../src/types/shared/ApiSchemas';
+import type {FrontendActivityAdvancedJob, TestHttpRequestAddress, FrontendActivityAdvancedWorkspaceAutoGenerationJob} from '../../src/types/tests/TestFrontendTypes';
+import type {TestTitledIdentifierRow} from '../../src/types/tests/TestTypes';
+import type {FrontendActivityAdvancedSessionActiveProfile} from '../../src/types/tests/TestIdentityTypes';
+
 import {patchActivitySlotForE2E} from '../keywords/frontendActivityE2EKeywords';
-import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
+import {commandHeadersForE2E} from '../keywords/transport/http';
 import {expect, test, type Locator, type Request, type Route} from '@playwright/test';
 import {createTranslator} from '../../src/common/localization/translator';
-import {expectUsableFrontendLayout, readControlContracts} from '../keywords/e2eCoreKeywords';
+import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
+import {readControlContracts} from '../keywords/presentation/inspection';
 import {
     createActivityOverlapForE2E, expectActivityTabKeyboard, observeActivityCommand, readActivityForE2E,
 } from '../keywords/frontendActivityE2EKeywords';
@@ -74,6 +83,9 @@ async function expectActivityRequirementWording(requirements: Locator, days: num
 
 for (const locale of ['de'] as const) {
     for (const width of [390]) {
+
+        /** Hold a real saved requirements response across two Reload focus lifetimes, with and without deliberate focus movement.
+         * The retained button, independent scroll coordinates and visible read status check completion presentation. */
         test(`retains ${locale} Rules Reload focus without a spinner or scroll jump at ${width}px`, async ({page}) => {
             await page.setViewportSize({width, height: 900});
             const plan = await createAdvancedActivityForE2E(page.request);
@@ -96,6 +108,11 @@ for (const locale of ['de'] as const) {
                 const received = createBrowserReadGate();
                 const delivered = createBrowserReadGate();
                 let intercepted = false;
+                let failed = false;
+                let failure: unknown;
+
+                /** Intercept only GET delivery, validate its paging request and settle both failure receipt and completion.
+                 * The enclosing case owns the delivery gate and route removal; production reads and saved data stay real. */
                 async function holdRequirementsDelivery(route: Route): Promise<void> {
                     if (route.request().method() !== 'GET') return route.continue();
                     intercepted = true;
@@ -112,6 +129,11 @@ for (const locale of ['de'] as const) {
                         received.release();
                         await delivery.promise;
                         await route.fulfill({response});
+                    } catch (error) {
+                        failed = true;
+                        failure = error;
+                        received.release();
+                        await route.abort('failed').catch(() => undefined);
                     } finally { delivered.release(); }
                 }
                 await page.route(endpoint, holdRequirementsDelivery);
@@ -123,6 +145,7 @@ for (const locale of ['de'] as const) {
                     const before = await page.evaluate(() => ({x: scrollX, y: scrollY}));
                     await reload.click();
                     await received.promise;
+                    if (failed) throw failure;
                     await expect(reload).toBeDisabled();
                     await expect(reload).toHaveAttribute('aria-busy', 'true');
                     await expect(reload.locator('.spinner-border')).toHaveCount(0);
@@ -162,6 +185,7 @@ for (const locale of ['de'] as const) {
                     delivery.release();
                     await page.unroute(endpoint, holdRequirementsDelivery);
                     if (intercepted) await delivered.promise;
+                    if (failed) throw failure;
                 }
             }
         });
@@ -169,6 +193,9 @@ for (const locale of ['de'] as const) {
 }
 
 for (const width of [390]) {
+
+    /** Inspect saved requirements, participant coverage and reviewed manual-move warnings without applying a new assignment.
+     * One admitted fixture supplies both mobile and desktop geometry, plus independent browser-error/dialog observations. */
     test(`shows saved Rules, coverage, recommendation review and manual moves at ${width}px`, async ({page}, info) => {
         test.setTimeout(60000);
         await page.setViewportSize({width, height: 900});
@@ -236,6 +263,8 @@ for (const width of [390]) {
     });
 }
 
+/** Change and save real German requirements once, then resize the same saved editors and manual dialog.
+ * Track outstanding reads around virtual notice expiry so layout and reachability are observed after actual delivery. */
 test('keeps German Rules controls usable across widths with one actual save', async ({page}, info) => {
     const locale = 'de';
     const width = 320;
@@ -354,6 +383,8 @@ test('keeps German Rules controls usable across widths with one actual save', as
     expect(errors).toEqual([]);
 });
 
+/** Persist zero requirements/override, distinguish cancelled versus accepted Reload and generate from later deliberately saved values.
+ * Compare the exact preview/application batch, resulting saved assignments and bounded entry/job requests in the original document. */
 test('saves zero requirements and overrides, recovers a dirty draft, and applies a generated exact batch in one document', async ({page}) => {
     test.setTimeout(60000);
     const plan = await createAdvancedActivityForE2E(page.request);
@@ -454,13 +485,15 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
     expect(persisted.existingAssignments.map(assignment => assignment.profile.id)).toEqual([plan.other.id]);
     expect(persisted.recommendations).toEqual([]);
 
-    // Native generation completion and the post-application document entry each
+    // Queued generation completion and post-application workspace entry each
     // maintain once. The SPA preserves those triggers without document reloads.
     await expect.poll(() => maintenance.length).toBe(3);
     expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('activity-advanced');
     expect(navigation).toEqual([]);
 });
 
+/** Save a past binding deadline before first Rules entry and observe that entry's actual job receipt and delivered proposals.
+ * Request identities distinguish observation of that queued job from another explicit generation command. */
 test('observes the initially queued deadline job and adopts saved proposals without another generation trigger', async ({page}) => {
     const plan = await createAdvancedActivityForE2E(page.request);
     const requirements = await readActivityRequirementsForE2E(page.request, plan.id);
@@ -499,6 +532,8 @@ test('observes the initially queued deadline job and adopts saved proposals with
     expect(requests.some(request => request.method === 'GET' && request.path.endsWith(`/activity-plans/${plan.id}/recommendations`))).toBe(true);
 });
 
+/** Stage/review/remove both reciprocal swap legs together, then apply them and subsequent manual unassignment/assignment.
+ * Submitted pair provenance and independent saved membership reads check atomic review intent within the retained document. */
 test('keeps both manual swap legs together and saves swap, unassignment and assignment without reloading', async ({page}) => {
     test.setTimeout(60000);
     const plan = await createAdvancedActivityForE2E(page.request, {assigned: true, secondAssigned: true});
@@ -531,7 +566,7 @@ test('keeps both manual swap legs together and saves swap, unassignment and assi
     await page.locator('[data-recommendations-apply]').click();
     const swapped = await swapping;
     expect(swapped.status()).toBe(200);
-    const batch = swapped.request().postDataJSON().recommendations as components['schemas']['ActivityRecommendationReview']['recommendations'];
+    const batch = swapped.request().postDataJSON().recommendations as ActivityRecommendationReviewContract['recommendations'];
     expect(batch).toHaveLength(2);
     expect(batch).toEqual(expect.arrayContaining([
         expect.objectContaining({operation: 'REASSIGN', itemId: first!.id, sourceItemId: second!.id}),
@@ -568,6 +603,9 @@ for (const scenario of [
     {restored: false, locale: 'en', width: 1280, label: 'a newly staged English desktop'},
     {restored: true, locale: 'de', width: 390, label: 'a restored German mobile'},
 ] as const) {
+
+    /** Review two independent reciprocal pairs from either newly staged or legacy saved rows.
+     * Saved rows require explicit counterpart choice; submitted distinct groups and final assignments preserve each pair's intent. */
     test(`keeps two swaps independent in ${scenario.label} review`, async ({page}, info) => {
         test.setTimeout(60000);
         const {restored, locale} = scenario;
@@ -581,7 +619,7 @@ for (const scenario of [
 
             // Save pending rows through the existing review operation, without applying
             // any assignment. Stored REASSIGN rows deliberately have no pair ID.
-            const recommendations: components['schemas']['ActivityRecommendationReview']['recommendations'] = [];
+            const recommendations: ActivityRecommendationReviewContract['recommendations'] = [];
             for (const [incoming, outgoing] of pairs) {
                 recommendations.push({itemId: second!.id, sourceItemId: first!.id, profileId: incoming.id,
                     status: 'PENDING', operation: 'REASSIGN', manual: true});
@@ -700,6 +738,8 @@ for (const scenario of [
     });
 }
 
+/** Relink the same real plan while requirements/manual review drafts remain mounted, then remove its advanced Event context.
+ * Element identities, saved assignments and browser command observations distinguish retained drafts from replayed saves. */
 test('relinks an Event with live advanced drafts and retires those workspaces on unlink without replay', async ({page}) => {
     test.setTimeout(60000);
     const plan = await createAdvancedActivityForE2E(page.request, {assigned: true, recommendation: true});
@@ -770,6 +810,8 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
     expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('activity-live-relink');
 });
 
+/** Keep a manual overlap warning after cancellation, change the real sibling timebox and challenge the old reviewed digest.
+ * Only the later explicit fresh confirmation may publish an assignment; saved review/assignment reads witness rejection and success. */
 test('retains manual warnings after cancellation and rejects a stale overlap review before applying the newly reviewed batch', async ({page}) => {
     test.setTimeout(60000);
     const {target, sibling} = await createActivityOverlapForE2E(page.request);
@@ -822,6 +864,8 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
     expect((await readActivityRecommendationsForE2E(page.request, sibling.id)).existingAssignments).toHaveLength(1);
 });
 
+/** Generate a Required proposal with one unavoidable real Free-plan overlap and retain its warning after cancellation.
+ * Explicit batch confirmation must apply exactly one assignment while preserving the sibling commitment. */
 test('retains generated Required-over-Free overlap warnings until the exact batch is explicitly confirmed', async ({page}) => {
     test.setTimeout(90_000);
     const {target, sibling} = await createActivityOverlapForE2E(page.request);

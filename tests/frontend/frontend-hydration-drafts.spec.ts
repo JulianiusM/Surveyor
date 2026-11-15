@@ -1,10 +1,27 @@
 // @vitest-environment happy-dom
-import type {OverviewCollection} from '../../src/types/UserTypes';
-import type {TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {FrontendHydrationDraftsCapturedUploadValue} from '../../src/types/TestFrontendTypes';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {components} from '../../src/types/api/v1';
+
+/**
+ * Exercises actual SSR parsing and draft-preserving Vue mount with early text, selection, checkbox and FileList edits.
+ * Synthetic control trees distinguish opted-in drafts from hidden/action/identity controls and changed mounted owners.
+ * Real Help and Packing create/copy views retain their production form/transport/validation paths; the fixture explicitly
+ * advances its hydration gate after mounting rather than claiming the complete initialization lifecycle.
+ * Only the create branch submits the captured multipart command; duplicate checks retained copied values without a POST.
+ * Controlled delivery establishes no server authorization, account creation, file persistence or native-browser layout.
+ */
+
+import type {
+    EntityCreationContextContract,
+    HelpPageDataContract,
+    PackingCreateInputContract,
+    PackingDuplicateContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {OverviewCollection} from '../../src/types/server/UserTypes';
+import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+import type {FrontendHydrationDraftsCapturedUploadValue} from '../../src/types/tests/TestFrontendTypes';
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
@@ -12,21 +29,21 @@ import {createSSRApp, defineComponent, h, nextTick, onMounted, ref} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {render} from '../../src/frontend/app/entry-server';
 import {createFrontendApp} from '../../src/frontend/app/createApp';
-import {hasHydrationDrafts, mountPreservingDrafts} from '../../src/frontend/app/mountPreservingDrafts';
-import FormField from '../../src/frontend/components/FormField.vue';
+import {hasHydrationDrafts, mountPreservingDrafts} from '../../src/frontend/app/hydration/mountPreservingDrafts';
+import FormField from '../../src/frontend/components/forms/FormField.vue';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
-const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous', context: 'hydration-context',
+const session: SessionViewContract & TestSessionProof = {kind: 'anonymous', context: 'hydration-context',
     csrfToken: 'hydration-csrf', locale: 'en', activeProfile: null, profiles: [], loginUrl: '/users/login',
     logoutUrl: null, deployment: {buildId: 'fixture', apiCompatibility},
     shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy',
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
-const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic help',
+const help: HelpPageDataContract = {locale: 'en', title: 'Synthetic help',
     content: '<h2 id="task">A synthetic task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
 const cleanups: (TestVoidCallback)[] = [];
-const account: components['schemas']['SessionView'] & TestSessionProof = {...session, kind: 'account',
+const account: SessionViewContract & TestSessionProof = {...session, kind: 'account',
     activeProfile: {id: profileId, name: 'Fixture'}, profiles: [{id: profileId, name: 'Fixture'}], logoutUrl: '/users/logout'};
-const creation: components['schemas']['EntityCreationContext'] = {
+const creation: EntityCreationContextContract = {
     defaults: {participant: 0, guest: 0, authenticated: 0, public: 0},
     permissions: [{key: 'ACCESS_VIEW', bit: 1}, {key: 'ITEM_ADD', bit: 2}], presets: [],
 };
@@ -38,7 +55,7 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-/** Keep production transport/validators intact while replacing only the external HTTP boundary. */
+/** Serialize controlled create data/status with the account actor header; real multipart transport and generated validation remain active. */
 function creationResponse(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': account.context}});
@@ -51,8 +68,12 @@ function selectEarlyImage(input: HTMLInputElement): void {
     input.files = selection.files;
 }
 
-/** Use the actual SSR/client tree. Only static Help has an editing window before
- * mount; interactive feature controls appear after the shared initialization gate. */
+/**
+ * Render the supplied URL/bootstrap through actual SSR and create its matching client application over the parsed DOM.
+ * Return separate draft-preserving mount and fixture-gate controls so a case can edit only currently admitted fields.
+ * Static Help permits pre-mount editing; interactive feature forms remain absent until the explicit fixture gate advances.
+ * Register unmount/context release before returning; production initializeFrontendApp failure handling is outside this helper.
+ */
 async function nativeApplication(url: string, bootstrap: FrontendBootstrap) {
     const result = await render(url, bootstrap);
     document.body.innerHTML = `<div id="surveyor-frontend">${result.html}</div>`;
@@ -61,10 +82,14 @@ async function nativeApplication(url: string, bootstrap: FrontendBootstrap) {
     await browser.router.isReady();
     cleanups.push(() => { browser.app.unmount(); browser.context.start()(); });
     const container = document.getElementById('surveyor-frontend')!;
+
+    /** Mount through the actual draft-preservation owner and await Vue reconciliation without enabling feature controls. */
     async function hydrate() {
         await mountPreservingDrafts(browser.app, container);
         await nextTick();
     }
+
+    /** Advance only this fixture's hydration gate after mount; this is not the production startup/error-admission orchestrator. */
     async function initialize() {
         await hydrate();
         browser.context.hydrated.value = true;
@@ -110,7 +135,7 @@ describe('drafts entered before hydration', () => {
         vi.stubGlobal('fetch', request);
         const englishTopic = {name: 'PACKING_LISTS.md', title: 'Packing lists', path: 'packing_lists',
             url: '/help/packing_lists?locale=de', contentLocale: 'en'};
-        const fallback: components['schemas']['HelpPageData'] = {...help, locale: 'de', contentLocale: 'en', fallbackToEnglish: true,
+        const fallback: HelpPageDataContract = {...help, locale: 'de', contentLocale: 'en', fallbackToEnglish: true,
             content: '<h2 id="task">A synthetic task</h2><p>Reviewed English instructions.</p>'
                 + '<a href="/help/packing_lists?locale=de#task">Packing</a><img src="/help/assets/figure.png?locale=en" alt="English figure">',
             docsList: [englishTopic], docsGroups: [{title: 'Organisieren und teilen', docs: [englishTopic]}],
@@ -185,13 +210,19 @@ describe('drafts entered before hydration', () => {
     it.each(['create', 'duplicate'] as const)(
         'exposes %s controls only after initialization and keeps their drafts in the actual multipart command',
         async mode => {
-            let submitted: components['schemas']['PackingCreateInput'] | undefined;
+            let submitted: PackingCreateInputContract | undefined;
 
             // The HTTP callback records its actual multipart value. Keep that
             // asynchronous observation in a holder rather than casting an initial
             // null variable into the expected uploaded File after submission.
             const capturedUpload: FrontendHydrationDraftsCapturedUploadValue = {value: null};
             let posts = 0;
+
+            /**
+             * Deliver the controlled creation-entry read and inspect a real serialized multipart create POST.
+             * Capture its JSON/File fields, then return a known validation rejection to keep the real form mounted;
+             * unexpected URL/method combinations reject instead of manufacturing an unrelated response.
+             */
             const request = vi.fn(async (input: RequestInfo | URL) => {
                 const captured = input as Request;
                 const path = new URL(captured.url).pathname;
@@ -203,7 +234,7 @@ describe('drafts entered before hydration', () => {
                 }
                 posts++;
                 const body = await captured.formData();
-                submitted = JSON.parse(String(body.get('data'))) as components['schemas']['PackingCreateInput'];
+                submitted = JSON.parse(String(body.get('data'))) as PackingCreateInputContract;
                 capturedUpload.value = body.get('image');
 
                 // A known validated rejection keeps this production form mounted for observation.
@@ -213,7 +244,7 @@ describe('drafts entered before hydration', () => {
                     messageKey: 'api:errors.VALIDATION_FAILED', params: {}}, 400);
             });
             vi.stubGlobal('fetch', request);
-            const duplicate: components['schemas']['PackingDuplicate'] = {
+            const duplicate: PackingDuplicateContract = {
                 title: 'Copied list', description: 'Copied description', eventId: null,
                 items: [{title: 'Copied tent', description: '', maxAssignees: 2, requiredByAll: true}],
                 defaultPermissions: {...creation.defaults, participant: 3}, formContext: creation, selectedEvent: null,
@@ -235,6 +266,8 @@ describe('drafts entered before hydration', () => {
             const image = form.querySelector<HTMLInputElement>('#create-header')!;
             const title = form.querySelector<HTMLInputElement>('#create-title')!;
             if (mode === 'duplicate') {
+
+                // This branch observes copied initial values only. The create branch below owns the multipart POST witness.
                 expect(context.hydrated.value).toBe(true);
                 expect(title.value).toBe('Copied list');
                 expect(capacity.value).toBe('2');
@@ -298,17 +331,25 @@ describe('drafts entered before hydration', () => {
         let draftValue = 'first';
         let draftValues = ['first'];
         const Fixture = defineComponent({
+
+            /** Bind controlled select drafts and action observers to real Vue inputs; only the production mount owner may restore admitted early edits. */
             setup() {
                 const choice = ref('first');
                 const choices = ref(['first']);
+
+                /** Observe the restored single-select value through its actual change event and retain it for assertions. */
                 function updateChoice(event: Event): void {
                     choice.value = (event.target as HTMLSelectElement).value;
                     draftValue = choice.value;
                 }
+
+                /** Observe all restored selected options through the actual multi-select event, retaining order for the independent oracle. */
                 function updateChoices(event: Event): void {
                     choices.value = Array.from((event.target as HTMLSelectElement).selectedOptions, option => option.value);
                     draftValues = choices.value;
                 }
+
+                /** Render this fixture's fixed option vocabulary with supplied initial selections; no restoration or action logic lives here. */
                 function options(selected: string[]) {
                     return ['first', 'second', 'third'].map(value => h('option', {value, selected: selected.includes(value)}, value));
                 }
@@ -344,9 +385,13 @@ describe('drafts entered before hydration', () => {
     it('does not transfer captured edits to replaced, newly disabled, read-only or no-longer-opted-in controls', async () => {
         const events = vi.fn();
         const Fixture = defineComponent({
+
+            /** Change synthetic edit admission during real mounted reconciliation so stale captures encounter disabled, altered or replaced controls. */
             setup() {
                 const admitted = ref(true);
                 const untouched = ref('Server value');
+
+                /** Retire this fixture's local control admission on mount, without claiming a server permission decision. */
                 function retireAdmission(): void { admitted.value = false; }
                 onMounted(retireAdmission);
                 return () => h('form', [

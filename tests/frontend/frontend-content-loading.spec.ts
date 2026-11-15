@@ -1,13 +1,20 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {
-    FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoadingHelp as Help,
-    FrontendContentLoadingRegion as Region,
-} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {FrontendLoadingSkeleton} from '../../src/types/FrontendUiTypes';
+
+/**
+ * Exercises progressive Help/Overview reads and decorative loading layouts through real mounted pages.
+ * Controlled responses, deferred reads and clocks distinguish cold absence, retained stale content, language
+ * isolation and independently ready collection regions while preserving search drafts and focus.
+ * Skeleton cases inspect the actual route metadata/component geometry without loading private feature data.
+ * These client fixtures replace HTTP delivery and establish neither maintained prose nor server authorization.
+ */
+
+import type {OverviewCardContract, ProblemContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+import type {FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoadingHelp as Help, FrontendContentLoadingRegion as Region} from '../../src/types/tests/TestFrontendTypes';
+
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
+import type {FrontendLoadingSkeleton} from '../../src/types/browser/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
@@ -16,7 +23,7 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import LoadingSkeleton from '../../src/frontend/components/LoadingSkeleton.vue';
+import LoadingSkeleton from '../../src/frontend/components/feedback/LoadingSkeleton.vue';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
 import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -24,20 +31,20 @@ import {frontendRoutes} from '../../src/frontend/routes';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const cardId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'content-loading-context-1234567890', csrfToken: 'content-loading-csrf-1234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: {id: profileId, name: 'Organizer'}, profiles: [{id: profileId, name: 'Organizer'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
-const card: components['schemas']['OverviewCard'] = {
+const card: OverviewCardContract = {
     id: cardId, type: 'survey', title: 'Owner authority ready', description: null, url: '/survey/' + cardId,
     headerUrl: null, headerVersion: null, eventContext: null, children: null,
     archived: false, inheritedArchived: false, visibility: 'default', overviewHidden: false,
     capabilities: {archive: false, restore: false, duplicate: false, remove: false},
 };
-const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Rejected', status: 400,
+const problem: ProblemContract = {type: 'about:blank', title: 'Rejected', status: 400,
     code: 'VALIDATION_FAILED', detail: 'Review the request.', requestId: 'content-loading-rejection',
     messageKey: 'api:errors.VALIDATION_FAILED', params: {}};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
@@ -50,11 +57,13 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Serialize controlled response data/status with the fixture actor header; real transport validation remains active. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             'X-Surveyor-Context': session.context}});
 }
 
+/** Retain one externally resolved response promise so the case controls read settlement without replacing query scheduling. */
 function deferred<T>() {
     let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(finish => { resolve = finish; });
@@ -67,6 +76,10 @@ function article(locale = 'en', text = 'English article authority'): Help {
         docsList: [], docsGroups: [], toc: []};
 }
 
+/**
+ * Build one internally consistent controlled main-region response from supplied cards and hidden count.
+ * Counts describe this fixture only; the actual page decides when an independent region has enough read evidence to render.
+ */
 function region(collection: Region['collection'], items: Region['items'] = [], hidden = 0): Region {
     return {collection, region: 'main', q: '', type: 'all', availableTypes: items.length ? ['survey'] : [],
         page: 1, childPage: 1, eventId: null, pageSize: 24, totalEntities: items.length + hidden, hiddenEntities: hidden,
@@ -74,7 +87,12 @@ function region(collection: Region['collection'], items: Region['items'] = [], h
         hasPrevious: false, hasNext: false, parent: null, items};
 }
 
-/** Keep real pages, query scheduling, scoped transport, validators and router reuse. Only HTTP is replaced. */
+/**
+ * Mount the selected real Help/Overview route with controlled HTTP and optional already-confirmed bootstrap data.
+ * Keep query scheduling, scoped transport, generated validation, i18next and router reuse; mark this local context
+ * hydrated/visible so cases can independently settle requests. Return its wrapper/context/router and request observer,
+ * registering asynchronous teardown before the initial query flush.
+ */
 async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
     bootstrap: Partial<FrontendBootstrap> = {}) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -92,6 +110,8 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
                 [I18NextVue, {i18next: context.i18next}]],
             provide: {[frontendContextKey as symbol]: context},
         }});
+
+    /** Unmount before awaiting query cancellation and releasing the context; no delivery or command replay occurs during teardown. */
     cleanups.push(async () => {
         wrapper.unmount();
         await context.queryClient.cancelQueries();
@@ -101,7 +121,10 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
     return {wrapper, context, request, router};
 }
 
-/** Geometry stays decorative without mounting feature reads or synthetic controls. */
+/**
+ * Mount the actual LoadingSkeleton for the supplied route/table geometry with an isolated translation context.
+ * Register unmount/context release and return the wrapper for structural assertions; no feature reader or synthetic control mounts.
+ */
 function mountedSkeleton(props: FrontendLoadingSkeleton & FrontendContentLoadingMountedSkeletonPropsPage) {
     const context = createFrontendContext({session}, false);
     const wrapper = mount(LoadingSkeleton, {props, global: {
@@ -395,6 +418,8 @@ describe('help and overview progressive content', () => {
         const participant = deferred<Response>();
         const owner = deferred<Response>();
         let participantRead = participant.promise;
+
+        /** Select independent owner/participant response lifetimes from the actual collection query, without implementing region readiness. */
         function readRegion(request: Request): Promise<Response> {
             return new URL(request.url).searchParams.get('collection') === 'owner' ? owner.promise : participantRead;
         }
@@ -458,6 +483,8 @@ describe('help and overview progressive content', () => {
     it('loads an explicitly opened hidden overview region before main-region counts arrive', async () => {
         const main = deferred<Response>();
         const hidden = deferred<Response>();
+
+        /** Keep hidden/main response settlement independent so opening hidden content need not wait for unrelated main counts. */
         function readRegion(request: Request): Promise<Response> {
             return new URL(request.url).searchParams.get('region') === 'hidden' ? hidden.promise : main.promise;
         }

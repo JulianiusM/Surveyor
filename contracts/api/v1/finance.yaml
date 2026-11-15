@@ -1,3 +1,7 @@
+# Owns Event finance API workflows for invoice pools, submissions/review, assignments, calculations and settlement.
+# Browser and backend consumers generate the same money, proof, lifecycle and comparison contracts from this file.
+# Finance features own exact arithmetic, eligibility and business decisions; DBAL owns locked queries and transactions.
+# Explicit response projections carry admitted information without inferring authority from presentation or schema validity.
 schemas:
   FinanceMoney:
     description: Saved signed amount at the existing two-decimal persistence precision.
@@ -47,7 +51,7 @@ schemas:
       id: {type: string, format: uuid}
       name: {type: string}
       description: {type: [string, 'null']}
-      status: {type: string, enum: [OPEN, ORGANIZER_ONLY, CLOSED]}
+      status: {$ref: '#/schemas/FinancePoolStatus'}
       isDefault: {type: boolean}
       needsRecalculation: {type: boolean}
       hasPendingTakeovers: {type: boolean}
@@ -92,7 +96,7 @@ schemas:
       poolId: {type: string, format: uuid}
       poolName: {type: string}
       revision: {type: integer, minimum: 0}
-      status: {type: string, enum: [NEW, APPROVED, REJECTED, CLOSED, RETRACTED]}
+      status: {$ref: '#/schemas/FinanceInvoiceStatus'}
       amount: {$ref: '#/schemas/FinanceMoney'}
       description: {type: [string, 'null']}
       correctedAmount: {anyOf: [{$ref: '#/schemas/FinanceMoney'}, {type: 'null'}]}
@@ -126,7 +130,7 @@ schemas:
       notes: {type: array, items: {type: string}}
       needsRecalculation: {type: boolean}
       amount: {$ref: '#/schemas/FinanceMoney'}
-      status: {type: string, enum: [due, refund, settled]}
+      status: {$ref: '#/schemas/FinanceShareStatus'}
       statusLabel: {type: string}
       isPaid: {type: boolean}
       caption: {type: string}
@@ -226,7 +230,7 @@ schemas:
     additionalProperties: false
     required: [distribution, subtractPersonalInvoices, sendCalculationEmails, roundUpShares]
     properties:
-      distribution: {type: string, enum: [EQUAL, TIME_BASED, NIGHTS]}
+      distribution: {$ref: '#/schemas/FinancePoolDistribution'}
       subtractPersonalInvoices: {type: boolean}
       sendCalculationEmails: {type: boolean}
       roundUpShares: {type: boolean}
@@ -237,8 +241,8 @@ schemas:
     properties:
       name: {type: string, minLength: 1, maxLength: 255}
       description: {type: string}
-      distribution: {type: string, enum: [EQUAL, TIME_BASED, NIGHTS]}
-      status: {type: string, enum: [OPEN, ORGANIZER_ONLY]}
+      distribution: {$ref: '#/schemas/FinancePoolDistribution'}
+      status: {$ref: '#/schemas/FinanceSubmissionState'}
       isDefault: {type: boolean}
       assignAll: {type: boolean}
       subtractPersonalInvoices: {type: boolean}
@@ -250,7 +254,7 @@ schemas:
     additionalProperties: false
     required: [distribution, description, sendCalculationEmails, roundUpShares]
     properties:
-      distribution: {type: string, enum: [EQUAL, TIME_BASED, NIGHTS]}
+      distribution: {$ref: '#/schemas/FinancePoolDistribution'}
       description: {type: string}
       sendCalculationEmails: {type: boolean}
       roundUpShares: {type: boolean}
@@ -259,7 +263,7 @@ schemas:
     additionalProperties: false
     required: [status, expectedRevision]
     properties:
-      status: {type: string, enum: [OPEN, ORGANIZER_ONLY]}
+      status: {$ref: '#/schemas/FinanceSubmissionState'}
       expectedRevision: {type: integer, minimum: 0}
   FinanceOrganizerInvoiceInput:
     type: object
@@ -432,6 +436,58 @@ schemas:
     properties:
       key: {type: string, enum: [baseShareAmount, extraAmount, invoiceCreditAmount, paymentCreditAmount, shareAmount]}
       label: {type: string}
+  FinancePoolStatus:
+    description: Shared finance pool status vocabulary for API admission and existing finance storage.
+    type: string
+    enum:
+      - OPEN
+      - ORGANIZER_ONLY
+      - CLOSED
+    x-surveyor-runtime-choices:
+      exportName: financePoolStatuses
+      groupsExportName: financePoolStatusGroups
+      groups:
+        storage:
+          - OPEN
+          - CLOSED
+          - ORGANIZER_ONLY
+  FinanceSubmissionState:
+    description: Shared finance submission state vocabulary for API admission and existing finance storage.
+    type: string
+    enum:
+      - OPEN
+      - ORGANIZER_ONLY
+    x-surveyor-runtime-choices:
+      exportName: financeSubmissionStates
+  FinanceInvoiceStatus:
+    description: Shared finance invoice status vocabulary for API admission and existing finance storage.
+    type: string
+    enum:
+      - NEW
+      - APPROVED
+      - REJECTED
+      - CLOSED
+      - RETRACTED
+    x-surveyor-runtime-choices:
+      exportName: financeInvoiceStatuses
+  FinanceShareStatus:
+    description: Saved signed share display status shared by API projections and Finance ledger filters.
+    type: string
+    enum:
+      - due
+      - refund
+      - settled
+    x-surveyor-runtime-choices:
+      exportName: financeShareStatuses
+  FinancePoolDistribution:
+    description: Shared finance pool distribution vocabulary for API admission and existing finance storage.
+    type: string
+    enum:
+      - EQUAL
+      - TIME_BASED
+      - NIGHTS
+    x-surveyor-runtime-choices:
+      exportName: financePoolDistributions
 paths:
   /events/{eventId}/finance/pools/{poolId}/preview:
     get:

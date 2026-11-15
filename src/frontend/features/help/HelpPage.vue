@@ -1,23 +1,37 @@
 <script setup lang="ts">
+
+/**
+ * Owns the mounted Help article/search page over the fixed-source server-rendered Help API.
+ * The shared route resolver selects article/search identity and the current interface locale keys Query;
+ * matching initial document data seeds hydration without importing filesystem or Markdown parsing.
+ * Only a projection matching the interface locale is shown, while its separate content language
+ * controls English fallback labels and semantic lang attributes. Reviewed HTML links may use ordinary
+ * SPA navigation; packaged assets/external links retain document behavior. Read failures preserve
+ * confirmed content or explicit missing-document state, and translation loading temporarily retains
+ * reading height without owning scroll. Server rendering retains source trust/validation and corpus
+ * selection; this page never sanitizes arbitrary HTML, polls static articles or performs application writes.
+ */
+
+
 import {parameterFieldAttributes} from '../../../../.generated/api/v1/policy.mjs';
 import {computed, inject, onBeforeUnmount, ref, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend} from '../../app/context';
 import {useHelpApi} from './api';
-import {usePageTitle} from '../../composables/pageTitle';
-import {isOrdinaryNavigation} from '../../composables/pageEntry';
-import {pageReadinessKey} from '../../composables/pageNavigation';
-import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
-import {helpKeys} from '../../app/queryKeys';
-import {useQueryAdmission} from '../../app/queryCache';
-import {ApiFailure} from '../../app/apiFailure';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {isOrdinaryNavigation} from '../../composables/navigation/pageEntry';
+import {pageReadinessKey} from '../../composables/navigation/pageNavigation';
+import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
+import {helpKeys} from '../../app/queries/queryKeys';
+import {useQueryAdmission} from '../../app/queries/queryCache';
+import {ApiFailure} from '../../app/transport/errors';
 import {frontendHelpUrl, resolveFrontendHelpQuery} from '../../../common/lib/helpNavigation';
 import {createTranslator} from '../../../common/localization/translator';
-import PageMessage from '../../components/PageMessage.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
+import PageMessage from '../../components/feedback/PageMessage.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
 
 const context = useFrontend();
 const api = useHelpApi(context);
@@ -35,7 +49,21 @@ const key = computed(() => helpKeys.page(context.session.value?.context, locale.
 const readAdmission = useQueryAdmission(context, key, computed(() => context.hydrated.value));
 const help = useQuery({
     queryKey: key,
+
+    /**
+     * Read the resolved Help article/search under current request scope using Query's supplied abort signal.
+     * Return the feature API's validated server projection without Markdown parsing or browser
+     * filesystem access. The shared admission/transport owners retain current actor/locale delivery
+     * and cancellation; this read executes no application command or background polling.
+     */
     queryFn: ({signal}) => api.help(query.value, context.capture(), signal),
+
+    /**
+     * Seed the Help observer from the current route's initial document only when its Help locale matches the interface.
+     * Return undefined for absent/mismatched data so another language's body cannot seed the
+     * current page. Initial data remains the server-delivered projection, not fresh read authority
+     * or a copied article parser; later admission/read behavior belongs to Query.
+     */
     initialData: () => context.initialDocumentFor(route.fullPath)?.help?.locale === locale.value
         ? context.initialDocumentFor(route.fullPath)?.help : undefined,
     staleTime: Infinity,
@@ -48,12 +76,23 @@ const page = computed(() => help.data.value?.locale === locale.value ? help.data
 // Source language is independent of the selected interface. Fallback is already
 // decided by the trusted renderer, so SSR, hydration and no-JavaScript reads agree.
 const contentLocale = computed(() => page.value?.contentLocale ?? locale.value);
+
+/**
+ * Determine whether the supplied content-language marker denotes English under a non-English interface.
+ * Use that distinction for source-language labels and sentence translation, independently
+ * of article selection or requested UI locale. This presentation predicate chooses no
+ * corpus, performs no fallback read and changes no trusted server-rendered content.
+ */
 function isEnglishFallback(sourceLocale?: string): boolean {
     return locale.value !== 'en' && sourceLocale === 'en';
 }
 
-/** Keep a result's section sentence in its actual source language so its lang
- * attribute describes both the introductory words and the authored heading. */
+/**
+ * Render the supplied search-result section title inside the sentence belonging to its actual source language.
+ * English fallback results use the English translator; other results use current interface
+ * messages. Return plain localized text so its enclosing lang attribute describes both
+ * sentence and heading, without parsing markup or changing the result's destination.
+ */
 function sectionDescription(title: string, sourceLocale?: string): string {
     const translator = isEnglishFallback(sourceLocale) ? englishMessages : messages.value;
     return translator.t('help.inSection', {title});
@@ -75,7 +114,12 @@ const retryAvailable = useReadRetry(() => help.error.value);
 const retryAt = useReadRetryAt(() => help.error.value, retryAvailable);
 usePageTitle(pageTitle);
 
-/** Only release-shipped help links become SPA destinations. Files and external links retain document navigation. */
+/**
+ * Adapt the supplied already reviewed Help destination for the current interface locale through the shared URL owner.
+ * Only shipped article destinations become ordinary SPA routes; assets and external URLs
+ * retain their document meaning. This pure mapping performs no navigation, source lookup
+ * or authorization and does not make an arbitrary href trusted HTML.
+ */
 function helpRoute(href: string): string {
     return frontendHelpUrl(href, locale.value);
 }
@@ -84,6 +128,13 @@ function helpRoute(href: string): string {
 // destinations; no DOM parser, arbitrary HTML execution or browser-only globals are needed here.
 const content = computed(() => (page.value?.content ?? '').replace(/href="(\/help(?:[/?][^"]*)?)"/gu,
     (_match, href: string) => `href="${helpRoute(href.replaceAll('&amp;', '&')).replaceAll('&', '&amp;')}"`));
+
+/**
+ * Navigate to the canonical Help search route with the current local search text and interface locale.
+ * The router/query owner performs the resulting admitted read; submitting does not alter
+ * article HTML or execute an application command. The search draft remains independently
+ * mounted and source resolution continues through the same shared SSR/browser resolver.
+ */
 function submitSearch(): void {
     void router.push({path: '/help', query: {
             q: search.value, locale: locale.value,
@@ -96,14 +147,23 @@ function submitSearch(): void {
 const retryAction = useActionState({eligible: () => context.mayRead() && retryAvailable.value,
     pending: () => help.isFetching.value});
 
+/**
+ * Refetch this static Help observer only while the shared read action is currently available.
+ * Reuse its article/locale key, cancellation and cooldown behavior without navigation or
+ * resetting the mounted search draft. This is a deliberate read, not polling or command
+ * replay, and native refetch outcome remains with Query's data/error presentation.
+ */
 async function retryHelp(): Promise<void> {
     if (!retryAction.isAvailable()) return;
     await help.refetch();
 }
 
-/** Enhance ordinary reviewed article links only. Modified clicks and packaged
- * image/full-size links keep their href, while article navigation retains
- * the selected interface locale through the shared Help URL adapter. */
+/**
+ * Enhance only an ordinary click on a reviewed article anchor into locale-aware SPA navigation.
+ * Preserve modified/native navigation and exclude packaged Help assets after shared URL
+ * adaptation. Prevent default only for an actual article route, then delegate to the router;
+ * this handler neither parses arbitrary HTML nor changes scroll/restoration ownership.
+ */
 function followContentLink(event: MouseEvent): void {
     const anchor = (event.target as Element | null)?.closest('a');
     if (!anchor || !isOrdinaryNavigation(event, anchor)) return;
@@ -133,11 +193,13 @@ const retainedReadingHeight = ref<number>();
 let readableVisit: string | undefined;
 watch(() => [page.value, anchorVisit.value, help.error.value], retainReadingSpace, {immediate: true});
 
-/** Reserve only the last readable visit's space while its translation loads.
- * Hiding old-language content must not shorten the document and clamp the
- * browser's scroll position. This measures presentation only, with no saved
- * scroll, copied article data or request state; new visits and terminal reads
- * release it. The pre-render watcher measures the still-mounted old content. */
+/**
+ * Retain only the last readable visit's measured article-region height while its translation is unavailable.
+ * A current page establishes the readable visit and releases the placeholder; a different
+ * article/search/fragment or terminal read error also releases it. The pre-render watcher
+ * measures the still-mounted old region once, without copying content/request state or
+ * saving/restoring scroll; router/browser navigation remains authoritative.
+ */
 function retainReadingSpace(): void {
     if (page.value) {
         readableVisit = anchorVisit.value;
@@ -151,6 +213,8 @@ function retainReadingSpace(): void {
         retainedReadingHeight.value = undefined;
         return;
     }
+
+    // Measure the old mounted surface once, before Vue removes its mismatched-language content.
     if (retainedReadingHeight.value === undefined && articleRegion.value) {
         retainedReadingHeight.value = articleRegion.value.getBoundingClientRect().height;
     }

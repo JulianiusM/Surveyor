@@ -1,8 +1,42 @@
-import type {PermissionListItemContent} from '../../types/PermissionTypes';
-import type {ListItemViewActions} from '../../types/ListTypes';
+/**
+ * Coordinates Drivers transport adapters with shared list read, metadata, membership and command owners.
+ * Drivers-specific hooks retain offered-ride identity, driver labels and passenger presentation. Page
+ * snapshots and locked commands obtain their own current authority; independent editor grants do not
+ * imply detail admission. Shared Event/lifecycle/image owners retain relinking, cleanup and file effects,
+ * while DBAL receives admitted fields and the existing transaction manager.
+ */
+
+import type {
+    DriversAdminBaselineContract,
+    DriversAssignmentResultContract,
+    DriversCreateContextContract,
+    DriversCreateInputContract,
+    DriversCreatedContract,
+    DriversDefaultsBaselineContract,
+    DriversDescriptionBaselineContract,
+    DriversDescriptionPatchContract,
+    DriversDuplicateContract,
+    DriversEventChangeContract,
+    DriversEventChangedContract,
+    DriversHeaderBaselineContract,
+    DriversItemEditBaselineContract,
+    DriversItemOrderContract,
+    DriversItemPatchContract,
+    DriversItemViewContract,
+    DriversMetadataPatchContract,
+    DriversNewItemContract,
+    DriversOrderEditBaselineContract,
+    DriversProfileOptionsContract,
+    DriversSettingsContract,
+    EntityDescriptionBaselineContract,
+    MutationResultContract,
+    PermissionDefaultsPatchContract,
+} from '../../types/shared/ApiSchemas';
+import type {PermissionListItemContent} from '../../types/server/PermissionTypes';
+import type {ListItemViewActions, ListItemCommandOperations, ListReadOperations} from '../../types/server/ListTypes';
 import {presentListView} from '../modules/lists/presentation';
-import {projectEntityHeader} from '../modules/lib/util';
-import type {ApiCommandPreparation} from '../../types/ApiTypes';
+import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
+import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -20,13 +54,8 @@ import type {ApiCommandPreparation} from '../../types/ApiTypes';
  * limitations under the License.
  */
 
-import type {
-    SaveOpts, PermissionCleanupAdmission, PermissionFieldRule, PermEngineCaches, PermView, SessionLike,
-} from '../../types/PermissionTypes';
-import type {
-    DriversManagementAction, DriversMethod, DriversItemPosition, DirectDriversAssignment,
-    VersionedDriversAssignment,
-} from '../../types/DriversTypes';
+import type {SaveOpts, PermissionCleanupAdmission, PermissionFieldRule, PermEngineCaches, PermView, SessionLike} from '../../types/server/PermissionTypes';
+import type {DriversManagementAction, DriversMethod, DriversItemPosition, DirectDriversAssignment, VersionedDriversAssignment} from '../../types/server/DriversTypes';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
     changeEntityEvent, getEntityViewAdmission,
@@ -39,17 +68,13 @@ import {
     saveListMetadata, listMetadataResult, listPermissions, assertListContext, listDescriptionBaseline,
     mayEditListMetadataField,
 } from '../modules/lists/metadata';
-import {
-    readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, listHeaderToken, readListMetadata,
-    readListDescription, readListOrderBaseline, readListSettings, authorizeListRead, listItemPermissions,
-    projectListItemEditValues, mayOpenListSettings, listSettingsToken,
-    readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator,
-    updateListItem, deleteListItem, reorderListItems, requireListAssignmentHandle, deleteListAssignment,
-    searchEntityProfiles, completeDefaults, normalizeBasicProperties, entityCreationPermissionContext,
-} from './entityAdminController';
-import type {
-    ListItemCommandOperations, EntityMutationOutcome, ListReadOperations,
-} from '../../types/EntityTypes';
+import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, listHeaderToken, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
+import { authorizeListRead, listItemPermissions, mayOpenListSettings } from './lists/authority';
+import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, entityCreationPermissionContext } from './entity/access';
+import { updateListItem, deleteListItem, reorderListItems, requireListAssignmentHandle, deleteListAssignment } from './lists/commands';
+import { normalizeBasicProperties } from './entity/properties';
+import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
+
 
 import {hasAccountProfile} from './userController';
 import {Request} from 'express';
@@ -57,13 +82,13 @@ import type {EntityManager} from 'typeorm';
 
 import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
-import {
-    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner,
-} from '../modules/permissionEngine';
+import {entityMethodPermission} from '../modules/permissions/legacy/declarations';
+import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
+import {evaluateSubject, isOwner} from '../modules/permissions/legacy/evaluation';
 
-import type {components} from '../../types/api/v1';
 
-import type {LockedArchiveContext} from '../../types/ArchiveTypes';
+
+import type {LockedArchiveContext} from '../../types/server/ArchiveTypes';
 
 import type {Event} from '../modules/database/entities/event/Event';
 import Joi from 'joi';
@@ -71,16 +96,18 @@ import {DriversItem} from '../modules/database/entities/drivers/DriversItem';
 import {DriversList} from '../modules/database/entities/drivers/DriversList';
 
 import * as driverService from '../modules/database/services/DriverService';
-import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
+import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
 import * as adminService from '../modules/database/services/EntityAdminService';
 
-import {ApiProblem} from '../modules/api/problem';
+import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
-import {APIError} from '../modules/lib/apiError';
-import {ValidationError} from '../modules/lib/validationError';
-import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/fileCommons';
-import {ENTITIES, generateUniqueId, sameUuid, uuidKey, groupByUuid, countListItems} from '../modules/lib/util';
+import {APIError} from '../modules/lib/errors';
+import {ValidationError} from '../modules/lib/errors';
+import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/files/fileCommons';
+import {ENTITIES} from '../../common/lib/entityIdentity';
+import {generateUniqueId, sameUuid, uuidKey, groupByUuid} from '../modules/lib/identity/uuid';
+import {countListItems} from '../modules/lib/util';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'drivers/drivers-create';
@@ -154,6 +181,8 @@ export async function fetchForView(list: DriversList, req: Request) {
     };
 }
 
+/** Delete through the common permission-cleanup boundary after current owner and optional parent-scope admission.
+ * Return the current stored header for postcommit cleanup; an existing manager keeps the caller's transaction. */
 export async function deleteEntity(list: DriversList, session: SessionLike, manager?: EntityManager,
     validateScope?: PermissionCleanupAdmission) {
     return deleteRootWithPermissionState({type: 'drivers', id: list.id},
@@ -172,12 +201,15 @@ export async function deleteEntity(list: DriversList, session: SessionLike, mana
 }
 
 // ---------- API ----------
-// API-specific controllers
+// Direct adapters retain their form-shaped inputs and feedback before the shared versioned operations below.
+
+/** Normalize a direct description draft and retain its captured Event context in the shared metadata command. */
 export async function updateDescription(id: string, body: any, expectedEventId?: string | null) {
     await saveListMetadata('drivers', id, normalizeBasicProperties({description: body.description}), {kind: 'direct', expectedEventId});
     return 'Description updated';
 }
 
+/** Persist the caller-selected order and retain direct partial-order behavior; reviewed versioned callers supply their manager. */
 export async function reorderItems(id: string, order: Array<DriversItemPosition>, manager?: EntityManager) {
     await driverService.reorderDriversItems(id, order, manager);
     return 'Order saved';
@@ -198,6 +230,7 @@ export async function quickAddItem(list: DriversList, body: any, session: Reques
     return 'Item added';
 }
 
+/** Forward the direct description draft to shared sparse persistence, preserving its vanished-row diagnostic. */
 export async function updateItemDescription(itemId: string, body: any) {
     await applyDriversItemPatch(itemId, {description: body.description}, {kind: 'direct', body});
     return 'Description updated';
@@ -216,16 +249,19 @@ export async function updateItemAttr(itemId: string, body: any) {
     return 'Item updated';
 }
 
+/** Adapt the admitted assignment handle to the existing row deletion on the selected manager. */
 async function deleteAssignment(assignId: string | number, manager?: EntityManager) {
     await driverService.deleteDriversAssignment(Number(assignId), manager);
     return 'Assignment removed';
 }
 
+/** Reuse the shared audience-default writer, with form keys by default and validated masks only when explicitly selected. */
 async function updateSettings(id: string, body: any, manager?: EntityManager, inputFormat?: NonNullable<SaveOpts['inputFormat']>) {
     await saveDefaultPermsFromBody(ENTITIES.DRIVERS, id, body, {manager, inputFormat});
     return 'Settings saved';
 }
 
+/** Delete an admitted ride through its DBAL, retaining passenger cascades and the selected transaction. */
 export async function deleteItem(itemId: string, manager?: EntityManager) {
     await driverService.deleteDriversItem(itemId, manager);
     return 'Item deleted';
@@ -297,14 +333,14 @@ function mayPerformDriversMethod(permissions: PermView, method: DriversMethod): 
     return permissions.allow(rule.permission, rule.parent);
 }
 
-const itemFieldMethods: Record<keyof components['schemas']['DriversItemPatch'], DriversMethod> = {
+const itemFieldMethods: Record<keyof DriversItemPatchContract, DriversMethod> = {
     title: 'editItemTitle', description: 'editItemDescription',
     maxAssignees: 'editItemCapacity',
 };
 
 /** Resolve each submitted item field through the central shared method rule,
  * including the distinct description action and its allowed parent fallbacks. */
-function mayEditItemField(permissions: PermView, field: keyof components['schemas']['DriversItemPatch']): boolean {
+function mayEditItemField(permissions: PermView, field: keyof DriversItemPatchContract): boolean {
     return mayPerformDriversMethod(permissions, itemFieldMethods[field]);
 }
 
@@ -379,7 +415,7 @@ export async function readDriversList(id: string, session: SessionLike) {
 }
 
 /** Supply only the feature's existing snapshot, method and comparison owners. */
-const driversListReadOperations: ListReadOperations<DriversList, DriversItem, components['schemas']['EntityDescriptionBaseline']> = {
+const driversListReadOperations: ListReadOperations<DriversList, DriversItem, EntityDescriptionBaselineContract> = {
     withSnapshot: driverService.withDriversReadSnapshot,
     requireRoot: requireList,
     requireProfile: requireApiProfileId,
@@ -401,14 +437,14 @@ export async function readDriversMetadata(id: string, session: SessionLike) {
  * this snapshot. Existing invalid/missing root scope is checked before item authority.
  */
 export async function readDriversItemEditBaseline(id: string, itemId: string, session: SessionLike):
-    Promise<components['schemas']['DriversItemEditBaseline']> {
+    Promise<DriversItemEditBaselineContract> {
     return readListItemEditBaseline(id, itemId, session, driversListReadOperations, listItemCommandOperations);
 }
 
 /** A reorder grant discloses only the compared order. Use the existing method
  * policy and read snapshot; item titles, assignments and parent details remain private. */
 export async function readDriversItemOrderBaseline(id: string, session: SessionLike):
-    Promise<components['schemas']['DriversOrderEditBaseline']> {
+    Promise<DriversOrderEditBaselineContract> {
     return readListOrderBaseline('drivers', id, session, driversListReadOperations);
 }
 
@@ -417,7 +453,7 @@ export async function readDriversItemOrderBaseline(id: string, session: SessionL
  * adapter owns structural diagnostics; no second validator runs inside the operation.
  * Form Joi diagnostics remain in their compatibility decoder.
  */
-export async function patchDriversMetadata(id: string, patch: components['schemas']['DriversMetadataPatch'], ifMatch: string | undefined, session: SessionLike,
+export async function patchDriversMetadata(id: string, patch: DriversMetadataPatchContract, ifMatch: string | undefined, session: SessionLike,
     prepare?: ApiCommandPreparation<ReturnType<typeof listMetadataResult<'drivers'>>>) {
     requireApiProfileId(session);
     return saveListMetadata('drivers', id, patch, {kind: 'versioned', ifMatch, session, prepare});
@@ -425,15 +461,15 @@ export async function patchDriversMetadata(id: string, patch: components['schema
 
 /** Read only the independently granted description in a coherent snapshot.
  * The returned field token also serves conditional reads after fresh authority. */
-export async function readDriversDescription(id: string, session: SessionLike): Promise<components['schemas']['DriversDescriptionBaseline']> {
+export async function readDriversDescription(id: string, session: SessionLike): Promise<DriversDescriptionBaselineContract> {
     return readListDescription('drivers', id, session, driversListReadOperations);
 }
 
 /** Validated description-only JSON reaches the same metadata persistence owner.
  * Construct the bounded command explicitly so this adapter cannot accidentally
  * forward another root property when a future caller supplies a wider object. */
-export async function patchDriversDescription(id: string, patch: components['schemas']['DriversDescriptionPatch'], ifMatch: string | undefined, session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['DriversDescriptionBaseline']>) {
+export async function patchDriversDescription(id: string, patch: DriversDescriptionPatchContract, ifMatch: string | undefined, session: SessionLike,
+    prepare?: ApiCommandPreparation<DriversDescriptionBaselineContract>) {
     return saveListMetadata('drivers', id, {description: patch.description}, {kind: 'description', ifMatch, session, prepare, mayPerform: mayPerformDriversMethod});
 }
 
@@ -442,7 +478,7 @@ export async function patchDriversDescription(id: string, patch: components['sch
  * relinking and capacity, while a repeated successful assignment remains valid even when now full.
  */
 export async function setDriversSelfAssignment(listId: string, itemId: string, assigned: boolean, session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['DriversAssignmentResult']>): Promise<components['schemas']['DriversAssignmentResult']> {
+    prepare?: ApiCommandPreparation<DriversAssignmentResultContract>): Promise<DriversAssignmentResultContract> {
     const profileId = requireApiProfileId(session);
 
     /** Recheck the captured actor against the locked relationship before reading
@@ -470,7 +506,7 @@ export async function setDriversSelfAssignment(listId: string, itemId: string, a
  * reducing capacity. V1 compares its locked baseline; the direct operation sends the raw scalar and
  * preserves its original vanished-row diagnostic.
  */
-async function applyDriversItemPatch(itemId: string, fields: components['schemas']['DriversItemPatch'],
+async function applyDriversItemPatch(itemId: string, fields: DriversItemPatchContract,
     context: DirectDriversAssignment | VersionedDriversAssignment): Promise<boolean> {
 
     // Direct edits always issue their original sparse write. Versioned edits skip
@@ -494,13 +530,13 @@ async function applyDriversItemPatch(itemId: string, fields: components['schemas
  * shape and locked field authorization have already constrained the supplied fields.
  * Keep this one transport-to-persistence assertion private to the operation owner.
  */
-function driversItemPersistenceFields(body: components['schemas']['DriversItemPatch']): Partial<DriversItem> {
+function driversItemPersistenceFields(body: DriversItemPatchContract): Partial<DriversItem> {
     return {...body} as Partial<DriversItem>;
 }
 
 /** Keep visible rendered controls separate from actual method authority. These
  * flags describe presentation; every command still evaluates current grants. */
-function itemCapabilities(permissions: PermView): NonNullable<components['schemas']['DriversItemView']['capabilities']> {
+function itemCapabilities(permissions: PermView): NonNullable<DriversItemViewContract['capabilities']> {
     return {
 
         // Drivers uses the same metadata grant for its capacity control and
@@ -516,7 +552,7 @@ function itemCapabilities(permissions: PermView): NonNullable<components['schema
 
 /** Keep canonical persisted edit values in one owner for full-detail and minimal
  * baselines. Numeric drafts remain confined to mutation input/persistence. */
-function itemEditValues(item: DriversItem): Required<components['schemas']['DriversItemEditBaseline']['values']> {
+function itemEditValues(item: DriversItem): Required<DriversItemEditBaselineContract['values']> {
     return {
         title: item.title,
         description: item.description ?? null,
@@ -527,14 +563,14 @@ function itemEditValues(item: DriversItem): Required<components['schemas']['Driv
 /** Filtering follows actual command grants, including the shared EDIT_META/EDIT_DESC
  * asymmetry. The stored title appears only in an independently permitted edit baseline. */
 function itemEditProjection(item: DriversItem, permissions: PermView):
-    Pick<components['schemas']['DriversItemEditBaseline'], 'values' | 'editableFields'> {
+    Pick<DriversItemEditBaselineContract, 'values' | 'editableFields'> {
     return projectListItemEditValues(itemEditValues(item), permissions, mayEditItemField);
 }
 
 /** Scope and actor stay identical across baseline adapters. A minimal baseline
  * hashes only its permitted projection; writes compare only submitted fields. */
 function itemEditToken(list: DriversList, item: DriversItem, session: SessionLike,
-    values: components['schemas']['DriversItemEditBaseline']['values'] = itemEditValues(item)): string {
+    values: DriversItemEditBaselineContract['values'] = itemEditValues(item)): string {
     return comparisonToken('drivers-item', `${list.id}:${item.id}`, session, values);
 }
 
@@ -544,7 +580,7 @@ function orderEditToken(list: DriversList, items: DriversItem[], session: Sessio
     return entityTag('drivers-order', {id: list.id, items: items.map(item => [item.id, item.pos]), actor: comparisonActor(session)});
 }
 
-/** Parent/root locks serialize management with relinking. DBAL owns locks; this controller owns every decision. */
+/** Coordinate current management admission under DBAL's parent/root locks; shared feature owners retain their business rules. */
 async function withDriversManagement<T>(id: string, session: SessionLike,
     operation: DriversManagementAction<T>,
     prepare?: ApiCommandPreparation<T>): Promise<T> {
@@ -566,8 +602,8 @@ async function withDriversManagement<T>(id: string, session: SessionLike,
 }
 
 // Only existing Drivers policy/projection/persistence choices vary inside the shared item workflows.
-const listItemCommandOperations: ListItemCommandOperations<'drivers', components['schemas']['DriversItemPatch'],
-    components['schemas']['DriversItemEditBaseline']['values']> = {
+const listItemCommandOperations: ListItemCommandOperations<'drivers', DriversItemPatchContract,
+    DriversItemEditBaselineContract['values']> = {
     type: 'drivers', item: driverService.getDriversSnapshotItem, mayEditField: mayEditItemField, projectItem: itemEditProjection, itemToken: itemEditToken,
     applyPatch: applyDriversItemPatch, capabilities: itemCapabilities, deleteItem,
     mayPerform: mayPerformDriversMethod, items: driverService.getDriversSnapshotItems, orderToken: orderEditToken,
@@ -581,13 +617,13 @@ export function requireDriversCreation(session: SessionLike): void {
 }
 
 /** Public form definitions contain no resource data; duplicate GET can use them without an account. */
-export function driversFormContext(): components['schemas']['DriversCreateContext'] {
+export function driversFormContext(): DriversCreateContextContract {
     return entityCreationPermissionContext('drivers');
 }
 
 /** An initial creation form still requires the admitted account profile;
  * public duplication has its separate access to the same static definitions. */
-export function readDriversCreateContext(session: SessionLike): components['schemas']['DriversCreateContext'] {
+export function readDriversCreateContext(session: SessionLike): DriversCreateContextContract {
     requireDriversCreation(session);
     return driversFormContext();
 }
@@ -595,11 +631,11 @@ export function readDriversCreateContext(session: SessionLike): components['sche
 /** Create an empty ride list through the shared metadata/default owners. The
  * new adapter prepares its declared receipt while the command can still roll back. */
 export async function createDriversList(
-    body: components['schemas']['DriversCreateInput'],
+    body: DriversCreateInputContract,
     file: Express.Multer.File | undefined,
     session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['DriversCreated']>
-): Promise<components['schemas']['DriversCreated']> {
+    prepare?: ApiCommandPreparation<DriversCreatedContract>
+): Promise<DriversCreatedContract> {
     requireDriversCreation(session);
     checkNewImage(file);
 
@@ -607,7 +643,7 @@ export async function createDriversList(
      * before committing the root and authored defaults together. */
     async function createLocked(manager: EntityManager, event: Event | null) {
 
-        // Direct submission and versioned commands use the event controller's same attachment
+        // Direct submission and versioned commands use the Event linkage feature's same attachment
         // policy. The v1 adapter supplies its already locked parent and manager.
         await authorizeEventLink(body.eventId, session, manager, event);
 
@@ -622,7 +658,7 @@ export async function createDriversList(
 }
 
 /** Duplicate GET depends only on DATA_DUPLICATE, independently of detail admission and creation POST. */
-export async function readDriversDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<components['schemas']['DriversDuplicate']> {
+export async function readDriversDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<DriversDuplicateContract> {
     return driverService.withDriversReadSnapshot(id,
 
         /** Read the granted source form/defaults without copying offers or memberships;
@@ -648,7 +684,7 @@ export async function readDriversDuplicate(id: string, session: SessionLike, eve
 }
 
 /** Project settings separately, omitting the administrator matrix entirely without MANAGE_PERMISSIONS. */
-export async function readDriversSettings(id: string, session: SessionLike): Promise<components['schemas']['DriversSettings']> {
+export async function readDriversSettings(id: string, session: SessionLike): Promise<DriversSettingsContract> {
     return readListSettings('drivers', id, session, driversListReadOperations);
 }
 
@@ -668,8 +704,8 @@ async function addDriversItem(id: string, fields: Partial<DriversItem>, profileI
 }
 
 /** A versioned add has method authority independently of linked detail-page admission. */
-export async function createDriversItem(id: string, body: components['schemas']['DriversNewItem'], session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['DriversCreated']>): Promise<components['schemas']['DriversCreated']> {
+export async function createDriversItem(id: string, body: DriversNewItemContract, session: SessionLike,
+    prepare?: ApiCommandPreparation<DriversCreatedContract>): Promise<DriversCreatedContract> {
     requireApiProfileId(session);
     return withDriversManagement(id, session, async function addItem(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'addItem')) throw new ApiProblem('FORBIDDEN');
@@ -684,11 +720,11 @@ export async function createDriversItem(id: string, body: components['schemas'][
 export async function updateDriversItem(
     id: string,
     itemId: string,
-    body: components['schemas']['DriversItemPatch'],
+    body: DriversItemPatchContract,
     token: string | undefined,
     session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>
-): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>
+): Promise<MutationResultContract> {
     return withDriversManagement(id, session, function patchItem(manager, list) {
         return updateListItem(itemId, body, token, session, manager, list, listItemCommandOperations);
     }, prepare);
@@ -697,7 +733,7 @@ export async function updateDriversItem(
 /** Scope the locked item to the requested root, then require its actual delete
  * method grant. The shared hard-delete operation retains its existing cascades. */
 export async function deleteDriversItem(id: string, itemId: string, session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     return withDriversManagement(id, session, function removeItem(manager, list) {
         return deleteListItem(itemId, session, manager, list, listItemCommandOperations);
     }, prepare);
@@ -708,11 +744,11 @@ export async function deleteDriversItem(id: string, itemId: string, session: Ses
  * assignment keeps its separate lock order; direct reorder keeps its partial-order contract. */
 export async function reorderDriversItems(
     id: string,
-    body: components['schemas']['DriversItemOrder'],
+    body: DriversItemOrderContract,
     token: string | undefined,
     session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>
-): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>
+): Promise<MutationResultContract> {
     return withDriversManagement(id, session, function reorder(manager, list, permissions) {
         return reorderListItems(body, token, session, manager, list, permissions, listItemCommandOperations);
     }, prepare);
@@ -722,7 +758,7 @@ export async function reorderDriversItems(
  * item's removal grant. Public method authority does not expose an assignment
  * roster or create personal membership; deletion uses the existing operation. */
 export async function deleteDriversAssignment(id: string, assignmentId: string, session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     requireListAssignmentHandle(assignmentId);
     return withDriversManagement(id, session, function removeAssignment(manager, list) {
         return deleteListAssignment(assignmentId, session, manager, list, listItemCommandOperations);
@@ -734,11 +770,11 @@ export async function deleteDriversAssignment(id: string, assignmentId: string, 
  * matrix owner with its explicitly validated numeric-mask collector. */
 export async function updateDriversDefaults(
     id: string,
-    body: components['schemas']['PermissionDefaultsPatch'],
+    body: PermissionDefaultsPatchContract,
     session: SessionLike,
     token?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>
-): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>
+): Promise<MutationResultContract> {
     return withDriversManagement(id, session, async function saveDefaults(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
         return updateEntityDefaults('drivers', list.id, body, session, token, manager, {comparisonId: list.id});
@@ -746,7 +782,9 @@ export async function updateDriversDefaults(
 }
 
 /** Independently granted permission management discloses its audience masks alone. */
-export async function readDriversDefaultsBaseline(id: string, session: SessionLike): Promise<components['schemas']['DriversDefaultsBaseline']> {
+export async function readDriversDefaultsBaseline(id: string, session: SessionLike): Promise<DriversDefaultsBaselineContract> {
+
+    /** Check current management authority before reading only this root's audience-default baseline on the same snapshot. */
     async function readDefaults(manager: EntityManager, row: DriversList | null) {
         const list = requireList(row);
         if (!mayPerformDriversMethod(await listPermissions('drivers', manager, list, session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
@@ -757,7 +795,9 @@ export async function readDriversDefaultsBaseline(id: string, session: SessionLi
 
 /** Check method authority before target existence, then disclose only that target's
  * mask/new-grant marker. The same single-target DBAL read serves locked writes. */
-export async function readDriversAdminBaseline(id: string, profileId: string, session: SessionLike): Promise<components['schemas']['DriversAdminBaseline']> {
+export async function readDriversAdminBaseline(id: string, profileId: string, session: SessionLike): Promise<DriversAdminBaselineContract> {
+
+    /** Qualify management before target lookup, keeping the single-administrator baseline on the same root snapshot. */
     async function readAdministrator(manager: EntityManager, row: DriversList | null) {
         const list = requireList(row);
         if (!mayPerformDriversMethod(await listPermissions('drivers', manager, list, session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
@@ -778,8 +818,8 @@ export async function setDriversAdmin(
     mask: number | null,
     session: SessionLike,
     token?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>
-): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>
+): Promise<MutationResultContract> {
     return withDriversManagement(id, session, async function saveAdmin(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
         return updateEntityAdministrator('drivers', list.id, profileId, mask, session, token, manager, {comparisonId: list.id});
@@ -789,7 +829,7 @@ export async function setDriversAdmin(
 /** Authorize scoped administrator discovery before using the secure
  * account search. Its projected options exclude guest credentials and raw emails;
  * the route uses the shared per-IP limiter and admitted API context. */
-export async function searchDriversProfiles(id: string, query: string, session: SessionLike): Promise<components['schemas']['DriversProfileOptions']> {
+export async function searchDriversProfiles(id: string, query: string, session: SessionLike): Promise<DriversProfileOptionsContract> {
     await driverService.withDriversReadSnapshot(id, async function requireManagement(manager, row) {
         if (!mayPerformDriversMethod(await listPermissions('drivers', manager, requireList(row), session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
     });
@@ -798,14 +838,14 @@ export async function searchDriversProfiles(id: string, query: string, session: 
     return searchEntityProfiles(query);
 }
 
-/** Shared lifecycle/controller owners remain authoritative; adapt only their conflict into the stable contract. */
+/** The shared Event linkage feature remains authoritative; adapt only its conflict into the stable contract. */
 export async function changeDriversEvent(
     id: string,
-    body: components['schemas']['DriversEventChange'],
+    body: DriversEventChangeContract,
     session: SessionLike,
     token?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['DriversEventChanged']>
-): Promise<components['schemas']['DriversEventChanged']> {
+    prepare?: ApiCommandPreparation<DriversEventChangedContract>
+): Promise<DriversEventChangedContract> {
     requireApiProfileId(session);
     const list = requireList(await driverService.getDriversListById(id));
     try {
@@ -819,7 +859,7 @@ export async function changeDriversEvent(
         }
 
         /** Use the shared admission owner and this transaction's resulting association for the exact v1 receipt. */
-        async function prepareEventCompletion(manager: EntityManager, outcome: EntityMutationOutcome): Promise<components['schemas']['DriversEventChanged']> {
+        async function prepareEventCompletion(manager: EntityManager, outcome: EntityMutationOutcome): Promise<DriversEventChangedContract> {
 
             // Membership and grants must be read on the mutation's connection, so a failed
             // projection still rolls back the relink rather than rejecting a committed write.
@@ -836,17 +876,17 @@ export async function changeDriversEvent(
 }
 
 /**
- * Adapt Drivers archive/restore command to the existing lifecycle controller, keeping
+ * Adapt Drivers archive/restore command to the existing lifecycle feature, keeping
  * its locked authorization and persistence authoritative. The response acknowledges the
  * completed command as the shared workflow does; parent changes and inherited archival
  * retain their separate recovery codes. This operation never performs hard deletion.
  */
 export async function setDriversArchived(id: string, archived: boolean, session: SessionLike,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     requireApiProfileId(session);
 
     /** Preserve the existing command acknowledgement, including harmless repeated archive requests. */
-    function prepareArchiveCompletion(): components['schemas']['MutationResult'] {
+    function prepareArchiveCompletion(): MutationResultContract {
         const result = {changed: true};
         prepare?.(result);
         return result;
@@ -869,8 +909,8 @@ export async function setDriversHeader(
     file: Express.Multer.File | undefined,
     session: SessionLike,
     token?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>
-): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>
+): Promise<MutationResultContract> {
 
     /** Persist the reviewed header through existing root management, returning
      * its prior path after commit so the file-swap owner can retire it safely. */
@@ -902,7 +942,7 @@ export async function setDriversHeader(
 
 /** A header writer receives only its reviewed field token after a current
  * method check. Upload preflight uses this operation without protected byte reads. */
-export async function readDriversHeaderBaseline(id: string, session: SessionLike): Promise<components['schemas']['DriversHeaderBaseline']> {
+export async function readDriversHeaderBaseline(id: string, session: SessionLike): Promise<DriversHeaderBaselineContract> {
     return readListHeaderBaseline('drivers', id, session, driversListReadOperations);
 }
 
@@ -912,9 +952,10 @@ export async function readDriversHeaderPath(id: string, session: SessionLike): P
     return readListHeaderPath('drivers', id, session, driversListReadOperations);
 }
 
-/** Hard deletion stays the simple feature repository operation, separate from archival coordination. */
+/** Hard-delete the current owned list through root locking and shared permission cleanup, then retire its stored image.
+ * Optional Event scope is rechecked under the lock; archive/restore remains a separate lifecycle command. */
 export async function deleteDriversList(id: string, session: SessionLike, expectedEventId?: string,
-    prepare?: ApiCommandPreparation<components['schemas']['MutationResult']>): Promise<components['schemas']['MutationResult']> {
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     requireApiProfileId(session);
     const oldPath = await withListRootLock('drivers', id, async function removeList(manager, row) {
         const list = requireList(row);

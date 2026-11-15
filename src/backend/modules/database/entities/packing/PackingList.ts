@@ -14,15 +14,24 @@
  * limitations under the License.
  */
 
-/** Persist a packing-list root, optional actual Event association, items and shared assignments.
- * The browser's personal Packed state is not stored here; feature operations own contribution and relinking rules. */
+/**
+ * Maps the Packing-list root for viewing shared items, assigning responsibilities and optional Event linkage.
+ * Its item/assignment relations describe persisted shared state; browser-local Packed choices do
+ * not enter this table. Packing feature operations admit contributions, deletion and relinking;
+ * DBAL services provide the corresponding reads, transactions and persistence.
+ */
 
 import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {DefaultEntity} from '../abstract/DefaultEntity';
+import {DefaultEntity} from '../abstract/resources';
 import {Event} from '../event/Event';
 import {PackingAssignment} from './PackingAssignment';
 import {PackingItem} from './PackingItem';
 
+/**
+ * Stores a UUID root with an optional actual Event relation and separate item/assignment collections.
+ * The Event foreign key cascades deletion and updates. Shared title, ownership, header and direct
+ * archive metadata remain inherited from the resource family.
+ */
 @Entity("packing_lists", {schema: "surveyor"})
 export class PackingList extends DefaultEntity {
     @RelationId((pl: PackingList) => pl.event)

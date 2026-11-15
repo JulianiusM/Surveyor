@@ -1,8 +1,24 @@
-import {describe, expect, it} from 'vitest';
-import {buildInvoiceSettlementEmail} from '../../src/backend/modules/invoice/settlementEmail';
-import {renderEmail} from '../../src/backend/modules/email';
-import type {InvoiceSettlementNotice} from '../../src/types/InvoicePoolTypes';
+/**
+ * Exercises payer-specific saved-settlement message composition and its actual HTML/text rendering.
+ * Explicit signed balances and frozen numeric contributions protect own/covered calculations, remaining credits,
+ * exemption/zero-weight explanations and privacy from unrelated payers.
+ * Legacy notes retain authored text without inventing missing attendance data; independent ordering checks keep
+ * action, notes, stale context and one complete disclosure in their intended positions.
+ * These fixtures invoke no calculator, database or SMTP delivery; expected saved numbers and rendered text remain
+ * independent inputs/assertions.
+ */
 
+import {describe, expect, it} from 'vitest';
+import {buildInvoiceSettlementEmail} from '../../src/backend/modules/invoice/settlement/settlementEmail';
+import {renderEmail} from '../../src/backend/modules/email';
+import type {InvoiceSettlementNotice} from '../../src/types/server/InvoicePoolTypes';
+
+/**
+ * Build one saved payer notice with explicit Event/pool/action context and a baseline remaining balance.
+ * The supplied share overrides replace only selected saved monetary/status fields inside a fresh share object.
+ * This creates no calculated expectation or notification delivery; cases independently inspect the real presenter
+ * output.
+ */
 function notice(share: Partial<InvoiceSettlementNotice['share']> = {}): InvoiceSettlementNotice {
     return {
         eventTitle: 'Shared trip', poolName: 'Travel', eventUrl: 'https://example.test/event/trip',
@@ -12,7 +28,14 @@ function notice(share: Partial<InvoiceSettlementNotice['share']> = {}): InvoiceS
     };
 }
 
-/** Saved own and covered contributions belong to this payer; the unrelated payer stays outside their explanation. */
+/**
+ * Build independently stated frozen numeric provenance for one payer's own contribution, covered participant and an
+ * unrelated payer.
+ * Explicit attendance, factor, weight numerator/denominator and base-share numbers let message cases distinguish saved
+ * evidence from current inputs or invented examples.
+ * Return a fresh explanation without calling the allocator; the real message owner must limit its explanation to the
+ * intended payer.
+ */
 function calculation(): NonNullable<InvoiceSettlementNotice['explanation']> {
     return {
         version: 1, distributionMethod: 'NIGHTS', roundUpShares: true,
@@ -31,7 +54,16 @@ function calculation(): NonNullable<InvoiceSettlementNotice['explanation']> {
     };
 }
 
+/**
+ * Compose private saved-share notices and render selected results without recalculating money, persisting
+ * transfers or delivering mail.
+ */
 describe('invoice settlement emails', () => {
+
+    /**
+     * For paid positive and refunded negative balances, retain the original signed heading and omit duplicate
+     * derived balance/transfer rows.
+     */
     it("preserves the original paid and refunded balances without duplicate derived rows", () => {
         for (const shareAmount of [25, -25]) {
 
@@ -46,6 +78,10 @@ describe('invoice settlement emails', () => {
         }
     });
 
+    /**
+     * Compare explicit earlier-credit and remaining-balance pairs with literal due/refund headings while
+     * retaining the saved base cost.
+     */
     it("reports signed balances after earlier payments or refunds", () => {
         for (const [paymentCreditAmount, shareAmount, heading] of [
             [50, 25, 'Your calculated balance: 25.00 · Payment due'],
@@ -59,6 +95,10 @@ describe('invoice settlement emails', () => {
         }
     });
 
+    /**
+     * Present a zero balance as no payment and retain stale-calculation context in the visible prose without
+     * adding a separate notice field.
+     */
     it('describes zero calculated balance as requiring no payment and identifies a saved calculation awaiting an update', () => {
         const result = buildInvoiceSettlementEmail({...notice({paymentCreditAmount: 75, shareAmount: 0}), needsRecalculation: true});
         expect(result.heading).toBe('Your calculated balance: 0.00 · No payment');
@@ -68,12 +108,18 @@ describe('invoice settlement emails', () => {
         expect(result.notice).toBeUndefined();
     });
 
+    /**
+     * Format independently supplied own/covered numeric provenance into ordered formulas, omit unrelated payer
+     * data and preserve the complete input scene.
+     */
     it('formats the complete actual payer calculation with every own and covered contribution', () => {
         const input = {...notice(), explanation: calculation()};
         const before = structuredClone(input);
         const result = buildInvoiceSettlementEmail(input);
         const group = result.sectionGroups![0];
         const sections = group.sections;
+
+        // Literal formulas distinguish the payer's own factor from the covered participant and their combined saved base share.
         expect(group).toMatchObject({title: 'Calculation explanation', disclosure: true});
         expect(sections.find(section => section.title === 'Base share for Taylor Morgan')!.formula).toEqual({
             terms: [{label: 'Base to distribute', value: '100.00'},
@@ -109,12 +155,20 @@ describe('invoice settlement emails', () => {
         expect(input).toEqual(before);
     });
 
+    /**
+     * Retain the saved base share but omit unused adjustment, invoice-credit and previous-transfer rows from an
+     * unadjusted initial notice.
+     */
     it('keeps the unused component rows out of an unadjusted first-calculation notice', () => {
         const result = buildInvoiceSettlementEmail(notice({paymentCreditAmount: 0, shareAmount: 75}));
         expect(result.details).toContainEqual({label: 'Your base share', value: '75.00'});
         expect(result.details?.some(detail => ['Your adjustments', 'Your invoice credit', 'Your previous payments or refunds'].includes(detail.label))).toBe(false);
     });
 
+    /**
+     * Recover the four distinct signed adjustment categories from supplied frozen rows when older numeric
+     * provenance lacks aggregate totals.
+     */
     it('uses frozen adjustment provenance to explain cancelling categories in older numeric snapshots', () => {
         const input = {...notice(), explanation: calculation(), savedAdjustments: [
                 {registrationId: 1, amount: 20, subtractFromPool: true},
@@ -141,6 +195,10 @@ describe('invoice settlement emails', () => {
         expect(result.details?.filter(detail => /surcharge|rebate/i.test(detail.label))).toHaveLength(4);
     });
 
+    /**
+     * Retain the literal invoice credit, negative previous transfer and resulting refund balance in the payer's
+     * saved presentation.
+     */
     it('preserves negative refunds carried from an earlier calculation', () => {
         const result = buildInvoiceSettlementEmail(notice({baseShareAmount: 50, invoiceCreditAmount: 100,
             paymentCreditAmount: -10, shareAmount: -40}));
@@ -149,6 +207,10 @@ describe('invoice settlement emails', () => {
         expect(result.details).toContainEqual({label: 'Your previous payments or refunds', value: '-10.00'});
     });
 
+    /**
+     * Keep legacy notes visible and escaped while explaining absent numeric provenance without inventing
+     * participant, attendance or factor inputs.
+     */
     it('retains legacy saved notes without inventing missing attendance numbers and escapes them in the email', () => {
         const note = 'Saved receipt <img src=x onerror=alert(1)> & travel rebate';
         const result = buildInvoiceSettlementEmail(notice({note}));
@@ -166,6 +228,10 @@ describe('invoice settlement emails', () => {
         expect(rendered.html).not.toContain('<img src=x onerror=alert(1)>');
     });
 
+    /**
+     * With zero own weight, retain named attendance/factor metrics and the covered participant's saved formula,
+     * excluding unrelated payer data.
+     */
     it.each([{reason: 'zero factor', attendance: 3, factor: 0, totalAttendance: 5, metrics: [
                 {label: 'Nights stayed', value: '3'}, {label: 'Share factor', value: '0'},
                 {label: 'Distribution weight', value: '0'}, {label: 'Base share', value: '0.00'},
@@ -182,6 +248,8 @@ describe('invoice settlement emails', () => {
         const result = buildInvoiceSettlementEmail({...notice({baseShareAmount: 50, shareAmount: 0}), explanation});
         const sections = result.sectionGroups![0].sections;
         const own = sections.find(section => section.title === 'Base share for Taylor Morgan')!;
+
+        // Zero own weight needs factual metrics instead of a division formula; the separately covered contribution remains explainable.
         expect(own.details).toEqual(scenario.metrics);
         expect(own.paragraphs!.join(' ')).toContain('no positive distribution weight');
         expect(own.formula).toBeUndefined();
@@ -193,6 +261,10 @@ describe('invoice settlement emails', () => {
         expect(rendered.text).toContain('Base share: 0.00');
     });
 
+    /**
+     * Give an unmatched former payer only their own retained credit/refund formula and preserve its leading
+     * subtraction through real text rendering.
+     */
     it('explains a former payer refund using only their own credit and preserves leading subtraction in text', () => {
         const input = {...notice({registrationId: 99, baseShareAmount: 0, paymentCreditAmount: 15, shareAmount: -15}),
             payerName: 'Former payer', explanation: calculation()};
@@ -207,6 +279,10 @@ describe('invoice settlement emails', () => {
         expect(result.heading).toBe('Your calculated balance: -15.00 · Refund due');
     });
 
+    /**
+     * Check action/notes/disclosure order and one complete own/covered explanation in actual HTML/text,
+     * retaining the supplied note fragments.
+     */
     it('places the main action before saved notes and one complete calculation disclosure in both representations', () => {
         const items = ['Taylor Morgan: 1 night × factor 2', 'Casey Rivera covered by Taylor Morgan'];
         const note = items.join(' • ');
@@ -249,6 +325,10 @@ describe('invoice settlement emails', () => {
         expect(beneficiaryHtml).toBeLessThan(rendered.html.indexOf('>Base share for Casey Rivera</h2>'));
     });
 
+    /**
+     * Retain the supplied applied-responsibility notice and signed refund/zero status without replacing its
+     * saved monetary balance.
+     */
     it.each([-50,
         0])('explains an applied responsibility change with its saved signed balance of %s', (balance) => {
         const input = {...notice({baseShareAmount: 0, paymentCreditAmount: -balance, shareAmount: balance,
@@ -262,6 +342,10 @@ describe('invoice settlement emails', () => {
         expect(result.details).toContainEqual({label: 'Your payment status', value: balance < 0 ? 'Refund due' : balance > 0 ? 'Payment due' : 'No payment'});
     });
 
+    /**
+     * Keep the stale-calculation warning before the real action in both representations and require one
+     * occurrence in text.
+     */
     it('shows material stale context before the action without repeating it after the calculation', () => {
         const result = buildInvoiceSettlementEmail({...notice(), explanation: calculation(), needsRecalculation: true});
         const rendered = renderEmail('Saved invoice share', result, {name: 'Taylor Morgan', address: 'taylor@example.test'});

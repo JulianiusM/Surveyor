@@ -1,3 +1,14 @@
+/**
+ * Exercises runtime Help rendering, fixed-source path admission and shared frontend/native Help navigation using
+ * synthetic content.
+ * Actual parsing removes permitted metadata, constructs safe anchors and refuses raw HTML, unsafe URI schemes and
+ * executable or escaping asset references.
+ * Independent route/query expectations preserve article/search precedence, bounded enhanced search, selected-language
+ * links and separate native asset/external URLs.
+ * These application boundary checks can run without maintained guide files; editorial corpus/link/image checks remain
+ * in the separate advisory documentation suites.
+ */
+
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {
@@ -9,6 +20,8 @@ import {frontendHelpUrl, resolveContextualHelpUrl, resolveFrontendHelpQuery} fro
 // Application behavior only: these tests also run with docs/ entirely absent.
 // Real guide wording, examples, links and images belong to tests/documentation/.
 describe('help renderer and source boundaries (synthetic fixtures)', () => {
+
+    /** Inspect fixed locale roots and reject escaping topic/asset names before any allowed guide read. */
     it('uses a fixed help root and rejects traversal and executable asset formats', () => {
         expect(path.relative(process.cwd(), getHelpDocsBasePath()).split(path.sep).join('/')).toBe('docs/user-guide/en');
         expect(path.relative(process.cwd(), getHelpDocsBasePath('en')).split(path.sep).join('/'))
@@ -22,6 +35,7 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         expect(() => fetchHelpDoc('not-a-guide')).toThrow('Documentation not found');
     });
 
+    /** Render synthetic Markdown to compare permitted metadata removal with generated heading/TOC anchors. */
     it('removes the permitted metadata and builds heading anchors', () => {
         const result = renderTrustedHelpMarkdown('# Fixture\n<!--\ndocumentation-metadata\naudience: test\n-->\n\n## First task\n\nUse **Start**.');
         expect(result.title).toBe('Fixture');
@@ -30,6 +44,7 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         expect(result.toc).toContainEqual({id: 'first-task', title: 'First task', level: 2});
     });
 
+    /** Reject the listed incomplete, mismatched, duplicated and unsafe authored stable-anchor declarations. */
     it.each([
         '1:guide',
         '1:guide; 3:bring-water',
@@ -40,6 +55,7 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
             'synthetic translation', 'de')).toThrow(/heading anchors/u);
     });
 
+    /** Refuse executable markup and non-metadata comments at the trusted Markdown validation boundary. */
     it.each([
         '<script>alert(1)</script>',
         '<!-- another comment -->',
@@ -47,6 +63,7 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         expect(() => validateTrustedHelpMarkdown(`# Unsafe\n\n${html}`)).toThrow(/raw HTML/iu);
     });
 
+    /** Reject direct, protocol-relative and encoded unsafe URI schemes before rendering supplied Markdown. */
     it.each([
         '[bad](javascript:alert(1))',
         '[bad](//untrusted.example/path)',
@@ -56,11 +73,13 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         expect(() => validateTrustedHelpMarkdown(`# Unsafe\n\n${link}`)).toThrow(/URI/iu);
     });
 
+    /** Admit safe link schemes while requiring article images to use packaged files rather than remote sources. */
     it('accepts ordinary external and same-page links without a guide dependency', () => {
         expect(() => validateTrustedHelpMarkdown('# Safe\n\n[Here](#safe) [Web](https://example.org/) [Mail](mailto:help@example.org) [Phone](tel:+1234567)')).not.toThrow();
         expect(() => validateTrustedHelpMarkdown('# Image\n\n![Remote](https://example.org/image.png)')).toThrow(/packaged file/iu);
     });
 
+    /** Compare explicit route-family destinations and selected-locale fragments through pure navigation policy. */
     it('maps application routes without reading a documentation file', () => {
         expect(resolveContextualHelpUrl('/users/dashboard')).toBe('/help/dashboard');
         expect(resolveContextualHelpUrl('/users/login')).toBe('/help/getting_started');
@@ -78,6 +97,7 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         expect(resolveContextualHelpUrl('/')).toBe('/help');
     });
 
+    /** Resolve the finite path/root-query precedence table, including explicit empty search and nonstring input. */
     it.each([
         ['search', {}, {q: ''}],
         ['SEARCH', {doc: 'packing_lists'}, {q: ''}],
@@ -94,11 +114,16 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         }
     });
 
+    /** Truncate an enhanced search selector while leaving an explicit article path independent of that query. */
     it('bounds enhanced search without changing the native selected article', () => {
         expect(resolveFrontendHelpQuery('search', {q: 'x'.repeat(150)})).toEqual({q: 'x'.repeat(100)});
         expect(resolveFrontendHelpQuery('packing_lists', {q: 'x'.repeat(150)})).toEqual({doc: 'packing_lists'});
     });
 
+    /**
+     * Adapt competing-selector URLs without losing original parameters/fragments or changing canonical
+     * selection.
+     */
     it.each([
         ['/help/search?q=packing&doc=events#results', '/help/search', {q: 'packing'}],
         ['/help/packing_lists?q=ignored&doc=events&source=fixture#task', '/help/packing_lists', {doc: 'packing_lists'}],
@@ -114,6 +139,7 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         expect(resolveFrontendHelpQuery(pathDoc, Object.fromEntries(target.searchParams))).toEqual(selected);
     });
 
+    /** Compare canonical browser article adaptation with unchanged external and asset navigation. */
     it('retains ordinary frontend article query links and leaves separate assets/external URLs native', () => {
         expect(frontendHelpUrl('/help/packing_lists?source=fixture#task', 'en'))
             .toBe('/help?source=fixture&doc=packing_lists&locale=en#task');

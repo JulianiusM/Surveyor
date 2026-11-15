@@ -1,15 +1,21 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+
+/** Exercise organizer invoice/pool review, captured confirmation and retained row/file drafts through real UI owners.
+ * Controlled HTTP, selected upload-method outcomes and parent-refresh callbacks distinguish acknowledgement,
+ * unknown delivery and saved-read recovery; these fixtures establish no persisted financial state or server authority. */
+
+import type {FinanceInvoiceContract, FinancePoolContract, FinanceViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {Component} from 'vue';
-import type {components} from '../../src/types/api/v1';
+
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import FinanceInvoiceReview from '../../src/frontend/features/finance/FinanceInvoiceReview.vue';
-import FinanceOrganizerInvoice from '../../src/frontend/features/finance/FinanceOrganizerInvoice.vue';
-import FinancePoolEditor from '../../src/frontend/features/finance/FinancePoolEditor.vue';
+import FinanceInvoiceReview from '../../src/frontend/features/finance/invoices/FinanceInvoiceReview.vue';
+import FinanceOrganizerInvoice from '../../src/frontend/features/finance/invoices/FinanceOrganizerInvoice.vue';
+import FinancePoolEditor from '../../src/frontend/features/finance/pools/FinancePoolEditor.vue';
 import FinanceSection from '../../src/frontend/features/finance/FinanceSection.vue';
-import FinanceHistory from '../../src/frontend/features/finance/FinanceHistory.vue';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import FinanceHistory from '../../src/frontend/features/finance/invoices/FinanceHistory.vue';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 import {createFrontendEventSession, frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {
@@ -17,17 +23,17 @@ import {
 } from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
-const pool: components['schemas']['FinancePool'] = {id: poolId, name: 'Saved pool', description: 'Saved description', status: 'CLOSED',
+const pool: FinancePoolContract = {id: poolId, name: 'Saved pool', description: 'Saved description', status: 'CLOSED',
     isDefault: false, assignAll: false, assignedCount: 1, registrationIds: ['7'], revision: 7, canSubmit: false,
     needsRecalculation: false, hasPendingTakeovers: false, coverageKnown: true, coverageGroups: [], pendingCoverageGroups: [],
     calculation: null, exampleCalculation: null, summary: null,
     settings: {distribution: 'TIME_BASED', roundUpShares: true, sendCalculationEmails: true, subtractPersonalInvoices: true}};
-const invoice: components['schemas']['FinanceInvoice'] = {id: '12', poolId, poolName: pool.name, revision: 7, status: 'APPROVED',
+const invoice: FinanceInvoiceContract = {id: '12', poolId, poolName: pool.name, revision: 7, status: 'APPROVED',
     amount: '10.00', description: '<Original evidence>', correctedAmount: null, correctedDescription: null, rejectionReason: null,
     organizerRecorded: false, recordedByName: null, participantName: 'Alice', participantEmail: 'alice@example.test',
     createdAt: '2026-10-20T10:00:00Z', proofOriginalName: 'saved.pdf', proofUrl: '/proof-output', canRetract: false, canClose: true};
 const participants = [{id: '7', name: 'Alice', email: 'alice@example.test'}, {id: '8', name: 'Bob', email: null}];
-const snapshot: components['schemas']['FinanceView'] = {audience: 'organizer', registrationId: null,
+const snapshot: FinanceViewContract = {audience: 'organizer', registrationId: null,
     pools: [pool], participants, invoices: [invoice], shares: []};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
@@ -36,8 +42,9 @@ afterEach(async () => {
     vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '';
 });
 
-/** Mount actual forms and generated transport contracts; only server delivery
- * and happy-dom's incomplete native form validity are supplied by the test. */
+/** Mount actual forms with controlled HTTP and parent-refresh callbacks, registering their disposal.
+ * Admit Happy DOM's native form validity for these workflow cases while retaining production value collection,
+ * command capture and generated transport unless a case explicitly substitutes the upload method. */
 async function mountForm(component: Component, props: Record<string, unknown>, handler = async (_request: Request) => json({changed: true})) {
     const mounted = await mountFrontendEvent(component, handler, {eventId, pool, open: true, active: true,
         participants, refresh: vi.fn(async () => {}), ...props});
@@ -66,6 +73,9 @@ describe('P8A organizer finance forms', () => {
         });
         await mounted.dialog.get('form').trigger('submit'); await flushPromises();
         expect(mounted.dialog.get('.modal-footer button[type="submit"]').attributes('disabled')).toBeDefined();
+
+        /** Publish a controlled closed-invoice parent projection after inspection, without another
+         * command or an actual parent GET; the review must remain locked until explicit acknowledgement. */
         refresh.mockImplementation(async () => {
             await mounted.wrapper.setProps({currentInvoice: {...invoice, status: 'CLOSED', canClose: false}});
         });
@@ -395,6 +405,8 @@ describe('P8A organizer finance forms', () => {
         let reads = 0;
         let writes = 0;
         let deliver: (TestValueConsumer<Response>) | undefined;
+
+        /** Supply a validated read failure with an optional server-shaped cooldown; each call owns a fresh body. */
         function limited(deadline = false): Response {
             return new Response(JSON.stringify({type: 'urn:surveyor:problem:rate-limited', status: 429,
                 title: 'Read limited', detail: 'Read limited', requestId: 'finance-read-recovery',

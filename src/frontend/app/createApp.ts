@@ -1,24 +1,44 @@
+/**
+ * Constructs the shared Vue application/router tree and owns its bounded initial hydration/readiness transition.
+ * Server requests receive memory history and independent state; browser documents receive web history,
+ * initial-DOM reload protection, localization/query plugins and route-delivery recovery signals. Scroll
+ * policy waits for admitted Help article readiness and preserves local query/preview reading position.
+ * Initialization restores genuine native drafts before enabling controls/reads and captures Vue-reported
+ * errors only through initial mount and its first readiness render. Later feature/API work keeps its
+ * own error, command and admission lifetimes rather than being absorbed into this startup boundary.
+ */
+
 import {createSSRApp, nextTick} from 'vue';
 import {createMemoryHistory, createRouter, createWebHistory} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {FrontendBootstrap} from '../../types/FrontendTypes';
+import type {FrontendBootstrap} from '../../types/shared/FrontendTypes';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
 import {resolveFrontendHelpQuery} from '../../common/lib/helpNavigation';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from './context';
 import App from './App.vue';
-import {mountPreservingDrafts} from './mountPreservingDrafts';
-import {createPageReadiness, pageReadinessKey} from '../composables/pageNavigation';
+import {mountPreservingDrafts} from './hydration/mountPreservingDrafts';
+import {createPageReadiness, pageReadinessKey} from '../composables/navigation/pageNavigation';
 import {frontendRoutes} from '../routes';
-import type {FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {FrontendValueGetter, FrontendVoidCallback} from '../../types/browser/FrontendUiTypes';
 
-/** Browsers report retired module URLs differently. Recognize their load failures
- * specifically, so an ordinary component bug does not suggest a release reload. */
+/**
+ * Recognize the known browser error spellings for a retired or unavailable lazy route module.
+ * Convert the supplied unknown error to text and match only module/chunk loading patterns, returning
+ * a classification without logging, navigating or reloading. Ordinary component bugs must not become
+ * release-update advice; the update coordinator separately decides whether any reload is safe.
+ */
 function isRouteModuleLoadFailure(error: unknown): boolean {
     return /(?:Failed to fetch|error loading) dynamically imported module|Importing a module script failed|Loading chunk|Failed to load module script/i.test(String(error));
 }
 
-/** Server and browser construct the same component tree with separate application-owned state. */
+/**
+ * Construct one app/router/context from admitted bootstrap and explicit browser-versus-SSR mode.
+ * Optionally register the live initial-DOM reload guard before Router can attempt a failing import,
+ * install localization/query/router providers and route readiness/initial-document observers, and
+ * return their actual owners plus guard release. This builds the matching SSR/hydration tree without
+ * enabling browser controls or polling before initializeFrontendApp completes its separate transition.
+ */
 export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean,
     initialReloadGuard?: FrontendValueGetter<boolean>) {
     const context = createFrontendContext(bootstrap, browser, undefined, mayReloadAutomatically);
@@ -35,8 +55,14 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
         history: browser ? createWebHistory() : createMemoryHistory(),
         routes: frontendRoutes,
 
-        /** Browser history owns saved positions. Local query/preview changes
-         * preserve the viewport; deliberate anchors and new pages retain navigation. */
+        /**
+         * Select Vue Router scroll delivery from destination/source routes and an optional browser-saved position.
+         * Wait for actual Help readiness before history/fragment restoration, recheck commitment after Vue's
+         * tick and resolve authored heading IDs safely; absent/invalid headings produce no scroll. Restore
+         * ordinary history, start a changed Help document without an anchor at top, preserve same-path query/
+         * locale and local profile-preview visits, otherwise honor anchors/new-page top. Return a position
+         * or false without rewriting routes, feature drafts or their admission state.
+         */
         async scrollBehavior(to, from, saved) {
 
             // Only the admitted renderer can say when a delayed article exists.
@@ -86,9 +112,13 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
     });
     const pageReadiness = createPageReadiness(router);
 
-    /** Resolve startup and mounted eligibility from the same route declarations.
-     * This callback is installed before app.use(router) can load a failing chunk;
-     * no mounted feature or duplicate endpoint inventory grants reload authority. */
+    /**
+     * Classify the actual current document for automatic release recovery using the same route/static-outcome policy as rendering.
+     * Before first commitment resolve its URL without importing a component; later use the committed
+     * route, refusing a browser address already moved by Back/Forward. Require a dynamic-content record
+     * and no admitted static page outcome, leaving live draft/command guards with the update owner
+     * rather than a duplicated endpoint inventory or stale previous-page classification.
+     */
     function mayReloadAutomatically(): boolean {
 
         // A first lazy-route failure precedes currentRoute commitment. Resolve
@@ -126,19 +156,26 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
     return {app, router, context, releaseInitialReloadGuard};
 }
 
-/** Hydrate the matching shell, then mount initial features before declaring JS
- * controls/reads ready. Vue's production error boundary can consume lifecycle
- * failures instead of rejecting mount/nextTick, so capture that bounded startup
- * interval explicitly. It covers errors Vue reports through the initial mount
- * and first readiness render, not arbitrary later asynchronous feature work;
- * later feature/API failures keep their existing owners. */
+/**
+ * Hydrate the supplied constructed application into its actual container, restoring drafts before client admission.
+ * Temporarily capture Vue-reported initial errors, mount preserving original native controls, then
+ * mark initial content and enable context/start through the first reactive readiness render. Return
+ * the application's stop callback only after that succeeds; failure marks hydration unavailable and
+ * propagates to entry recovery while partial owners retain their guards. Always restore the previous
+ * Vue error handler; arbitrary later asynchronous feature failures remain outside this bounded interval.
+ */
 export async function initializeFrontendApp(application: ReturnType<typeof createFrontendApp>, container: Element): Promise<FrontendVoidCallback> {
     const {app, context} = application;
     const previousErrorHandler = app.config.errorHandler;
     let failed = false;
     let initializationError: unknown;
 
-    /** Retain the actual startup error without clearing drafts or replaying work. */
+    /**
+     * Retain the first error Vue reports during the enclosing initial mount/readiness boundary.
+     * Set the failure flag without clearing drafts, replaying work or forwarding a second startup receipt;
+     * initializeFrontendApp checks it after each bounded tick and restores the prior handler in finally.
+     * Later errors are not recaptured once normal application error ownership resumes.
+     */
     function captureInitializationError(error: unknown): void {
         if (!failed) initializationError = error;
         failed = true;

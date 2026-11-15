@@ -1,9 +1,23 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestFrontendActivityDetailStatus, TestActivityActionView} from '../../src/types/TestFrontendTypes';
-import type {ActivitySlotViewWithActions} from '../../src/types/ActivityTypes';
-import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise Activity schedule, participants, settings and creation through real shared UI/query owners.
+ * Controlled projections, warning previews and command outcomes expose omitted private/action context,
+ * draft retention, civil dates and delivery recovery; no fixture runs a worker or proves persisted assignments. */
+
+import type {
+    ActivityCreateContextContract,
+    ActivityCreateInputContract,
+    ActivityParticipantContract,
+    ActivityRecommendationsContract,
+    ActivitySlotPatchContract,
+    ActivityViewContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestFrontendActivityDetailStatus, TestActivityActionView} from '../../src/types/tests/TestFrontendTypes';
+import type {ActivitySlotViewWithActions} from '../../src/types/server/ActivityTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -14,7 +28,7 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
-import {activityKeys} from '../../src/frontend/app/queryKeys';
+import {activityKeys} from '../../src/frontend/app/queries/queryKeys';
 import App from '../../src/frontend/app/App.vue';
 import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue';
 import ActivityCreatePage from '../../src/frontend/features/activity/ActivityCreatePage.vue';
@@ -32,14 +46,14 @@ beforeAll(() => prepareFrontendInputContracts([
 const planId = '11111111-1111-4111-8111-111111111111';
 const slotId = '22222222-2222-4222-8222-222222222222';
 const otherId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', context: 'activity-ui-context-1234567890', csrfToken: 'activity-ui-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: {id: otherId, name: 'Participant'},
     profiles: [{id: otherId, name: 'Participant'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
 const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
-const definitions: components['schemas']['ActivityCreateContext'] = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
+const definitions: ActivityCreateContextContract = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
 const slot: ActivitySlotViewWithActions = {
     id: slotId, day: '2030-06-01', position: 0, title: 'Breakfast help', description: 'Kitchen duties',
     startTime: '09:00:00', endTime: '10:00:00', maxAssignees: 2, assignedCount: 0, selfAssigned: false, selfRoles: [],
@@ -68,13 +82,16 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
-function json(value: unknown, status = 200, responseContext: components['schemas']['SessionView']['context'] = session.context): Response {
+/** Encode controlled JSON/status and comparison evidence for the selected actor, including a null public scope. */
+function json(value: unknown, status = 200, responseContext: SessionViewContract['context'] = session.context): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             ...(responseContext === null ? {} : {'X-Surveyor-Context': responseContext}), ETag: '"fixture"'}});
 }
 
-/** Mount production components and generated transport; only HTTP delivery is
- * substituted. Persistence and native/built parity have their own integration layers. */
+/** Mount the selected Activity owner with a real local router/query/initial-document lifetime.
+ * The handler supplies all HTTP outcomes; optional stubs isolate named child boundaries and an optional
+ * shell retains shared delivery receipts. Detail readiness can deliberately await a failed read.
+ * Registered teardown unmounts, stops document observation and cancels/clears fixture-owned queries. */
 async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     path = `/activity/${planId}`, stubs: Record<string, boolean> = {}, detailStatus: TestFrontendActivityDetailStatus = 'success', shell?: Component) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -104,7 +121,7 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
 
 describe('Activity production frontend consumers', () => {
     it('accepts omitted information without text controls, roster totals or fabricated attendance', async () => {
-        const limited: components['schemas']['ActivityView'] = {...view, counters: {open: 2, empty: 1},
+        const limited: ActivityViewContract = {...view, counters: {open: 2, empty: 1},
             participants: [{participantKey: otherId, name: 'Visible committed participant', count: 1,
                 assignedShifts: 1, roles: [], roleIds: [], requiredShifts: 0, remainingShifts: 0,
                 source: 'none', assignmentMode: 'FREE'}],
@@ -280,6 +297,9 @@ describe('Activity production frontend consumers', () => {
         let holdRecovery = true;
         let finishRecovery: (TestValueConsumer<Response>) | undefined;
         let current = structuredClone(view);
+
+        /** Supply a server cooldown, then hold the first permitted recovery response before ordinary
+         * same-actor reads resume; the mounted owner controls availability and retained inline drafts. */
         const {wrapper, request, router} = await mounted(ActivityPage, async function readActivity() {
             if (unavailable) return new Response(JSON.stringify(issue), {status,
                 headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context, 'Retry-After': '5'}});
@@ -345,7 +365,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('counts all saved slots independently of schedule filters through refreshed and empty data', async () => {
-        let current: components['schemas']['ActivityView'] = {...view,
+        let current: ActivityViewContract = {...view,
             slots: [slot, {...view.slots[1]!, maxAssignees: 1}], counters: {participants: 1, open: 1, empty: 1}};
         const {wrapper, context, request} = await mounted(ActivityPage, async () => json(current));
         expect(context.pageTitle.value).toBe('Camp duties | Activity planner');
@@ -381,6 +401,9 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('cancels warning review without writing and submits only the newly reviewed digest', async () => {
+
+        // Give successive warning previews distinct confirmation digests; the
+        // actual cancellation/confirmation controls decide which one may be sent.
         let previews = 0;
         const writes: unknown[] = [];
         const {wrapper} = await mounted(ActivityPage, async request => {
@@ -439,10 +462,10 @@ describe('Activity production frontend consumers', () => {
 
     it.each(([{reason: 'the last participant leaves', count: 0}, {reason: 'participant access is redacted', count: null}]).filter(row => row.count === null))(
         'restores Schedule when $reason without replacing independent drafts', async ({count}) => {
-            const person: components['schemas']['ActivityParticipant'] = {participantKey: otherId, name: 'Alex Participant', count: 1,
+            const person: ActivityParticipantContract = {participantKey: otherId, name: 'Alex Participant', count: 1,
                 assignedShifts: 1, roles: ['default'], roleIds: [], requiredShifts: 0, remainingShifts: 0,
                 source: 'none', attendanceDays: 2, attendance: {arrivalDate: '2030-06-01', departureDate: '2030-06-02'}, assignmentMode: 'FREE'};
-            let current: components['schemas']['ActivityView'] = {...view, participants: [person], textFields: [{id: otherId,
+            let current: ActivityViewContract = {...view, participants: [person], textFields: [{id: otherId,
                     title: 'Shared notes', text: 'Saved instructions', editToken: '"text-fixture"',
                     capabilities: {edit: true, editTitle: true, delete: true}}]};
             const {wrapper, context, request} = await mounted(ActivityPage, async () => json(current));
@@ -543,7 +566,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('retains only mounted advanced sources for the same plan and actor when parent hints are omitted', async () => {
-        let current: components['schemas']['ActivityView'] = {...view, currentEventId: otherId,
+        let current: ActivityViewContract = {...view, currentEventId: otherId,
             capabilities: {...view.capabilities, rulesWorkspace: true, manageRequirements: true}};
         let authoritativeSession = session;
         const {wrapper, context, router} = await mounted(ActivityPage, async request => {
@@ -591,7 +614,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('releases removed role assignees and fields while keeping valid selections in the actual dialog', async () => {
-        let current: components['schemas']['ActivityView'] = {...view, slots: [{...slot,
+        let current: ActivityViewContract = {...view, slots: [{...slot,
                 roles: [{id: '1', name: 'Kitchen lead', maxQty: 1, assignedQty: 1, assignmentId: '10', assigneeName: 'Alex', self: false},
                 {id: '2', name: 'Helper', maxQty: 1, assignedQty: 1, assignmentId: '11', assigneeName: 'Blair', self: false}],
                 assignees: [{assignmentId: '10', name: 'Alex', roles: ['Kitchen lead']},
@@ -658,8 +681,8 @@ describe('Activity production frontend consumers', () => {
         const savedView: TestActivityActionView = {...view, slots: view.slots.map(saved => ({...saved, roles: [
             {id: '1', name: 'Kitchen lead', maxQty: 1, assignedQty: 0, assignmentId: null, assigneeName: null, self: false},
         ]}))};
-        let current: components['schemas']['ActivityView'] = {...savedView, slots: savedView.slots.map(saved => ({...saved, capabilities: {...saved.capabilities, inlineMetadataAdmission: false}}))};
-        const writes: components['schemas']['ActivitySlotPatch'][] = [];
+        let current: ActivityViewContract = {...savedView, slots: savedView.slots.map(saved => ({...saved, capabilities: {...saved.capabilities, inlineMetadataAdmission: false}}))};
+        const writes: ActivitySlotPatchContract[] = [];
         const {wrapper, context, request} = await mounted(ActivityPage, async input => {
             if (input.method === 'PATCH') { writes.push(await input.json()); return json({changed: true}); }
             return json(current);
@@ -719,7 +742,7 @@ describe('Activity production frontend consumers', () => {
     it('submits an explicit empty role set after removing the final selected slot role', async () => {
         let current = {...view, slots: [{...slot, roles: [{id: '1', name: 'Kitchen lead', maxQty: 1,
                     assignedQty: 0, assignmentId: null, assigneeName: null, self: false}]}]};
-        const patches: components['schemas']['ActivitySlotPatch'][] = [];
+        const patches: ActivitySlotPatchContract[] = [];
         let created: unknown;
         const {wrapper} = await mounted(ActivityPage, async request => {
             if (request.method === 'POST') { created = await request.json(); return json({changed: true}); }
@@ -754,7 +777,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('retains a new slot draft through role catalogue withdrawal without inventing an existing-row comparison', async () => {
-        let current: components['schemas']['ActivityView'] = structuredClone(view);
+        let current: ActivityViewContract = structuredClone(view);
         const writes: unknown[] = [];
         const {wrapper, context} = await mounted(ActivityPage, async input => {
             if (input.method === 'POST') { writes.push(await input.json()); return json({changed: true}); }
@@ -781,7 +804,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('uses fresh settings for dated-only metadata, export and automatic archival controls', async () => {
-        let current: components['schemas']['ActivityView'] = {...view, capabilities: {...view.capabilities, manageSettings: true}};
+        let current: ActivityViewContract = {...view, capabilities: {...view.capabilities, manageSettings: true}};
         const settings = {id: planId, title: view.title, headerUrl: null, headerVersion: null, editableFields: ['startDate', 'endDate'],
             settingsToken: '"edit-settings-fixture"', currentEvent: null, access: null,
             archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null, hasAutomaticSchedule: true},
@@ -829,8 +852,11 @@ describe('Activity production frontend consumers', () => {
             archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null, hasAutomaticSchedule: false},
             capabilities: {editHeader: false, linkEvent: false, managePermissions: false, duplicate: false, remove: true,
                 manageArchive: false, archive: false, restore: false, manageAutomation: false, export: false}};
-        const workspace: components['schemas']['ActivityRecommendations'] = {
+        const workspace: ActivityRecommendationsContract = {
             recommendations: [], slots: [], participantOptions: [], existingAssignments: [], warnings: [], autoGenerationJob: null};
+
+        // Hold deletion acknowledgement and newly admitted recommendation entry
+        // independently, preserving their separate production command lifetimes.
         let finishDelete!: TestValueConsumer<Response>;
         let finishEntry!: TestValueConsumer<Response>;
         const deletion = new Promise<Response>(resolve => { finishDelete = resolve; });
@@ -914,6 +940,9 @@ describe('Activity production frontend consumers', () => {
     ])('leaves composing role Enter untouched before normal Enter selects the $kind role', async ({kind, initial, completed}) => {
         let current = view;
         const writes: unknown[] = [];
+
+        /** Capture only a generated role-creation POST and expose its result through later catalogue
+         * reads; the real composing-key and slot-role draft owners decide whether dispatch is admitted. */
         const {wrapper, request} = await mounted(ActivityPage, async function roleTransport(input) {
             if (input.method === 'GET') return json(current);
             expect(input.method).toBe('POST');
@@ -970,7 +999,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('retains a shared-text title draft and blocks partial saving after title authority is lost even when Review is attempted', async () => {
-        let current: components['schemas']['ActivityView'] = {...view, textFields: [{id: otherId,
+        let current: ActivityViewContract = {...view, textFields: [{id: otherId,
                 title: 'Saved title', text: 'Saved instructions', editToken: '"text-opening"',
                 capabilities: {edit: true, editTitle: true, delete: true}}]};
         const {wrapper, context, request} = await mounted(ActivityPage, async () => json(current));
@@ -1277,7 +1306,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('renders read-only progress with native emphasis and filters admitted participant status locally', async () => {
-        const person: components['schemas']['ActivityParticipant'] = {participantKey: otherId, name: 'Alex Participant', count: 1,
+        const person: ActivityParticipantContract = {participantKey: otherId, name: 'Alex Participant', count: 1,
             assignedShifts: 1, roles: ['default', 'Kitchen lead'], roleIds: ['1'], requiredShifts: 2, remainingShifts: 1,
             source: 'duration', attendanceDays: 2, attendance: {arrivalDate: '2030-06-01', departureDate: '2030-06-02'}, assignmentMode: 'REQUIRED'};
         const {wrapper, request} = await mounted(ActivityPage, async () => json({...view, assignmentMode: 'REQUIRED',
@@ -1307,7 +1336,7 @@ describe('Activity production frontend consumers', () => {
 
     it('localizes explicit participant fallbacks and searches the displayed name while preserving literal names', async () => {
         vi.stubEnv('TZ', 'America/Los_Angeles');
-        const person: components['schemas']['ActivityParticipant'] = {participantKey: otherId, name: 'Participant', nameIsFallback: true,
+        const person: ActivityParticipantContract = {participantKey: otherId, name: 'Participant', nameIsFallback: true,
             count: 0, assignedShifts: 0, requiredShifts: 2, remainingShifts: 2, source: 'general', roles: ['Kitchen lead'], roleIds: ['1'],
             attendanceDays: 2, attendance: null, assignmentMode: 'REQUIRED'};
         const {wrapper, context, request} = await mounted(ActivityPage, async () => json({...view, assignmentMode: 'REQUIRED', participants: [person,
@@ -1360,7 +1389,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('copies dated slots through shared creation without copying assignments or source identity', async () => {
-        let submitted: components['schemas']['ActivityCreateInput'] | undefined;
+        let submitted: ActivityCreateInputContract | undefined;
         const {wrapper, router} = await mounted(ActivityCreatePage, async request => {
             const path = new URL(request.url).pathname;
             if (path.endsWith('/duplicate')) return json({title: 'Copied duties', description: 'Copied description', eventId: null,

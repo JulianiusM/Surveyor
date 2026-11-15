@@ -1,7 +1,17 @@
 // @vitest-environment happy-dom
-import type {TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
+
+/**
+ * Exercises decorative loading shapes, initial control gating and lazy route progress through actual Vue/router owners.
+ * Metadata/parsed-DOM cases inspect accessible geometry without reading feature data; retained SSR and mounted cases
+ * distinguish initialization failure, a current editable view, obsolete chunk errors and a committed destination.
+ * Only selected lazy delivery/components are controlled. These client witnesses start no application server or database
+ * and do not replace integrated browser measurements of native layout, history or cold network delivery.
+ */
+
+import type {SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestVoidCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
 import type {Component} from 'vue';
-import type {components} from '../../src/types/api/v1';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -12,17 +22,17 @@ import {createMemoryHistory, createRouter, isNavigationFailure, loadRouteLocatio
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import App from '../../src/frontend/app/App.vue';
-import LoadingSkeleton from '../../src/frontend/components/LoadingSkeleton.vue';
-import ActionButton from '../../src/frontend/components/ActionButton.vue';
-import AppAccordionButton from '../../src/frontend/components/AppAccordionButton.vue';
-import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
+import LoadingSkeleton from '../../src/frontend/components/feedback/LoadingSkeleton.vue';
+import ActionButton from '../../src/frontend/components/feedback/ActionButton.vue';
+import AppAccordionButton from '../../src/frontend/components/navigation/AppAccordionButton.vue';
+import StatusNotice from '../../src/frontend/components/feedback/StatusNotice.vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {render} from '../../src/frontend/app/entry-server';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';
 import {frontendRoutes} from '../../src/frontend/routes';
-import {pageReadinessKey} from '../../src/frontend/composables/pageNavigation';
+import {pageReadinessKey} from '../../src/frontend/composables/navigation/pageNavigation';
 
-const session: components['schemas']['SessionView'] = {
+const session: SessionViewContract = {
     kind: 'anonymous', context: 'loading-context-1234567890', csrfToken: 'loading-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: null, profiles: [],
     loginUrl: '/users/login', logoutUrl: null, shell: {version: 'fixture', imprintUrl: '/imprint',
@@ -57,6 +67,7 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
+/** Hold one delivery promise with explicit resolve/reject controls so cases can independently settle current and obsolete route loads. */
 function deferred<T>() {
     let resolve!: TestValueConsumer<T>;
     let reject!: TestValueConsumer<unknown>;
@@ -64,6 +75,7 @@ function deferred<T>() {
     return {promise, resolve, reject};
 }
 
+/** Build the inert delivered heading for a controlled lazy route; routing/progress still belongs to the real application shell. */
 function destination(title: string): Component {
     return defineComponent({render: () => h('h1', title)});
 }
@@ -89,11 +101,16 @@ function mountedRouteSkeleton(path: string): HTMLElement {
     return host;
 }
 
-/** Only route delivery is delayed. Production App, RouterView, router lifecycle and
- * localized skeleton rendering remain intact, including the current mounted draft. */
+/**
+ * Mount the production shell, RouterView and localization around one controlled editable source page.
+ * Return its wrapper/router/context so cases can add held lazy destinations while retaining the mounted draft.
+ * Register teardown with this suite; the synthetic page owns only its local input and implements no route-progress policy.
+ */
 async function mountedApp() {
     const context = createFrontendContext({session}, true, vi.fn());
     const draftPage = defineComponent({
+
+        /** Retain one local input ref while the real shell/router owns pending delivery and route commitment. */
         setup() { return {draft: ref('Original draft')}; },
         template: '<label>Existing draft <input v-model="draft" /></label>',
     });
@@ -394,6 +411,8 @@ describe('lazy route delivery', () => {
         await application.router.isReady();
         const failure = new Error('Controlled initial lifecycle failure');
         const brokenFeature = defineComponent({
+
+            /** Throw at the selected real Vue setup/mounted boundary; leave startup error capture and control gating to production initialization. */
             setup() {
                 if (phase === 'setup') throw failure;
                 onMounted(function failInitialMount(): never { throw failure; });

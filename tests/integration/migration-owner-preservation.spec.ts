@@ -1,8 +1,11 @@
-import type {
-    TestMigrationOwnerPreservationStorage, MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName,
-    MigrationOwnerPreservationProfilesIdUser_id,
-} from '../../src/types/TestMigrationTypes';
-import type {TestNamedRow, TestValueFactory} from '../../src/types/TestTypes';
+/**
+ * Exercises the historical Profile migration against actual retained ownership, relation, payload and physical
+ * storage evidence. Whole-schema snapshots and real joins distinguish proven native/text/binary Profile owners from
+ * numeric User conversions and conflicting predecessors. Fixture-only reconstruction may change checks/definitions;
+ * migration admission and execution use the real production owners.
+ */
+import type {TestMigrationOwnerPreservationStorage, MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName, MigrationOwnerPreservationProfilesIdUser_id} from '../../src/types/tests/TestMigrationTypes';
+import type {TestNamedRow, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {QueryRunner, TableForeignKey} from 'typeorm';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
@@ -257,35 +260,68 @@ function rowsWithoutOwner(snapshot: Awaited<ReturnType<typeof snapshotMigrationD
 
 // The complete historical transition, retry and exact full-schema snapshots
 // exceed the ordinary unit budget; this suite's DDL budget is not a runtime SLA.
+
+/**
+ * Compare permitted ownership transitions and preflight refusals with retained rows, audit precision and complete
+ * native schema evidence.
+ */
 describe('Profile migration preserves proven ownership across the complete application schema', {timeout: 30_000}, () => {
+
+    /** Initialize and capture the guarded synchronized schema and historical FK-parent closure once. */
     beforeAll(async () => {
         await withIntegrationDatabaseFixture(prepareProfileMigrationFixture)();
     });
+
+    /**
+     * Drain prior work, honor cancellation and restore the selected complete or historical predecessor outside a
+     * deliberately shared refusal cohort.
+     */
     beforeEach(async ({signal}) => {
         await drainIntegrationDatabaseFixtures();
         signal.throwIfAborted();
         if (!sharedRefusalFixtureActive) await withIntegrationDatabaseFixture(restorePredecessorSchema)();
     });
     afterEach(drainIntegrationDatabaseFixtures);
+
+    /** Drain fixture work, release the held runner and close the datasource owner even after release failure. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
         try { if (runner && !runner.isReleased) await runner.release(); }
         finally { await closeIntegrationDatabase(); }
     });
 
+    /**
+     * Use the full synchronized schema for the native owner/retry golden rather than only the historical dependency
+     * closure.
+     */
     describe('complete synchronized schema golden', () => {
         let before: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
         let owners: Awaited<ReturnType<typeof ownerEvidence>>;
+
+        /** Select full-schema restoration for this nested native control before its per-case predecessor runs. */
         beforeAll(() => { completeSchemaFixtureActive = true; });
+
+        /** Return later cohorts to their historical dependency closure without changing stored evidence here. */
         afterAll(() => { completeSchemaFixtureActive = false; });
+
+        /** Seed and snapshot a fresh native ownership graph through the tracked setup lease. */
         beforeEach(async ({signal}) => {
             signal.throwIfAborted();
+
+            /**
+             * Persist actual roots/content and capture complete before-state plus independently joined owner
+             * evidence.
+             */
             await withIntegrationDatabaseFixture(async function prepareCompleteNativeOwnerPredecessor() {
                 await seedProfileOwnership();
                 before = await snapshotMigrationDatabase(runner);
                 owners = await ownerEvidence();
             })();
         });
+
+        /**
+         * Retain populated native Profile owners and all rows through upgrade, then require complete retry equality.
+         */
         it('[mysql] retains populated native UUID Profile owners on every synchronized root and safely retries', withIntegrationDatabaseFixture(async () => {
             await migration.up(runner);
             expect(await ownerEvidence()).toEqual(owners);
@@ -300,6 +336,10 @@ describe('Profile migration preserves proven ownership across the complete appli
         }));
     });
 
+    /**
+     * Reconstruct each consistent nonnative UUID graph and retain owner bytes, payloads and timestamps through
+     * upgrade/retry.
+     */
     it.each(['text', 'binary'] as const)('preserves populated %s Profile ownership, payloads, timestamps and retry', withIntegrationDatabaseFixture(async storage => {
         await seedProfileOwnership();
         await prepareProfileStorage(storage);
@@ -313,6 +353,10 @@ describe('Profile migration preserves proven ownership across the complete appli
         expect(await snapshotMigrationDatabase(runner)).toEqual(after);
     }));
 
+    /**
+     * Convert proven numeric User ownership with both empty/matching temporary references and retain every non-owner
+     * value.
+     */
     it('[mysql] converts uniquely mapped numeric User owners with empty and matching temporary columns and safely retries', withIntegrationDatabaseFixture(async () => {
         const {profile} = await seedProfileOwnership();
         await prepareNumericOwners();
@@ -339,11 +383,23 @@ describe('Profile migration preserves proven ownership across the complete appli
         expect(await snapshotMigrationDatabase(runner)).toEqual(after);
     }));
 
+    /**
+     * Restore one numeric ownership graph and independently undo each adverse mapping vector after refused
+     * admission.
+     */
     describe('restored numeric predecessor mapping refusals', () => {
         let numericRefusalFixture: Awaited<ReturnType<typeof seedProfileOwnership>>;
         let numericRefusalBaseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
         let numericOwnerForeignKey: TableForeignKey;
+
+        /**
+         * Capture the numeric cohort’s real owner FK and complete baseline before enabling shared-predecessor reuse.
+         */
         beforeAll(async () => {
+
+            /**
+             * Rebuild/seed numeric ownership and retain the exact FK/snapshot needed to restore each adverse case.
+             */
             await withIntegrationDatabaseFixture(async function prepareNumericRefusalCohort() {
                 await restorePredecessorSchema();
                 numericRefusalFixture = await seedProfileOwnership();
@@ -359,10 +415,19 @@ describe('Profile migration preserves proven ownership across the complete appli
 
         // Each case's finally block already proves the exact restored snapshot;
         // a second unchanged full-schema read here adds no observation.
+
+        /**
+         * Drain pending cohort operations before returning subsequent cases to ordinary predecessor reconstruction.
+         */
         afterAll(async () => {
             await drainIntegrationDatabaseFixtures();
             sharedRefusalFixtureActive = false;
         });
+
+        /**
+         * Introduce one missing/ambiguous/conflicting owner mapping and require exact schema/row preservation before
+         * scoped restoration.
+         */
         it.each(['missing user', 'multiple profiles', 'conflicting temporary', 'missing temporary target'] as const)
             ('rejects %s mapping before any table, constraint or saved row changes', withIntegrationDatabaseFixture(async scenario => {
                 const {user} = numericRefusalFixture;
@@ -412,6 +477,10 @@ describe('Profile migration preserves proven ownership across the complete appli
             }));
     });
 
+    /**
+     * Introduce one verified legacy User without a Profile, require exactly one new mapping and retain every other
+     * saved value.
+     */
     it('creates exactly one Profile for a verified legacy User with no mapping and retains every other saved value', withIntegrationDatabaseFixture(async () => {
         const {profile} = await seedProfileOwnership();
         const newUser = await AppDataSource.getRepository(User).save(createUserEntity({name: 'Verified legacy owner'}));
@@ -439,10 +508,18 @@ describe('Profile migration preserves proven ownership across the complete appli
         expect(await snapshotMigrationDatabase(runner)).toEqual(after);
     }));
 
+    /** Reuse one restored native graph for independent provenance, relation, text and audit conflict refusals. */
     describe('restored native predecessor refusal vectors', () => {
         let sharedRefusalFixture: Awaited<ReturnType<typeof seedProfileOwnership>>;
         let sharedRefusalBaseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+
+        /** Prepare/capture the real native ownership cohort before enabling shared-refusal reuse. */
         beforeAll(async () => {
+
+            /**
+             * Restore and seed the native predecessor, then capture its complete baseline for each case’s scoped
+             * restoration.
+             */
             await withIntegrationDatabaseFixture(async function prepareNativeRefusalCohort() {
                 await restorePredecessorSchema();
                 sharedRefusalFixture = await seedProfileOwnership();
@@ -453,10 +530,17 @@ describe('Profile migration preserves proven ownership across the complete appli
 
         // Restoration is asserted in the owning case's finally block, before
         // it releases its fixture lease to the next scenario.
+
+        /** Drain pending native-cohort work before ordinary per-case reconstruction resumes. */
         afterAll(async () => {
             await drainIntegrationDatabaseFixtures();
             sharedRefusalFixtureActive = false;
         });
+
+        /**
+         * Alter one actual mapping/payload field and require the specific preflight refusal with no unrelated
+         * mutation.
+         */
         it.each(['missing sibling identity', 'ambiguous sibling identity', 'dual sibling identity', 'conflicting sibling identity',
             'conflicting entity target', 'conflicting item target', 'long description', 'conflicting title', 'conflicting timestamp'] as const)
             ('refuses %s before unrelated migration DDL or writes', withIntegrationDatabaseFixture(async scenario => {
@@ -550,6 +634,7 @@ describe('Profile migration preserves proven ownership across the complete appli
             }));
     });
 
+    /** Retain a real null root owner without selecting an unrelated Profile during upgrade. */
     it('preserves a NULL owner without choosing a Profile from unrelated stored identities', withIntegrationDatabaseFixture(async () => {
         await seedProfileOwnership();
         await runner.query('UPDATE surveys SET owner_id = NULL, updated_at = updated_at');
@@ -562,6 +647,9 @@ describe('Profile migration preserves proven ownership across the complete appli
         expect(await runner.query('SELECT owner_id FROM surveys')).toEqual([{owner_id: null}]);
     }));
 
+    /**
+     * Install a real backfill trigger and require refusal before that trigger can overwrite retained business text.
+     */
     it('refuses a numeric-owner backfill trigger before it can overwrite retained descriptions', withIntegrationDatabaseFixture(async () => {
         await seedProfileOwnership();
         await prepareNumericOwners();
@@ -573,6 +661,10 @@ describe('Profile migration preserves proven ownership across the complete appli
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
+    /**
+     * Remove a legacy child reference under a different table-default collation and refuse an unreviewed
+     * Profile-storage conversion.
+     */
     it('refuses a missing legacy child with a default collation incompatible with its preserved Profile parent', withIntegrationDatabaseFixture(async () => {
         const {user} = await seedProfileOwnership();
         await prepareProfileStorage('text');
@@ -596,6 +688,9 @@ describe('Profile migration preserves proven ownership across the complete appli
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
+    /**
+     * Persist Guest-owned Profile/root evidence and require downgrade refusal before any physical or row mutation.
+     */
     it('refuses rollback of a populated guest Profile and its root before any mutation', withIntegrationDatabaseFixture(async () => {
         const guest = await AppDataSource.getRepository(Guest).save({id: randomUUID(), username: 'Retained guest owner', token: randomUUID()});
         const guestProfile = await AppDataSource.getRepository(Profile).save({id: randomUUID(), name: 'Guest-owned root', guest, defaultForOwner: true});

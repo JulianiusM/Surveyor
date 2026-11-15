@@ -17,10 +17,10 @@
  */
 
 /**
- * Maintainer-only documentation reports. Never propagate a finding, unavailable
- * tool, timeout, or child-process failure into an application delivery gate.
- * The report preserves findings and child exit statuses instead of labelling
- * incomplete or failed checks as passing.
+ * Owns maintainer-requested structural, Help, tooling, content and browser documentation reports.
+ * The selected mode runs existing diagnostics/frameworks, retains child logs and native outcomes, and writes
+ * machine/readable summaries under the chosen artifact directory. Incomplete results remain distinguishable
+ * from findings and successful diagnostics. Every exit remains advisory under the documentation delivery policy.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,12 +30,19 @@ import {fileURLToPath} from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/**
+ * Select one report mode and its output directory from the supplied CLI arguments.
+ * Resolve output relative to this repository; unknown, incomplete or conflicting mode arguments throw.
+ * This parser creates no directories and starts no diagnostic or test process.
+ */
 function parseOptions(args) {
     const options = {mode: 'default', output: path.join(root, 'artifacts', 'documentation')};
     const modes = new Map([
         ['--strict', 'strict'], ['--help-only', 'help'], ['--tool-tests', 'tooling'],
         ['--content', 'content'], ['--browser', 'browser'], ['--all-tests', 'all-tests'],
     ]);
+
+    // A report has one mode; the output override changes storage without silently selecting another workload.
     for (let index = 0; index < args.length; index += 1) {
         if (modes.has(args[index]) && options.mode === 'default') {
             options.mode = modes.get(args[index]);
@@ -48,7 +55,14 @@ function parseOptions(args) {
     return options;
 }
 
+/**
+ * Describe the existing diagnostics/framework commands and artifact paths for a selected report mode.
+ * Ordinary reports combine structure and Help; explicit test modes retain their tooling/content/browser
+ * runners and reporting environments. Return command metadata only, leaving execution and verdicts to runCheck.
+ */
 function specifications(mode, output) {
+
+    // Explicit test modes keep their native framework reports and isolated caches under this invocation's output.
     if (mode === 'all-tests') return ['tooling', 'content', 'browser'].flatMap(kind => specifications(kind, output));
     if (mode === 'tooling') {
         const policy = JSON.parse(fs.readFileSync(path.join(root, 'tests/suites.json'), 'utf8'));
@@ -72,6 +86,8 @@ function specifications(mode, output) {
                 '--reporter=list,json', '--workers=1', '--output', path.join(output, 'browser-artifacts')]}];
     }
     const specs = [];
+
+    // Ordinary structural and Help diagnostics remain distinct children with their own JSON evidence.
     if (mode !== 'help') {
         specs.push({name: 'structure', jsonFile: true,
             args: ['scripts/check-documentation.mjs', ...(mode === 'strict' ? ['--strict'] : [])]});
@@ -80,6 +96,13 @@ function specifications(mode, output) {
     return specs;
 }
 
+/**
+ * Run one declared diagnostic and retain its output until the child and piped streams close naturally.
+ * spec selects arguments, optional environment and expected report form; options owns the artifact directory.
+ * Parse and validate fresh structural/Help diagnostic JSON when required, distinguishing findings from tool errors.
+ * Framework modes classify native completion and record their resultFile paths without parsing or proving those
+ * files exist. Return the native verdict and evidence locations; the outer advisory exit is a separate policy result.
+ */
 async function runCheck(spec, options) {
     const stem = `${options.mode}-${spec.name}`;
     const jsonPath = path.join(options.output, `${stem}.json`);
@@ -95,6 +118,12 @@ async function runCheck(spec, options) {
     let stdout = '';
     let outputError = null;
     let childError = null;
+
+    /**
+     * Stream one child-output chunk to the current log and terminal, optionally retaining JSON stdout.
+     * Log-write failure is remembered for the final tool-error classification while child output continues;
+     * stderr is never mixed into the buffer used to decode a stdout JSON report.
+     */
     function record(chunk, diagnosticStdout = false) {
         if (diagnosticStdout) stdout += chunk;
         try { fs.writeSync(log, chunk); } catch (error) { outputError ??= error; }
@@ -120,6 +149,8 @@ async function runCheck(spec, options) {
     process.stdout.write('\n');
     let diagnostic = null;
     let reportError = null;
+
+    // Decode only fresh output and require the advertised report shape before interpreting findings.
     if (spec.jsonFile || spec.jsonStdout) {
         try {
             diagnostic = JSON.parse(spec.jsonFile ? fs.readFileSync(jsonPath, 'utf8') : stdout);
@@ -133,6 +164,8 @@ async function runCheck(spec, options) {
             reportError = error.message;
         }
     }
+
+    // A missing runner, malformed report or abnormal child is an execution error even when no findings were parsed.
     const errors = diagnostic?.errors ?? [];
     const findingCount = diagnostic?.summary?.totalErrors ?? errors.length;
     const missingRunner = args[0] !== '--test' && !fs.existsSync(path.resolve(root, args[0]));
@@ -150,11 +183,19 @@ async function runCheck(spec, options) {
     };
 }
 
+/**
+ * Execute the requested report specifications sequentially and publish their JSON/Markdown summaries.
+ * Each returned child verdict remains visible even when an earlier check failed; the summary marks any
+ * nonclean result for review. Setup/write exceptions reach the outer advisory failure handler rather than
+ * claiming a completed summary, and no application build/test prerequisite is introduced.
+ */
 async function main() {
     const options = parseOptions(process.argv.slice(2));
     fs.mkdirSync(options.output, {recursive: true});
     const checks = [];
     for (const spec of specifications(options.mode, options.output)) checks.push(await runCheck(spec, options));
+
+    // Summaries retain each native verdict; the advisory process exit does not erase failure evidence.
     const report = {
         advisory: true, mode: options.mode,
         reviewNeeded: checks.some(check => check.status !== 'clean'),

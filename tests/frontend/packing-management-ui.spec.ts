@@ -1,17 +1,38 @@
+
+import type {
+    BasicEntityMetadataPatchContract,
+    EntityCreationContextContract,
+    EntityCreationEntryContract,
+    EventPickerOptionContract,
+    EventPickerOptionsContract,
+    ListSettingsContract,
+    OverviewCardContract,
+    OverviewRegionContract,
+    PackingCreateInputContract,
+    PackingDuplicateContract,
+    PackingItemViewContract,
+    PackingListViewContract,
+    PackingMetadataContract,
+    PermissionDefaultsPatchContract,
+    SessionViewContract,
+} from '../../src/types/shared/ApiSchemas';
 import {deferredResponse} from '../support/frontendAsync';
 
 // @vitest-environment happy-dom
-import type {
-    TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh,
-    PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiWritesBodyToken,
-    PackingManagementUiUploadsNameToken, PackingManagementUiSubmittedDataImage,
-} from '../../src/types/TestDomainTypes';
-import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestLocaleProjection} from '../../src/types/TestFrontendTypes';
-import type {TestProfileDiscoveryOutcome, TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendContext, FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+
+/**
+ * Exercise Packing admission, drafts, command finality and shared settings/Event-picker ownership through mounted UI.
+ * Feature clients, input contracts and query lifetimes run against controlled HTTP responses; AppDialog is a slot/notice
+ * stub and the context starts hydrated. These cases inspect DOM state and request schedules, not server authorization,
+ * database commits, browser layout or native modal behavior.
+ */
+import type {TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh, PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiWritesBodyToken, PackingManagementUiUploadsNameToken, PackingManagementUiSubmittedDataImage} from '../../src/types/tests/TestDomainTypes';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {TestLocaleProjection} from '../../src/types/tests/TestFrontendTypes';
+import type {TestProfileDiscoveryOutcome, TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+
+import type {FrontendContext, FrontendEventPickerSource} from '../../src/types/browser/FrontendUiTypes';
+import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -24,20 +45,20 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {frontendRoutes} from '../../src/frontend/routes';
 import App from '../../src/frontend/app/App.vue';
-import {noticeTargetKey} from '../../src/frontend/composables/feedback';
-import InlineCell from '../../src/frontend/components/InlineCell.vue';
-import EntityHeaderEditor from '../../src/frontend/components/EntityHeaderEditor.vue';
+import {noticeTargetKey} from '../../src/frontend/composables/commands/feedback';
+import InlineCell from '../../src/frontend/components/forms/InlineCell.vue';
+import EntityHeaderEditor from '../../src/frontend/components/entity/EntityHeaderEditor.vue';
 import PackingPage from '../../src/frontend/features/packing/PackingPage.vue';
 import PackingEntry from '../../src/frontend/features/packing/PackingEntry.vue';
 import PackingSettings from '../../src/frontend/features/packing/PackingSettings.vue';
-import MetadataFields from '../../src/frontend/components/BasicEntityMetadataFields.vue';
+import MetadataFields from '../../src/frontend/components/entity/BasicEntityMetadataFields.vue';
 import PackingCreatePage from '../../src/frontend/features/packing/PackingCreatePage.vue';
-import EventPicker from '../../src/frontend/components/EventPicker.vue';
-import OverviewCard from '../../src/frontend/components/EntityCard.vue';
+import EventPicker from '../../src/frontend/components/forms/EventPicker.vue';
+import OverviewCard from '../../src/frontend/components/entity/EntityCard.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
 import {usePackingApi} from '../../src/frontend/features/packing/api';
-import {overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
-import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import {overviewKeys, packingKeys} from '../../src/frontend/app/queries/queryKeys';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getPackingResourceEntry',
@@ -54,34 +75,38 @@ beforeAll(() => prepareFrontendInputContracts([
 const id = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
 const otherId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & TestSessionProof = {
+const session: SessionViewContract & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'packing-ui-context-1234567890', csrfToken: 'packing-ui-csrf-1234567890', locale: 'en',
     activeProfile: {id, name: 'Organizer'}, profiles: [{id, name: 'Organizer'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
 const defaults = {participant: 0, guest: 0, authenticated: 0, public: 0};
-const settings: components['schemas']['ListSettings'] = {
+const settings: ListSettingsContract = {
     id, title: 'Equipment', headerUrl: null, headerVersion: null, settingsToken: '"edit-settings-original"',
     editableFields: [], currentEvent: null, access: null,
     archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null},
     capabilities: {editHeader: false, linkEvent: false, managePermissions: false, duplicate: false,
         remove: false, archive: false, restore: false, manageArchive: false},
 };
-const item: components['schemas']['PackingItemView'] = {
+const item: PackingItemViewContract = {
     id: itemId, title: 'Tent', description: null, position: 0, requiredByAll: false,
     maxAssignees: 2, assignedCount: 0, selfAssigned: false, assignees: [], editToken: '"edit-item-original"',
     capabilities: {editTitle: true, editDescription: false, editCapacity: false, showTitleEdit: true,
         showCapacityEdit: false, editRequired: false, removeItem: false, removeAssignments: false},
 };
-const list: components['schemas']['PackingListView'] = {
+const list: PackingListViewContract = {
     entityType: 'packing', id, title: 'Equipment', description: null, headerUrl: null, headerVersion: null,
     orderToken: '"order-original"', currentEventId: null, currentEventUrl: null, archived: false, inheritedArchived: false,
     capabilities: {editTitle: false, editDescription: false, selfAssign: false, addItem: true, reorder: true, manageSettings: false},
     counters: {participants: 0, open: 1, empty: 1}, items: [item],
 };
+
+/** Encode one controlled response with this fixture's actor context and baseline ETag; the body itself supplies no admission proof. */
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context, ETag: '"original"'}});
 }
+
+/** Return the requested structured failure through the same response boundary so actual clients classify its status/code. */
 function problem(code: TestPackingManagementUiCode, status: number): Response {
     return json({type: 'about:blank', title: 'Request failed', status, detail: 'Review the request.',
         requestId: 'packing-ui-problem', code, messageKey: 'api:errors.' + code, params: {}}, status);
@@ -89,7 +114,11 @@ function problem(code: TestPackingManagementUiCode, status: number): Response {
 const cleanups: (TestValueFactory<Promise<void>>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
-/** Only the HTTP boundary is replaced. Components, validators, commands and query state are real. */
+/**
+ * Mount the supplied owner/props and controlled transport in a real memory-router, query and translation context.
+ * Start its hydration gate open, optionally retain App, and replace AppDialog with a slot/notice container; native
+ * modal focus/geometry is outside this fixture. Return the live owner and register unmount/observer/query teardown.
+ */
 async function mounted(component: Component, props: Record<string, unknown> | (TestValueCallback<FrontendContext, Record<string, unknown>>) = {},
     handler: TestValueCallback<Request, Promise<Response>> = async () => json(list),
     path = '/packing/' + id, initialSession = session,
@@ -100,8 +129,8 @@ async function mounted(component: Component, props: Record<string, unknown> | (T
     const componentProps = reactive(typeof props === 'function' ? props(context) : {...props});
     const api = usePackingApi(context);
 
-    // Standalone editor cases now exercise the actual common field owner. The
-    // Settings journey below supplies these same feature API/key bindings itself.
+    /** Supply standalone common metadata fields with Packing's actual reader, saver and resource query key.
+     * Other owners receive their reactive props unchanged; full Settings binds these dependencies itself. */
     function currentProps() {
         if (component !== MetadataFields) return componentProps;
         const resource = String(componentProps.listId);
@@ -144,6 +173,8 @@ async function mounted(component: Component, props: Record<string, unknown> | (T
     cleanups.push(async () => { root.unmount(); stopInitialDocument(); await context.queryClient.cancelQueries(); context.queryClient.clear(); });
     await flushPromises();
     const wrapper = root.findComponent(component);
+
+    /** Apply a simulated parent-prop update to this same mounted owner and await Vue's next render; no HTTP refresh is implied. */
     async function update(values: Record<string, unknown>) { Object.assign(componentProps, values); await nextTick(); }
     return {root, wrapper, context, router, request, update};
 }
@@ -370,7 +401,7 @@ describe('packing authority across language refreshes', () => {
         {kind: 'settings', component: PackingSettings, selector: '[data-entity-section="image"]'},
         {kind: 'detail', component: PackingPage, selector: '#quick-title'},
     ] as const)('keeps the latest narrowed $kind authority while returning to an earlier language', async ({kind, component, selector}) => {
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Private title', description: 'Editable description'}, editableFields: ['title', 'description'],
             currentEventId: null, archived: false, inheritedArchived: false};
         const fullSettings = {...settings, capabilities: {...settings.capabilities, editHeader: true, duplicate: true}};
@@ -378,6 +409,7 @@ describe('packing authority across language refreshes', () => {
         let holdReturningRead = false;
         const held = deferredResponse();
 
+        /** Choose this case's current machine projection, narrowing only the selected owner's grant while retaining its readable fields. */
         function projection() {
             if (kind === 'metadata') return narrowed ? {...baseline, values: {description: 'Editable description'},
                 editableFields: ['description']} : baseline;
@@ -386,6 +418,8 @@ describe('packing authority across language refreshes', () => {
             return narrowed ? {...list, capabilities: {...list.capabilities, addItem: false, reorder: false}} : list;
         }
 
+        /** Acknowledge locale preference separately from resource authority and hold only the returning English read.
+         * The held result lets the case inspect narrowed authority before any later response can settle. */
         async function readProjection(request: Request): Promise<Response> {
             if (new URL(request.url).pathname === '/api/v1/locale') {
                 const preference = await request.json() as TestLocaleProjection;
@@ -484,12 +518,12 @@ describe('progressive packing loading', () => {
         }
     });
 
-    const metadata: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+    const metadata: PackingMetadataContract = {entityType: 'packing', id,
         values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
         archived: false, inheritedArchived: false};
-    const projection: components['schemas']['ListSettings'] = {...settings, title: 'Original',
+    const projection: ListSettingsContract = {...settings, title: 'Original',
         editableFields: ['title'], capabilities: {...settings.capabilities, editHeader: true}};
-    const formContext: components['schemas']['EntityCreationContext'] = {defaults, permissions: [], presets: []};
+    const formContext: EntityCreationContextContract = {defaults, permissions: [], presets: []};
 
     it('replaces the missing table once and preserves a quick-add draft while its locale read is pending', async () => {
         const first = deferredResponse();
@@ -697,7 +731,7 @@ describe('progressive packing loading', () => {
     });
 
     it('retains unbounded creation drafts while generated code-point validation stops an invalid write', async () => {
-        const writes: components['schemas']['PackingCreateInput'][] = [];
+        const writes: PackingCreateInputContract[] = [];
         const {wrapper} = await mounted(PackingCreatePage, {}, async request => {
             if (request.method === 'POST') {
                 const form = await request.formData();
@@ -1207,7 +1241,7 @@ describe('inline packing drafts', () => {
 describe('metadata conflict acknowledgement', () => {
     it.each([false, true])('keeps confirmed values separate from a GET before PATCH commit (follow-up fails: %s)', async fails => {
         const held = deferredResponse();
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original', description: 'Original note'}, editableFields: ['title', 'description'],
             currentEventId: null, archived: false, inheritedArchived: false};
         let current = baseline;
@@ -1266,7 +1300,7 @@ describe('metadata conflict acknowledgement', () => {
     it('retains accepted metadata while a locale GET predates confirmation and the fresh read fails', async () => {
         const write = deferredResponse();
         const oldRead = deferredResponse();
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
             archived: false, inheritedArchived: false};
         let writing = false;
@@ -1320,7 +1354,7 @@ describe('metadata conflict acknowledgement', () => {
     it('retains a confirmed metadata save after an explicitly canceled warm follow-up until a fresh admitted GET', async function preservesCanceledWarmAuthority() {
         const canceled = deferredResponse();
         const recovery = deferredResponse();
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
             archived: false, inheritedArchived: false};
         let current = baseline;
@@ -1328,19 +1362,23 @@ describe('metadata conflict acknowledgement', () => {
         let writes = 0;
         let signal: AbortSignal | undefined;
         const tokens: (string | null)[] = [];
-        const {wrapper, context} = await mounted(MetadataFields, {listId: id}, async function readMetadataAuthority(request): Promise<Response> {
-            if (request.method === 'PATCH') {
-                writes++;
-                tokens.push(request.headers.get('If-Match'));
-                current = {...current, values: {...current.values, ...await request.json() as components['schemas']['BasicEntityMetadataPatch']}};
-                return json(current);
-            }
-            if (++reads === 2) { signal = request.signal; return canceled.response; }
-            if (reads === 3) return recovery.response;
-            const response = json(current);
-            response.headers.set('ETag', reads === 1 ? '"original"' : '"fresh"');
-            return response;
-        });
+        const {wrapper, context} = await mounted(MetadataFields, {listId: id},
+
+            /** Record real PATCH input/tokens, then hold the warm follow-up and recovery GET independently.
+             * Only a later completed GET receives the fresh ETag; cancellation and manual cache aliases cannot supply it. */
+            async function readMetadataAuthority(request): Promise<Response> {
+                if (request.method === 'PATCH') {
+                    writes++;
+                    tokens.push(request.headers.get('If-Match'));
+                    current = {...current, values: {...current.values, ...await request.json() as BasicEntityMetadataPatchContract}};
+                    return json(current);
+                }
+                if (++reads === 2) { signal = request.signal; return canceled.response; }
+                if (reads === 3) return recovery.response;
+                const response = json(current);
+                response.headers.set('ETag', reads === 1 ? '"original"' : '"fresh"');
+                return response;
+            });
         await wrapper.get('[name="title"]').setValue('Confirmed title');
         await wrapper.get('form').trigger('submit');
         await flushPromises();
@@ -1393,7 +1431,7 @@ describe('metadata conflict acknowledgement', () => {
 
     it('retains confirmed metadata and accepts its uncanceled warm follow-up across a locale change', async () => {
         const oldRead = deferredResponse();
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
             archived: false, inheritedArchived: false};
         let current = baseline;
@@ -1409,7 +1447,7 @@ describe('metadata conflict acknowledgement', () => {
             if (request.method === 'PATCH') {
                 writes++;
                 tokens.push(request.headers.get('If-Match'));
-                const patch = await request.json() as components['schemas']['BasicEntityMetadataPatch'];
+                const patch = await request.json() as BasicEntityMetadataPatchContract;
                 current = {...current, values: {...current.values, ...patch}};
                 return json(current);
             }
@@ -1472,7 +1510,7 @@ describe('metadata conflict acknowledgement', () => {
 
     it.each(['known', 'malformed'] as const)(
         'classifies an actual metadata %s error by its validated rejection envelope', async kind => {
-            const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+            const baseline: PackingMetadataContract = {entityType: 'packing', id,
                 values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
                 archived: false, inheritedArchived: false};
             let writes = 0;
@@ -1503,10 +1541,10 @@ describe('metadata conflict acknowledgement', () => {
     it.each(['revoked', 'authorized'] as const)(
         'preserves newer %s metadata authority when an older confirmed PATCH arrives', async authority => {
             const held = deferredResponse();
-            const original: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+            const original: PackingMetadataContract = {entityType: 'packing', id,
                 values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
                 archived: false, inheritedArchived: false};
-            const newer: components['schemas']['PackingMetadata'] = {...original,
+            const newer: PackingMetadataContract = {...original,
                 values: authority === 'revoked' ? {} : {title: 'Newer authority'},
                 editableFields: authority === 'revoked' ? [] : ['title']};
             let changed = false;
@@ -1541,7 +1579,7 @@ describe('metadata conflict acknowledgement', () => {
 
     it('keeps a failed metadata read durable and clears only that warning after an equal successful refresh', async () => {
         let readFails = false;
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
             archived: false, inheritedArchived: false};
         const {wrapper, context} = await mounted(MetadataFields, context => {
@@ -1612,7 +1650,7 @@ describe('metadata conflict acknowledgement', () => {
     });
 
     it('treats a cleared nullable description as pristine rather than inventing a PATCH', async () => {
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original', description: null}, editableFields: ['title', 'description'],
             currentEventId: null, archived: false, inheritedArchived: false};
         const {wrapper, request} = await mounted(MetadataFields, {listId: id}, async () => json(baseline));
@@ -1706,10 +1744,10 @@ describe('metadata conflict acknowledgement', () => {
     });
 
     it('reviews an unknown metadata write after a current read partially revokes its fields', async () => {
-        const original: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const original: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original title', description: 'Original description'}, editableFields: ['title', 'description'],
             currentEventId: null, archived: false, inheritedArchived: false};
-        const reduced: components['schemas']['PackingMetadata'] = {...original,
+        const reduced: PackingMetadataContract = {...original,
             values: {description: 'Original description'}, editableFields: ['description']};
         const patches: unknown[] = [];
         const {wrapper, context} = await mounted(MetadataFields, {listId: id}, async request => {
@@ -1746,7 +1784,7 @@ describe('metadata conflict acknowledgement', () => {
     });
 
     it('blocks overlapping writes until explicit Review', async () => {
-        const baseline: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const baseline: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original title', description: null}, editableFields: ['title', 'description'],
             currentEventId: null, archived: false, inheritedArchived: false};
         const remote = {...baseline, values: {title: 'Remote title',
@@ -1789,7 +1827,7 @@ describe('metadata conflict acknowledgement', () => {
 });
 
 describe('packing overview presentation and navigation', () => {
-    const card: components['schemas']['OverviewCard'] = {
+    const card: OverviewCardContract = {
         id, type: 'packing', title: 'Equipment', description: 'Shared equipment',
         url: '/packing/' + id, headerUrl: null, headerVersion: null, eventContext: null,
         visibility: 'default', overviewHidden: true, archived: true, inheritedArchived: true,
@@ -1863,7 +1901,7 @@ describe('packing overview presentation and navigation', () => {
         const parent = {...card, id: otherId, type: 'event' as const, title: 'Camp', description: 'Parent details',
             url: '/event/' + otherId, visibility: 'hidden' as const, children: {total: 4, matching: 3},
             capabilities: {archive: false, restore: false, duplicate: false, remove: false}};
-        const region: components['schemas']['OverviewRegion'] = {
+        const region: OverviewRegionContract = {
             collection: 'owner', region: 'main', q: 'equipment', type: 'all', availableTypes: ['packing', 'event'],
             page: 1, childPage: 2, eventId: otherId,
             pageSize: 2, totalEntities: 8, hiddenEntities: 2, regionEntities: 6, matchingEntities: 3,
@@ -1902,7 +1940,7 @@ describe('packing overview presentation and navigation', () => {
             capabilities: {archive: false, restore: false, duplicate: false, remove: false}};
         const event = {...survey, id, type: 'event' as const, title: 'Trip', url: '/event/' + id,
             children: {total: 2, matching: 2}};
-        const region: components['schemas']['OverviewRegion'] = {
+        const region: OverviewRegionContract = {
             collection: 'owner', region: 'main', q: '', type: 'all', availableTypes: ['event', 'survey', 'activity'],
             page: 1, childPage: 1, eventId: null, pageSize: 24, totalEntities: 4, hiddenEntities: 0,
             regionEntities: 4, matchingEntities: 4, totalCards: 2, totalChildren: 0,
@@ -1955,7 +1993,7 @@ describe('packing overview presentation and navigation', () => {
     });
 
     it('distinguishes empty membership, privately hidden membership and actual filter results', async () => {
-        const region: components['schemas']['OverviewRegion'] = {
+        const region: OverviewRegionContract = {
             collection: 'owner', region: 'main', q: '', type: 'all', availableTypes: [],
             page: 1, childPage: 1, eventId: null, pageSize: 24, totalEntities: 0, hiddenEntities: 0,
             regionEntities: 0, matchingEntities: 0, totalCards: 0, totalChildren: 0,
@@ -2005,14 +2043,14 @@ describe('packing command forms', () => {
     });
 
     it('retains overlapping audience input, adopts untouched masks and saves only the deliberately reviewed audience', async () => {
-        let projection: components['schemas']['ListSettings'] = {...settings,
+        let projection: ListSettingsContract = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}, {key: 'EDIT_DESCRIPTION', bit: 2}], presets: []}};
         const writes: PackingManagementUiWritesPatchToken[] = [];
 
         const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async function updateAudiences(request) {
             if (request.method === 'GET') return json(projection);
-            const patch = await request.json() as components['schemas']['PermissionDefaultsPatch'];
+            const patch = await request.json() as PermissionDefaultsPatchContract;
             writes.push({patch, token: request.headers.get('If-Match')});
             projection = {...projection, settingsToken: '"edit-saved"',
                 access: {...projection.access!, defaults: {...projection.access!.defaults, ...patch}}};
@@ -2059,7 +2097,7 @@ describe('packing command forms', () => {
 
     it('shows both missing-selection messages in one actual settings dialog without moving focus or writing', async () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleFeedbackRects);
-        const projection: components['schemas']['ListSettings'] = {...settings,
+        const projection: ListSettingsContract = {...settings,
             capabilities: {...settings.capabilities, editHeader: true, managePermissions: true},
             access: {defaults, admins: [], permissions: [], presets: []}};
         const {wrapper, request} = await mounted(PackingSettings, {listId: id}, async () => json(projection));
@@ -2090,9 +2128,9 @@ describe('packing command forms', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleFeedbackRects);
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
-        const projection: components['schemas']['ListSettings'] = {...settings, editableFields: ['title'],
+        const projection: ListSettingsContract = {...settings, editableFields: ['title'],
             capabilities: {...settings.capabilities, linkEvent: true}};
-        const metadata: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const metadata: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null, archived: false, inheritedArchived: false};
         const {wrapper, request} = await mounted(PackingSettings, {listId: id}, async function readNoop(request) {
             const path = new URL(request.url).pathname;
@@ -2115,7 +2153,7 @@ describe('packing command forms', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleFeedbackRects);
         vi.stubGlobal('confirm', () => true);
         let removed = false;
-        const projection: components['schemas']['ListSettings'] = {...settings,
+        const projection: ListSettingsContract = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false,
                     mask: 0, editToken: '"edit-remove-admin-original"'}], permissions: [], presets: []}};
@@ -2142,7 +2180,7 @@ describe('packing command forms', () => {
     it.each(['defaults', 'event', 'admin'] as const)('retains confirmed %s values without adopting stale authority after a failed read', async editor => {
         const choice = {id: itemId, title: 'Chosen camp', startDate: '2026-10-07', endDate: '2026-10-08',
             archived: false, description: null, deadlinePassed: false};
-        let projection: components['schemas']['ListSettings'] = {...settings,
+        let projection: ListSettingsContract = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true, linkEvent: true},
             access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false,
                     mask: 0, editToken: '"edit-admin-original"'}], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
@@ -2229,13 +2267,13 @@ describe('packing command forms', () => {
 
     it('recovers an unknown audience save from an identical-token read without replaying or clearing its input', async () => {
         let loseResponse = true;
-        let projection: components['schemas']['ListSettings'] = {...settings,
+        let projection: ListSettingsContract = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
         const writes: PackingManagementUiWritesPatchToken[] = [];
         const {wrapper} = await mounted(PackingSettings, {listId: id}, async function saveAudiences(request) {
             if (request.method === 'GET') return json(projection);
-            const patch = await request.json() as components['schemas']['PermissionDefaultsPatch'];
+            const patch = await request.json() as PermissionDefaultsPatchContract;
             writes.push({patch, token: request.headers.get('If-Match')});
             if (loseResponse) throw new TypeError('Command response lost');
             projection = {...projection, settingsToken: '"edit-confirmed"',
@@ -2623,7 +2661,7 @@ describe('packing command forms', () => {
             let writes = 0;
             let reads = 0;
             const projection = {...settings, editableFields: ['title'] as const};
-            const metadata: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+            const metadata: PackingMetadataContract = {entityType: 'packing', id,
                 values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
                 archived: false, inheritedArchived: false};
             const {wrapper, router, context} = await mounted(PackingPage, {}, async request => {
@@ -2903,7 +2941,7 @@ describe('packing command forms', () => {
     it('locks both Settings tab groups through a metadata write and its dependent read', async () => {
         const heldWrite = deferredResponse();
         const heldSettings = deferredResponse();
-        const projection: components['schemas']['ListSettings'] = {...settings, editableFields: ['title'],
+        const projection: ListSettingsContract = {...settings, editableFields: ['title'],
             capabilities: {...settings.capabilities, linkEvent: true, managePermissions: true},
             access: {defaults, admins: [{profileId: session.activeProfile!.id, name: 'Named administrator', isGuest: false,
                     mask: 1, editToken: '"edit-tab-admin"'}], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
@@ -2970,10 +3008,10 @@ describe('packing command forms', () => {
 
     it('keeps Settings uncertainty recovery reachable and locks tabs only while its read is pending', async () => {
         const heldRecovery = deferredResponse();
-        const projection: components['schemas']['ListSettings'] = {...settings, editableFields: ['title'],
+        const projection: ListSettingsContract = {...settings, editableFields: ['title'],
             capabilities: {...settings.capabilities, linkEvent: true, managePermissions: true},
             access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
-        const metadata: components['schemas']['PackingMetadata'] = {entityType: 'packing', id,
+        const metadata: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
             archived: false, inheritedArchived: false};
         let writes = 0;
@@ -3017,7 +3055,7 @@ describe('packing command forms', () => {
     });
 
     it('renders every owner panel and refreshes its settings token after a metadata save', async () => {
-        let projection: components['schemas']['ListSettings'] = {...settings, editableFields: ['title'],
+        let projection: ListSettingsContract = {...settings, editableFields: ['title'],
             capabilities: {...settings.capabilities, editHeader: true, linkEvent: true, managePermissions: true, duplicate: true},
             access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
         let title = 'Existing';
@@ -3092,7 +3130,7 @@ describe('packing command forms', () => {
         expect(savedToken).toBe('"after-settings"');
     });
     it('keeps a rejected quick-add draft, protects navigation and clears only after confirmation', async () => {
-        let current: components['schemas']['PackingListView'] = structuredClone(list);
+        let current: PackingListViewContract = structuredClone(list);
         let reject = true;
         const sent: unknown[] = [];
         const {wrapper, router, context} = await mounted(PackingPage, {}, async request => {
@@ -3294,7 +3332,7 @@ describe('packing command forms', () => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const choice = {id: itemId, title: 'Chosen camp', startDate: '2026-10-07', endDate: '2026-10-08',
             archived: false, description: null, deadlinePassed: false};
-        let projection: components['schemas']['ListSettings'] = {...settings, capabilities: {...settings.capabilities, linkEvent: true}};
+        let projection: ListSettingsContract = {...settings, capabilities: {...settings.capabilities, linkEvent: true}};
         let saved: unknown;
         const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async request => {
             if (new URL(request.url).pathname.endsWith('/events')) return json({items: [choice], selected: null, nextCursor: null});
@@ -3418,7 +3456,7 @@ describe('packing command forms', () => {
     });
 
     it('retains a custom administrator mask through polling and sends it only after conflict review', async () => {
-        let projection: components['schemas']['ListSettings'] = {...settings,
+        let projection: ListSettingsContract = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false, mask: 0, editToken: '"edit-admin-original"'}],
                 permissions: [{key: 'EDIT_TITLE', bit: 1}, {key: 'EDIT_DESC', bit: 2}], presets: []}};
@@ -3554,10 +3592,10 @@ describe('packing command forms', () => {
     });
 
     it.each([false, true])('initializes only an admitted URL event and drops rejected context before submitting (duplicate: %s)', async duplicate => {
-        const choice: components['schemas']['EventPickerOption'] = {id: otherId, title: 'Permitted contextual camp',
+        const choice: EventPickerOptionContract = {id: otherId, title: 'Permitted contextual camp',
             description: null, startDate: '2026-10-07', endDate: '2026-10-08', archived: false, deadlinePassed: false};
-        const formContext: components['schemas']['EntityCreationContext'] = {defaults, permissions: [], presets: []};
-        let submitted: components['schemas']['PackingCreateInput'] | undefined;
+        const formContext: EntityCreationContextContract = {defaults, permissions: [], presets: []};
+        let submitted: PackingCreateInputContract | undefined;
         const path = duplicate ? `/packing/${id}/duplicate` : '/packing/create';
         const {wrapper, router, request} = await mounted(PackingCreatePage, {}, async function readContext(incoming) {
             const url = new URL(incoming.url);
@@ -3683,7 +3721,7 @@ describe('packing command forms', () => {
 
     it('creates a duplicate from ordered rows and current form values, without copying assignments or event links', async () => {
         let submitted: unknown;
-        const duplicate: components['schemas']['PackingDuplicate'] = {title: 'Copy equipment', description: 'Shared', eventId: null,
+        const duplicate: PackingDuplicateContract = {title: 'Copy equipment', description: 'Shared', eventId: null,
             items: [{title: 'Tent', description: null, maxAssignees: 2, requiredByAll: false},
             {title: 'Bottle', description: 'Personal', maxAssignees: 1, requiredByAll: true}], defaultPermissions: defaults,
             formContext: {defaults, permissions: [], presets: []}};
@@ -3767,7 +3805,7 @@ describe('packing command forms', () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-10-09T12:00:00Z'));
         let unavailable = false;
-        const entry: components['schemas']['EntityCreationEntry'] = {entry: {kind: 'render'}, selectedEvent: null,
+        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null,
             context: {defaults, permissions: [], presets: []}};
         const {wrapper, context, request} = await mounted(PackingCreatePage, {}, async function readCreation(): Promise<Response> {
             return unavailable ? new Response('{}', {status: 503, headers: {'Content-Type': 'application/json',
@@ -3800,10 +3838,10 @@ describe('packing command forms', () => {
     it('retires denied creation definitions while keeping the local draft and selected file for fresh restoration', async () => {
         let denied = false;
         let submitted: PackingManagementUiSubmittedDataImage | undefined;
-        const selectedEvent: components['schemas']['EventPickerOption'] = {id: itemId, title: 'Private associated camp',
+        const selectedEvent: EventPickerOptionContract = {id: itemId, title: 'Private associated camp',
             startDate: '2026-10-09T12:00:00Z', endDate: '2026-10-10T12:00:00Z', archived: false,
             description: null, deadlinePassed: false};
-        const entry: components['schemas']['EntityCreationEntry'] = {entry: {kind: 'render'}, selectedEvent,
+        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent,
             context: {defaults, permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: [{key: 'EDIT_TITLE', mask: 1}]}};
         const {wrapper, context, request} = await mounted(PackingCreatePage, {}, async function readCreation(request): Promise<Response> {
             if (request.method === 'POST') {
@@ -3878,7 +3916,7 @@ describe('packing command forms', () => {
         const retryRead = deferredResponse();
         const submissionRead = deferredResponse();
         const submittedWrite = deferredResponse();
-        const entry: components['schemas']['EntityCreationEntry'] = {entry: {kind: 'render'}, selectedEvent: null,
+        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null,
             context: {defaults, permissions: [], presets: []}};
         let reads = 0;
         let writes = 0;
@@ -4013,7 +4051,7 @@ describe('packing command forms', () => {
         const admission = deferredResponse();
         let reads = 0;
         let writes = 0;
-        const entry: components['schemas']['EntityCreationEntry'] = {entry: {kind: 'render'}, selectedEvent: null,
+        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null,
             context: {defaults, permissions: [], presets: []}};
         const {wrapper, router} = await mounted(PackingCreatePage, {}, async request => {
             if (request.method === 'POST') {
@@ -4046,7 +4084,7 @@ describe('packing command forms', () => {
     it('retries a failed duplicate admission read without presenting a known denial or submitting a copy', async () => {
         let unavailable = true;
         let denied = false;
-        const duplicate: components['schemas']['PackingDuplicate'] = {title: 'Admitted copy', description: null,
+        const duplicate: PackingDuplicateContract = {title: 'Admitted copy', description: null,
             eventId: null, items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
             defaultPermissions: defaults, formContext: {defaults, permissions: [], presets: []}};
         const {wrapper, context, request} = await mounted(PackingCreatePage, context => {
@@ -4140,7 +4178,7 @@ describe('packing command forms', () => {
     });
 
     it.each(['anonymous'])('follows account admission from a %s duplicate submission with its exact return and no new discard prompt', async kind => {
-        const actor: components['schemas']['SessionView'] = kind === 'account-without-profile'
+        const actor: SessionViewContract = kind === 'account-without-profile'
             ? {...session, kind: 'account', activeProfile: null, profiles: []}
             : kind === 'anonymous' ? {...session, kind: 'anonymous', activeProfile: null, profiles: [], logoutUrl: null}
                 : {...session, kind: 'guest'};
@@ -4170,7 +4208,7 @@ describe('packing command forms', () => {
     });
 
     it.each(['guest'])('loads a %s duplicate through SPA navigation without invoking account-only creation context', async kind => {
-        const actor: components['schemas']['SessionView'] = kind === 'anonymous'
+        const actor: SessionViewContract = kind === 'anonymous'
             ? {...session, kind: 'anonymous', activeProfile: null, profiles: [], logoutUrl: null}
             : {...session, kind: 'guest'};
         const {wrapper, router, request} = await mounted(PackingCreatePage, {}, async req => {
@@ -4191,7 +4229,7 @@ describe('packing command forms', () => {
     });
 
     it('starts a usable duplicate only after unknown creation navigation is acknowledged, without replay', async () => {
-        const duplicate: components['schemas']['PackingDuplicate'] = {title: 'Copy equipment', description: 'Shared', eventId: null,
+        const duplicate: PackingDuplicateContract = {title: 'Copy equipment', description: 'Shared', eventId: null,
             items: [{title: 'Tent', description: null, maxAssignees: 2, requiredByAll: false}], defaultPermissions: defaults,
             formContext: {defaults, permissions: [], presets: []}};
         const {wrapper, router, request} = await mounted(PackingCreatePage, {}, async req => {
@@ -4229,6 +4267,7 @@ describe('event picker parity', () => {
         archived: true, description: 'Cabin', deadlinePassed: false};
     const winter = {...autumn, id: otherId, title: 'Winter camp'};
 
+    /** Attach a controlled discovery reader to a fixture-owned query family, retaining actor/locale/filter/page separation without Packing HTTP. */
     function pickerSource(search: FrontendEventPickerSource['search']): FrontendEventPickerSource {
         return {search,
             pageKey: (actor, locale, filters, query) => ['fixture-event-source', actor, locale, filters, query],
@@ -4340,6 +4379,7 @@ describe('event picker parity', () => {
                 selected: query.get('selectedId') === itemId ? autumn : null, nextCursor: null});
         });
 
+        // Typing retires the old visit before debounce starts its replacement; even a completed old body must stay unpublished.
         await wrapper.get('#debounce-search').setValue('Winter');
         prior.resolve(json({items: [autumn], selected: autumn, nextCursor: null}));
         await flushPromises();
@@ -4455,6 +4495,8 @@ describe('event picker parity', () => {
     });
 
     it('deduplicates rows, navigates empty batches and retains at most one page with bounded confirmed history', async () => {
+
+        // Reuse one ID per page (and duplicate it within a page) so visible-row deduplication and bounded cursor history have separate witnesses.
         const search = vi.fn(async (query: Parameters<FrontendEventPickerSource['search']>[0]) => {
             const page = Number(query.cursor ?? 1);
             const option = {...autumn, title: 'Camp page ' + page};
@@ -4482,8 +4524,10 @@ describe('event picker parity', () => {
     }, 10_000);
 
     it.each(['locale', 'actor'] as const)('ignores a late response belonging to the previous %s', async change => {
-        let finish!: TestValueConsumer<components['schemas']['EventPickerOptions']>;
-        const prior = new Promise<components['schemas']['EventPickerOptions']>(resolve => { finish = resolve; });
+        let finish!: TestValueConsumer<EventPickerOptionsContract>;
+        const prior = new Promise<EventPickerOptionsContract>(resolve => { finish = resolve; });
+
+        /** Hold only the original actor/locale discovery; replacement scopes complete first, making a late old publication observable. */
         const search = vi.fn(async (_query: Parameters<FrontendEventPickerSource['search']>[0], scope) =>
             scope.locale === 'en' && scope.context === session.context
                 ? prior : {items: [winter], selected: null, nextCursor: null});

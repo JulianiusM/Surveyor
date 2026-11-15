@@ -14,24 +14,31 @@
  * limitations under the License.
  */
 
-/** Persist an Event cost-sharing pool, its calculation inputs, revision/snapshot and saved totals.
- * Invoice, assignment, takeover, surcharge and share relations stay separate; finance operations own transitions and notifications. */
+/**
+ * Maps Event cost-sharing pools used for enrollment, invoice review, calculation and settlement.
+ * Settings, saved totals and calculation revision/snapshot coexist with separate invoice, assignment,
+ * takeover, surcharge and share relations. Finance operations own state transitions, conflict checks,
+ * calculation and notifications; this owner supplies their persisted representation.
+ */
 
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import type {
-    InvoicePoolCalculationSnapshot, InvoicePoolDistribution, InvoicePoolStatus,
-} from '../../../../../types/InvoicePoolTypes';
+import type {InvoicePoolCalculationSnapshot, InvoicePoolDistribution, InvoicePoolStatus} from '../../../../../types/server/InvoicePoolTypes';
 import {currencyTransformer} from '../../transformers';
-import {UuidBase} from '../abstract/UuidBase';
+import {UuidBase} from '../abstract/tracking';
 import {Event} from './Event';
 import {EventInvoice} from './EventInvoice';
 import {EventInvoiceShare} from './EventInvoiceShare';
 import {EventInvoiceSurcharge} from './EventInvoiceSurcharge';
 import {EventPoolAssignment} from './EventPoolAssignment';
 import {EventPoolTakeover} from './EventPoolTakeover';
+import {financePoolDistributions, financePoolStatusGroups} from '../../../../../common/generated/domainChoices';
 
-export const InvoicePoolDistributions = ['EQUAL', 'TIME_BASED', 'NIGHTS'];
-
+/**
+ * Stores a UUID pool linked to an actual Event, with OPEN/ORGANIZER_ONLY/CLOSED lifecycle state.
+ * Canonical generated enum values preserve historical physical order. Signed accounting totals,
+ * recalculation flags and snapshots remain independent fields; loading them does not calculate,
+ * notify participants or record a payment.
+ */
 @Entity("event_invoice_pools", {schema: "surveyor"})
 export class EventInvoicePool extends UuidBase {
     @ManyToOne(() => Event, {onDelete: "CASCADE", onUpdate: "CASCADE"})
@@ -50,7 +57,7 @@ export class EventInvoicePool extends UuidBase {
 
     // ORGANIZER_ONLY accepts organizer costs while participant submissions are disabled. Both
     // uncalculated states may be created directly and closed without a submission-access transition.
-    @Column("enum", {name: "status", enum: ["OPEN", "CLOSED", "ORGANIZER_ONLY"], default: "OPEN"})
+    @Column("enum", {name: "status", enum: financePoolStatusGroups.storage, default: "OPEN"})
     status!: InvoicePoolStatus;
 
     @Column("tinyint", {name: "needs_recalculation", default: 0})
@@ -69,7 +76,7 @@ export class EventInvoicePool extends UuidBase {
     @Column("tinyint", {name: "round_up_shares", default: 1})
     roundUpShares!: boolean;
 
-    @Column("enum", {name: "distribution_method", enum: InvoicePoolDistributions, default: "EQUAL"})
+    @Column("enum", {name: "distribution_method", enum: financePoolDistributions, default: "EQUAL"})
     distributionMethod!: InvoicePoolDistribution;
 
     @Column("tinyint", {

@@ -1,3 +1,7 @@
+# Owns the recurring Survey API: combination choices, personal ballots, named results and resource settings.
+# Backend transport and browser consumers share generated request/response shapes and finite answer/day vocabularies.
+# Saved storage order is explicitly retained by generated option groups independently of ballot display order.
+# Feature owners enforce actual response visibility, Survey containment and mutation authority beyond structural validation.
 schemas:
   SurveyCreateContext:
     description: Standalone creation exposes no event, permission or administrator setup.
@@ -53,8 +57,7 @@ schemas:
           pattern: '^[1-9][0-9]*$'
           maxLength: 16
         additionalProperties:
-          type: string
-          enum: [yes, maybe, no]
+          $ref: "#/schemas/SurveyAnswerValue"
   SurveyResponseView:
     type: object
     additionalProperties: false
@@ -193,6 +196,21 @@ schemas:
       archive:
         $ref: ./common.yaml#/schemas/EntityArchive
       access: {type: 'null'}
+  SurveyAnswerValue:
+    description: A submitted Survey answer. The storage group retains the established physical enum order independently of ballot presentation.
+    type: string
+    enum:
+      - yes
+      - maybe
+      - no
+    x-surveyor-runtime-choices:
+      exportName: surveyAnswers
+      groupsExportName: surveyAnswerGroups
+      groups:
+        storage:
+          - yes
+          - no
+          - maybe
 paths:
   /surveys/create-entry:
     get:

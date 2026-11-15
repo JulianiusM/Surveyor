@@ -1,35 +1,49 @@
 <script setup lang="ts">
-import type {
-    ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField,
-} from '../../../types/FrontendActivityTypes';
-import type {components} from '../../../types/api/v1';
+
+/**
+ * Composes Activity's admitted detail page, schedule commands and independently owned advanced editors.
+ * The route selects plan/calendar-window identity; shared list detail/command owners retain saved
+ * projection, read recovery and command outcomes. This page coordinates settings, slot/role dialogs,
+ * inline patches, day order and self-assignment warning review without copying child drafts or
+ * calculating recommendations. Rules/requirements/recommendation sources retain independent admission
+ * and stay mounted across tabs; explicit withdrawal retires their private query families. Captured
+ * warning reads fence actor/plan replacement and require deliberate overlap review before assignment.
+ * Server owners retain capacity, grants, validation and persistence; ordinary detail refresh never
+ * replays recommendation maintenance or resets an independently unfinished feature draft.
+ */
+
+
+
+import type {ActivityOrderInputContract, ActivitySlotViewContract, ActivityViewContract} from '../../../types/shared/ApiSchemas';
+import type {ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField} from '../../../types/browser/FrontendActivityTypes';
+
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
-import {activityKeys, overviewKeys} from '../../app/queryKeys';
-import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
-import {ApiFailure} from '../../app/apiFailure';
-import {useListCommands, useListDetail} from '../../composables/listDetail';
-import {usePageTitle} from '../../composables/pageTitle';
-import {useMountedSource} from '../../composables/mountedSource';
+import {activityKeys, overviewKeys} from '../../app/queries/queryKeys';
+import {evictQueryFamilies, retireQueryFamily} from '../../app/queries/queryCache';
+import {ApiFailure} from '../../app/transport/errors';
+import {useListCommands, useListDetail} from '../../composables/entity/listDetail';
+import {usePageTitle} from '../../composables/navigation/pageTitle';
+import {useMountedSource} from '../../composables/commands/mountedSource';
 import {useActivityApi} from './api';
 import {activitySlotLabel} from './presentation';
-import ActivitySchedule from './ActivitySchedule.vue';
+import ActivitySchedule from './schedule/ActivitySchedule.vue';
 import ActivityParticipants from './ActivityParticipants.vue';
-import ActivityTextFields from './ActivityTextFields.vue';
-import ActivitySlotEditor from './ActivitySlotEditor.vue';
-import ActivityRoleAssignments from './ActivityRoleAssignments.vue';
-import ActivityWarnings from './ActivityWarnings.vue';
-import ActivitySettings from './ActivitySettings.vue';
-import ActivityRequirements from './ActivityRequirements.vue';
-import ActivityRecommendations from './ActivityRecommendations.vue';
-import EntityHeader from '../../components/EntityHeader.vue';
-import EntityDescription from '../../components/EntityDescription.vue';
-import EntityDetailReadState from '../../components/EntityDetailReadState.vue';
-import RefreshButton from '../../components/RefreshButton.vue';
-import CommandFeedback from '../../components/CommandFeedback.vue';
-import StatusNotice from '../../components/StatusNotice.vue';
-import AppTabList from '../../components/AppTabList.vue';
+import ActivityTextFields from './schedule/ActivityTextFields.vue';
+import ActivitySlotEditor from './schedule/ActivitySlotEditor.vue';
+import ActivityRoleAssignments from './schedule/ActivityRoleAssignments.vue';
+import ActivityWarnings from './schedule/ActivityWarnings.vue';
+import ActivitySettings from './settings/ActivitySettings.vue';
+import ActivityRequirements from './requirements/ActivityRequirements.vue';
+import ActivityRecommendations from './recommendations/ActivityRecommendations.vue';
+import EntityHeader from '../../components/entity/EntityHeader.vue';
+import EntityDescription from '../../components/entity/EntityDescription.vue';
+import EntityDetailReadState from '../../components/entity/EntityDetailReadState.vue';
+import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import AppTabList from '../../components/navigation/AppTabList.vue';
 
 // A single detail/read/command owner covers the schedule. Specialized editors retain their
 // own drafts beneath its departure protection; ordinary refresh never resets them.
@@ -54,11 +68,11 @@ const previewPending = ref(false);
 // warning-read/command handoff. Shared command and preview owners retain actual
 // admission, cancellation and request lifetimes; no sibling claims its focus.
 const pendingControl = ref<string | null>(null);
-const requirementMode = ref<components['schemas']['ActivityView']['assignmentMode'] | null>(null);
+const requirementMode = ref<ActivityViewContract['assignmentMode'] | null>(null);
 let previewAbort: AbortController | undefined;
 let active = true;
 onBeforeUnmount(() => { active = false; previewAbort?.abort(); });
-const {list, data, denied, refresh: readDetail, isActive} = useListDetail<components['schemas']['ActivityView']>({resourceId: planId, queryKey: key,
+const {list, data, denied, refresh: readDetail, isActive} = useListDetail<ActivityViewContract>({resourceId: planId, queryKey: key,
     resourceFamily: () => activityKeys.resource(context.session.value?.context, planId.value),
     read: (id, scope, signal, previous) => api.activity(id, scope, signal, previous, windowStart.value), denied: revokeAccess});
 const {command, blocked: commandBlocked, readAction, retryAt, refresh, retireSettingsAccess, denyInlineEdit} = useListCommands({active: isActive, denied: () => denied.value,
@@ -91,8 +105,12 @@ const warningBlocked = computed(() => review.value?.preview.warnings.some(warnin
 const readHeader = api.header.bind(api);
 usePageTitle(() => messages.value.t('activity.documentTitle', {title: data.value?.title ?? messages.value.t('app.activity')}), true);
 
-/** Basic commands refresh the admitted detail and its requirement dependency.
- * Recommendation snapshots react separately to the same detail value change. */
+/**
+ * Refresh the admitted detail through its shared owner and compare the delivered object with the prior projection.
+ * When changed detail currently admits requirement management, invalidate that exact
+ * requirement family for pure recalculation; its editor retains dirty values. Recommendation
+ * snapshots react separately and no background entry maintenance or write is dispatched here.
+ */
 async function readFresh(): Promise<void> {
     const previous = data.value;
     await readDetail();
@@ -103,8 +121,12 @@ async function readFresh(): Promise<void> {
         void context.queryClient.invalidateQueries({queryKey: activityKeys.requirements(context.session.value?.context, planId.value)});
 }
 
-/** Denial retires private server snapshots and pending warning authority together.
- * Existing command leases still settle under their captured actor without replay. */
+/**
+ * Retire page-local private dialogs and assignment-warning authority after the supplied detail denial.
+ * Abort the warning read, retire this actor/plan's resource query family with the actual
+ * failure and evict related Event/Overview discovery. Pending command leases retain their
+ * captured outcome lifetime; this callback does not retry writes or reset saved data.
+ */
 function revokeAccess(failure: Error): void {
     settingsOpen.value = false;
     editor.value = null;
@@ -130,9 +152,13 @@ watch([planId, context.epoch], () => {
 });
 watch(tabs, reconcileSelectedTab);
 
-/** Explicit entry denial or an actual unlink releases advanced sources. Omitted
- * parent hints cannot admit a new child or revoke its independently admitted read. */
-function advancedAdmission(action: keyof Pick<NonNullable<components['schemas']['ActivityView']['capabilities']>,
+/**
+ * Determine explicit/unknown admission for the supplied requirement or recommendation management action.
+ * Missing detail or actual unlink denies; omitted capability/relationship hints preserve
+ * unknown state, while explicit rules/action withdrawal denies. Mounted-source owners
+ * handle that distinction without turning an absent hint into permission for a new private subtree.
+ */
+function advancedAdmission(action: keyof Pick<NonNullable<ActivityViewContract['capabilities']>,
     'manageRequirements' | 'manageRecommendations'>): boolean | undefined {
     const view = data.value;
     if (!view || view.currentEventId === null) return false;
@@ -141,9 +167,12 @@ function advancedAdmission(action: keyof Pick<NonNullable<components['schemas'][
     return view.currentEventId === undefined ? undefined : true;
 }
 
-/** Preserve a selected panel only while the current projection still admits it.
- * Empty/redacted participant data and withdrawn Rules access both fall back to
- * Schedule without replacing its mounted controls or unrelated feature drafts. */
+/**
+ * Keep the selected local tab only while its key remains in the current admitted tab list.
+ * Fall back to Schedule when participant/rules panels disappear, preserving valid choices
+ * across ordinary refresh or newly added panels. This changes presentation selection only,
+ * not saved assignments or mounted sibling draft values.
+ */
 function reconcileSelectedTab(): void {
 
     // The same tab list drives the shared controls and this feature's selection.
@@ -153,7 +182,12 @@ function reconcileSelectedTab(): void {
 
 watch([requirementsAdmission, recommendationsAdmission],
 
-    /** Release private snapshots when a fresh detail receipt withdraws advanced admission. */
+    /**
+     * Release private advanced-query families when their supplied fresh admission values are explicitly false.
+     * Requirement withdrawal also releases the local mode hint; recommendation withdrawal
+     * retires only that workspace family. Unknown hints preserve existing mounted owners and
+     * this callback neither denies the basic schedule nor changes persisted permission policy.
+     */
     function retireAdvancedCapabilities([requirements, recommendations]) {
 
         // Unlinking can retain management grants while releasing Event participant
@@ -168,8 +202,12 @@ watch([requirementsAdmission, recommendationsAdmission],
         if (families.length) void evictQueryFamilies(context.queryClient, families);
     });
 
-/** Advanced commands retain their own confirmed outcomes. The detail query owns
- * any failed follow-up or denial, so event delivery must not reject the command. */
+/**
+ * Refresh basic schedule/participant detail after an advanced command's separately confirmed outcome.
+ * Leave recommendation maintenance to its feature-specific lifecycle. Catch following-read
+ * failure because the detail owner already presents it and retires denied data; an emitted
+ * change callback must not reinterpret the advanced command's confirmed persistence as rejection.
+ */
 async function advancedChanged(): Promise<void> {
     try {
 
@@ -182,7 +220,12 @@ async function advancedChanged(): Promise<void> {
     }
 }
 
-/** Losing settings authority does not imply loss of detail/participation access. */
+/**
+ * Close settings immediately and retire only this plan's private editor family through shared safe recovery.
+ * Provide the current resource identity so late retirement cannot affect a replacement plan.
+ * Loss of settings authority does not itself withdraw independently admitted schedule/
+ * participation data; this callback changes no saved grants or feature settings.
+ */
 async function settingsAccessLost(): Promise<void> {
     settingsOpen.value = false;
     const actor = context.session.value?.context;
@@ -190,7 +233,12 @@ async function settingsAccessLost(): Promise<void> {
         families: [activityKeys.editors(actor, planId.value)]});
 }
 
-/** Open only a current command context; ordinary schedule rows remain readable without an editor baseline. */
+/**
+ * Open a slot editor for the supplied civil day and optional current saved slot ID when actions are unblocked.
+ * Existing rows need admitted capabilities/token and role catalog; creation instead needs
+ * root add-slot admission. Capture only dialog identity, letting its mounted feature owner
+ * seed lexical fields; opening performs no slot write or participant assignment.
+ */
 function openEditor(day: string, id?: string): void {
     if (blocked.value || !data.value?.capabilities) return;
 
@@ -202,22 +250,36 @@ function openEditor(day: string, id?: string): void {
     editor.value = {day, id};
 }
 
-/** The shared inline owner supplies its captured value/token; persist just that
- * field so sibling draft values never become incidental updates. */
-async function patch(slot: components['schemas']['ActivitySlotView'], field: ActivityInlineField, value: string, token: string): Promise<boolean> {
+/**
+ * Save the supplied InlineCell's captured value/token for exactly the named admitted field on its saved slot.
+ * Forward a sparse patch through the shared command owner and return confirmed success to
+ * the inline draft owner. Sibling draft values are never collected here; server field
+ * authority/comparison remain mandatory and unknown delivery is not replayed automatically.
+ */
+async function patch(slot: ActivitySlotViewContract, field: ActivityInlineField, value: string, token: string): Promise<boolean> {
     return !!await command.run(scope => api.updateSlot(planId.value, slot.id, {[field]: value}, token, scope), true, false,
         {success: 'common.updated'});
 }
 
-/** Submit one captured day-order gesture without optimistic DOM persistence. */
-async function reorder(order: components['schemas']['ActivityOrderInput']['order'], token: string): Promise<unknown> {
+/**
+ * Submit the supplied captured day-order input and comparison token through the existing Activity API command.
+ * Include the current bounded-window start when an oversized schedule requires that scope.
+ * Shared command/reorder owners retain validation, recovery and actual persistence; this
+ * adapter does not move DOM rows optimistically or manufacture another order baseline.
+ */
+async function reorder(order: ActivityOrderInputContract['order'], token: string): Promise<unknown> {
     return command.run(scope => api.reorder(planId.value, order, token, scope,
         data.value?.window?.oversized ? data.value.window.startDate : undefined), true, false,
         {success: 'common.orderSaved'});
 }
 
-/** Confirm the destructive slot action before its independent server check. */
-async function removeSlot(slot: components['schemas']['ActivitySlotView']): Promise<void> {
+/**
+ * Delete the supplied saved slot only while unblocked, currently removable and explicitly confirmed.
+ * Keep its initiating row's pending marker through the shared command and release it in
+ * finally. Existing server deletion/assignment cleanup remains authoritative; rejection
+ * or uncertainty does not remove the slot from local projection optimistically.
+ */
+async function removeSlot(slot: ActivitySlotViewContract): Promise<void> {
 
     // Existing controller deletion retains its own assignment cleanup semantics.
     if (!blocked.value && slot.capabilities?.remove && window.confirm(messages.value.t('activity.deleteSlot'))) {
@@ -228,7 +290,12 @@ async function removeSlot(slot: components['schemas']['ActivitySlotView']): Prom
     }
 }
 
-/** Organizer removal remains immediate and operates on an admitted assignment ID. */
+/**
+ * Dispatch organizer removal for the supplied admitted assignment handle when shared actions are unblocked.
+ * Capture that gesture's pending-control identity through its write/read lifecycle and
+ * release it in finally, independently of later projected row replacement. Server containment
+ * and method authority remain required; this action is separate from self-membership warnings.
+ */
 async function removeAssignment(id: string): Promise<void> {
     if (blocked.value) return;
 
@@ -241,9 +308,14 @@ async function removeAssignment(id: string): Promise<void> {
     } finally { pendingControl.value = null; }
 }
 
-/** Read fresh warnings before Join or an available named role. Role review
- * concerns the role's unoccupied position even when the actor already joined. */
-async function assign(slot: components['schemas']['ActivitySlotView'], assigned: boolean, role?: string): Promise<void> {
+/**
+ * Handle the supplied slot's desired self-membership and optional named role under current page action context.
+ * Leaving dispatches its desired-state command directly; joining first reads fresh warnings
+ * under captured actor/plan and cancellation fences. Adopt only a current admitted preview,
+ * then open warning review or invoke confirmation when none exist. Shared receipts retain
+ * uncertainty, and no stale read or capacity presentation alone grants assignment authority.
+ */
+async function assign(slot: ActivitySlotViewContract, assigned: boolean, role?: string): Promise<void> {
     if (blocked.value || !data.value?.capabilities || data.value.canSelfAssign === undefined) return;
     pendingControl.value = `assign:${slot.id}:${role ?? ''}`;
     if (!assigned) {
@@ -253,6 +325,8 @@ async function assign(slot: components['schemas']['ActivitySlotView'], assigned:
         } finally { pendingControl.value = null; }
         return;
     }
+
+    // Joining needs fresh warning authority; leaving above retains its distinct desired-state command path.
     const scope = context.capture();
     const resource = planId.value;
     previewAbort?.abort();
@@ -280,11 +354,17 @@ async function assign(slot: components['schemas']['ActivitySlotView'], assigned:
     }
 }
 
-/** A confirmation consumes exactly the reviewed intent/digest once. Rejection
- * closes it; the next deliberate Join performs a new read and fresh review. */
+/**
+ * Submit the current reviewed slot/role intent and its server overlap digest when page context permits confirmation.
+ * Require a current capability projection, available self-action context, no blocking warning
+ * and shared action admission, then close the visible review before one desired-state command.
+ * Server validation/authority remain final; another deliberate Join obtains its own fresh preview.
+ */
 async function confirmAssignment(): Promise<void> {
     const intent = review.value;
     if (!intent || !data.value?.capabilities || data.value.canSelfAssign === undefined || warningBlocked.value || blocked.value) return;
+
+    // Close the visible confirmation gate and capture only its reviewed intent and server overlap evidence.
     reviewOpen.value = false;
     const input = {assigned: intent.assigned, ...(intent.role ? {role: intent.role} : {}),
         ...(intent.preview.overlapConfirmation ? {overlapConfirmation: intent.preview.overlapConfirmation} : {})};

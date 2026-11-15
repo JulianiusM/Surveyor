@@ -1,10 +1,16 @@
+/**
+ * Serves native GET-compatible Help documents/search and own-language packaged raster assets.
+ * Shared bootstrap owns actor/feedback admission and the Help controller owns trusted corpus selection;
+ * these routes choose the current query projection or validated file without cross-language asset fallback.
+ */
+
 import {Router, type Request, type Response} from 'express';
-import {asyncHandler} from '../modules/lib/asyncHandler';
-import {requestLocale} from '../modules/lib/http';
+import {asyncHandler} from '../modules/lib/transport/asyncHandler';
+import {requestLocale} from '../modules/lib/transport/http';
 import {createTranslator} from '../../common/localization/translator';
 import {renderFrontend} from '../modules/frontendRenderer';
 import {fetchHelpDoc, fetchHelpIndex, fetchHelpSearch, resolveHelpAssetSource} from '../controller/helpController';
-import {ExpectedError} from '../modules/lib/expectedError';
+import {ExpectedError} from '../modules/lib/errors';
 import {resolveFrontendHelpQuery} from '../../common/lib/helpNavigation';
 import {bootstrap} from '../middleware/frontendDocuments';
 
@@ -25,7 +31,7 @@ async function renderHelpFrontend(req: Request, res: Response): Promise<void> {
 
 router.get('/', asyncHandler(renderHelpFrontend));
 
-// Each localized visual stays within the article's selected reviewed corpus.
+/** Serve only a validated regular asset in the request's selected corpus, with language/nosniff headers; actual absence is localized 404. */
 router.get('/assets/:assetName', asyncHandler(async function readFrontendHelpAsset(req, res) {
     const locale = requestLocale(req);
     const source = resolveHelpAssetSource(String(req.params.assetName), locale);

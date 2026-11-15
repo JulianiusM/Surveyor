@@ -1,9 +1,14 @@
-import type {
-    RetainedOutputAuthorizationErrorStatusCode, RetainedOutputAuthorizationSid,
-} from '../../src/types/TestFrontendTypes';
+/**
+ * Integrates retained Activity/Event document and PDF routes with real persisted account/guest Sessions.
+ * Actual identity operations, captured audience relations and saved legacy grants drive output admission;
+ * the HTTP fixture observes media bytes and unchanged serialized identity before and after grant revocation.
+ * Empty closed finance rows are fixture inputs, not evidence of settlement correctness or PDF layout fidelity.
+ */
+
+import type {RetainedOutputAuthorizationErrorStatusCode, RetainedOutputAuthorizationSid} from '../../src/types/tests/TestPermissionTypes';
 import type {NextFunction, Request, Response} from 'express';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import express from 'express';
 import session from 'express-session';
 import flash from 'express-flash';
@@ -12,7 +17,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import * as userController from '../../src/backend/controller/userController';
 import {captureApiActor} from '../../src/backend/modules/api/session';
-import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
+import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
@@ -24,13 +29,17 @@ import eventRouter from '../../src/backend/routes/event';
 import {
     createActivityPlanWithSlot, createIntegrationEvent, persistIntegrationProfile,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let server: http.Server;
 let origin: string;
 let owner: Profile;
 
-beforeAll(async () => {
+/** Start the guarded schema and native output listener with real Session persistence and a separate resource owner. */
+const prepareRetainedOutputFixture = withIntegrationDatabaseFixture(async () => {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile();
     const app = express();
@@ -42,6 +51,8 @@ beforeAll(async () => {
     app.use(flash());
 
     // Exercise the real identity operations and serialized database-backed Session.
+
+    /** Complete real account login, adopt its completed Session and return only the issued Session ID. */
     app.post('/login', asyncHandler(async function login(req, res) {
 
         // Native output rendering already initializes flash storage. Establish
@@ -53,35 +64,70 @@ beforeAll(async () => {
         req.session = committed.session;
         res.json({sid: req.sessionID});
     }));
+
+    /** Reuse native guest login and ordinary middleware save; the submitted token is checked by its real owner. */
     app.post('/guest-login', asyncHandler(async function guestLogin(req, res) {
         req.flash('fixture');
         await userController.loginGuest(req.body.id, req.body.token, req.session);
         res.json({sid: req.sessionID});
     }));
+
+    /** Hydrate an actor once for native output authorization without installing its ORM relations in Session JSON. */
     app.use(asyncHandler(async function captureOutputActor(req, _res, next) {
         await captureApiActor(req);
         next();
     }));
     app.use('/activity', activityRouter);
     app.use('/event', eventRouter);
+
+    /** Expose native rejection status/code for assertions, leaving successful HTML/PDF rendering untouched. */
     app.use(function outputError(error: RetainedOutputAuthorizationErrorStatusCode, _req: Request, res: Response, _next: NextFunction) {
         res.status(error.status ?? 500).json({code: error.code ?? 'OUTPUT_REJECTED'});
     });
+
+    // Route composition is complete before advertising the fixture's bound origin.
     server = http.createServer(app);
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const listening = Promise.withResolvers<void>();
+    server.once('error', listening.reject);
+    try {
+        server.listen(0, '127.0.0.1', listening.resolve);
+        await listening.promise;
+    } finally {
+        server.off('error', listening.reject);
+    }
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing output fixture listener');
     origin = `http://127.0.0.1:${address.port}`;
 });
 
+// Expose a zero-argument suite hook to Vitest while retaining the tracked initializer's complete lifetime.
+beforeAll(async () => { await prepareRetainedOutputFixture(); });
+
+afterEach(drainIntegrationDatabaseFixtures);
+
+/** Drain owned callbacks, then attempt listener and database teardown independently. */
 afterAll(async () => {
-    server?.closeAllConnections();
-    if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-    await closeIntegrationDatabase();
+    await drainIntegrationDatabaseFixtures();
+    try {
+        if (server?.listening) {
+            server.closeAllConnections();
+            await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+        }
+    } finally {
+        await closeIntegrationDatabase();
+    }
 });
 
+/** Register the same native-output story for independent persisted account and guest identities. */
 describe('retained outputs share captured identity and audience grants', () => {
-    it.each(['account', 'guest'] as const)('admits %s audience exports without writing hydrated relations into the Session', async kind => {
+
+    /**
+     * Log in each actual identity kind, grant its audience access to another owner's native outputs and inspect delivery.
+     * Require request-local hydration to preserve stored JSON, then revoke the same grants and require every route to deny.
+     */
+    it.each(['account', 'guest'] as const)('admits %s audience exports without writing hydrated relations into the Session', withIntegrationDatabaseFixture(async kind => {
+
+        // Establish the real account or guest journey instead of placing a hydrated actor in request state.
         let login: Awaited<ReturnType<typeof fetch>>;
         if (kind === 'account') {
             const username = `output-${randomUUID()}`;
@@ -94,6 +140,8 @@ describe('retained outputs share captured identity and audience grants', () => {
             login = await fetch(`${origin}/guest-login`, {method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({id: guest.id, token: guest.token})});
         }
+
+        // Retain middleware-issued cookie/ID and the original serialized identity before any output read.
         expect(login.status).toBe(200);
         const cookie = login.headers.get('set-cookie')!.split(';', 1)[0];
         const {sid} = await login.json() as RetainedOutputAuthorizationSid;
@@ -102,6 +150,8 @@ describe('retained outputs share captured identity and audience grants', () => {
         expect(raw.profile.user).toBeUndefined();
         expect(raw.profile.guest).toBeUndefined();
 
+
+        // Persist separate-owner resources and a closed empty pool, then grant only this identity's audience.
         const plan = await createActivityPlanWithSlot(owner.id);
         const event = await createIntegrationEvent(owner.id, 'Audience export Event');
         const poolId = await invoiceService.createPool(event, 'Saved empty ledger', undefined, 'EQUAL', false, true, false, [], false);
@@ -114,12 +164,15 @@ describe('retained outputs share captured identity and audience grants', () => {
         await adminService.updatePerms('event', event, {public: 0, guest: 0, authenticated: 0,
             [audience]: PERM.ACCESS_VIEW | PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS | PERM.MANAGE_ASSIGNMENTS});
 
+
+        // All three real route/rendering paths must admit that captured audience without issuing another Session cookie.
         for (const [url, media] of [[`/activity/${plan}/export/schedule`, 'text/html'],
         [`/event/${event}/export/participants`, 'application/pdf'],
         [`/event/${event}/export/invoice-pools/${pool.id}/shares`, 'application/pdf']]) {
             const response = await fetch(origin + url, {headers: {Cookie: cookie}, redirect: 'manual'});
             expect(response.status).toBe(200);
             expect(response.headers.get('content-type')).toContain(media);
+            expect(response.headers.get('cache-control')).toContain('no-store');
             expect(response.headers.get('set-cookie')).toBeNull();
             const bytes = Buffer.from(await response.arrayBuffer());
             if (media === 'application/pdf') expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
@@ -130,6 +183,8 @@ describe('retained outputs share captured identity and audience grants', () => {
         // while the stored identity and original middleware object remain untouched.
         expect((await AppDataSource.getRepository(Session).findOneByOrFail({id: sid})).json).toBe(stored);
 
+
+        // Later reads must observe revoked authority rather than retain an earlier output admission.
         await adminService.updatePerms('activity', plan, {[audience]: 0});
         await adminService.updatePerms('event', event, {[audience]: 0});
         for (const url of [`/activity/${plan}/export/schedule`, `/event/${event}/export/participants`,
@@ -138,5 +193,5 @@ describe('retained outputs share captured identity and audience grants', () => {
             expect(denied.status).toBe(403);
             await denied.text();
         }
-    });
+    }));
 });

@@ -14,16 +14,24 @@
  * limitations under the License.
  */
 
-/** Persist one Survey's unique weekday/week-of-month choice and its response relation.
- * Shared generated date-choice vocabularies define accepted values; the Survey feature owns voting and interpretation. */
+/**
+ * Maps the recurring weekday/week-of-month choices offered by a Survey.
+ * The same authored API vocabulary supplies ORM values and browser controls; these choices describe
+ * recurrence rather than a concrete calendar date. Survey operations own interpretation and edits.
+ */
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import type {WeekDay, WeekInMonth} from '../../../../../types/SurveyTypes';
-import {NumericDefaultEntityItem} from '../abstract/NumericDefaultEntityItem';
+import type {WeekDay, WeekInMonth} from '../../../../../types/shared/SurveyTypes';
+import {NumericDefaultEntityItem} from '../abstract/resources';
 import {Survey} from './Survey';
 import {SurveyResponse} from './SurveyResponse';
 import {surveyWeekdays, surveyOccurrences} from '../../../../../common/generated/domainChoices';
 
+/**
+ * Stores a Profile-owned numeric item, unique by actual Survey, weekday and occurrence.
+ * Its Survey relation cascades deletion and updates, while response rows reference this choice.
+ * Loading a combination does not generate a monthly date or cast a ballot.
+ */
 @Index("combinations_single_entry", ["weekday", "entity", "nthWeek"], {
     unique: true,
 })

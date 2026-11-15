@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-08
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: present finite semantics and initializer boundaries; historical verification consolidated separately
-source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; src/backend/modules/permissions/catalogue.ts; src/backend/modules/permissions/defaults.ts; src/backend/modules/permissions/presets.ts; tests/unit/permission-policy-contracts.spec.ts
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; src/backend/modules/permissions/catalogue/catalogue.ts; src/backend/modules/permissions/catalogue/defaults.ts; src/backend/modules/permissions/catalogue/presets.ts; tests/unit/permission-policy-contracts.spec.ts
 next-review: next-authorized-phase-or-source-change
 -->
 

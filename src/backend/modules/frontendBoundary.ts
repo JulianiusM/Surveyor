@@ -1,3 +1,10 @@
+/**
+ * Enforces the explicit browser-safe source/package inventory in Vite's HTTP and client module graphs.
+ * Resolved filesystem ownership includes symlink targets; generated validators and compiler helpers
+ * have exact exceptions. Backend, SSR and undeclared package entry points remain private even when
+ * development and build share the repository root.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import type {Plugin, ViteDevServer} from 'vite';
@@ -87,6 +94,8 @@ export function frontendBoundary(projectRoot: string): Plugin {
     return {
         name: 'surveyor-frontend-boundary',
         enforce: 'pre',
+
+        /** Install source admission before Vite's transform/raw-file handlers while preserving ordinary missing-route fallthrough. */
         configureServer(server) {
 
             // This also protects direct Vite launches; Express adds its own base
@@ -134,6 +143,8 @@ export function frontendBoundary(projectRoot: string): Plugin {
             }
             return null;
         },
+
+        /** Reject private nondependency modules in the client graph; admitted dependency internals retain Vite's normal loading. */
         load(id) {
             if (this.environment.name !== 'client' || id.startsWith('\0')) return null;
 

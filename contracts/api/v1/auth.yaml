@@ -2,6 +2,10 @@
 # the prior context and CSRF token; account controllers retain credential and ownership checks.
 # One new-password policy serves registration/reset and generated runtime guidance.
 # Existing-password login keeps its separate admission and exact credential handling.
+# Owns identity API workflows for local/guest sign-in, registration, recovery, activation and profile selection.
+# Named schemas describe admitted credential inputs, workflow outcomes and completion context for both runtimes.
+# Password/name constraints also feed shared generated policy values; account/session owners enforce actual authority.
+# Transport definitions never turn a submitted return destination, token shape or client flag into authentication.
 schemas:
   NewPassword:
     description: New credentials count Unicode code points and reject bcrypt truncation; no composition, trimming or normalization.

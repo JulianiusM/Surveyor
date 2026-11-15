@@ -6,21 +6,43 @@
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
 
+/**
+ * Makes Event invoices capable of representing organizer-only costs with optional recorder attribution.
+ * The upgrade permits a null participant registration and adds Profile/name recorder fields, matching
+ * actual Profile storage and retaining its SET NULL lifetime. Existing participant invoices and saved
+ * settlements are not replaced. Reversal refuses organizer-only costs or recorder evidence before removing
+ * attribution fields, and deliberately leaves the registration column's existing storage definition intact.
+ */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists, assertMigrationRollbackPreservesData, columnExists, createConstraint, dropColumnIfExists, dropFkConstraint,
-    migrationColumnDefinition, migrationReferenceColumn, recordMigrationGeneratedColumn, tableExists,
-} from '../modules/database/utils/migration-helper';
+    addColumnIfNotExists, assertMigrationRollbackPreservesData, createConstraint, dropColumnIfExists,
+    dropFkConstraint, recordMigrationGeneratedColumn
+} from '../modules/database/utils/migrations/schemaCommands';
+import {columnExists, tableExists} from '../modules/database/utils/migrations/metadata';
+import {migrationColumnDefinition, migrationReferenceColumn} from '../modules/database/utils/migrations/columns';
 
 const TABLE = "event_invoices";
 const RECORDER_COLUMN = "recorded_by_profile_id";
 
+/**
+ * Owns the historical organizer-invoice schema transition under its fixed TypeORM migration name.
+ * The supplied runner preserves actual registration/Profile column attributes through shared definition
+ * helpers rather than imposing one UUID encoding. Recorder FK creation follows conditional field setup;
+ * rollback retires only unused attribution, with no financial-row deletion or reconstructed recorder data.
+ */
 export class AddOrganizerInvoices1789603200000 implements MigrationInterface {
     name = "AddOrganizerInvoices1789603200000";
 
-    /** Admit organizer-only costs and optional recorder attribution, cloning
-     * referenced UUID storage without identity flags or rewriting participant invoices. */
+    /**
+     * Allow organizer-only invoice rows and install optional Profile/name recorder storage using the supplied runner.
+     * Clone a present nonnullable registration column to nullable; add a missing recorder reference from actual
+     * profiles.id storage, retaining generated-expression bookkeeping, then ensure name and SET NULL/CASCADE FK.
+     * Return for an absent invoice table; missing Profile metadata or native DDL failure rejects without rewriting invoices.
+     */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Relax only the existing registration relation's nullability, retaining its other physical attributes.
         if (!await tableExists(queryRunner, TABLE)) return;
         const table = await queryRunner.getTable(TABLE);
         const registrationColumn = table?.findColumnByName("registration_id");
@@ -54,9 +76,15 @@ export class AddOrganizerInvoices1789603200000 implements MigrationInterface {
         // Existing participant invoices keep their registration attribution and all saved settlement data.
     }
 
-    /** Refuse rollback while organizer-only costs need this schema, then remove
-     * recorder metadata/FKs without changing the original registration storage. */
+    /**
+     * Retire recorder metadata only when no invoice lacks registration and no recorder evidence remains.
+     * The supplied runner completes both count and attribution guards before removing actual recorder-column
+     * FK names and fields. Existing registration storage is deliberately left unchanged; no organizer cost
+     * is assigned to a participant or deleted to force reversal, and database/guard errors propagate.
+     */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // A cost without participant registration has no predecessor representation and must remain intact.
         if (!await tableExists(queryRunner, TABLE)) return;
         const [remaining] = await queryRunner.query(`SELECT COUNT(*) AS count FROM \`${TABLE}\` WHERE \`registration_id\` IS NULL`);
         if (Number(remaining.count) > 0) {

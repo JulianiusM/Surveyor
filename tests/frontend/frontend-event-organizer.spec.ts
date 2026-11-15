@@ -1,7 +1,19 @@
 // @vitest-environment happy-dom
-import type {TestValueFactory, TestValueCallback, TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {FrontendEventOrganizerWritesPathBody} from '../../src/types/TestFrontendTypes';
-import type {components} from '../../src/types/api/v1';
+
+/** Exercise organizer settings, private rosters/links and typed child actions through real frontend owners.
+ * Controlled projections and held delivery/cancellation expose sibling-draft consent, exclusive deletion
+ * receipts and independent read authority; browser persistence and backend authorization are separate evidence. */
+
+import type {
+    EventParticipantContract,
+    EventParticipantsContract,
+    EventRegistrationLinkContract,
+    EventSettingsContract,
+    OverviewCardContract,
+} from '../../src/types/shared/ApiSchemas';
+import type {TestValueFactory, TestValueCallback, TestVoidCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {FrontendEventOrganizerWritesPathBody} from '../../src/types/tests/TestFrontendTypes';
+
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {DOMWrapper, mount} from '@vue/test-utils';
@@ -12,21 +24,21 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import App from '../../src/frontend/app/App.vue';
-import {useDraftProtection} from '../../src/frontend/composables/command';
+import {useDraftProtection} from '../../src/frontend/composables/commands/command';
 import {
     createFrontendEventSession, createFrontendEventView, frontendEventId as eventId,
 } from '../factories/frontendEventFactory';
 import {
     frontendEventJson as json, frontendEventButton as button, mountFrontendEvent,
 } from '../keywords/frontendUiKeywords';
-import {eventKeys, overviewKeys} from '../../src/frontend/app/queryKeys';
-import EventParticipants from '../../src/frontend/features/event/EventParticipants.vue';
-import EventBypassLinks from '../../src/frontend/features/event/EventBypassLinks.vue';
-import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
-import EventSettings from '../../src/frontend/features/event/EventSettings.vue';
+import {eventKeys, overviewKeys} from '../../src/frontend/app/queries/queryKeys';
+import EventParticipants from '../../src/frontend/features/event/participants/EventParticipants.vue';
+import EventBypassLinks from '../../src/frontend/features/event/registration/EventBypassLinks.vue';
+import EventThingsToDo from '../../src/frontend/features/event/reading/EventThingsToDo.vue';
+import EventSettings from '../../src/frontend/features/event/settings/EventSettings.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
-import AppDialog from '../../src/frontend/components/AppDialog.vue';
-import EntityLifecycleActions from '../../src/frontend/components/EntityLifecycleActions.vue';
+import AppDialog from '../../src/frontend/components/navigation/AppDialog.vue';
+import EntityLifecycleActions from '../../src/frontend/components/entity/EntityLifecycleActions.vue';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getEventThingsToDo',
@@ -41,15 +53,15 @@ beforeAll(() => prepareFrontendInputContracts([
 const childId = '22222222-2222-4222-8222-222222222222';
 const linkId = '33333333-3333-4333-8333-333333333333';
 const session = createFrontendEventSession();
-const participant: components['schemas']['EventParticipant'] = {id: '17', profileId: childId, name: '<A guest>',
+const participant: EventParticipantContract = {id: '17', profileId: childId, name: '<A guest>',
     email: 'guest@example.test', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
     dietary: [{choice: 'ALLERGIES', additionalInfo: '<peanuts>; lactose'}, {choice: 'MEAT', additionalInfo: null}]};
-const roster: components['schemas']['EventParticipants'] = {participants: [participant],
+const roster: EventParticipantsContract = {participants: [participant],
     totals: [{key: 'ALLERGIES', count: 1}, {key: 'MEAT', count: 1}], dateTotals: [{date: '2027-06-01', count: 1}],
     allergies: ['<peanuts>', 'lactose'], comments: [], generatedAt: '2026-10-16T00:00:00Z'};
-const link: components['schemas']['EventRegistrationLink'] = {id: linkId, token: 'real-row-token',
+const link: EventRegistrationLinkContract = {id: linkId, token: 'real-row-token',
     createdAt: '2026-10-16T00:00:00Z', expiresAt: null, revokedAt: null, used: false, profileId: null, status: 'active'};
-const card: components['schemas']['OverviewCard'] = {id: childId, type: 'activity', title: 'Shared shifts',
+const card: OverviewCardContract = {id: childId, type: 'activity', title: 'Shared shifts',
     description: 'An archived plan', url: `/activity/${childId}`, headerUrl: null, headerVersion: null,
     eventContext: null, visibility: 'hidden', overviewHidden: true, archived: true, inheritedArchived: false,
     capabilities: {archive: false, restore: true, duplicate: false, remove: false}, children: null,
@@ -66,6 +78,7 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
+/** Supply a validated same-actor forbidden read so private content retires through the actual transport boundary. */
 function denied(): Response {
     return new Response(JSON.stringify({type: 'about:blank', title: 'Forbidden', status: 403,
         detail: 'Not allowed', code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}, requestId: 'organizer-denial'}),
@@ -85,7 +98,7 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
 
 describe('Event organizer workflows', () => {
     it.each([true, false])('shows the localized shared settings export only with its admitted capability (%s)', async exportAllowed => {
-        const settings: components['schemas']['EventSettings'] = {id: eventId, title: 'Limited Event', settingsToken: 'settings-export-fixture',
+        const settings: EventSettingsContract = {id: eventId, title: 'Limited Event', settingsToken: 'settings-export-fixture',
             headerUrl: null, headerVersion: null, editableFields: [], access: null,
             capabilities: {editHeader: false, managePermissions: false, duplicate: !exportAllowed, remove: false,
                 manageArchive: false, archive: false, restore: false, manageAutomation: false, export: exportAllowed},
@@ -192,7 +205,7 @@ describe('Event organizer workflows', () => {
     it.each([true])('protects sibling deletion and a new attendance draft after confirmed child deletion (held invalidation: %s)', async heldInvalidation => {
         const event = createFrontendEventView({capabilities: {...createFrontendEventView().capabilities,
                 admin: true, participants: true, settings: true, manageRegistrations: true, manageAssignments: true}});
-        const settings: components['schemas']['EventSettings'] = {id: eventId, title: event.title,
+        const settings: EventSettingsContract = {id: eventId, title: event.title,
             settingsToken: 'organizer-settings-token', headerUrl: null, headerVersion: null, editableFields: [], access: null,
             capabilities: {editHeader: false, managePermissions: false, duplicate: false, remove: true,
                 manageArchive: true, archive: true, restore: false, manageAutomation: false, export: false},
@@ -201,6 +214,9 @@ describe('Event organizer workflows', () => {
         // These are actual organizer capabilities: the backend's admin child
         // projection exposes owner actions, independently of roster management.
         const owned = {...card, capabilities: {...card.capabilities, duplicate: true, remove: true}};
+
+        /** Acknowledge only the captured child DELETE and independently supply admitted organizer reads;
+         * the real App/route owners handle failed navigation and later attendance-draft protection. */
         const request = vi.fn(async function serveOrganizerJourney(input: RequestInfo | URL): Promise<Response> {
             const received = input as Request;
             const url = new URL(received.url);
@@ -249,6 +265,9 @@ describe('Event organizer workflows', () => {
         // as its settled failed-navigation state, without holding HTTP authority.
         if (heldInvalidation) {
             const cancelQueries = context.queryClient.cancelQueries.bind(context.queryClient);
+
+            /** Complete actual query cancellation first, then hold only its acknowledgement so the
+             * confirmed deletion receipt remains in handoff while another draft can appear. */
             vi.spyOn(context.queryClient, 'cancelQueries').mockImplementationOnce(async function holdCancellation(filters, options): Promise<void> {
                 await cancelQueries(filters, options);
                 await new Promise<void>(resolve => { releaseInvalidation = resolve; });
@@ -345,6 +364,9 @@ describe('Event organizer workflows', () => {
         const disclosure = wrapper.findAll('.accordion-button')[0]!;
         if (initiallyOpen) await disclosure.trigger('click');
         await flushPromises();
+
+        // These rows cover initial counts and disclosure without another read;
+        // the participant-things row below owns the advanced timer/visibility witness.
         if (name !== 'participant things') {
             expect(request).toHaveBeenCalledOnce();
             expect(disclosure.get('.badge').text()).toBe(component === EventThingsToDo && props.admin ? '0' : '1');
@@ -434,7 +456,7 @@ describe('Event organizer workflows', () => {
     });
 
     it('accepts an exact partial roster without specialized fields, aggregates or date prefill', async () => {
-        const limited: components['schemas']['EventParticipants'] = {participants: [
+        const limited: EventParticipantsContract = {participants: [
             {id: '17', profileId: childId, name: 'Permitted participant'}], hiddenParticipantCount: 2,
             generatedAt: roster.generatedAt};
         let current = limited;

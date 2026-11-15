@@ -3,23 +3,29 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import type {
-    ActivityMutationExecution, ActivitySimpleMutationOperation, RecommendationGenerationOutcome,
-} from '../../../../types/ActivityTypes';
-import type {RequirementPageSection} from '../../../../types/ActivityRequirementTypes';
+/**
+ * Adapts Activity reads and commands to generated version-one contracts and shared route factories.
+ * Controllers/features retain current authority, workload, warning and transaction policy. Simple
+ * acknowledgements are prepared before their existing commands; recommendation application prepares
+ * finite result variants inside its assignment transaction. Recovery reads and job polling dispatch no work.
+ */
+
+import type {ActivityMutationExecution, ActivitySimpleMutationOperation, RecommendationGenerationOutcome} from '../../../../types/server/ActivityTypes';
+import type {RequirementPageSection} from '../../../../types/shared/ActivityRequirementTypes';
 import {Router, type ErrorRequestHandler, type Request, type Response} from 'express';
 import * as activityApi from '../../../controller/activityController';
 
-import type {PreparedApiJsonResponse} from '../../../../types/ApiTypes';
-import {ApiProblem, declaredApiProblem} from '../../../modules/api/problem';
-import {APIError} from '../../../modules/lib/apiError';
-import {RecommendationQueueFullError} from '../../../modules/activity/recommendationQueueFullError';
+import type {PreparedApiJsonResponse} from '../../../../types/shared/ApiTypes';
+import {ApiProblem} from '../../../modules/api/errors';
+import {declaredApiProblem} from '../../../modules/api/problem';
+import {APIError} from '../../../modules/lib/errors';
+import {RecommendationQueueFullError} from '../../../modules/activity/recommendations/errors';
 import {requireApiContext} from '../../../modules/api/session';
 import {
     prepareValidatedJson, prepareValidatedJsonVariants, sendPreparedJson, sendValidatedJson,
     validateOperationRequest,
 } from '../../../modules/api/transport';
-import {asyncHandler} from '../../../modules/lib/asyncHandler';
+import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
 import {
     createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter,
     createUserSearchApiRouter,
@@ -57,12 +63,14 @@ createEntityPropertyApiRouter<'activity'>(router, {
         }},
 });
 
+/** Read the Profile-admitted settings projection through the existing controller and generated response contract. */
 router.get('/:planId/settings', asyncHandler(async function getActivitySettings(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getActivitySettings');
     sendValidatedJson(req, res, 'getActivitySettings', 200, await activityApi.readActivitySettings(String(req.params.planId), actor));
 }));
 
+/** Return the independently admitted audience-default baseline and its current comparison token. */
 router.get('/:planId/default-permissions', asyncHandler(async function getActivityDefaultsBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getActivityDefaultsBaseline');
@@ -85,6 +93,7 @@ createEntityAdminApiRouter<'activity'>(router, {
         execute: ({id, profileId, actor, ifMatch}) => activityApi.setActivityAdmin(id, profileId, null, actor, ifMatch)},
 });
 
+/** Return header-edit authority/comparison evidence without treating the baseline as permission to read image bytes. */
 router.get('/:planId/header/edit-baseline', asyncHandler(async function getActivityHeaderBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getActivityHeaderBaseline');
@@ -92,6 +101,7 @@ router.get('/:planId/header/edit-baseline', asyncHandler(async function getActiv
     sendValidatedJson(req, res, 'getActivityHeaderBaseline', 200, result, result.editToken);
 }));
 
+/** Read only currently editable slot fields through the controller's independent method baseline. */
 router.get('/:planId/slots/:slotId/edit-baseline', asyncHandler(async function getActivitySlotBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getActivitySlotBaseline');
@@ -99,6 +109,7 @@ router.get('/:planId/slots/:slotId/edit-baseline', asyncHandler(async function g
     sendValidatedJson(req, res, 'getActivitySlotBaseline', 200, result, result.editToken);
 }));
 
+/** Return the compared schedule order for the requested calendar window with its actor-bound token. */
 router.get('/:planId/slot-order', asyncHandler(async function getActivityOrderBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getActivityOrderBaseline');
@@ -106,6 +117,7 @@ router.get('/:planId/slot-order', asyncHandler(async function getActivityOrderBa
     sendValidatedJson(req, res, 'getActivityOrderBaseline', 200, result, result.editToken);
 }));
 
+/** Submit reviewed sparse audience masks through the shared permission owner, preparing the fixed receipt before the command. */
 router.put('/:planId/default-permissions', asyncHandler(async function updateActivityDefaults(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -116,6 +128,7 @@ router.put('/:planId/default-permissions', asyncHandler(async function updateAct
     });
 }));
 
+/** Add a generated-contract slot draft through existing Quick Add validation with the fixed acknowledgement prepared first. */
 router.post('/:planId/slots', asyncHandler(async function addActivitySlot(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -126,6 +139,7 @@ router.post('/:planId/slots', asyncHandler(async function addActivitySlot(req, r
     });
 }));
 
+/** Apply only submitted reviewed slot fields through current field authority and the shared command's existing write order. */
 router.patch('/:planId/slots/:slotId', asyncHandler(async function updateActivitySlot(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -136,6 +150,7 @@ router.patch('/:planId/slots/:slotId', asyncHandler(async function updateActivit
     });
 }));
 
+/** Delete a currently scoped/admitted slot through its feature owner after preparing the invariant acknowledgement. */
 router.delete('/:planId/slots/:slotId', asyncHandler(async function deleteActivitySlot(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -146,6 +161,7 @@ router.delete('/:planId/slots/:slotId', asyncHandler(async function deleteActivi
     });
 }));
 
+/** Submit reviewed positions for the selected calendar window, retaining Activity's partial-order contract and fixed receipt. */
 router.put('/:planId/slot-order', asyncHandler(async function updateActivityOrder(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -166,6 +182,7 @@ attachAssignRoleRoutes(router, {
         execute: ({entityId, itemId, actor, body}) => activityApi.setActivityAssignment(entityId, itemId, body, actor)},
 });
 
+/** Remove one contained signup under its actual organizer grant, preserving the existing precommand acknowledgement stage. */
 router.delete('/:planId/assignments/:assignmentId', asyncHandler(async function removeActivityAssignment(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -176,6 +193,7 @@ router.delete('/:planId/assignments/:assignmentId', asyncHandler(async function 
     });
 }));
 
+/** Create/reuse a plan role through the feature's existing management and name rules, with invariant receipt preparation first. */
 router.post('/:planId/roles', asyncHandler(async function addActivityRole(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -186,6 +204,7 @@ router.post('/:planId/roles', asyncHandler(async function addActivityRole(req, r
     });
 }));
 
+/** Replace role links for current slot signups through the locked quota workflow; transport validation adds no separate write owner. */
 router.put('/:planId/slots/:slotId/role-assignments', asyncHandler(async function updateActivityRoleAssignments(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -196,6 +215,7 @@ router.put('/:planId/slots/:slotId/role-assignments', asyncHandler(async functio
     });
 }));
 
+/** Save a reviewed shared-text/title patch under their distinct method grants and the existing fixed-before-command receipt. */
 router.put('/:planId/text-fields/:textFieldId', asyncHandler(async function updateActivityTextField(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -206,6 +226,7 @@ router.put('/:planId/text-fields/:textFieldId', asyncHandler(async function upda
     });
 }));
 
+/** Remove an admitted plan-owned shared field through its management operation after preparing the invariant acknowledgement. */
 router.delete('/:planId/text-fields/:textFieldId', asyncHandler(async function deleteActivityTextField(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -245,6 +266,7 @@ createUserSearchApiRouter<'activity'>(router, {
         }},
 });
 
+/** Preview one admitted assignment's warnings without saving a signup or granting disclosure beyond the controller projection. */
 router.post('/:planId/slots/:slotId/warnings', asyncHandler(async function previewActivityAssignment(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'previewActivityAssignment');
@@ -252,6 +274,7 @@ router.post('/:planId/slots/:slotId/warnings', asyncHandler(async function previ
         await activityApi.previewActivityAssignment(String(req.params.planId), String(req.params.slotId), req.body, actor));
 }));
 
+/** Create validated shared plan text through its management owner, retaining precommand acknowledgement preparation. */
 router.post('/:planId/text-fields', asyncHandler(async function addActivityTextField(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -262,6 +285,7 @@ router.post('/:planId/text-fields', asyncHandler(async function addActivityTextF
     });
 }));
 
+/** Read private requirement analysis or the selected oversized read-only page after current management admission. */
 router.get('/:planId/requirements', asyncHandler(async function getActivityRequirements(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -273,6 +297,7 @@ router.get('/:planId/requirements', asyncHandler(async function getActivityRequi
             req.query.section as RequirementPageSection | undefined));
 }));
 
+/** Submit settings, replacement rows and explicit removals to the coherent requirements transaction with its fixed receipt prepared first. */
 router.put('/:planId/requirements', asyncHandler(async function updateActivityRequirements(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -283,6 +308,7 @@ router.put('/:planId/requirements', asyncHandler(async function updateActivityRe
     });
 }));
 
+/** Recover the current admitted recommendation workspace without maintaining proposals or enqueueing generation. */
 router.get('/:planId/recommendations', asyncHandler(async function getActivityRecommendations(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -292,6 +318,7 @@ router.get('/:planId/recommendations', asyncHandler(async function getActivityRe
         await activityApi.readActivityRecommendations(String(req.params.planId), actor));
 }));
 
+/** Deliberately enter the admitted workspace, retaining its existing proposal maintenance and conditional generation effects. */
 router.post('/:planId/recommendations/entry', asyncHandler(async function enterActivityRecommendations(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -301,6 +328,7 @@ router.post('/:planId/recommendations/entry', asyncHandler(async function enterA
         await activityApi.readActivityRecommendations(String(req.params.planId), actor, true));
 }));
 
+/** Preview the submitted review batch and its opaque overlap evidence without saving review or assignment changes. */
 router.post('/:planId/recommendations/warnings', asyncHandler(async function previewActivityRecommendations(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -310,6 +338,7 @@ router.post('/:planId/recommendations/warnings', asyncHandler(async function pre
         await activityApi.previewActivityRecommendations(String(req.params.planId), req.body, actor));
 }));
 
+/** Apply the reviewed batch once, preparing all finite generation-outcome replies before assignment commit and selecting one afterward. */
 router.post('/:planId/recommendations/apply', asyncHandler(async function applyActivityRecommendations(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -326,6 +355,7 @@ router.post('/:planId/recommendations/apply', asyncHandler(async function applyA
     sendPreparedJson(req, res, prepared![result.generationOutcome!]);
 }));
 
+/** Explicitly enqueue/coalesce generation through the coordinator and acknowledge its actual job identity with HTTP 202. */
 router.post('/:planId/recommendations/auto', asyncHandler(async function generateActivityRecommendations(req, res) {
     const actor = await requireApiContext(req, res);
 
@@ -335,6 +365,7 @@ router.post('/:planId/recommendations/auto', asyncHandler(async function generat
         await activityApi.generateActivityRecommendations(String(req.params.planId), actor));
 }));
 
+/** Observe one admitted same-plan job, preserving missing/terminal states without dispatching or retrying work. */
 router.get('/:planId/recommendations/auto/:jobId', asyncHandler(async function getActivityRecommendationJob(req, res) {
     const actor = await requireApiContext(req, res);
 

@@ -14,21 +14,18 @@
  * limitations under the License.
  */
 
-// src/backend/modules/database/services/EntityAdminService.ts
-import type {
-    PermissionCompiledSourceKind, PermissionConnectionRecord, PermissionPolicySubjectKey, PermissionAccessReader,
-    Audience, EntityDescriptor, EntityPermissionInputs, EntityPermissionQueryScope, PermData,
-    LegacyPermissionDefaults, LegacyPermissionRow, ExistingPolicyRecord, PermissionCompiledInputStorage,
-    PermissionCompiledPolicySource, PermissionCompiledReadTemplate, PermissionCompiledSourceRead,
-    PermissionCompiledSourceRow, PermissionCompiledSourceTransportRow, PreparedPolicyRecord, PermissionAudience,
-    PermissionResourceReference, PermissionAccessStorage, PermissionHeaderTarget, PermissionPolicyDataSourceRow,
-    PermissionPolicyHandle, PermissionPolicySourceRow, PermissionStoredPolicy, PermissionStoredPolicyRows,
-    PermissionStoredPair, PermissionWriteAction, PermissionWriteOptions,
-} from '../../../../types/PermissionTypes';
+/**
+ * Owns legacy ACL/default persistence and prepared normalized permission source/Access storage reads.
+ * Mechanical source/reference coordination retains the existing Session, identity-owner, Profile,
+ * Event and root order on one connection. Feature owners supply grants, compiler records, finite
+ * vocabulary and admission; this DBAL reads actual physical evidence and refuses ambiguity without
+ * selecting effective permission rules or activating the prepared permission system.
+ */
 
-import type {
-    DeferredDatabaseAction, DatabaseManagerAction, CombEntityType, EntityType,
-} from '../../../../types/UtilTypes';
+import type {PermissionCompiledSourceKind, PermissionConnectionRecord, PermissionPolicySubjectKey, PermissionAccessReader, Audience, EntityDescriptor, EntityPermissionInputs, EntityPermissionQueryScope, PermData, LegacyPermissionDefaults, LegacyPermissionRow, ExistingPolicyRecord, PermissionCompiledInputStorage, PermissionCompiledPolicySource, PermissionCompiledReadTemplate, PermissionCompiledSourceRead, PermissionCompiledSourceRow, PermissionCompiledSourceTransportRow, PreparedPolicyRecord, PermissionAudience, PermissionResourceReference, PermissionAccessStorage, PermissionHeaderTarget, PermissionPolicyDataSourceRow, PermissionPolicyHandle, PermissionPolicySourceRow, PermissionStoredPolicy, PermissionStoredPolicyRows, PermissionStoredPair, PermissionWriteAction, PermissionWriteOptions} from '../../../../types/server/PermissionTypes';
+
+import type {DeferredDatabaseAction, DatabaseManagerAction} from '../../../../types/server/UtilTypes';
+import type {CombEntityType, EntityType} from '../../../../types/shared/UtilityTypes';
 
 import {
     Brackets, Equal, In, type EntityManager, type FindOptionsWhere, type ObjectLiteral, type Repository,
@@ -46,10 +43,10 @@ import {getEventParticipationQuery, getEventRegistrationSourceQuery, lockEvent} 
 import {sqlCoercibleText, sqlTextBytes, sqlUuidCandidate, sqlUuidEqual, sqlUuidKey} from '../utils/textComparison';
 import {composedSubquery} from './QueryCompositionService';
 
-import type {ProfileReferenceFact} from '../../../../types/UserTypes';
-import type {LockedArchiveContext} from '../../../../types/ArchiveTypes';
-import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
-import {PERMISSION_AUDIENCES} from '../../permissions/values';
+import type {ProfileReferenceFact} from '../../../../types/server/UserTypes';
+import type {LockedArchiveContext} from '../../../../types/server/ArchiveTypes';
+import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {PERMISSION_AUDIENCES} from '../../permissions/catalogue/values';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
@@ -61,14 +58,11 @@ import {
     permissionResourceWhere, readPermissionResourceRows, requirePermissionResource, requirePermissionWriteResource,
     withPermissionWriteResource,
 } from './PermissionStorageService';
-import {PermissionStorageScopeError} from './PermissionStorageScopeError';
-import {
-    getRootEventColumn, getRootRepository, rootIdentityWhere, RootIdentityScopeError, withLockedArchiveTarget,
-} from './EntityLifecycleService';
-import {
-    assertProfileReferenceScope, getProfileIdentityQuery, getProfileReferences, lockIdentitySession,
-    ProfileReferenceScopeError, withProfileReferenceLocks,
-} from './UserService';
+import {PermissionStorageScopeError} from '../errors';
+import {getRootEventColumn, getRootRepository, rootIdentityWhere, withLockedArchiveTarget} from './EntityLifecycleService';
+import {RootIdentityScopeError} from '../errors';
+import {assertProfileReferenceScope, getProfileIdentityQuery, getProfileReferences, lockIdentitySession, withProfileReferenceLocks} from './UserService';
+import {ProfileReferenceScopeError} from '../errors';
 import {
     assertPermissionCompiledByteExtent, decodePermissionIdentifier, permissionPolicySqlBytes,
 } from '../utils/permissionPolicyEncoding';
@@ -92,7 +86,10 @@ export function withLockedPermissionWrite<T>(reference: PermissionResourceRefere
             const stored = await lockIdentitySession(manager, options.session.id);
             await options.session.validate(stored);
         }
-        return withProfileReferenceLocks(manager, profileIds, async function retainReferences(facts) {
+        return withProfileReferenceLocks(manager, profileIds,
+
+        /** Retain the actual locked reference facts for the later source callback, then enter the existing root-lock stage on this connection. */
+        async function retainReferences(facts) {
             profiles = facts;
             return acquireRootLocks();
         });
@@ -338,6 +335,7 @@ export async function updateAdminPerms(
     return withEntityAclWrite(entityType, entityId, manager, updateGrant);
 }
 
+/** Test only whether this exact legacy direct assignment row exists; a stored zero mask still exists and effective method authority is evaluated elsewhere. */
 export async function isAdmin(entityType: CombEntityType, entityId: string, profileId: string) {
     const repo = AppDataSource.getRepository(ACL);
     return await repo.exists({where: {entityType, entityId, profile: {id: profileId}}});
@@ -380,6 +378,7 @@ export async function updatePerms(
 
         const rows: LegacyPermissionRow[] = [];
 
+        /** Collect a supplied audience mask, including zero, while leaving undefined audiences untouched. */
         const push = (aud: Audience, mask: number | undefined) => {
             if (mask === undefined) return;                  // untouched if not provided
             rows.push({entityType, entityId, audience: aud, perms: mask});
@@ -617,6 +616,8 @@ async function readStoredPolicies(manager: EntityManager, refs: readonly Permiss
     const audiences = await readInlinePolicyRows(manager, 'audience', refs, current, maxCompiledBytes);
     const personalByResource = groupByUuid(personal, permissionResourceKey);
     const audienceByResource = groupByUuid(audiences, permissionResourceKey);
+
+    /** Project one checked numeric header's own canonical cells and subject while preserving separate personal/audience namespaces. */
     function project(kind: PermissionHeaderTarget['kind'], row: PermissionPolicySourceRow): PermissionStoredPolicy {
         return {kind, id: row.id, target: inlinePolicyTarget(kind, row),
             decisions: permissionCanonicalDocument(row.canonical).cells};
@@ -665,6 +666,8 @@ function permissionAccessReader(references: readonly PermissionResourceReference
     maxCompiledBytes: number): PermissionAccessReader {
     assertPermissionCompiledByteExtent(maxCompiledBytes);
     const refs = permissionReferences(references);
+
+    /** Read this captured resource set's checked policy/Group/roster/acceptance projection on the supplied snapshot or current transaction. */
     async function read(manager: EntityManager): Promise<PermissionAccessStorage[]> {
         const policies = await readStoredPolicies(manager, refs, current, maxCompiledBytes);
         const groups = await readPermissionResourceRows(manager, PermissionGroup, refs, undefined, current, maxCompiledBytes);
@@ -1117,7 +1120,7 @@ export async function readCurrentPermissionAccess(manager: EntityManager, refere
     return rows[0]!;
 }
 
-/** Select only the actual root/association identifiers needed by the connection feature.
+/** Select only the source-owned connection presentation fields needed by the feature.
  * The caller owns snapshot/control/permission admission; this projection never supplies it. */
 export async function readPermissionConnection(manager: EntityManager,
     reference: PermissionResourceReference): Promise<PermissionConnectionRecord> {
