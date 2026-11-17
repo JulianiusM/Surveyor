@@ -173,7 +173,7 @@ export async function replaceRoleRequirements(planId: string, requirements: Role
         // Preserve the feature-supplied role IDs and required-shift values.
         const rows = requirements.map((req) =>
             repo.create({
-                entity: {id: canonicalUuid(planId)},
+                entity: {id: planId},
                 role: {id: req.roleId},
                 requiredShifts: req.requiredShifts,
             })
@@ -197,7 +197,7 @@ export async function replaceRequirementOverrides(planId: string, overrides: Req
 
         // Empty input intentionally commits the deletion without creating rows.
         const repo = manager.getRepository(ActivityPlanRequirementOverride);
-        await repo.delete({entity: {id: canonicalUuid(planId)}});
+        await repo.delete({entity: {id: planId}});
 
         if (!overrides.length) return;
 
@@ -205,7 +205,7 @@ export async function replaceRequirementOverrides(planId: string, overrides: Req
         const rows = overrides.map((override) =>
             repo.create({
                 id: override.id,
-                entity: {id: canonicalUuid(planId)},
+                entity: {id: planId},
                 role: override.roleId ? {id: override.roleId} : undefined,
                 profile: {id: canonicalUuid(override.profileId)},
                 requiredShifts: override.requiredShifts,
@@ -276,13 +276,13 @@ export async function replaceRequirements(
         // Replace active inputs in their existing sequential order. An explicit
         // duration boundary retains values outside a shortened saved plan; the
         // feature supplied that boundary while holding its operation lock.
-        await roleRepo.delete({entity: {id: canonicalUuid(planId)}});
-        await overrideRepo.delete({entity: {id: canonicalUuid(planId)}});
-        await stayRepo.delete({entity: {id: canonicalUuid(planId)},
+        await roleRepo.delete({entity: {id: planId}});
+        await overrideRepo.delete({entity: {id: planId}});
+        await stayRepo.delete({entity: {id: planId},
             ...(stayReplacementThrough === undefined ? {} : {stayDays: LessThanOrEqual(stayReplacementThrough)})});
 
         if (Object.keys(planPatch).length) {
-            await planRepo.update({id: canonicalUuid(planId)}, planPatch);
+            await planRepo.update({id: planId}, planPatch);
         }
 
         // Empty active sets retain their deletion, while saved durations outside
@@ -290,7 +290,7 @@ export async function replaceRequirements(
         if (roleRequirements.length) {
             const roleRows = roleRequirements.map((req) =>
                 roleRepo.create({
-                    entity: {id: canonicalUuid(planId)},
+                    entity: {id: planId},
                     role: {id: req.roleId},
                     requiredShifts: req.requiredShifts,
                 })
@@ -302,7 +302,7 @@ export async function replaceRequirements(
             const overrideRows = overrides.map((override) =>
                 overrideRepo.create({
                     id: override.id,
-                    entity: {id: canonicalUuid(planId)},
+                    entity: {id: planId},
                     role: override.roleId ? {id: override.roleId} : undefined,
                     profile: {id: canonicalUuid(override.profileId)},
                     requiredShifts: override.requiredShifts,
@@ -314,7 +314,7 @@ export async function replaceRequirements(
         if (stayRequirements.length) {
             const stayRows = stayRequirements.map((requirement) =>
                 stayRepo.create({
-                    entity: {id: canonicalUuid(planId)},
+                    entity: {id: planId},
                     stayDays: requirement.stayDays,
                     requiredShifts: requirement.requiredShifts,
                 })

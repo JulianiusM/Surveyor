@@ -12,7 +12,7 @@
 import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {randomUUID} from 'node:crypto';
 import {canonicalUuid} from '../../src/common/lib/uuid';
-import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {PermissionStoredDecision, PermissionResourceReference, SessionLike} from '../../src/types/server/PermissionTypes';
 
 import type {OverviewQuery} from '../../src/types/server/UserTypes';
@@ -254,7 +254,17 @@ describe('staged normalized overview discovery',
             if (!overviewPaginationContext) throw new Error('Overview pagination predecessor was not prepared');
             const {reader, resources} = overviewPaginationContext;
             const session = actor(reader);
-            const [first] = await readPermissionOverview({session, queries: [navigation()]});
+            const statements = vi.spyOn(AppDataSource.logger, 'logQuery');
+            let first: Awaited<ReturnType<typeof readPermissionOverview>>[number];
+            try {
+                [first] = await readPermissionOverview({session, queries: [navigation()]});
+
+                // Each of the five real host scopes validates its complete source family once, shared by
+                // its independent card and description relations before this actual page is produced.
+                expect(statements.mock.calls.filter(([sql]) => sql.includes('MAX(f.invalidCompiled)'))).toHaveLength(5);
+            } finally {
+                statements.mockRestore();
+            }
             expect(first).toMatchObject({collectionTotal: 25, regionTotal: 25, matchingTotal: 25, cardTotal: 25, pageSize: 24});
             expect(first.items.map(item => item.title)).toEqual(Array.from({length: 24}, (_, index) => `Visible ${String(index).padStart(2, '0')}`));
             expect(first.items.every(item => !Object.hasOwn(item, 'description'))).toBe(true);

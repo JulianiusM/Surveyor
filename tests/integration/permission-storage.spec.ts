@@ -9,6 +9,7 @@ import type {TestValueCallback, TestVoidCallback, TestValueFactory} from '../../
 import type {TestPermissionResourceColumn, TestPermissionStorageHandles} from '../../src/types/tests/TestPermissionTypes';
 import type {TestResourceReferenceRow} from '../../src/types/tests/TestDomainTypes';
 import type {EntityManager, QueryRunner} from 'typeorm';
+import type {IdColumnMetadata} from '../../src/types/server/MigrationTypes';
 import {QueryFailedError} from 'typeorm';
 import type {PermissionCell, PermissionCompiledSourceRow, PermissionPair, PermissionResourceReference, PermissionCellParent, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/server/PermissionTypes';
 
@@ -69,7 +70,7 @@ import {
     withIntegrationDatabaseFixture,
 } from '../support/database';
 import {withPermissionIdentityTextStorage, migratePermissionIdentityFixture, expectPermissionIdentityMigrationRefusal} from '../support/permissionIdentityStorage';
-import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {replayFixtureImplicitResourceType, snapshotMigrationDatabase} from '../support/migrationSnapshot';
 import {
     isProfileReferenceDiscoveryQuery, isSharedLockQuery, observeQuery, pauseAfterQuery, requireQueryAttempt,
 } from '../support/queryScheduling';
@@ -191,18 +192,20 @@ async function verifyPermissionStorageBaseline(): Promise<void> {
 
 /**
  * Restore one fixture-owned resource column from its exact native SHOW CREATE clause in the pre-change snapshot.
- * Preserve implicit table-default charset spelling as well as physical attributes; ORM reconstruction can add
- * explicit clauses that leave a different native definition despite equivalent character metadata.
+ * A resource-type caller may supply the separately checked MySQL default-inheriting replay definition.
+ * UUID columns retain their exact captured ASCII/native clause; no snapshot evidence is normalized.
  */
 async function restorePermissionGroupResourceColumn(runner: QueryRunner,
-    before: Awaited<ReturnType<typeof snapshotMigrationDatabase>>, columnName: TestPermissionResourceColumn): Promise<void> {
-    const definition = before.find(table => table.name === 'permission_groups')?.definition;
+    before: Awaited<ReturnType<typeof snapshotMigrationDatabase>>, columnName: TestPermissionResourceColumn,
+    replayDefinition?: string): Promise<void> {
+    const definition = columnName === 'resource_type' && replayDefinition !== undefined ? replayDefinition
+        : before.find(table => table.name === 'permission_groups')?.definition;
     const identifier = runner.dataSource.driver.escape(columnName);
     const clauses = definition?.split('\n').map(line => line.trim()).filter(line => line.startsWith(`${identifier} `));
     if (clauses?.length !== 1) throw new Error('Expected one captured native permission resource column');
 
-    // The selected clause comes only from this held fixture's original native metadata. Reuse it verbatim instead
-    // of rebuilding defaults, character attributes or nullability from cached ORM column objects.
+    // The held fixture supplies the native clause or its separately checked default-inheriting replay.
+    // Never reconstruct character attributes, defaults or nullability from cached ORM columns.
     await runner.query(`ALTER TABLE \`permission_groups\` MODIFY ${clauses[0]!.replace(/,$/u, '')}`);
 }
 
@@ -435,6 +438,15 @@ describe('canonical permission persistence', () => {
                 const table = (await runner.getTable('permission_groups'))!;
                 const before = await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'));
                 const physical = (await getMigrationColumnStorage(runner, 'permission_groups', columnName))!;
+                let replayDefinition: string | undefined;
+                if (columnName === 'resource_type') {
+                    const defaults = await runner.query(`SELECT c.CHARACTER_SET_NAME AS characterSet, t.TABLE_COLLATION AS collation
+                        FROM information_schema.TABLES t JOIN information_schema.COLLATIONS c ON c.COLLATION_NAME = t.TABLE_COLLATION
+                        WHERE t.TABLE_SCHEMA = DATABASE() AND BINARY t.TABLE_NAME = BINARY ?`, ['permission_groups']) as Array<Pick<IdColumnMetadata, 'characterSet' | 'collation'>>;
+                    expect(defaults).toHaveLength(1);
+                    replayDefinition = replayFixtureImplicitResourceType(before.find(item => item.name === 'permission_groups')!.definition,
+                        physical, defaults[0]!, runner.dataSource.options.type);
+                }
                 const original = table.findColumnByName(columnName)!.clone();
                 original.charset = physical.characterSet ?? undefined;
                 original.collation = physical.collation ?? undefined;
@@ -502,8 +514,8 @@ describe('canonical permission persistence', () => {
                     } finally {
                         if (changed) {
 
-                            // Restore exact native spelling, including implicit table-default character attributes.
-                            await restorePermissionGroupResourceColumn(runner, before, columnName);
+                            // Restore exact native spelling, preserving MySQL's captured implicit-default character attributes.
+                            await restorePermissionGroupResourceColumn(runner, before, columnName, replayDefinition);
                             const restored = await getMigrationColumnStorage(runner, 'permission_groups', columnName);
                             expect(restored).toEqual(physical);
                             if (columnName === 'resource_id') {

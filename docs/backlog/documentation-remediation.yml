@@ -5,6 +5,59 @@
 schema_version: 1
 implementation_defects: []
 findings:
+  - id: PERF-PERMISSION-MIXED-BASELINE
+    status: open
+    discovered_on: 2026-11-17
+    severity: medium
+    category: permission-performance
+    owner: permission source and query maintainers
+    title: Permission latency objective remains unmet despite improved admission
+    implementation_evidence:
+      - src/backend/modules/database/services/EntityAdminService.ts
+      - docs/permission-rework/history/HISTORY.md
+    evidence:
+      - Both supported-engine cold baselines complete 800 of 1000 requests and return 200 controlled
+        unavailable results; successful p99 is 7.856 seconds on MariaDB and 8.409 seconds on MySQL.
+      - A representative 100-key source query has 108 UNION operations and expensive EXPLAIN planning.
+        These loaded-host observations have no matched pre-UUID baseline and establish no live-route regression.
+      - Approved improvements now complete every request in the latest five 1000-request waves on both
+        engines with no failures or oracle mismatches. Cold p99 is 472 ms MariaDB and 509 ms MySQL;
+        genuine warm repeats use zero SQL but still have p99 of 28 and 18 ms respectively.
+      - Current 100-key SQL has eight UNION ALL branches and EXPLAIN takes about 11 and 16 ms.
+        Local service improvements do not establish the general few-millisecond objective or normalized HTTP adoption.
+    closes_when:
+      - Separately authorized improvements preserve snapshot, identity, complete-source and permission semantics.
+      - Newly authorized representative mixed and collection measurements establish the intended capacity
+        and latency, reporting every failure and successful percentile without hiding cold or expired work.
+    disposition: Approved changes and scoped correctness proof are complete; general latency acceptance
+      remains open. Evidence is consolidated in permission history.
+  - id: PERF-UUID-MARIADB-PREFLIGHT
+    status: open
+    discovered_on: 2026-11-17
+    severity: medium
+    category: migration-performance
+    owner: UUID migration maintainers
+    title: MariaDB canonical UUID preflight scales poorly on clean predecessor graphs
+    implementation_evidence:
+      - src/backend/migrations/uuidCanonicalization.ts:230
+      - docs/permission-rework/history/HISTORY.md
+    evidence:
+      - Actual stopped-writer preparation on six-table disposable graphs took 444, 1788 and 39167 ms
+        on MariaDB for 100, 1000 and 5000 rows per table; MySQL took 583, 775 and 885 ms.
+        All independent row-preservation and FK restoration checks passed.
+      - Five transformed canonical orphan joins are a candidate cost. Analogous EXPLAIN evidence
+        replaces parent PRIMARY lookup with index scan and block nested-loop access; whole-phase
+        timings do not establish each query's contribution or an installed-data downtime estimate.
+      - Small old-versus-aggregate validity probes have mixed results and do not justify a production change.
+    impact: Larger stopped-writer conversions may have substantial preparation cost; the bounded fixture
+      does not establish an installed distribution or unsafe migration behavior.
+    closes_when:
+      - Newly authorized representative assessment identifies actual query costs and establishes
+        acceptable preparation latency on both engines.
+      - Any later correction preserves legacy UUID equivalence, full-row reconciliation, exact evidence,
+        orphan refusals and actual design/installed-operation approval boundaries.
+    disposition: Assessment complete with an unresolved scaling finding; approved storage and lossless
+      probes remain in place. No further run or installed operation is authorized by this record.
   - id: TEST-LOCAL-RUNTIME-VERIFICATION
     status: blocked
     discovered_on: 2026-10-29

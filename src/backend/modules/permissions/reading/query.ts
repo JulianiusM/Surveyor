@@ -11,6 +11,7 @@ import type {
     PermissionQuerySourceState,
     PermissionWinnerChoice,
     PermissionQueryAction,
+    PermissionQueryVariantsAction,
     PermissionQuerySelection,
     PermissionQueryEffectiveFacts,
     PermissionQueryEventFacts,
@@ -134,16 +135,13 @@ async function sourcesComplete(manager: EntityManager, selection: PermissionQuer
 }
 
 /**
- * Apply captured selections to one candidate relation on the caller's admitted held manager.
- * Check complete source evidence once per Profile identity on this candidate snapshot, then apply
- * every selection's own semantics to the same private authorization query. A failed preflight
- * returns without invoking action. Complete results expose only the finished authorized relation
- * and manager to action, whose value is returned without another cache or public admission entry.
+ * Validate complete source evidence once per Profile for this captured same-host candidate relation.
+ * Required masks and account branches do not narrow integrity inspection, so independently selected
+ * masks can share this invocation's preflight. Return the first controlled defect without exposing
+ * a relation; the local Profile set is discarded on return and cannot validate another snapshot.
  */
-export async function authorizePermissionQuery<T>(manager: EntityManager, selections: readonly PermissionQuerySelection[],
-    candidates: SelectQueryBuilder<ObjectLiteral>,
-    action: PermissionQueryAction<T>): Promise<PermissionQueryResult<T>> {
-    const type = selections[0]!.resourceType;
+async function completeQuerySources(manager: EntityManager, selections: readonly PermissionQuerySelection[],
+    candidates: SelectQueryBuilder<ObjectLiteral>): Promise<PermissionQuerySourceState> {
     const completeProfiles = new Set<string | null>();
     for (const selection of selections) {
 
@@ -151,15 +149,65 @@ export async function authorizePermissionQuery<T>(manager: EntityManager, select
         // Reuse only this exact Profile lookup on this candidate snapshot, never later reads.
         if (completeProfiles.has(selection.recipient.profileId)) continue;
         const complete = await sourcesComplete(manager, selection, candidates);
-        if (complete !== 'complete') return {status: 'failed', reason: complete};
+        if (complete !== 'complete') return complete;
         completeProfiles.add(selection.recipient.profileId);
     }
+    return 'complete';
+}
+
+/**
+ * Construct one independent authorized relation after this invocation's complete source preflight.
+ * Every supplied selection remains a required conjunction over the same captured host/candidates.
+ * The returned mutable result builder contains its own private authorization join and bindings;
+ * changing its later filters cannot widen candidates or modify a sibling relation's permission mask.
+ */
+function authorizedQuery(manager: EntityManager, selections: readonly PermissionQuerySelection[],
+    candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> {
+    const type = selections[0]!.resourceType;
 
     // Every recipient's complete selection constrains the same private authorized relation.
     const authorized = createPermissionAuthorizationQuery(manager, type, candidates);
     for (const selection of selections) {
         applyPermissionQuerySemantics(manager, authorized, selection, permissionQuerySemantics, candidates);
     }
-    const value = await action(finishPermissionQuery(manager, type, authorized), manager);
+    return finishPermissionQuery(manager, type, authorized);
+}
+
+/**
+ * Apply captured selections as one conjunctive relation on the caller's admitted snapshot.
+ * Complete source validation remains local to this invocation and precedes the result callback.
+ * Failure returns no relation; successful callbacks retain the same manager and their own error
+ * contract. Neither a result builder nor its predicates provide reusable validation for later reads.
+ */
+export async function authorizePermissionQuery<T>(manager: EntityManager, selections: readonly PermissionQuerySelection[],
+    candidates: SelectQueryBuilder<ObjectLiteral>,
+    action: PermissionQueryAction<T>): Promise<PermissionQueryResult<T>> {
+
+    // No consumer sees a relation until all of its selected recipients' complete source evidence validates.
+    const complete = await completeQuerySources(manager, selections, candidates);
+    if (complete !== 'complete') return {status: 'failed', reason: complete};
+
+    // The callback owns subsequent projection; its failures remain distinct from a controlled source defect.
+    const value = await action(authorizedQuery(manager, selections, candidates), manager);
+    return {status: 'complete', value};
+}
+
+/**
+ * Prepare independently authorized mask variants over one captured candidate scope and held snapshot.
+ * Validate all selected source vocabulary once per Profile across the supplied same-host selections,
+ * including inactive audiences and unrequested corrupt bits. Only then build a separate relation for
+ * each selection in input order. The callback receives no validation handle or shared mutable mask;
+ * this reuse ends with the invocation and never supplies evidence to another manager or later read.
+ */
+export async function authorizePermissionQueryVariants<T>(manager: EntityManager, selections: readonly PermissionQuerySelection[],
+    candidates: SelectQueryBuilder<ObjectLiteral>, action: PermissionQueryVariantsAction<T>): Promise<PermissionQueryResult<T>> {
+
+    // One complete source inspection covers the identical candidates, not merely either requested mask.
+    const complete = await completeQuerySources(manager, selections, candidates);
+    if (complete !== 'complete') return {status: 'failed', reason: complete};
+
+    // Each variant retains its own full authorization relation; mask conjunction remains with ordinary query calls.
+    const queries = Object.freeze(selections.map(selection => authorizedQuery(manager, [selection], candidates)));
+    const value = await action(queries, manager);
     return {status: 'complete', value};
 }

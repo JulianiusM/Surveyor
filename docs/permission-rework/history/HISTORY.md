@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-16
+last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: retained handover and resumed scoped checkpoint reviews; no complete repository or runtime-workload acceptance
+verification-scope: retained decisions and scoped UUID/permission implementation evidence; no installed-data or general performance acceptance
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: material-new-history-or-correction
 -->
@@ -1692,3 +1692,251 @@ documentation report checked 72 Markdown files and 1,475 internal links: zero br
 metadata/profile/classification or active-plan errors. Its sole advisory finding is the existing unregistered source
 baseline mismatch; no baseline was renewed and no application gate was inferred. Final current-status and exact
 conversational wording retain UUID completion separately from later permission/installed-data/performance authority.
+
+## 17 November UUID and permission performance reassessment
+
+The maintainer requested a critical static review of the recent UUID normalization and permission module,
+with a full improvement plan, exactly two performance runs with database query explanations, and one
+verification run. This is a new bounded assessment, not another UUID completion opportunity or optimization,
+installed-data, deployment or normalized-activation approval. Both policies and the permission profile were
+applied; the source began clean at `8fc9d1b`. Root and independent reviewers reconstructed current authority,
+inspected UUID utilities/mappings/migration and actual creation/registration/permission callers, permission
+resolution/compilation/cache/source/query/delivery, guarded administration and cleanup. Bounded domain review
+included Activity, Packing/Drivers, finance and Packed browser continuity. No new material grant, identity,
+privacy, transaction or lifetime correctness defect was established in those inspected boundaries. This does
+not accept every earlier fixture rewrite or unrelated domain operation, nor repeat the historical 25-part
+repository-wide repair review.
+
+Root admitted one frozen batch in `artifacts/permission-review/plan.json`; the actual controller checked successful
+admission, preserved command scope/harness identities, claimed two performance opportunities and one verification
+opportunity, and lets every declared child finish naturally. Earlier UUID run/focused evidence remains unchanged.
+No automatic retries or focused repairs are part of this assessment. Preparation regenerated the ordinary inputs;
+no production source or configuration was edited. Fresh labelled MariaDB 10.11.14 and MySQL 8.0.46 containers
+use isolated disposable data, loopback-only ports and schema-scoped accounts. The harness checks effective
+schema/account/grants/engine before synchronization. Private credentials remain ignored.
+
+Each performance invocation used the same deterministic 256-root Event/Packing/Drivers/Activity fixture, eight
+full-account actors plus owner/anonymous contexts, 1,280 audience policies, 2,048 personal policies, 1,024 Groups,
+4,096 memberships, 96 acceptance rows, 256 registrations and 51,200 canonical cells. Each measured cold,
+immediate-repeat, repeated twenty-check, expired and overlapping-writer waves of 1,000 simultaneous requests.
+The fresh point/batch and twelve relational count/search/order/page comparisons had zero independent-oracle
+mismatches on both engines. Timing includes capture, admission, queueing, SQL and result preparation.
+
+| Wave | MariaDB success/refused; successful p50/p95/p99/max ms | MySQL success/refused; successful p50/p95/p99/max ms |
+|---|---|---|
+| Cold | 800/200; 7333/7846/7856/7859 | 800/200; 7996/8396/8409/8412 |
+| Immediate repeat | 1000/0; 15/2619/2629/2631 | 1000/0; 26/1627/1635/1637 |
+| Twenty checks per request | 1000/0; 4017/5519/5525/5527 | 1000/0; 1711/2699/2711/2713 |
+| Expired | 800/200; 2789/3258/3263/3265 | 1000/0; 1638/2051/2056/2057 |
+| Writer overlap | 800/200; 2517/2724/2727/2729 | 1000/0; 1594/1966/1974/1979 |
+
+Refusals are controlled failed/unavailable results around the configured two-second admission limit, reported
+separately from successful percentiles. The repeat wave had only 700/599 cache hits respectively, with expiry
+and new loading, and is not a pure warm measurement. Twenty-check latency covers the complete request.
+The populated logical cache held 1,000 entries/713,264 bytes without eviction, oversize/accounting errors or
+pending-capacity refusal. Failures were uncacheable source results; cache-capacity enlargement is not supported
+as the first remedy. Heap/RSS observations include runtime, harness, loading and GC; no exact heap bound or
+long-term leak conclusion follows.
+
+Both writers completed. The harness author incorrectly compared the fresh result's effective value with Deny,
+although the declared effective values are Allow/unavailable and explicit Deny belongs in winningValue.
+Both raw results contain complete fresh personal winning Deny/effective unavailable, the correct denial.
+Root and an independent semantic reviewer reconciled this against the declarations, evaluator and existing tests.
+Keep the original `writerMismatch: true` flags as diagnostic false positives; they are not permission defects,
+passing source failures, or authority for a production change. No extra invocation corrected this interpretation.
+
+Eleven actual production-generated SQL/binding plans per engine cover singleton/batch sources, root integrity,
+policy-family integrity, counts and pages. Plain equality on canonical UUID columns uses PRIMARY/const access;
+the diagnostic LOWER-column alternative scans an index over 64 Packing roots. A representative 100-key compiled
+source statement has 25,930 characters/108 UNION operations; EXPLAIN alone took approximately 762/1,072 ms,
+versus roughly 9–15 ms for singletons. Repeated key/root/derived expansion is a stronger optimization candidate
+than the UUID equality itself. Existing policy/member composite and primary indexes remain useful. Tiny-table
+scans do not prove missing indexes, and high MySQL derived-row estimates are not actual execution counts.
+Migration-shaped transformed orphan joins lose parent PRIMARY/eq_ref access for parent index scans with
+MariaDB block nested-loop/MySQL hash joins. Transformations preserve legacy identity semantics and cannot be
+blindly removed. Allocated table/index statistics were captured; stale estimated row counts and the absence of
+a matched old-storage fixture prevent a quantified UUID footprint comparison.
+
+The mixed-load few-millisecond objective is not met in these baselines. The workstation showed 100% CPU before
+the batch; Node was 24.13.0 rather than CI's 24.15.0. There is one observation per engine, no matched pre-UUID
+run, no HTTP/browser timing and limited inherited-result benchmarking. No engine ranking, UUID-induced timing
+regression, installed-data condition or whole-module performance acceptance is claimed. Staged normalized reader
+costs are distinct from current live legacy-route behavior.
+
+Proposed priorities are to simplify batch query construction within the existing source owner; reuse identical
+snapshot-local Overview integrity preparation; batch attachment description reads on the held manager; use
+fresh manager-bound complete masks where detailed provenance is discarded; then remove minor repeated UUID
+admission/obsolete comments. Migration scaling, index footprint, stronger inherited/HTTP scenarios and measured
+post-change acceptance remain separate future work. Template reuse alone does not remove optimizer expansion;
+source-family query alternatives change query boundaries and require their own decision. All proposals retain
+freshness, complete-frame validation, privacy, lock/conflict/lifecycle invariants and P6/P7/P9/P10 dependencies.
+The complete prose plan is presented in the task's final answer, not replaced by this historical summary.
+
+Generation, `npm run check:development` (518 files, zero findings) and `git diff --check` completed successfully.
+The advisory documentation report found the existing source-baseline mismatch only, with no broken links,
+metadata, classification or active-plan error; Help authoring was clean. No baseline was renewed.
+
+The single verification invocation completed naturally in 1,944,266 ms (32 minutes 24 seconds):
+32 files passed and two failed; 676 cases passed and five failed out of 681, with none skipped/pending.
+All 34 declared files executed once on MariaDB; MySQL has the separate performance/parity/plan evidence,
+not a second suite invocation. The four failures at permission-administration lines 131/171/196/272 are
+explicit unchanged 5,000 ms framework timeouts (case settlement 8.186/8.031/5.689/7.048 seconds), not
+reported assertion mismatches and not passing correctness proof. Their real fixture/operation costs remain
+unresolved; no budget or assertion changed. The fifth failure is the interrupted FK-drop recovery assertion
+at uuid-canonicalization-migration line 397: only two unchanged secondary-index declaration lines swapped
+SHOW CREATE order. Independent/root review confirms no row, key-definition or FK-action difference in that
+failure diff. This establishes an overstrict recovery comparison, not demonstrated data loss; the failure
+remains failed and the later manifest assertion was not reached. Production migration reconciliation already
+allows only independent secondary-index declaration reordering while preserving full index definitions.
+The proposed correction is recovery-scoped semantic comparison, retaining raw evidence, exact nonindex clauses,
+rows/triggers and index identities/column ordering/options/multiplicity; untouched/refusal checks remain exact.
+Resolve this oracle and investigate the four runtime failures before future optimization acceptance.
+
+The active backlog contains one scoped recovery-oracle defect and separate unresolved administration-runtime
+and mixed-performance findings; it contains no plan or run ledger. No repair, focused invocation, rerun or
+implicit implementation approval followed. Every failed outcome is retained. The final full prose plan was
+updated to put baseline failure resolution first and independently reviewed against the actual receipts.
+
+Both performance opportunities and the sole verification opportunity are used. Root checked child completion
+and absence of the owned runner writers, then retired both exact labelled containers and their disposable
+volumes; the ownership-label inventory is empty. No installed database was inspected or changed. Raw receipts,
+query plans, original harness, false-positive interpretation, admission and execution accounting remain under
+`artifacts/permission-review`. Current tracked changes are this consolidated evidence and concise active backlog
+items only; production source, tests, settings, migration definitions and activation remain unchanged.
+
+## 17 November permission improvement implementation and bounded verification
+
+The maintainer then explicitly requested full implementation of the preceding eight-step plan, narrow approval
+interpretation, three verification opportunities and three performance opportunities. The dated authorization
+amendment records that actual scope. It does not select the separate multi-query source-family alternative,
+authorize installed-data work or activate normalized readers. Root and independent review treated each opportunity
+as one prospectively declared batch, retained earlier outcomes and actual elapsed execution, and admitted exact
+commands before starting. No active command was interrupted for an agent allowance or estimate.
+
+EntityAdminService now uses native bound UUID selections per host instead of a literal request-key UNION tree.
+Actual associated Events are deduplicated; selected orphan policies and raw identity defects still reach complete
+validation. Independent review caught a malformed collation-selected UUID classification gap; explicit raw UUID
+guards preserve incomplete-source refusal before normalization. The existing singleton syntax-template owner and
+one statement per source chunk remain. Query/discovery now prepare independent Read and description variants from
+one private complete preflight on the same captured scope. Event attachments load fresh masks together; ordinary
+information readers use manager-bound complete masks rather than constructing discarded provenance. These callers
+retain independent information grants, coherent snapshots and whole-output failure. Detailed inspection keeps its
+existing path. UUID admission no longer repeats its classification, and existing operations reuse admitted IDs.
+
+The recovery test permits only independent ordinary/unique secondary-index declaration ordering, preserving raw
+snapshots, rows, triggers, nonindex clauses, full index definitions and multiplicity. Administration cases reuse one
+immutable actual account/Profile cohort while creating independent roots and permission state. Their four original
+five-second body budgets, assertions and tracked drainage remain unchanged. Both original defects now have passing
+current proof; the original failed review verdict remains failed.
+
+The three verification outcomes are retained separately:
+
+| Opportunity | Declared scope and actual result |
+|---|---|
+| 1 | MariaDB, all 34 permission/UUID/settings files: 685 passed, one failed, no skips; 925,243.792 ms. The new adverse UUID fixture's final restoration used mutable TypeORM metadata and restored the table-default charset. Its identity refusals passed. |
+| 2 | MySQL, the same 34 owners: 683 passed, two failed, one native-UUID-only skip; 989,737.083 ms. Both failures were exact final-restoration SHOW CREATE comparisons adding an explicit charset, with no reported row/FK difference. |
+| 3 | Predeclared native full MariaDB application, then both complete affected MySQL storage owners: both children exited zero/null signal; 2,496,533.387 ms total. No repair, retry or appended command occurred inside the batch. |
+
+The new source-loading fixture now captures and restores an immutable native column clause. Its genuine one-case
+repair passed once, increasing the retained focused ledger from 106 to 107 entries. The historical byte-cursor
+case remains at three exhausted focused attempts; it received no fourth focused invocation. Ordinary scratch-table
+DDL investigations, without invoking the cursor, migration tests or a performance workload, demonstrated MySQL's
+implicit-default serialization behavior. Replaying displayed COLLATE makes the charset explicit; inheriting the
+verified original table default restores identical physical metadata and exact SHOW CREATE text. A shared narrow
+fixture DDL renderer applies only to that proven MySQL resource-type clause. Cursor and empty-Acceptances restoration
+retain every raw final/refusal snapshot assertion; ASCII UUID clauses and the index-only recovery comparator are
+unchanged. Original failed inputs match their admitted hashes and remain archived.
+
+The final native receipt is `all-01ccbc45-8b87-48ef-bab6-a5673e52cd3e`: 160 exact Vitest owners, 3,086 passed,
+zero failed/pending/todo. Independent membership audit found no omitted or duplicate file: 102 ordinary database-free
+owners/2,068 cases, 57 integration owners/1,005 cases and the trailing generator/13 cases. All three blobs exist;
+report replay reran no tests. Browser reports passed 69 client checks, 165 built E2E cases, one disabled-authentication
+case and three source-browser integration cases, with zero skipped, flaky, unexpected or report errors. Four required
+tooling owners passed 41 cases. All 191 required owners are accounted for; six advisory owners are also clean.
+Every native stage exited zero/null signal. Native execution took 2,290,545 ms; the outer npm child took
+2,291,552.419 ms. The prepared MySQL child ran all 63 storage and 42 storage-migration cases, 105 passed with no
+skips or omissions. Both former failures passed with their exact raw assertions: cursor 2,233.6 ms and FULLTEXT
+restoration 1,562.6 ms. This scoped proof does not reinstate earlier withdrawn blanket semantic acceptance.
+
+Exactly three performance opportunities ran. Opportunity 1's MariaDB serving assessment passed, but its migration
+diagnostic repeated a numeric `007` unique subject and failed during fixture construction. That aggregate remains
+failed; the original helper bytes and report are preserved. The corrected fixture keeps literal `007` and gives
+later numeric subjects distinct values. Opportunity 2 completed serving and growing migration assessment on MySQL.
+Opportunity 3 completed all four declared phases on MariaDB: serving, inherited-result parity, migration scaling,
+and built HTTP/browser measurements. Actual broad execution across the six opportunities totals 4,554,929.630 ms;
+investigation, typechecks, gaps and cleanup are not charged as execution. Both run counters are exhausted.
+
+The retained serving workload is 256 roots/four hosts, eight actors plus owner/anonymous contexts, 4,352 policy rows,
+4,096 memberships and 51,200 canonical cells. Every latest wave completed 1,000/1,000 with zero refusals or oracle
+mismatches. The table uses latest MariaDB opportunity 3 and MySQL opportunity 2, in milliseconds:
+
+| Wave | MariaDB successful p50 / p95 / p99 / max | MySQL successful p50 / p95 / p99 / max |
+|---|---:|---:|
+| Cold | 358.7 / 461.4 / 472.0 / 475.2 | 387.8 / 504.7 / 509.3 / 512.1 |
+| Immediate repeat | 17.4 / 27.2 / 28.3 / 28.8 | 11.6 / 17.3 / 18.3 / 18.8 |
+| Twenty checks per request | 324.3 / 334.3 / 335.2 / 335.4 | 231.4 / 240.1 / 244.3 / 244.5 |
+| TTL expired | 317.3 / 364.3 / 366.5 / 367.7 | 309.1 / 377.1 / 379.3 / 380.4 |
+| Concurrent writer | 268.9 / 356.3 / 358.9 / 360.0 | 283.0 / 396.4 / 400.7 / 403.0 |
+
+Cold/expired waves used 42 SQL statements; immediate/repeated warm waves used zero SQL. Cache accounting remained
+1,000 entries/713,264 logical bytes with no eviction/refusal/accounting error. These are observations, not an exact
+heap bound. MariaDB opportunity 1 had cold p99 542.6 ms, showing local variability. The original cold baselines
+completed 800/1,000 with 200 unavailable and successful p99 7,856/8,409 ms. The samples support improved admission and
+latency; differing successful populations, workstation load and absent pre-UUID comparison prevent a universal
+speedup or UUID-regression claim. The general few-millisecond objective remains unmet.
+
+Benchmark review found that the earlier concurrent writer's resource/actor pair was not actually sampled. Preserve
+that coverage limit for the original and first two implementation reports: they prove concurrent writing and fresh
+postwrite Deny, not same-pair overlap. Opportunity 3 uses the actually scheduled resource 90/actor 0 Read request;
+one timed same-pair read returned the old Allow and a fresh inspection returned winning Deny/effective unavailable
+after the writer committed. No particular lock/snapshot interleaving is claimed. Detailed parity now requires full
+resource/pair cardinality and exact outcomes, and incomplete/oracle/EXPLAIN failures affect both verdict and native exit.
+
+All eleven latest production-generated EXPLAINs per engine succeeded. The representative 100-key graph falls from
+25,930 characters/108 UNION operators (107 ALL plus one deduplicating UNION) to 10,459 characters/eight UNION ALL.
+EXPLAIN took 10.6/16.2 ms versus 761.8/1,071.9 ms previously. This measures planning, not per-operator execution.
+Native UUID equality retains PRIMARY/const access; LOWER on the column still scans an index over 64 roots. Some
+policy/derived plans still scan or materialize sets; no assertion that every source operation is a point lookup follows.
+
+Ten additional inherited-result scenarios across Packing/Drivers/Activity passed all 40 operation bundles. Literal
+oracles cover broad registration, unregistered named/selected-Group qualification, actual Event winner, local ties,
+Use/Share acceptance, anonymous exclusion and corrupt inactive evidence refusing ownership. Detailed point/batch,
+manager masks and exact scoped SQL counts/IDs agree. The SQL consumer never runs on corrupt evidence. All 120 inserted
+rows were removed, original baseline counts restored and ordinary cache accounting remained unchanged.
+
+Migration cohorts preserve all 600/6,000/30,000 rows across six historical tables, ten changed UUID columns and five
+restored FKs per cohort. Unknown-kind UUID text, numeric `007`, JSON strings, decimals, tokens and timestamp precision
+remain exact under independent row digests. MariaDB preparation took 444/1,788/39,167 ms; apply plus internal
+reconciliation 269/453/1,318 ms. MySQL preparation took 583/775/885 ms; apply/reconciliation 638/1,069/2,614 ms.
+MariaDB's nonlinear whole-preflight growth is an open finding. Five transformed orphan joins lose native parent
+lookup in analogous retained EXPLAIN evidence and are a strong candidate; the timings also include validity,
+collision, metadata and digest work, so operator-level attribution at 5,000 rows is not established. Six column-probe
+comparisons agree on literal flags but have mixed timing, including regressions; production malformed probes also
+short-circuit earlier. No production probe consolidation or indexed identity redesign is justified by these measurements.
+
+Equal 5,000-row MariaDB storage fixtures with two UUID columns and one secondary index allocated 688,128 bytes for
+native UUID (458,752 data/229,376 index) and 2,031,616 for ASCII UUID (1,589,248 data/442,368 index), approximately
+2.95 times allocated pages. This is a bounded distribution/page-allocation observation, not exact payload or
+application-wide savings. MySQL has no native-UUID comparison in this assessment. Retain approved portable storage;
+no representation/support-floor change is inferred. Schema/digest manifests are not row backups, recovery rehearsal
+or installed-data downtime guarantees.
+
+The built HTTP phase is tied to the successful native clean build/test-contract stages, matching frozen input maps,
+native receipt hash, six built artifact hashes and generated contract bytes. All 36 HTTP reads matched: 24 successful
+responses and 12 expected anonymous 401 privacy refusals. First Packing/Event/Overview JSON reads took 75.0/63.9/79.9 ms;
+five-repeat medians were 52.7/60.5/69.2 ms at concurrency three. First Packing document took 3,060.8 ms; repeats 59.6–79.0 ms.
+Five real hydrated browser navigations took 618–1,121 ms with no browser/request/cleanup errors. Setup, server startup
+and browser launch are reported separately. These are active legacy routes; browser context freshness is not cold
+server state, and neither normalized activation, capacity/SLO acceptance nor attribution to SSR/JIT follows. Node
+was 24.13.0, not CI's documented 24.15.0.
+
+Independent nonauthors and root reviewed complete changed owners, caller adoption, approval provenance, raw source
+classification, snapshot/privacy boundaries, fixture cleanup and diagnostic oracles. Findings were corrected and
+freshly reviewed before dependent execution; authors' own report reconciliations were not substituted for nonauthor
+acceptance. Development policy checked 518 source files with zero findings; test contracts, production build and
+whitespace checks passed. Raw evidence, admitted inputs, original failures and cleanup receipts remain ignored under
+the existing artifact owner. Final documentation reporting found only the existing unregistered source fingerprint;
+links, metadata, plan structure and Help authoring were clean, and no baseline was renewed. Evidence remains under
+`artifacts/permission-implementation`, alongside the untouched earlier review artifacts. After all writers closed,
+fresh target/grant checks found no other connections for the owned accounts. Both exact labelled containers and
+their volumes were retired; ownership-label inventory is empty. No installed database was inspected or changed.

@@ -1314,7 +1314,7 @@ describe('canonical permission persistence with historical text identities', () 
                     // Observe actual ORM-issued source SELECTs while forwarding every
                     // statement unchanged. A smaller fixture must still cross real chunks.
                     const sourceQueries = observeQuery(query => {
-                        if (query.includes('compiledRequestedKeys') && query.includes('compiledReadSeed')) sourceChunks++;
+                        if (query.includes('compiledRequestedRoots')) sourceChunks++;
                         return false;
                     });
                     try {

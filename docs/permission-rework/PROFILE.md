@@ -6,13 +6,18 @@ owner: permission rework maintainers
 status: current
 last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved UUID boundaries and completed local functional proof; remaining permission-phase authority and limits retained
+verification-scope: current UUID and permission improvement boundaries; remaining performance objectives and permission-phase authority retained
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
 ## Current authorized work
+
+The [permission improvement amendment](AUTHORIZATION.md#operative-amendment-permission-performance-improvement-implementation--2026-11-17)
+owns the eight-step implementation and its narrow execution scope. The [plan](IMPLEMENTATION_PLAN.md) owns current
+status; the history owner retains measured limits and outcomes. That authority does not extend to installed-data
+operations, normalized activation, the unselected source-family query alternative or a storage redesign.
 
 The [16 November UUID amendment](AUTHORIZATION.md#operative-amendment-shared-uuid-persistence-implementation--2026-11-16)
 authorizes the separately reviewed canonical UUID implementation. The

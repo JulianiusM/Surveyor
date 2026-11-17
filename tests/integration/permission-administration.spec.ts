@@ -40,6 +40,7 @@ import {
 const reading: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const sharing: PermissionCell = {...reading, responsibility: 'share'};
 const description: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+let actors: readonly Profile[];
 
 /**
  * Project this fixture's persisted account Profile and existing User relation into the Save operation's actor input.
@@ -52,15 +53,13 @@ function actor(profile: Profile) {
 }
 
 /**
- * Persist independent owner, manager and subject account Profiles plus a genuine Survey root owned by the first.
- * Return their actual identities and the universal resource reference without seeding a permission policy.
- * Each case prepares grants through the real writer, so Survey is an extension witness rather than an
- * invented Survey administration route or live normalized feature cutover.
+ * Create a genuine independent Survey root using the file's immutable owner/manager/subject account cohort.
+ * Those actual account/Profile relationships never change in these cases; policy, Group and association facts
+ * remain scoped to fresh per-case roots. Return real identities without seeding any permission decision.
+ * Cases prepare their own grants through the production writer and never share authorization state.
  */
 async function fixture() {
-    const owner = await persistIntegrationProfile();
-    const manager = await persistIntegrationProfile();
-    const subject = await persistIntegrationProfile();
+    const [owner, manager, subject] = actors;
     const root = await getRootRepository(AppDataSource.manager, 'survey').save({id: randomUUID(), owner: {id: owner.id}, title: 'P4 guarded administration'});
     const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: root.id};
     return {owner, manager, subject, resource};
@@ -110,7 +109,14 @@ describe('guarded normalized permission administration', () => {
          * Await actual setup under the unchanged hook budget; cases later create independent roots and source rows.
          * This hook installs no policy, evaluator replacement or normalized runtime activation.
          */
-        async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); }, 300_000);
+        async () => {
+            await withIntegrationDatabaseFixture(async () => {
+                await initializeIntegrationDatabase();
+
+                // Account control is immutable here. Reuse real identities while each case owns fresh resource state.
+                actors = [await persistIntegrationProfile(), await persistIntegrationProfile(), await persistIntegrationProfile()];
+            })();
+        }, 300_000);
     beforeEach(drainIntegrationDatabaseFixtures);
     afterEach(drainIntegrationDatabaseFixtures);
     afterAll(

@@ -9,6 +9,7 @@
 
 import type {
     PermissionQueryAction,
+    PermissionQueryVariantsAction,
     PermissionBatchEvaluationRequest,
     PermissionBatchEvaluationResult,
     PermissionEvaluationRequest,
@@ -25,6 +26,10 @@ import type {
     PermissionPreparedCheck,
     PermissionPreparedRequest,
     PermissionPreparedResult,
+    PermissionPreparedBatchResult,
+    PreparedPermissionMask,
+    PermissionRecipient,
+    PermissionResourceReference,
     PermissionSelectionMask,
     PermissionCompiledSourceStorage,
     PermissionPolicyCache,
@@ -46,7 +51,7 @@ import {readCompiledPermissionSources} from '../../database/services/PermissionS
 import {sameUuid} from '../../../../common/lib/uuid';
 import {createHourlyJob} from '../../lib/jobs';
 import {createPermissionPolicyCache, readPermissionCache} from '../reading/cache';
-import {authorizePermissionQuery} from '../reading/query';
+import {authorizePermissionQuery, authorizePermissionQueryVariants} from '../reading/query';
 import {createPermissionQuery} from '../../database/services/PermissionQueryService';
 import {
     PERMISSION_MAX_COMPILED_BYTES, PERMISSION_RUNTIME_CATALOGUE_KEY, prepareCompiledPermissionMask,
@@ -112,10 +117,7 @@ async function loadPreparedBatchOnManager(manager: EntityManager,
 
     // Read the complete selected package once on this held snapshot before resolving individual requested masks.
     try {
-        const sources = await readCompiledPermissionSources(manager, requests.map(request => request.resource),
-            requests[0]!.recipient.profileId, PERMISSION_MAX_COMPILED_BYTES);
-        if (sources.length !== requests.length) return requests.map(() => ({status: 'failed', reason: 'incomplete'}));
-        return requests.map((request, index) => prepareLoadedPolicy(request, sources[index]));
+        return await readPreparedBatchOnManager(manager, requests);
     } catch (error) {
         if (!isIncompletePermissionSource(error)) throw error;
     }
@@ -133,6 +135,22 @@ async function loadPreparedBatchOnManager(manager: EntityManager,
         }
     }
     return results;
+}
+
+/**
+ * Read one nonempty same-recipient collection through the compiled source owner on its held manager.
+ * Require matching source/result cardinality and validate every complete mask through the existing compiler.
+ * Propagate physical source errors to the caller, which owns all-or-failed output or the existing ordinary
+ * cache's malformed-key isolation. No snapshot, fallback read, cache entry or provenance is created here.
+ */
+async function readPreparedBatchOnManager(manager: EntityManager,
+    requests: readonly PermissionPreparedRequest[]): Promise<PermissionPreparedResult[]> {
+
+    // The source service preserves the unique requested order and validates the whole selected namespace.
+    const sources = await readCompiledPermissionSources(manager, requests.map(request => request.resource),
+        requests[0]!.recipient.profileId, PERMISSION_MAX_COMPILED_BYTES);
+    if (sources.length !== requests.length) return requests.map(() => ({status: 'failed', reason: 'incomplete'}));
+    return requests.map((request, index) => prepareLoadedPolicy(request, sources[index]));
 }
 
 /**
@@ -323,7 +341,7 @@ function dispatchPermissionRead<Value>(read: PermissionFreshRead<Value>): Promis
  */
 async function dispatchPermissionRead<Value>(read: PermissionPreparedRead | PermissionFreshRead<Value>): Promise<PermissionPreparedResult | Value> {
 
-    // Detailed and relational consumers never borrow a prepared boolean or another read's snapshot.
+    // Detailed, relational and manager-bound mask consumers never borrow a cached boolean or another read's snapshot.
     if (read.kind !== 'prepared') return readPermissionCache({mode: 'fresh', load: read.load});
     const captured = read.request;
     const load = () => loadPreparedPolicy(captured);
@@ -349,6 +367,60 @@ async function dispatchPermissionRead<Value>(read: PermissionPreparedRead | Perm
  */
 export async function getPreparedPermissions(request: PermissionPreparedRequest): Promise<PermissionPreparedResult> {
     return dispatchPermissionRead({kind: 'prepared', request: capturePreparedRequest(request), inspection: Object.hasOwn(request, 'localPolicy')});
+}
+
+/**
+ * Resolve complete masks for one recipient and ordered resources on the caller's active snapshot.
+ * Capture the recipient and canonical resource identities before awaiting source work, deduplicate physical
+ * reads, then restore every original position, including UUID aliases. The existing compiled source/compiler
+ * owners validate complete local/Event evidence before any mask collection is returned. One failed source
+ * fails this whole read, without malformed-key retries, another transaction or ordinary process-cache reuse.
+ * The caller owns current Profile control and may expose only its independently authorized output fields.
+ */
+export function getPreparedPermissionBatchOnManager(manager: EntityManager, recipient: PermissionRecipient,
+    resources: readonly PermissionResourceReference[]): Promise<PermissionPreparedBatchResult> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission masks require an active source snapshot');
+    const capturedRecipient = capturePermissionRecipient(recipient);
+    const requested = resources.map(resource => capturePreparedRequest({resource, recipient: capturedRecipient, context: 'ordinary'}));
+
+    // Full masks have no requested subset or context-specific grant. These canonical value keys only
+    // reconnect one operation's deduplicated source rows to its detached ordered input positions.
+    const keys = requested.map(request => JSON.stringify(request.resource));
+    const selected = new Map<string, PermissionPreparedRequest>(keys.map((key, index) => [key, requested[index]!]));
+    return dispatchPermissionRead({kind: 'mask', load: async () => {
+        if (!selected.size) return {status: 'complete', policies: Object.freeze([])} as const;
+        try {
+            const results = await readPreparedBatchOnManager(manager, [...selected.values()]);
+            const policies = new Map<string, PreparedPermissionMask>();
+            for (const [index, key] of [...selected.keys()].entries()) {
+
+                // A malformed frame or missing source cannot become a partial successful output or an
+                // empty mask. Every requested resource must validate before the collection is released.
+                const result = results[index]!;
+                if (result.status !== 'complete') return result;
+                policies.set(key, result.policy);
+            }
+            return Object.freeze({status: 'complete', policies: Object.freeze(keys.map(key => policies.get(key)!))} as const);
+        } catch (error) {
+
+            // Unknown/inconsistent source identity and infrastructure failure retain their distinct
+            // controlled classifications. Neither starts a narrower reread on this held transaction.
+            return {status: 'failed', reason: isIncompletePermissionSource(error) ? 'incomplete' : 'unavailable'} as const;
+        }
+    }});
+}
+
+/**
+ * Resolve one complete mask through the same fresh manager-bound collection owner.
+ * The supplied resource/recipient identify source facts; context supplies no extra grant or cache lease.
+ * Reject an inactive transaction and preserve the collection's controlled failure without opening another
+ * snapshot. A complete immutable mask remains internal permission evidence, never detailed attribution.
+ */
+export async function getPreparedPermissionsOnManager(manager: EntityManager,
+    request: Pick<PermissionPreparedRequest, 'resource' | 'recipient'>): Promise<PermissionPreparedResult> {
+    const result = await getPreparedPermissionBatchOnManager(manager, request.recipient, [request.resource]);
+    if (result.status !== 'complete') return result;
+    return Object.freeze({status: 'complete', policy: result.policies[0]!} as const);
 }
 
 /**
@@ -513,6 +585,23 @@ export async function withPermissionQueryOnManager<T>(manager: EntityManager,
     if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission query requires an active source snapshot');
     const {selections, candidates} = capturePermissionQuery(input, scope);
     return dispatchPermissionRead({kind: 'query', load: () => authorizePermissionQuery(manager, selections, candidates, action)});
+}
+
+/**
+ * Prepare independent authorized relation variants from one captured candidate snapshot.
+ * Require the caller's active manager, then detach each variant's recipient/pairs and the shared scope
+ * before fresh authorization. The query owner validates complete evidence once per Profile, while each
+ * resulting builder keeps its own required mask. Unlike composed selections these variants are not
+ * conjoined; the caller consumes all private builders on this same manager and owns output projection.
+ */
+export async function withPermissionQueryVariantsOnManager<T>(manager: EntityManager,
+    input: readonly PermissionQuerySelection[], scope: PermissionQueryScope,
+    action: PermissionQueryVariantsAction<T>): Promise<PermissionQueryResult<T>> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission query requires an active source snapshot');
+
+    // One synchronous capture prevents later mutation from changing either a variant or its candidate scope.
+    const {selections, candidates} = capturePermissionQuery(input, scope);
+    return dispatchPermissionRead({kind: 'query', load: () => authorizePermissionQueryVariants(manager, selections, candidates, action)});
 }
 
 /**

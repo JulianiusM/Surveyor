@@ -14,7 +14,7 @@ import type {FinanceViewContract} from '../../src/types/shared/ApiSchemas';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {readPermissionEventView, readPermissionEventParticipantsView} from '../../src/backend/modules/event/reading/reading';
 import {randomUUID} from 'node:crypto';
-import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {PermissionCell, PermissionHeaderTarget, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -40,6 +40,7 @@ import {
 } from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
 import {ActivityPlanTextField} from '../../src/backend/modules/database/entities/activity/ActivityPlanTextField';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
@@ -58,6 +59,7 @@ import {
 } from '../../src/backend/modules/invoice/reading/reading';
 import {withPermissionActorRead} from '../../src/backend/modules/permissions/reading/reading';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -550,6 +552,53 @@ describe('permission-scoped source information', () => {
         await expect(readPermissionEventAttachmentCards(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
         await write(event, target, [{...reading, value: 'deny'}, {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'}]);
         await expect(readPermissionEventAttachmentCards(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
+    }));
+
+    /**
+     * Load multiple independently described Packing attachments through the real Event collection API.
+     * Add another readable sibling and require the same SELECT count within one transport batch, while
+     * each card retains its own description decision. Corrupt a sibling's inactive audience frame and
+     * require whole-output unavailability, restoring its exact original bytes before fixture cleanup.
+     */
+    it('batches attachment source work while keeping sibling descriptions and complete evidence independent', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const event = await resource('event', owner);
+        const visible = await resource('packing', owner, event.resourceId);
+        const concealed = await resource('packing', owner, event.resourceId);
+        const target = {kind: 'personal' as const, profileId: viewer.id};
+        await write(event, target, [reading, {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'}]);
+        await write(visible, target, [reading, descriptions]);
+        await write(concealed, target, [reading, {...descriptions, value: 'deny'}]);
+        const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+        try {
+            const before = await readPermissionEventAttachmentCards(event.resourceId, session(viewer));
+            const beforeCount = queries.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/iu.test(sql)).length;
+            expect(before.find(card => card.resource.resourceId === visible.resourceId)?.description).toBe('Private root description');
+            expect(Object.hasOwn(before.find(card => card.resource.resourceId === concealed.resourceId)!, 'description')).toBe(false);
+
+            // Increasing this same actual family within its transport bound must not add one source graph read per child.
+            const added = await resource('packing', owner, event.resourceId);
+            await write(added, target, [reading, descriptions]);
+            queries.mockClear();
+            const after = await readPermissionEventAttachmentCards(event.resourceId, session(viewer));
+            expect(queries.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/iu.test(sql))).toHaveLength(beforeCount);
+            expect(after.map(card => card.resource.resourceId).sort()).toEqual([visible, concealed, added].map(reference => reference.resourceId).sort());
+            expect(after.find(card => card.resource.resourceId === added.resourceId)?.description).toBe('Private root description');
+            expect(Object.hasOwn(after.find(card => card.resource.resourceId === concealed.resourceId)!, 'description')).toBe(false);
+
+            // Complete source evidence still includes inactive audience frames, even after SQL has admitted each child's Read.
+            const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+            const original = inlinePolicyData('packing');
+            const corrupt = await repository.save({...concealed, audience: 'guest', policyData: {...original, layout: 'invalid-layout'}});
+            try {
+                await expect(readPermissionEventAttachmentCards(event.resourceId, session(viewer))).rejects.toMatchObject({status: 503});
+            } finally {
+                await repository.update(corrupt.id, {policyData: original});
+            }
+        } finally {
+            queries.mockRestore();
+        }
     }));
 
     /**

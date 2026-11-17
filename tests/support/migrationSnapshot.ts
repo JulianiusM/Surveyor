@@ -10,7 +10,38 @@
 
 import type {TestNamedRow, TestValueCallback} from '../../src/types/tests/TestTypes';
 import type {MigrationSnapshotSnapshotMigrationDatabaseNameType} from '../../src/types/tests/TestMigrationTypes';
-import type {QueryRunner} from 'typeorm';
+import type {IdColumnMetadata, MigrationColumnStorage} from '../../src/types/server/MigrationTypes';
+import type {DataSourceOptions, QueryRunner} from 'typeorm';
+
+/**
+ * Render the two owned resource-type fixtures without turning MySQL's displayed default collation into explicit charset DDL.
+ * Require the captured table default to agree with separately observed physical defaults and the original column storage.
+ * Only the exact implicit varchar(32) NOT NULL clause may inherit that default; explicit charsets and unknown attributes stay verbatim.
+ * Return DDL only: raw snapshots, refusal comparisons and recovered-schema comparison retain their separate unchanged contracts.
+ */
+export function replayFixtureImplicitResourceType(definition: string, original: MigrationColumnStorage,
+    tableEncoding: Pick<IdColumnMetadata, 'characterSet' | 'collation'>, engine: DataSourceOptions['type']): string {
+    if (engine !== 'mysql') return definition;
+    const lines = definition.split('\n');
+    const columns = lines.map((line, index) => ({line, index})).filter(({line}) => /^\s*`resource_type` /u.test(line));
+    if (columns.length !== 1) throw new Error('Expected one captured fixture resource-type column');
+    const column = columns[0]!;
+    const implicit = /^(\s*`resource_type` varchar\(32\)) COLLATE ([A-Za-z0-9_]+)( NOT NULL,?)$/u.exec(column.line);
+    if (!implicit) return definition;
+
+    // SHOW CREATE can display an implicit default COLLATE. Replaying it explicitly changes MySQL's serialization flag.
+    const defaults = /\bDEFAULT CHARSET=([A-Za-z0-9_]+) COLLATE=([A-Za-z0-9_]+)(?: |$)/u.exec(lines.at(-1)!);
+    if (!defaults || defaults[1] !== tableEncoding.characterSet || defaults[2] !== tableEncoding.collation) {
+        throw new Error('Captured fixture table defaults differ from physical metadata');
+    }
+    if (original.columnType !== 'varchar(32)' || original.isNullable || original.extra || original.defaultValue !== null
+        || original.characterSet !== tableEncoding.characterSet || original.collation !== tableEncoding.collation
+        || implicit[2] !== original.collation) return definition;
+
+    // Remove only this proven redundant token from replay SQL; every other native line and attribute remains exact.
+    lines[column.index] = implicit[1]! + implicit[3]!;
+    return lines.join('\n');
+}
 
 /**
  * Read the supplied table's primary-key columns in their real SQL index order.
@@ -91,4 +122,21 @@ export async function snapshotMigrationDatabase(runner: QueryRunner, includeTabl
             triggers: triggers.filter(trigger => trigger.tableName === name).map(trigger => JSON.stringify(migrationValue(trigger)))});
     }
     return snapshot;
+}
+
+/**
+ * Compare explicitly reconstructed recovery schemas without treating independent index declaration order as data.
+ * Preserve complete rows, triggers and ordered nonindex SHOW CREATE clauses. Only secondary KEY declarations are
+ * compared as a multiset, retaining each name, compound column order, prefix, option and duplicate occurrence.
+ * Return a detached comparison projection; raw snapshots and ordinary refusal comparisons remain unchanged.
+ */
+export function comparableMigrationRecoverySnapshot(snapshot: Awaited<ReturnType<typeof snapshotMigrationDatabase>>) {
+    return snapshot.map(table => {
+        const lines = table.definition.split('\n');
+        const secondaryKey = /^\s*(?:UNIQUE )?KEY /u;
+
+        // Restoring an FK can reorder its supporting secondary index. PRIMARY and FK clauses remain ordered evidence.
+        return {...table, definition: lines.filter(line => !secondaryKey.test(line)).join('\n'),
+            secondaryIndexes: lines.filter(line => secondaryKey.test(line)).sort()};
+    });
 }

@@ -18,7 +18,7 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {
     closeIntegrationDatabase, connectIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture,
 } from '../support/database';
-import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {comparableMigrationRecoverySnapshot, snapshotMigrationDatabase} from '../support/migrationSnapshot';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 
 const migration = new CanonicalUuidPermissionStorage1794787200000();
@@ -394,7 +394,8 @@ describe('one-shot canonical UUID migration', {timeout: 60_000}, () => {
         const removed = saved.foreignKeys.find(({table, key}) => droppedStatement === `ALTER TABLE \`${table}\` DROP FOREIGN KEY \`${key.name}\``);
         if (!removed) throw new Error('Fixture could not identify the committed DROP in the original schema manifest');
         await restoreFixtureForeignKey(removed);
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        expect(comparableMigrationRecoverySnapshot(await snapshotMigrationDatabase(runner)))
+            .toEqual(comparableMigrationRecoverySnapshot(before));
         expect(await readFile(manifest, 'utf8')).toBe(originalManifest);
     }));
 

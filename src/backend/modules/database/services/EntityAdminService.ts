@@ -40,7 +40,6 @@ import {EventRegistration} from '../entities/event/EventRegistration';
 import {Event} from '../entities/event/Event';
 import {PackingList} from '../entities/packing/PackingList';
 import {getEventParticipationQuery, getEventRegistrationSourceQuery, lockEvent} from './EventService';
-import {sqlCoercibleText} from '../utils/textComparison';
 import {composedSubquery} from './QueryCompositionService';
 
 import type {ProfileReferenceFact} from '../../../../types/server/UserTypes';
@@ -710,10 +709,8 @@ function permissionAccessReader(references: readonly PermissionResourceReference
     return read;
 }
 
-const COMPILED_READ_SEED = 'compiledReadSeed';
-const COMPILED_REQUEST_KEYS = 'compiledRequestedKeys';
 const COMPILED_REQUEST_ROOTS = 'compiledRequestedRoots';
-const COMPILED_SOURCE_KEYS = 'compiledSourceKeys';
+const COMPILED_ASSOCIATED_EVENTS = 'compiledAssociatedEvents';
 const COMPILED_TEMPLATE_RESOURCE_UUID = '11111111-1111-4111-8111-111111111111';
 const COMPILED_TEMPLATE_PROFILE = 'aAaAaAaA-aAaA-4aAa-8aAa-aAaAaAaAaAaA';
 const compiledReadTemplates = new WeakMap<EntityManager['dataSource'], Map<string, PermissionCompiledReadTemplate>>();
@@ -743,81 +740,103 @@ function compiledReadProjection(query: SelectQueryBuilder<ObjectLiteral>, kind: 
     return query;
 }
 
-/** Bind the actual root's scalar relationships through canonical indexed UUID columns. */
+/** Bind a nonempty admitted UUID selection without expanding one query branch per identity.
+ * Singleton syntax keeps scalar template slots; batches use the same column's native IN predicate. */
+function compiledUuidSelection(query: SelectQueryBuilder<ObjectLiteral>, column: string,
+    ids: readonly string[], parameter: string): string {
+    if (!ids.length) throw new TypeError('A nonempty compiled UUID scope is required');
+    query.setParameter(parameter, ids.length === 1 ? ids[0] : [...ids]);
+    return ids.length === 1 ? `${column} = :${parameter}` : `${column} IN (:...${parameter})`;
+}
+
+/** Read one requested host or its actual associated Event through native indexed UUID columns.
+ * Root identities supply their own scope projection; absent requested roots remain represented by the caller's input inventory. */
 function compiledRootQuery(manager: EntityManager, type: PermissionResourceReference['resourceType'],
-    relation: string, ids?: readonly string[]): SelectQueryBuilder<ObjectLiteral> {
+    ids?: readonly string[]): SelectQueryBuilder<ObjectLiteral> {
     const repository = getRootRepository(manager, type);
     const query = repository.createQueryBuilder('compiledRoot') as SelectQueryBuilder<ObjectLiteral>;
-    const key = "(sourceKey.resourceKey)";
-    query.innerJoin(relation, 'sourceKey', 'sourceKey.resourceType = :compiledRootType AND '
-        + `(compiledRoot.id = ${key})`)
-        .setParameter('compiledRootType', type);
+    query.setParameter('compiledRootType', type);
 
-    // Explicit requested IDs retain the existing native indexed root predicate. Associated
-    // Event IDs come from the real relationship in the same statement, never another snapshot.
-    if (ids) query.where(rootIdentityWhere(ids));
+    // Requested keys form one bounded host selection. Associated Event keys come only from the real
+    // selected roots in this same statement, including missing parents as separate caller-visible facts.
+    if (ids) query.where(compiledUuidSelection(query, 'compiledRoot.id', ids, 'compiledRootIds'));
+    else query.innerJoin(COMPILED_ASSOCIATED_EVENTS, 'associatedEvent', 'compiledRoot.id = associatedEvent.resourceKey');
     const eventColumn = getRootEventColumn(manager, type);
     return compiledReadProjection(query, 'root', {
-        scopeType: 'sourceKey.resourceType', scopeId: key, resourceType: ':compiledRootType',
+        scopeType: ':compiledRootType', scopeId: '(compiledRoot.id)', resourceType: ':compiledRootType',
         resourceId: "(compiledRoot.id)", ownerProfileId: "(compiledRoot.owner_id)",
         eventId: eventColumn ? `(compiledRoot.${manager.dataSource.driver.escape(eventColumn)})` : 'NULL',
     });
 }
 
-/** Add canonical local UUID keys and actual associated Event keys to one statement. */
+/** Add one root branch per requested host and one deduplicated actual Event relationship relation.
+ * Request cardinality affects only native bound IN values, never a literal UNION tree. No source read executes here. */
 function attachCompiledReadScope(query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager,
     references: readonly PermissionResourceReference[], includesAssociatedEvents: boolean): void {
-    const first = references[0]!;
-
-    // COUNT over an impossible predicate supplies one seed even when the requested root table is empty.
-    // No permission absence can accidentally suppress the statement's independent identity evidence.
-    const seed = getRootRepository(manager, first.resourceType).createQueryBuilder('compiledSeed').select('COUNT(*)', 'seed').where('0');
-    query.addCommonTableExpression(seed, COMPILED_READ_SEED);
-    const keyRows = references.map(reference => manager.createQueryBuilder().select(':compiledType', 'resourceType')
-        .addSelect('CAST(:compiledId AS CHAR(36) CHARACTER SET ascii) COLLATE ascii_general_ci', 'resourceKey').from(COMPILED_READ_SEED, 'seed')
-        .setParameters({compiledType: reference.resourceType, compiledId: reference.resourceId}));
-    query.addCommonTableExpression(keyRows.map(row => composedSubquery(query, row, 'requestedKey')).join(' UNION ALL '), COMPILED_REQUEST_KEYS);
     const rootRows: string[] = [];
     for (const group of groupByUuid(references, reference => reference.resourceType).values()) {
-        rootRows.push(composedSubquery(query, compiledRootQuery(manager, group[0]!.resourceType, COMPILED_REQUEST_KEYS,
+        rootRows.push(composedSubquery(query, compiledRootQuery(manager, group[0]!.resourceType,
             group.map(reference => reference.resourceId)), 'requestedRoot'));
     }
 
-    // UNION ALL preserves actual root rows without an optimizer-specific recursive branch.
+    // Policy scope below independently includes requested keys, even when their root is missing.
+    // This CTE therefore contains actual root facts only, without turning orphan policies into absence.
     query.addCommonTableExpression(rootRows.join(' UNION ALL '), COMPILED_REQUEST_ROOTS);
-    const requested = manager.createQueryBuilder().select('requested.resourceType', 'resourceType')
-        .addSelect('requested.resourceKey', 'resourceKey').from(COMPILED_REQUEST_KEYS, 'requested');
-    if (!includesAssociatedEvents) {
+    if (!includesAssociatedEvents) return;
+    const associated = manager.createQueryBuilder().select('requested.eventId', 'resourceKey').distinct(true)
+        .from(COMPILED_REQUEST_ROOTS, 'requested').where('requested.eventId IS NOT NULL AND CHAR_LENGTH(requested.eventId) > 0');
 
-        // Without an Event relationship in the selected host metadata, actual requested
-        // roots are the whole source scope. Keep each requested key once.
-        query.addCommonTableExpression(composedSubquery(query, requested.distinct(true), 'localKey'), COMPILED_SOURCE_KEYS);
-        return;
-    }
-    const associated = manager.createQueryBuilder().select(':compiledEventType', 'resourceType')
-        .addSelect('requested.eventId', 'resourceKey')
-        .from(COMPILED_REQUEST_ROOTS, 'requested').where('requested.eventId IS NOT NULL AND CHAR_LENGTH(requested.eventId) > 0')
-        .setParameter('compiledEventType', 'event');
-
-    // Shared Events contribute one source even when several selected roots refer to them.
-    query.addCommonTableExpression(composedSubquery(query, requested, 'localKey') + ' UNION '
-        + composedSubquery(query, associated, 'associatedKey'), COMPILED_SOURCE_KEYS);
+    // Shared Events contribute one source even when several selected roots refer to them. A dangling
+    // relationship remains a selected key, so its missing parent is not confused with a standalone root.
+    query.addCommonTableExpression(associated, COMPILED_ASSOCIATED_EVENTS);
 }
 
-/** Select one physical policy/acceptance family against each actual logical source reference. */
+/** Return the same statement's actual associated Event IDs as a composed ORM subquery. */
+function compiledAssociatedEventSelection(query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager): string {
+    const associated = manager.createQueryBuilder().select('associatedEvent.resourceKey')
+        .from(COMPILED_ASSOCIATED_EVENTS, 'associatedEvent');
+    return composedSubquery(query, associated, 'associatedScope');
+}
+
+/** Apply paired host/UUID selections and return the expected canonical host independently from stored type text.
+ * Missing roots do not hide their selected policy rows; malformed type/UUID evidence still reaches the existing decoder. */
+function compiledPolicyScope(query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager,
+    references: readonly PermissionResourceReference[], includesAssociatedEvents: boolean): string {
+    const expectedTypes: string[] = [];
+    const alternatives: string[] = [];
+    for (const [index, group] of [...groupByUuid(references, reference => reference.resourceType).values()].entries()) {
+        const parameter = `compiledScopeType${index}`;
+        query.setParameter(parameter, group[0]!.resourceType);
+        const ids = compiledUuidSelection(query, 'compiledPolicy.resource_id', group.map(reference => reference.resourceId), `compiledScopeIds${index}`);
+        alternatives.push(`(compiledPolicy.resource_type = :${parameter} AND ${ids})`);
+        expectedTypes.push(`WHEN compiledPolicy.resource_type = :${parameter} THEN :${parameter}`);
+    }
+    if (includesAssociatedEvents) {
+        query.setParameter('compiledEventType', 'event');
+        alternatives.push('(compiledPolicy.resource_type = :compiledEventType AND compiledPolicy.resource_id IN '
+            + compiledAssociatedEventSelection(query, manager) + ')');
+        expectedTypes.push('WHEN compiledPolicy.resource_type = :compiledEventType THEN :compiledEventType');
+    }
+
+    // Each actual policy row is read once even when requested directly and inherited through a child.
+    // The expected host remains a bound canonical value; actual resource_type is transported separately.
+    query.andWhere(`(${alternatives.join(' OR ')})`);
+    return `(CASE ${expectedTypes.join(' ')} ELSE NULL END)`;
+}
+
+/** Select one physical policy/acceptance family within the complete requested and actual Event scopes. */
 function compiledPolicyQuery(manager: EntityManager, kind: PermissionCompiledSourceKind,
+    references: readonly PermissionResourceReference[], includesAssociatedEvents: boolean,
     recipient: string | null, maxCompiledBytes: number): SelectQueryBuilder<ObjectLiteral> {
     const entity = kind === 'personal' ? PermissionPersonalPolicy : kind === 'audience' ? PermissionAudiencePolicy
         : kind === 'group' ? PermissionGroup : PermissionAcceptance;
     const query = manager.getRepository(entity).createQueryBuilder('compiledPolicy') as SelectQueryBuilder<ObjectLiteral>;
-    const key = "(sourceKey.resourceKey)";
-    query.innerJoin(COMPILED_SOURCE_KEYS, 'sourceKey', `compiledPolicy.resource_type = ${sqlCoercibleText('sourceKey.resourceType')} AND `
-        + `(compiledPolicy.resource_id = ${key})`);
+    const expectedType = compiledPolicyScope(query, manager, references, includesAssociatedEvents);
     if (kind === 'personal') query.andWhere("(compiledPolicy.profile_id = :compiledRecipient)", {compiledRecipient: recipient});
     if (kind === 'group') query.innerJoin(PermissionGroupMember, 'compiledMember', 'compiledMember.group_id = compiledPolicy.id')
         .andWhere("(compiledMember.profile_id = :compiledRecipient)", {compiledRecipient: recipient});
     const fields: Partial<Record<keyof PermissionCompiledSourceRow, string>> = {
-        scopeType: 'sourceKey.resourceType', scopeId: key, resourceType: compiledReadText('compiledPolicy.resource_type'),
+        scopeType: expectedType, scopeId: '(compiledPolicy.resource_id)', resourceType: compiledReadText('compiledPolicy.resource_type'),
         resourceId: "(compiledPolicy.resource_id)",
         groupId: kind === 'group' ? "(compiledPolicy.id)" : 'NULL',
         profileId: kind === 'personal' ? "(compiledPolicy.profile_id)"
@@ -841,22 +860,30 @@ function compiledPolicyQuery(manager: EntityManager, kind: PermissionCompiledSou
     return compiledReadProjection(query, kind, fields);
 }
 
+/** Restrict Event evidence to directly requested Events or actual relationships, without loading another snapshot. */
+function compiledEventScope(query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager, column: string,
+    references: readonly PermissionResourceReference[], includesAssociatedEvents: boolean): void {
+    const ids = references.filter(reference => reference.resourceType === 'event').map(reference => reference.resourceId);
+    const alternatives: string[] = [];
+    if (ids.length) alternatives.push(compiledUuidSelection(query, column, ids, 'compiledEventIds'));
+    if (includesAssociatedEvents) alternatives.push(`${column} IN ${compiledAssociatedEventSelection(query, manager)}`);
+    query.andWhere(`(${alternatives.join(' OR ')})`);
+}
+
 /** Reuse the actual User/Event source queries; raw registration candidates remain distinct from participation. */
-function compiledIdentityQueries(manager: EntityManager, profileId: string, includesEventSources: boolean): SelectQueryBuilder<ObjectLiteral>[] {
+function compiledIdentityQueries(manager: EntityManager, profileId: string,
+    references: readonly PermissionResourceReference[], includesAssociatedEvents: boolean): SelectQueryBuilder<ObjectLiteral>[] {
 
     // Recipient admission is checked by the caller; reads add no Profile existence requirement.
-    if (!includesEventSources) return [];
+    if (!includesAssociatedEvents && !references.some(reference => reference.resourceType === 'event')) return [];
     const registered = getEventRegistrationSourceQuery(profileId, manager) as SelectQueryBuilder<ObjectLiteral>;
-    const key = "(sourceKey.resourceKey)";
 
     // Raw registration evidence stays within the selected canonical Event set.
     // Validate its attribution after all transport chunks have been folded.
-    registered.innerJoin(COMPILED_SOURCE_KEYS, 'sourceKey', "sourceKey.resourceType = 'event' AND "
-        + `(registration.event_id = ${key})`);
+    compiledEventScope(registered, manager, 'registration.event_id', references, includesAssociatedEvents);
     compiledReadProjection(registered, 'registration', {profileId: "(registration.profile_id)", resourceId: "(registration.event_id)"});
     const participation = getEventParticipationQuery(profileId, manager) as SelectQueryBuilder<ObjectLiteral>;
-    participation.innerJoin(COMPILED_SOURCE_KEYS, 'sourceKey', "sourceKey.resourceType = 'event' AND "
-        + `(event.id = ${key})`);
+    compiledEventScope(participation, manager, 'event.id', references, includesAssociatedEvents);
     compiledReadProjection(participation, 'participant', {resourceId: "(event.id)"});
     return [registered, participation];
 }
@@ -866,20 +893,19 @@ function compiledSourceQuery(manager: EntityManager, references: readonly Permis
     profileId: string | null, maxCompiledBytes: number): SelectQueryBuilder<ObjectLiteral> {
     const query = manager.createQueryBuilder();
     const includesAssociatedEvents = references.some(reference => getRootEventColumn(manager, reference.resourceType) !== null);
-    const includesEventSources = includesAssociatedEvents || references.some(reference => reference.resourceType === 'event');
     attachCompiledReadScope(query, manager, references, includesAssociatedEvents);
     const localRoots = manager.createQueryBuilder().select('localRoot.*').from(COMPILED_REQUEST_ROOTS, 'localRoot');
     const branches = [localRoots];
 
     // Requested Event roots already supplied their complete physical identity proof.
     // Only relationship-capable hosts can add a different Event source to that scope.
-    if (includesAssociatedEvents) branches.push(compiledRootQuery(manager, 'event', COMPILED_SOURCE_KEYS));
+    if (includesAssociatedEvents) branches.push(compiledRootQuery(manager, 'event'));
     const recipient = profileId ? uuidKey(profileId) : null;
     for (const kind of ['personal', 'audience', 'group', 'accepted'] as const) {
         if (!recipient && (kind === 'personal' || kind === 'group')) continue;
-        branches.push(compiledPolicyQuery(manager, kind, recipient, maxCompiledBytes));
+        branches.push(compiledPolicyQuery(manager, kind, references, includesAssociatedEvents, recipient, maxCompiledBytes));
     }
-    if (profileId) branches.push(...compiledIdentityQueries(manager, profileId, includesEventSources));
+    if (profileId) branches.push(...compiledIdentityQueries(manager, profileId, references, includesAssociatedEvents));
     const union = branches.map(branch => composedSubquery(query, branch, 'compiledSource')).join(' UNION ALL ');
     return query.select('source.*').from(`(${union})`, 'source');
 }
@@ -999,7 +1025,7 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
     const roots = new Map<string, PermissionCompiledSourceRow>();
     for (const row of rows) {
         if (row.kind !== 'root') continue;
-        if (!row.scopeType || row.scopeId === null || row.resourceId === null
+        if (!row.scopeType || !isUuidIdentity(row.scopeId) || !isUuidIdentity(row.resourceId)
             || !sameUuid(row.resourceId, row.scopeId)) {
             throw new RootIdentityScopeError();
         }
@@ -1021,7 +1047,7 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
     const accepted = new Set<string>();
     for (const row of rows) {
         if (!['personal', 'audience', 'group', 'accepted'].includes(row.kind)) continue;
-        if (!row.scopeType || row.scopeId === null || row.resourceType !== row.scopeType || row.resourceId === null
+        if (!row.scopeType || !isUuidIdentity(row.scopeId) || row.resourceType !== row.scopeType || !isUuidIdentity(row.resourceId)
             || !sameUuid(row.resourceId, row.scopeId)) throw new PermissionStorageScopeError();
         const ref = normalizePermissionResource({resourceType: row.scopeType as PermissionResourceReference['resourceType'], resourceId: row.scopeId});
         const key = permissionResourceKey(ref);

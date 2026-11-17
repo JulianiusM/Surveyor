@@ -5,14 +5,14 @@
  * before reads because it cannot reconstruct original UUID source spelling and schema after later writes.
  */
 import type {PermissionStorageMigrationMode, PermissionStorageMigrationCount} from '../../src/types/tests/TestMigrationTypes';
-import type {MigrationCheckMetadata} from '../../src/types/server/MigrationTypes';
+import type {IdColumnMetadata, MigrationCheckMetadata} from '../../src/types/server/MigrationTypes';
 import type {QueryRunner, TableColumn} from 'typeorm';
 import {QueryFailedError, TableForeignKey, TableIndex} from 'typeorm';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {CanonicalUuidPermissionStorage1794787200000} from '../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {getMigrationColumnEncoding} from '../../src/backend/modules/database/utils/migrations/columns';
+import {getMigrationColumnEncoding, getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
@@ -28,7 +28,7 @@ import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
-import {readPrimaryKeyColumns, snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {readPrimaryKeyColumns, replayFixtureImplicitResourceType, snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 const migration = new CanonicalUuidPermissionStorage1794787200000();
 const permissionTables = ['permission_personal_policies', 'permission_audience_policies', 'permission_groups',
@@ -773,6 +773,13 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         expect(acceptance).toBeDefined();
         expect(acceptance!.rows).toEqual([]);
         expect(acceptance!.triggers).toEqual([]);
+        const acceptanceStorage = (await getMigrationColumnStorage(runner, 'permission_acceptances', 'resource_type'))!;
+        const defaults = await runner.query(`SELECT c.CHARACTER_SET_NAME AS characterSet, t.TABLE_COLLATION AS collation
+            FROM information_schema.TABLES t JOIN information_schema.COLLATIONS c ON c.COLLATION_NAME = t.TABLE_COLLATION
+            WHERE t.TABLE_SCHEMA = DATABASE() AND BINARY t.TABLE_NAME = BINARY ?`, ['permission_acceptances']) as Array<Pick<IdColumnMetadata, 'characterSet' | 'collation'>>;
+        expect(defaults).toHaveLength(1);
+        const acceptanceReplay = replayFixtureImplicitResourceType(acceptance!.definition, acceptanceStorage,
+            defaults[0]!, runner.dataSource.options.type);
         const encoding = await getMigrationColumnEncoding(runner, 'permission_groups', 'resource_type');
         expect(encoding!.characterSet).toMatch(/^[A-Za-z0-9_]+$/u);
         expect(encoding!.collation).toMatch(/^[A-Za-z0-9_]+$/u);
@@ -809,7 +816,8 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                 expect(await runner.query('SELECT 1 FROM permission_acceptances LIMIT 1')).toEqual([]);
                 await runner.query('DROP TABLE permission_acceptances');
             }
-            await runner.query(acceptance!.definition!);
+            await runner.query(acceptanceReplay);
+            expect(await getMigrationColumnStorage(runner, 'permission_acceptances', 'resource_type')).toEqual(acceptanceStorage);
             expect(await fixtureColumnDefinition('permission_groups', 'resource_id')).toBe(originalDefinition);
             expect(await permissionFixtureSnapshot()).toEqual(original);
         }

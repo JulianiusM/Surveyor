@@ -9,7 +9,7 @@
 
 
 import type {EntityCardContract, OverviewRegionContract} from '../../../../types/shared/ApiSchemas';
-import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
+import type {EntityManager} from 'typeorm';
 import type {PermissionDiscoveryRequest, PermissionOverviewRelations, PermissionOverviewResult, PermissionRecipient} from '../../../../types/server/PermissionTypes';
 
 import type {EntityType} from '../../../../types/shared/UtilityTypes';
@@ -19,7 +19,7 @@ import {archiveKey} from '../../archive/policy';
 import {getPermissionOverviewPages, permissionOverviewScope} from '../../database/services/UserService';
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
-import {withPermissionQueryOnManager} from '../evaluation/evaluator';
+import {withPermissionQueryVariantsOnManager} from '../evaluation/evaluator';
 import {withPermissionActorRead} from '../reading/reading';
 import {presentEntityCard} from '../../lib/presentation/entityCards';
 import {presentOverviewRegion} from '../../overview/presentation';
@@ -56,28 +56,33 @@ function captureNavigation(queries: readonly OverviewQuery[]): readonly Overview
 }
 
 /**
- * Prepare one complete authorized Overview relation for a supplied host, recipient and candidate collections.
- * The held manager retains the caller's snapshot. Ordinary resource Read is always required;
- * description=true additionally requires description Read for information-aware search. Return
- * the authorized ID query without executing the final collection read. Missing Profile identity
- * throws TypeError; failed source evaluation becomes APIError 503 rather than an empty relation.
+ * Prepare independent ordinary and description Overview relations for one host's candidate collections.
+ * The existing query owner captures that candidate scope once and validates its complete source
+ * vocabulary once on the caller's held snapshot. Description adds its own Read prerequisite rather
+ * than narrowing ordinary cards. Missing Profile identity throws; failed source evaluation becomes
+ * APIError 503 before either relation can reach later search, counts or pagination.
  */
-async function readRelation(manager: EntityManager, recipient: PermissionRecipient, collections: readonly OverviewCollection[],
-    type: EntityType, description: boolean): Promise<SelectQueryBuilder<ObjectLiteral>> {
+async function readRelations(manager: EntityManager, recipient: PermissionRecipient, collections: readonly OverviewCollection[],
+    type: EntityType) {
     if (!recipient.profileId) throw new TypeError('Discovery relations require an admitted Profile');
     const requiredPairs = [{capability: 'resource.read', responsibility: 'use'}] as const;
-    const result = await withPermissionQueryOnManager(manager, {resourceType: type, recipient, context: 'ordinary',
-        requiredPairs: description ? [...requiredPairs, {capability: 'description.read', responsibility: 'use'}] : requiredPairs},
+    const ordinary = {resourceType: type, recipient, context: 'ordinary' as const, requiredPairs};
+
+    // Both masks inspect the identical complete source scope; their result relations remain independent.
+    const result = await withPermissionQueryVariantsOnManager(manager, [ordinary,
+        {...ordinary, requiredPairs: [...requiredPairs, {capability: 'description.read', responsibility: 'use'}]}],
     permissionOverviewScope(manager, recipient.profileId, collections, type),
 
     /**
-     * Retain the evaluator's authorized query as an ID-only relation for later Overview composition.
-     * The supplied query keeps its permission predicates/parameters; selecting its own alias ID avoids
-     * projecting private source columns. Return that builder for the same held manager, without
-     * executing search, counts or pagination before authorization has constrained the candidates.
+     * Retain each independently authorized variant as an ID-only relation for this Overview operation.
+     * Input order binds the ordinary and additional-description masks to their existing DBAL roles.
+     * Each builder keeps its own private permission join and parameters; no source body, validation
+     * handle, shared mutable mask or collection result is returned from this preparation callback.
      */
-    async function retainAuthorizedRelation(query) {
-        return query.select(`${query.alias}.id`, 'id');
+    async function retainAuthorizedRelations(queries) {
+        const [read, description] = queries;
+        return {read: read!.select(`${read!.alias}.id`, 'id'),
+            description: description!.select(`${description!.alias}.id`, 'id')};
     });
     if (result.status !== 'complete') throw new APIError('Overview permission source unavailable', {}, 503);
     return result.value;
@@ -92,23 +97,12 @@ async function readRelation(manager: EntityManager, recipient: PermissionRecipie
 async function overviewRelations(manager: EntityManager, recipient: PermissionRecipient,
     collections: readonly OverviewCollection[]): Promise<PermissionOverviewRelations> {
 
-    /**
-     * Prepare both authorized relation variants for the supplied Overview resource type.
-     * Use the enclosing manager, admitted recipient and captured collections, awaiting ordinary Read
-     * before its additional description relation on the same connection. Return the two builders
-     * without parallel connection use, collection execution or independent actor admission.
-     */
-    async function relations(type: EntityType) {
-        return {read: await readRelation(manager, recipient, collections, type, false),
-            description: await readRelation(manager, recipient, collections, type, true)};
-    }
-
     // One connection owns these relation preparations; do not parallelize the per-kind reads.
-    const survey = await relations('survey');
-    const activity = await relations('activity');
-    const packing = await relations('packing');
-    const drivers = await relations('drivers');
-    const event = await relations('event');
+    const survey = await readRelations(manager, recipient, collections, 'survey');
+    const activity = await readRelations(manager, recipient, collections, 'activity');
+    const packing = await readRelations(manager, recipient, collections, 'packing');
+    const drivers = await readRelations(manager, recipient, collections, 'drivers');
+    const event = await readRelations(manager, recipient, collections, 'event');
     return {read: {survey: survey.read, activity: activity.read, packing: packing.read, drivers: drivers.read, event: event.read},
         description: {survey: survey.description, activity: activity.description, packing: packing.description,
             drivers: drivers.description, event: event.description}};

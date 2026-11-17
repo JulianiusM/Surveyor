@@ -950,7 +950,7 @@ export interface PermissionPreparedRead {
 
 /** The evaluator owns a fresh loader's capture/snapshot; the cache boundary never interprets its result. */
 export interface PermissionFreshRead<Value> {
-    readonly kind: 'detailed' | 'query';
+    readonly kind: 'detailed' | 'query' | 'mask';
 
     /** Execute this evaluator-captured fresh request directly; no ordinary-result cache key or retained authority is introduced. */
     readonly load: () => Promise<Value>;
@@ -1082,6 +1082,10 @@ export interface PermissionSelectionMask {
 /** A complete ordinary mask or controlled source failure, without exposing detailed policy cells or protected winning-source identities. */
 export type PermissionPreparedResult = {readonly status: 'complete'; readonly policy: PreparedPermissionMask}
     | {readonly status: 'failed'; readonly reason: 'unavailable' | 'incomplete'};
+
+/** Fresh masks for one held recipient/resource collection; any failed source prevents partial successful output. */
+export type PermissionPreparedBatchResult = {readonly status: 'complete'; readonly policies: readonly PreparedPermissionMask[]}
+    | {readonly status: 'failed'; readonly reason: PermissionReadFailureReason};
 
 /** The finite requested-selection boolean from a complete prepared mask, or explicit failure before a boolean can be trusted. */
 export type PermissionCheckResult = {readonly status: 'complete'; readonly allowed: boolean}
@@ -1506,6 +1510,9 @@ export type PermissionQueryIntegrityRow = {invalidIdentity: string | number; inv
 
 /** Consume the private authorized relation on its held manager after complete source preflight; callback programming failures retain rejection. */
 export type PermissionQueryAction<T> = (query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager) => Promise<T>;
+
+/** Consume independently authorized same-scope mask variants in input order on their one held snapshot. */
+export type PermissionQueryVariantsAction<T> = (queries: readonly SelectQueryBuilder<ObjectLiteral>[], manager: EntityManager) => Promise<T>;
 
 /** Private relational local/Event source tags, distinct from browser-visible provenance or actual resource identity. */
 export type PermissionQuerySourceOrigin = 'l' | 'e';

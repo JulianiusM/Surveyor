@@ -29,7 +29,8 @@ import {getRootRepository} from '../../src/backend/modules/database/services/Ent
 import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
 import {
     checkPermissions, closePermissionPolicyCache, createPermissionCheck, evaluatePermissionBatch,
-    evaluatePermissions, getPermissionPolicyCacheStats, getPreparedPermissions, withPermissionQuery,
+    evaluatePermissions, getPermissionPolicyCacheStats, getPreparedPermissions, getPreparedPermissionsOnManager,
+    getPreparedPermissionBatchOnManager, withPermissionQuery,
 } from '../../src/backend/modules/permissions/evaluation/evaluator';
 import * as cacheBoundary from '../../src/backend/modules/permissions/reading/cache';
 import {PERMISSION_WORD_COUNT, preparedPermissionsAllow} from '../../src/backend/modules/permissions/evaluation/compilation';
@@ -289,6 +290,95 @@ describe('ordinary prepared permission evaluation',
             } finally {
                 queries.mockRestore();
             }
+        }));
+
+        /**
+         * Warm one ordinary mask, then change description authority and read ordered aliases through a real held manager.
+         * Require fresh denied description despite the warm Allow, preserve captured duplicate positions and reject an
+         * inactive manager. Commit another change independently while the read snapshot stays pinned; its point mask
+         * must retain the old denial, while a later snapshot observes the new Allow without changing the process cache.
+         */
+        it('keeps manager-bound masks fresh, ordered and coherent without borrowing ordinary cached authority', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const actor = await persistIntegrationProfile();
+            const first = await resource('packing', owner.id);
+            const second = await resource('packing', owner.id);
+            const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: actor.id};
+            await policy(first, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}, {...description, value: 'allow'}]);
+            await policy(second, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}, {...description, value: 'deny'}]);
+
+            // An ordinary cached Allow must not supply a current information read after an independent writer changes it.
+            expect(preparedPermissionsAllow(complete(await getPreparedPermissions({resource: first, recipient, context: 'ordinary'})), [description])).toBe(true);
+            await policy(first, {kind: 'audience', audience: 'everyone'}, [{...description, value: 'deny'}]);
+            const cache = getPermissionPolicyCacheStats();
+            expect(() => getPreparedPermissionBatchOnManager(AppDataSource.manager, recipient, [first])).toThrow('active source snapshot');
+
+            await withPermissionReadSnapshot(async manager => {
+
+                // Capture aliases and duplicates before the caller mutates its own request array.
+                const requested = [{...first, resourceId: first.resourceId.toUpperCase()}, {...second}, {...first}];
+                const pending = getPreparedPermissionBatchOnManager(manager, recipient, requested);
+                requested[0]!.resourceId = second.resourceId;
+                const batch = await pending;
+                expect(batch.status).toBe('complete');
+                if (batch.status !== 'complete') throw new Error('Expected complete manager-bound masks');
+                expect(batch.policies.map(mask => mask.resource.resourceId)).toEqual([first.resourceId, second.resourceId, first.resourceId]);
+                expect(batch.policies.map(mask => preparedPermissionsAllow(mask, [read]))).toEqual([true, true, true]);
+                expect(batch.policies.map(mask => preparedPermissionsAllow(mask, [description]))).toEqual([false, false, false]);
+                expect(batch.policies[0]).toBe(batch.policies[2]);
+
+                // The batch already pinned repeatable-read evidence. Another committed writer cannot change this manager's mask.
+                await policy(first, {kind: 'audience', audience: 'everyone'}, [{...description, value: 'allow'}]);
+                const pinned = complete(await getPreparedPermissionsOnManager(manager, {resource: first, recipient}));
+                expect(preparedPermissionsAllow(pinned, [description])).toBe(false);
+            });
+
+            // A separate actual snapshot sees the committed value; neither manager-bound read touched the ordinary cache.
+            await withPermissionReadSnapshot(async manager => {
+                expect(preparedPermissionsAllow(complete(await getPreparedPermissionsOnManager(manager, {resource: first, recipient})), [description])).toBe(true);
+            });
+            expect(getPermissionPolicyCacheStats()).toEqual(cache);
+        }));
+
+        /**
+         * Read a valid neighbor alongside an actual missing root and an invalid inactive-audience frame.
+         * Require controlled whole-batch failure with no returned policies, even for the protected owner; valid
+         * neighboring masks cannot hide corrupt unrequested source evidence. Restore
+         * exact saved bytes in finally, then prove the same public manager-bound API admits repaired evidence.
+         */
+        it('fails the entire manager-bound mask collection for missing or corrupt complete source evidence', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const first = await resource('packing', owner.id);
+            const second = await resource('packing', owner.id);
+            const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: owner.id};
+            const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+            const malformed = await repository.save({...second, audience: 'guest', policyData: inlinePolicyData('packing')});
+            const original = malformed.policyData;
+
+            await withPermissionReadSnapshot(async manager => {
+                expect(await getPreparedPermissionBatchOnManager(manager, recipient, [first, {...second, resourceId: randomUUID()}]))
+                    .toEqual({status: 'failed', reason: 'incomplete'});
+            });
+
+            // An inactive Guest row still belongs to complete source evidence for this full-account owner.
+            await repository.update(malformed.id, {policyData: {...original, layout: 'invalid-layout'}});
+            try {
+                await withPermissionReadSnapshot(async manager => {
+                    expect(await getPreparedPermissionBatchOnManager(manager, recipient, [first, second]))
+                        .toEqual({status: 'failed', reason: 'unavailable'});
+                });
+            } finally {
+                await repository.update(malformed.id, {policyData: original});
+            }
+
+            // Restoration is observable through the real API rather than assuming a cleanup write repaired admission.
+            await withPermissionReadSnapshot(async manager => {
+                const recovered = await getPreparedPermissionBatchOnManager(manager, recipient, [first, second]);
+                expect(recovered.status).toBe('complete');
+                if (recovered.status !== 'complete') throw new Error('Expected restored manager-bound evidence');
+                expect(recovered.policies.map(mask => preparedPermissionsAllow(mask, [read]))).toEqual([true, true]);
+            });
+            expect(getPermissionPolicyCacheStats()).toBeUndefined();
         }));
 
         /**

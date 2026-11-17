@@ -37,8 +37,9 @@ import {replacePermissionAcceptedPairs} from '../../src/backend/modules/database
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {permissionPolicySqlWord} from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
 import {
-    checkPermissions, evaluatePermissionBatch, evaluatePermissions, withPermissionQuery,
+    checkPermissions, evaluatePermissionBatch, evaluatePermissions, withPermissionQuery, withPermissionQueryVariantsOnManager,
 } from '../../src/backend/modules/permissions/evaluation/evaluator';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
 import {
     getPermissionCapabilities, isPermissionCapabilityApplicable,
 } from '../../src/backend/modules/permissions/catalogue/catalogue';
@@ -1221,6 +1222,85 @@ describe('permission relational authorization',
                 }
             } finally {
                 statements.mockRestore();
+            }
+        }));
+
+        /**
+         * Prepare independent ordinary/description relations for one actual root and nonowner on a held snapshot.
+         * Require one candidate capture and two shared integrity reads while preserving distinct output masks and
+         * private candidate bindings against later input mutation and replacement filters. A later invocation must
+         * observe a committed description grant, and inactive corrupt source evidence must prevent every callback.
+         */
+        it('shares complete source inspection across independent variants without sharing masks or later snapshots', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const root = await resource('packing', owner.id);
+            const outside = await resource('packing', owner.id);
+            await audience(root, 'everyone', 'allow');
+            await audience(root, 'everyone', 'deny', description);
+            const recipient = {accountKind: 'fullAccount' as const, profileId: viewer.id};
+            const selections = [[reading], [reading, description]].map(requiredPairs => ({resourceType: 'packing' as const,
+                context: 'ordinary' as const, recipient, requiredPairs}));
+            let captures = 0;
+            const bindings = {id: root.resourceId};
+            const statements = vi.spyOn(AppDataSource.logger, 'logQuery');
+            try {
+                const result = await withPermissionReadSnapshot(
+
+                /**
+                 * Invoke the real variant entry on this held manager, then mutate every original selection source.
+                 * Its independent result queries must retain the captured nonowner, nonempty masks and root scope.
+                 */
+                async function inspectCapturedVariants(manager) {
+                    const pending = withPermissionQueryVariantsOnManager(manager, selections,
+
+                        /** Capture the actual root once; later caller changes must not retarget either private relation. */
+                        query => { captures++; query.where('authorizedRoot.id = :id', bindings); },
+
+                        /** Replace outer filters and reuse a caller parameter while each independent authorization join remains intact. */
+                        async queries => {
+                            const ids = await queries[0]!.select('authorizedRoot.id', 'id').where('1 = 1')
+                                .orWhere('authorizedRoot.id = :id', {id: outside.resourceId}).getRawMany<TestIdentifierRow>();
+                            const descriptions = await queries[1]!.getCount();
+                            return {ids: ids.map(row => row.id), descriptions};
+                        });
+
+                    // Capture finishes synchronously: neither protected ownership nor an empty second mask may be borrowed afterward.
+                    recipient.profileId = owner.id;
+                    selections[1]!.requiredPairs = [];
+                    bindings.id = outside.resourceId;
+                    return pending;
+                });
+                expect(result).toEqual({status: 'complete', value: {ids: [root.resourceId], descriptions: 0}});
+                expect(captures).toBe(1);
+                expect(statements.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/i.test(sql))).toHaveLength(4);
+            } finally {
+                statements.mockRestore();
+            }
+
+            // A different invocation validates fresh committed sources instead of retaining the prior denied description mask.
+            recipient.profileId = viewer.id;
+            selections[1]!.requiredPairs = [reading, description];
+            bindings.id = root.resourceId;
+            await audience(root, 'everyone', 'allow', description);
+            expect(await withPermissionReadSnapshot(manager => withPermissionQueryVariantsOnManager(manager, selections,
+                query => query.where('authorizedRoot.id = :id', bindings), async queries => {
+                    const read = await queries[0]!.getCount();
+                    const descriptions = await queries[1]!.getCount();
+                    return {read, descriptions};
+                }))).toEqual({status: 'complete', value: {read: 1, descriptions: 1}});
+
+            // Integrity covers inactive audiences as well as both requested masks, even for an otherwise readable root.
+            const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+            const invalid = await repository.save({...root, audience: 'guest',
+                policyData: {...policyData('packing'), layout: 'invalid-variant-frame'}});
+            try {
+                expect(await withPermissionReadSnapshot(manager => withPermissionQueryVariantsOnManager(manager, selections,
+                    query => query.where('authorizedRoot.id = :id', bindings), async () => {
+                        throw new Error('Corrupt source evidence must not reach variant consumers');
+                    }))).toEqual({status: 'failed', reason: 'unavailable'});
+            } finally {
+                await repository.remove(invalid);
             }
         }));
 

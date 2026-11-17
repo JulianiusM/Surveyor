@@ -479,7 +479,7 @@ describe('complete permission source loading',
                             // Obtain the actual driver result before selecting the compiled transport observation path.
                             const result = await originalQuery.apply(runner, args);
 
-                            if (args[0].includes('compiledReadSeed')) {
+                            if (args[0].includes('compiledRequestedRoots')) {
                                 expect(result).toBeInstanceOf(QueryResult);
 
                                 // Inspect only the compiled graph query results and prove each audience/personal header equals an actual persisted signed-integer identity.
@@ -654,6 +654,65 @@ describe('complete permission source loading',
             expect(result).toEqual([{status: 'failed', resource: root, reason: 'incomplete'}]);
             expect(await evaluatePermissions({resource: root, recipient: {accountKind: 'fullAccount', profileId: owner.id},
                 context: 'ordinary', pairs: [read]})).toEqual({status: 'failed', reason: 'incomplete'});
+        }));
+
+        /**
+         * Establish an actual accent-insensitive retained resource-ID column and store one malformed UUID alias.
+         * Prove SQL selected that policy, then require the compiled raw boundary and detailed reader to classify
+         * its identity defect as incomplete rather than infrastructure unavailability or an absent policy.
+         * Delete only this fixture's malformed row and restore the exact native original column clause on every exit.
+         */
+        it('keeps a malformed collation-selected policy UUID incomplete after native batch selection', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const root = await resource('packing', owner.id, undefined, `abcdef${randomUUID().slice(6)}`);
+            const accented = root.resourceId.replace('a', 'á');
+            const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+            const runner = AppDataSource.createQueryRunner();
+            await runner.connect();
+            try {
+                const table = (await runner.getTable('permission_audience_policies'))!;
+                const physical = await getMigrationColumnStorage(runner, table.name, 'resource_id');
+                if (!physical) throw new Error('Expected physical permission resource ID column');
+
+                // Keep immutable native DDL before TypeORM updates its table/column cache during fixture alteration.
+                const identifier = runner.dataSource.driver.escape(table.name);
+                const definitions = await runner.query(`SHOW CREATE TABLE ${identifier}`) as Array<Record<string, string>>;
+                const clauses = definitions[0]!['Create Table'].split('\n').map(line => line.trim())
+                    .filter(line => line.startsWith('`resource_id` '));
+                if (clauses.length !== 1) throw new Error('Expected one original permission resource ID clause');
+                const originalClause = clauses[0]!.replace(/,$/u, '');
+                const original = table.findColumnByName('resource_id')!.clone();
+                original.charset = physical.characterSet ?? undefined;
+                original.collation = physical.collation ?? undefined;
+                const retained = original.clone();
+                retained.charset = 'utf8mb4';
+                retained.collation = 'utf8mb4_unicode_ci';
+                try {
+                    await runner.changeColumn(table, original, retained);
+                    try {
+                        await repository.insert({...root, resourceId: accented, audience: 'everyone',
+                            policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
+
+                        // The real permissive column selects the alias; caller-side validation cannot supply this refusal.
+                        expect(await repository.countBy(root)).toBe(1);
+                        const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: owner.id};
+                        expect(await load([root], recipient)).toEqual([{status: 'failed', resource: root, reason: 'incomplete'}]);
+                        expect(await evaluatePermissions({resource: root, recipient, context: 'ordinary', pairs: [read]}))
+                            .toEqual({status: 'failed', reason: 'incomplete'});
+                    } finally {
+
+                        // This unique root/audience owns only the deliberately malformed fixture row.
+                        await repository.delete({...root, resourceId: accented, audience: 'everyone'});
+                    }
+                } finally {
+
+                    // Replay only this captured column definition; cached TypeORM metadata is not restoration evidence.
+                    await runner.query(`ALTER TABLE ${identifier} MODIFY ${originalClause}`);
+                    expect(await getMigrationColumnStorage(runner, table.name, 'resource_id')).toEqual(physical);
+                }
+            } finally {
+                await runner.release();
+            }
         }));
 
         /**

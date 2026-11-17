@@ -215,8 +215,7 @@ export async function resolveRootIdentityIds(manager: EntityManager, type: Entit
         for (const row of rows) {
             const key = uuidKey(row.id);
 
-            // A binary text primary key may admit two different spellings of one
-            // UUID. Picking either owner/relationship would fabricate source facts.
+            // Retain only the requested UUIDs and reject repeated source rows before accepting ownership facts.
             if (!batch.includes(key) || targets.has(key)) throw new RootIdentityScopeError();
             targets.set(key, row.id);
         }

@@ -3,6 +3,31 @@
 # Original technical decisions remain in docs/decisions/ and policies in docs/policies/.
 schema_version: 1
 implementation_defects:
+  - id: TEST-UUID-RECOVERY-INDEX-ORDER
+    status: resolved
+    discovered_on: 2026-11-17
+    resolved_on: 2026-11-17
+    severity: medium
+    owner: permission migration test maintainers
+    title: Recovered schema assertion rejects reordered unchanged secondary indexes
+    implementation_evidence:
+      - tests/integration/uuid-canonicalization-migration.spec.ts
+      - tests/support/migrationSnapshot.ts
+    evidence:
+      - The original MariaDB review failed because two unchanged secondary-index declarations exchanged
+        SHOW CREATE order. Its original failure and unreached later manifest assertion remain recorded.
+    closes_when:
+      - Preserve exact rows, triggers, nonindex schema and complete index definitions/multiplicity
+        while permitting independent secondary-index declaration order in recovery only.
+      - Retain raw/refusal evidence and independently review newly authorized recovery verification.
+    original_disposition: Confirmed test-oracle defect; the review itself authorized no repair
+      or extra invocation.
+    resolution:
+      - The later eight-step implementation approval authorized the narrow recovery comparison.
+        Raw snapshots and ordinary refusal comparisons are unchanged; only the recovered assertion uses the projection.
+      - Recovery and its later exact manifest assertion passed on MariaDB and MySQL, including final
+        native application verification. Independent and root review reconciled current source
+        and preserved failed evidence.
   - id: PERM-LOCAL-OVERVIEW-MEMBERSHIP-IDENTITY
     status: resolved
     resolved_on: 2026-11-04
@@ -8356,6 +8381,32 @@ implementation_defects:
         preserves an unrelated evente sentinel with matching columns, and covers retry-up/down and
         re-upgrade default reset. Independent production and regression source reviews pass.
 findings:
+  - id: TEST-PERMISSION-ADMINISTRATION-RUNTIME
+    status: resolved
+    discovered_on: 2026-11-17
+    resolved_on: 2026-11-17
+    severity: medium
+    category: permission-verification
+    owner: permission administration and test maintainers
+    title: Four guarded administration cases exceed their unchanged five-second budgets
+    implementation_evidence:
+      - tests/integration/permission-administration.spec.ts
+    evidence:
+      - The original review reported four five-second framework timeouts; it established neither
+        passing assertions nor a demonstrated authorization mismatch.
+    closes_when:
+      - Preserve unique security assertions, budgets and tracked drainage while removing
+        demonstrated redundant fixture work.
+      - Independently review current source and newly authorized verification with retained attempt history.
+    original_disposition: Cause unresolved at review closeout; no repair or deadline widening
+      was then authorized.
+    resolution:
+      - The approved implementation reuses one immutable real account/Profile cohort; every case
+        still creates independent roots and permission state. All original security assertions,
+        five-second budgets and cleanup remain.
+      - All four cases passed the new MariaDB/MySQL permission selections and final native full workload.
+        Source-query improvements and fixture reuse were verified together; no isolated attribution
+        of the old elapsed cost is claimed.
   - id: DOC-SUBSCRIBER-DIRECTORY-REFERENCE
     status: resolved
     discovered_on: 2026-10-30

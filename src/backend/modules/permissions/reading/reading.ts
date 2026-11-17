@@ -35,7 +35,8 @@ import {
     permissionAdministrationRecipient,
 } from '../management/administration';
 import {getPermissionPairs} from '../catalogue/catalogue';
-import {evaluatePermissionsOnManager} from '../evaluation/evaluator';
+import {getPreparedPermissionsOnManager} from '../evaluation/evaluator';
+import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {sameUuid} from '../../../../common/lib/uuid';
 import {samePermissionPair} from '../evaluation/resolution';
 
@@ -133,7 +134,7 @@ export function withPermissionActorRead<Result>(session: SessionLike, action: Pe
 
 /**
  * Resolve one actual resource's complete ordinary permission context for an already admitted actor.
- * Load the current root, retain its proven stored UUID spelling, and evaluate all applicable pairs on the
+ * Load the current canonical root identity and resolve its complete mask on the
  * same manager. Missing roots are 404, incomplete sources are 503 and absent ordinary Read is 403.
  * Return frozen independent allowed pairs; child access does not acquire a new prerequisite for parent Read.
  */
@@ -147,19 +148,18 @@ async function readSourceContext(manager: EntityManager, resource: PermissionRes
         const actual = roots.get(archiveKey(reference));
         if (!actual) throw new APIError('Resource not found', {}, 404);
 
-        // Logical UUID equivalence identifies the resource; downstream source DBALs need its actual stored key
-        // spelling on retained text schemas. Do not discard that already-proved physical identity.
+        // Keep the root owner's proven canonical identity rather than trusting a route spelling.
+        // Complete compiled-source validation still checks actual stored relationships and identity evidence.
         const current = Object.freeze({...resource, resourceId: actual.root.id});
 
         // The manager-bound consumer uses the existing fresh dispatcher. Parent Read is not a prerequisite:
         // independently readable children remain readable, while malformed/dangling source evidence still fails.
-        const result = await evaluatePermissionsOnManager(manager, {resource: current, recipient,
-            context: 'ordinary', pairs: getPermissionPairs(current.resourceType)});
+        const result = await getPreparedPermissionsOnManager(manager, {resource: current, recipient});
         if (result.status !== 'complete') throw new APIError('Permission source unavailable', {}, 503);
 
         // Preserve pair independence in the callback projection, then impose this adapter's ordinary Read entry.
-        const allowedPairs = Object.freeze(result.results.filter(pair => pair.effectiveValue === 'allow')
-            .map(pair => Object.freeze({capability: pair.capability, responsibility: pair.responsibility})));
+        const allowedPairs = Object.freeze(getPermissionPairs(current.resourceType)
+            .filter(pair => preparedPermissionsAllow(result.policy, [pair])));
         const context = Object.freeze({resource: current, recipient, allowedPairs});
         if (!permissionReadAllows(context, ordinaryRead)) throw new APIError('Resource Read not allowed', {}, 403);
         return context;

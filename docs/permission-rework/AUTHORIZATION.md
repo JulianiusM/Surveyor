@@ -6,7 +6,7 @@ owner: permission rework maintainers
 status: current
 last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: exact UUID R1-R23 decisions and count-based completion clarification; current proof belongs to status and history, with no later-phase authority inferred
+verification-scope: exact UUID and permission improvement decisions; conditional boundaries retained, with no later-phase authority inferred
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
 next-review: authority-change-or-independent-reconciliation
 -->
@@ -15,6 +15,24 @@ This record identifies actual maintainer decisions and their current scope. Date
 to their original conversation, not another answer with the same identifier. An agent's interpretation, source
 change or passing check supplies no approval. Superseded instructions, implementation findings and execution
 evidence are consolidated in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+
+## Operative amendment: permission performance improvement implementation — 2026-11-17
+
+After the UUID/permission reassessment, the maintainer explicitly instructed: implement the preceding plan fully,
+interpret approval narrowly, and use at most three verification runs and three performance runs. This approves
+the eight presented steps through existing owners: baseline-oracle/runtime correction, one-statement compiled
+source simplification, snapshot-local Overview integrity reuse, manager-bound attachment batching and complete
+masks, small UUID cleanup, disposable migration/footprint assessment, and reviewed verification.
+
+Each of the three prospective opportunities in each category is root-owned and admitted before execution;
+retain actual execution and earlier failed evidence without resetting focused attempts. Counts are limits, not
+requirements to repeat passing work. All admitted children finish naturally, with framework budgets unchanged.
+
+The approval preserves the plan's qualifications: it does not choose the separately proposed multi-query
+source-family alternative, approve an orphan-join/identity/storage redesign, authorize optional validation/folding
+changes without profiling evidence, or permit installed-data operations, normalized activation or later phases.
+The implementation keeps one statement per existing compiled-read chunk. Disposable diagnostics may compare
+alternatives without making them application authority. P6/P7/P9/P10 and all unaffected decisions remain in force.
 
 ## Operative amendment: UUID local limits and count-based completion — 2026-11-17
 

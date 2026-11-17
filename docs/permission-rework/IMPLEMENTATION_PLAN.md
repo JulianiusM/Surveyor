@@ -6,26 +6,67 @@ owner: permission rework maintainers
 status: current
 last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved UUID implementation and complete local functional verification finished; later permission phases retain their boundaries
+verification-scope: approved UUID and permission improvements locally verified; performance limits and later-phase dependencies retained
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
 next-review: all-runner-review-outcomes-or-authorized-phase-change
 -->
 
 ## Current status
 
-The [approved UUID implementation](AUTHORIZATION.md#operative-amendment-shared-uuid-persistence-implementation--2026-11-16)
-and complete local functional verification are finished. The final native application workload and prepared MySQL
-compatibility both passed on unchanged reviewed inputs; owned resources are removed. Every prior failure and focused
-attempt remains in history. All three additional full-run opportunities are used; no further loop is implied.
+The [approved permission improvements](AUTHORIZATION.md#operative-amendment-permission-performance-improvement-implementation--2026-11-17)
+are implemented and locally verified. The final native application workload, affected MySQL owners and declared
+performance assessments passed at their recorded scopes. General permission latency and MariaDB migration-preflight
+scaling remain open. All three verification and three performance opportunities are used; owned resources are retired.
+Earlier failures and focused attempts remain in history; no further loop or focused-attempt reset is implied.
 
-No existing polymorphic column has a single compatible parent and lifetime; retain its approved type/ID structure.
-Separate permission-performance assessment, installed-data operations, activation and guide publication retain
-their existing phase authority. Test runtime remains separate from ordinary working runtime.
-
-Preserve earlier outcomes and focused limits. P5 retains P6/P7, P9 and P10 activation dependencies.
+Retain approved polymorphic storage and installed-data, activation and guide-publication boundaries.
+P5 retains P6/P7, P9 and P10 dependencies.
 [Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements; [history](history/HISTORY.md) owns evidence.
 
 ## Planned phases
+
+### Step 11 — Permission improvement: baseline failures
+
+Status: complete. Recovery comparison permits only independent secondary-index ordering; administration fixture
+reuse and exact native fixture restoration are verified. Retain raw/refusal evidence, budgets and drainage.
+
+### Step 12 — Permission improvement: compiled source query shape
+
+Status: complete within one statement per existing source chunk. Bounded native UUID selection preserves complete
+source attribution and the held snapshot. The unselected multi-query alternative retains its separate decision boundary.
+
+### Step 13 — Permission improvement: snapshot-local Overview integrity
+
+Status: complete. Independent Read and description relations share one exact captured scope and complete integrity
+preflight, without retained cross-request validation authority.
+
+### Step 14 — Permission improvement: attachment description batching
+
+Status: complete. Admitted children use batched complete masks on the held manager, retaining independent grants
+and whole-output failure on incomplete evidence.
+
+### Step 15 — Permission improvement: fresh manager-bound complete masks
+
+Status: complete. Ordinary projections adopt fresh manager-bound masks through the existing dispatcher/compiler/source
+owners. Detailed inspection retains its path; optional validation/folding changes remain unselected without profiling evidence.
+
+### Step 16 — Permission improvement: UUID simplification
+
+Status: complete. Already-admitted IDs and one strict UUID classification are reused; public admission, opaque evidence
+and raw maintenance identity retain their contracts.
+
+### Step 17 — Permission improvement: migration scaling and footprint assessment
+
+Status: disposable assessment complete on both engines; MariaDB preflight scaling remains open before installed rollout.
+Probe comparisons do not justify changing production probes or approved storage. Retain no-loss/recovery contracts;
+installed-data conversion and representation redesign remain separately authorized work.
+
+### Step 18 — Permission improvement: review and verification
+
+Status: all three verification opportunities and three performance opportunities under
+the [current amendment](AUTHORIZATION.md#operative-amendment-permission-performance-improvement-implementation--2026-11-17)
+are complete. Root and independent review reconciled the declared scopes, frozen inputs and cleanup. Preserve earlier
+failures/focused history and performance limits at the history owner. Conditional later activation remains excluded.
 
 ### Step 7 — UUID shared admission, mapping and caller inventory
 

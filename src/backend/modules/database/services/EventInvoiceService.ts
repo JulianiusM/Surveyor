@@ -275,7 +275,7 @@ export async function replaceAssignments(poolId: string, values: InvoiceParticip
     const repo = manager.getRepository(EventPoolAssignment);
     await repo.delete({pool: {id: poolId}});
     const rows = values.map(value => repo.create({
-        pool: {id: canonicalUuid(poolId)}, registration: {id: value.registrationId}, isExempt: value.isExempt, factor: value.factor,
+        pool: {id: poolId}, registration: {id: value.registrationId}, isExempt: value.isExempt, factor: value.factor,
     }));
     if (rows.length) await repo.save(rows);
 }
@@ -291,7 +291,7 @@ export async function replaceSurcharges(poolId: string, values: InvoiceSurcharge
     const repo = manager.getRepository(EventInvoiceSurcharge);
     await repo.delete({pool: {id: poolId}});
     const rows = values.map(value => repo.create({
-        pool: {id: canonicalUuid(poolId)}, registration: {id: value.registrationId},
+        pool: {id: poolId}, registration: {id: value.registrationId},
         amount: formatAmount(value.amount), note: value.note, subtractFromPool: value.subtractFromPool,
     }));
     if (rows.length) await repo.save(rows);
@@ -358,7 +358,7 @@ export async function replaceShares(poolId: string, values: ProjectedInvoiceShar
     // Projection and settlement carry-forward are already complete; this method only replaces their rows.
     await repo.delete({pool: {id: poolId}});
     const rows = values.map(value => repo.create({
-        ...value, pool: {id: canonicalUuid(poolId)}, registration: {id: value.registrationId}, note: value.note || null,
+        ...value, pool: {id: poolId}, registration: {id: value.registrationId}, note: value.note || null,
     }));
     if (rows.length) await repo.save(rows);
 

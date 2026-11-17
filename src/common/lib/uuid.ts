@@ -62,7 +62,9 @@ export function uuidKey(id: string): string {
  */
 export function canonicalUuid(value: unknown): string {
     if (!isUuidIdentity(value)) throw new TypeError('A complete UUID identity is required');
-    return uuidKey(value);
+
+    // Admission already proved this is UUID text; do not run the comparison helper's permissive classification again.
+    return value.toLowerCase();
 }
 
 /**

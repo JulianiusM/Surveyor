@@ -32,7 +32,8 @@ import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleSer
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
-import {evaluatePermissionsOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
+import {getPreparedPermissionBatchOnManager, getPreparedPermissionsOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
+import {preparedPermissionsAllow} from '../../permissions/evaluation/compilation';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';
 import {permissionReadAllows, withPermissionResourceRead} from '../../permissions/reading/reading';
 import {summarizeEventParticipants} from '../participation/participants';
@@ -49,8 +50,8 @@ const informationPairs: readonly PermissionPair[] = Object.freeze([
 
 /**
  * Resolve complete Event information evidence for the supplied recipient on an active transaction manager.
- * Require a held transaction, resolve eventId to one physical root and evaluate each independent roster,
- * attendance, contacts, dietary and description Use in source-inspection context. Load the actual Event
+ * Require a held transaction, resolve eventId to one physical root and resolve independent roster,
+ * attendance, contacts, dietary and description Uses through its fresh complete mask. Load the actual Event
  * and complete registration/contact/dietary graph, validating Event/Profile/choice relationships before
  * returning rows plus separate access flags. Missing, inconsistent or incomplete source evidence yields
  * 503. Embedded callers must already prove their saved relationship; this helper neither requires nor
@@ -66,9 +67,9 @@ export async function loadPermissionEventInformationSource(manager: EntityManage
     catch (error) { throw new APIError('Event information source unavailable', {}, 503, {cause: error}); }
     if (!physicalEventId) throw new APIError('Event information source unavailable', {}, 503);
 
-    // Source inspection evaluates independent Uses without making Event-page Read the embedded consumer's gate.
-    const result = await evaluatePermissionsOnManager(manager, {resource: {resourceType: 'event', resourceId: physicalEventId},
-        recipient, context: 'sourceInspection', pairs: informationPairs});
+    // This manager-bound mask is fresh source evidence, never the ordinary process cache or an Event-page
+    // Read prerequisite. Information flags need no detailed winning-source objects or policy explanation.
+    const result = await getPreparedPermissionsOnManager(manager, {resource: {resourceType: 'event', resourceId: physicalEventId}, recipient});
     if (result.status !== 'complete') throw new APIError('Event information source unavailable', {}, 503);
 
     /**
@@ -76,8 +77,7 @@ export async function loadPermissionEventInformationSource(manager: EntityManage
      * Match both capability and responsibility, returning false when no actual Allow exists.
      * The predicate adds no fallback grant, source read or mutation and does not interpret another result pair.
      */
-    const allows = (capability: PermissionPair['capability']) => result.results.some(pair =>
-        pair.capability === capability && pair.responsibility === 'use' && pair.effectiveValue === 'allow');
+    const allows = (capability: PermissionPair['capability']) => preparedPermissionsAllow(result.policy, [{capability, responsibility: 'use'}]);
 
     // Load complete evidence before selecting any public identities, contacts or dietary aggregate family.
     const event = await getEventById(physicalEventId, manager);
@@ -249,24 +249,30 @@ async function attachmentCards(manager: EntityManager, eventContext: PermissionR
 
 
         /**
-         * Read the enclosing authorized child relation and project one actual card at a time on the held manager.
-         * Evaluate each child's independent description Use before including it, reuse source header/card owners
+         * Read the enclosing authorized child relation and resolve its complete masks together on the held manager.
+         * Check each child's independent description Use before including it, reuse source header/card owners
          * and retain direct archival appearance only. Incomplete information fails the collection instead of
          * becoming partial output; no private parent, management flag or hidden-child count is constructed.
          */
         async query => {
 
-            // Only SQL-admitted children reach this information check; one child's description grant cannot cover its siblings.
+            // Only SQL-admitted children reach this one source load. Validate the complete collection before
+            // building any output; one missing/corrupt source cannot silently remove a sibling's description.
+            const rows = await getPermissionAttachmentCardRows(query);
+            const descriptions = await getPreparedPermissionBatchOnManager(manager, eventContext.recipient,
+                rows.map(row => ({resourceType, resourceId: row.id})));
+            if (descriptions.status !== 'complete') throw new APIError('Attachment information unavailable', {}, 503);
             const cards: EntityCardContract[] = [];
-            for (const row of await getPermissionAttachmentCardRows(query)) {
-                const resource = {resourceType, resourceId: row.id};
-                const description = await evaluatePermissionsOnManager(manager, {resource, recipient: eventContext.recipient,
-                    context: 'ordinary', pairs: [{capability: 'description.read', responsibility: 'use'}]});
-                if (description.status !== 'complete') throw new APIError('Attachment information unavailable', {}, 503);
+            for (const [index, row] of rows.entries()) {
+
+                // Batch result ordering reconnects each child's own mask; no common Event or sibling grant
+                // can substitute for this actual resource's independently allowed description Use.
+                const description = descriptions.policies[index]!;
                 const header = projectEntityHeader(resourceType, row);
                 cards.push(presentEntityCard({id: row.id, type: resourceType, title: row.title,
                     url: `/${resourceType}/${encodeURIComponent(row.id)}`, imageUrl: header.headerUrl, imageVersion: header.headerVersion,
-                    ...(description.results[0]?.effectiveValue === 'allow' ? {description: row.description ?? null} : {})},
+                    ...(preparedPermissionsAllow(description, [{capability: 'description.read', responsibility: 'use'}])
+                        ? {description: row.description ?? null} : {})},
                 row.archivedAt ? {archived: true} : {}));
             }
             return cards;
