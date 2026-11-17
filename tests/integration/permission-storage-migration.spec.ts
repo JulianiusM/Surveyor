@@ -1,17 +1,18 @@
 /**
  * Rehearses the frozen seven-table normalized permission migration without activating its runtime readers or
  * converting live legacy grants. Actual physical keys, CHECK ownership, FKs, data and native partial-DDL failures
- * are compared with independent snapshots. Additive upgrade and empty/unextended reversal have different
- * preservation requirements on this guarded disposable schema.
+ * are compared with independent snapshots. Additive upgrade inspects compatibility; automatic reversal refuses
+ * before reads because it cannot reconstruct original UUID source spelling and schema after later writes.
  */
 import type {PermissionStorageMigrationMode, PermissionStorageMigrationCount} from '../../src/types/tests/TestMigrationTypes';
 import type {MigrationCheckMetadata} from '../../src/types/server/MigrationTypes';
-import type {QueryRunner} from 'typeorm';
+import type {QueryRunner, TableColumn} from 'typeorm';
 import {QueryFailedError, TableForeignKey, TableIndex} from 'typeorm';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {AddPermissionStorage1793923200000} from '../../src/backend/migrations/1793923200000-AddPermissionStorage';
+import {CanonicalUuidPermissionStorage1794787200000} from '../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {getMigrationColumnEncoding} from '../../src/backend/modules/database/utils/migrations/columns';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
@@ -29,7 +30,7 @@ import {
 } from '../support/database';
 import {readPrimaryKeyColumns, snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
-const migration = new AddPermissionStorage1793923200000();
+const migration = new CanonicalUuidPermissionStorage1794787200000();
 const permissionTables = ['permission_personal_policies', 'permission_audience_policies', 'permission_groups',
     'permission_group_members', 'permission_acceptances',
     'permission_links', 'permission_link_pairs'];
@@ -37,6 +38,34 @@ let runner: QueryRunner;
 let ownerId: string;
 let rootId: string;
 let itemId: string;
+
+/** Build a preceding-schema fixture from empty disposable policy tables; production down never discards source provenance. */
+async function removeEmptyPermissionTables(): Promise<void> {
+    for (const name of permissionTables) {
+        if (!await runner.hasTable(name)) continue;
+        expect(await runner.query(`SELECT 1 FROM \`${name}\` LIMIT 1`), `Fixture must retain populated ${name}`).toEqual([]);
+    }
+
+    // This is explicit guarded fixture preparation, separate from the migration's unconditional no-loss reversal refusal.
+    for (const name of [...permissionTables].reverse()) {
+        if (await runner.hasTable(name)) await runner.query(`DROP TABLE \`${name}\``);
+    }
+}
+
+/** Reuse the real parent storage in disposable FK fixtures without losing the UUID column's explicit character attributes. */
+function fixtureUuidStorage(column: TableColumn): string {
+    const type = column.type + (column.length ? `(${column.length})` : '');
+    return type + (column.charset ? ` CHARACTER SET ${column.charset}` : '')
+        + (column.collation ? ` COLLATE ${column.collation}` : '');
+}
+
+/** Read the real native definition used to restore one explicitly altered fixture column without inventing its defaults or precision. */
+async function fixtureColumnDefinition(tableName: string, columnName: string): Promise<string> {
+    const [table] = await runner.query(`SHOW CREATE TABLE \`${tableName}\``) as Array<Record<string, string>>;
+    const definition = table!['Create Table']!.split('\n').find(line => line.trimStart().startsWith(`\`${columnName}\` `));
+    if (!definition) throw new Error(`Fixture column ${tableName}.${columnName} is absent`);
+    return definition.trim().replace(/,$/u, '');
+}
 
 /** Compare actual persisted columns, keys and foreign keys while ignoring generated constraint names. */
 async function permissionSchema() {
@@ -172,7 +201,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }, 300_000);
 
     /**
-     * Compare synchronized metadata with real down/up over a populated legacy predecessor, retaining complete
+     * Compare synchronized metadata with real creation over a populated legacy predecessor, retaining complete
      * unrelated schema and rows.
      */
     it('[mysql] accepts synchronized bootstrap and upgrades the populated preceding schema to equivalent real constraints', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
@@ -183,9 +212,9 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         expect(await permissionSchema()).toEqual(synchronized);
         expect(await existingDatabaseSnapshot()).toEqual(existing);
 
-        // Down removes only unused new storage. Original policies and business fixtures remain,
-        // creating a populated historical schema before actual migration SQL rebuilds the feature.
-        await migration.down(runner);
+        // Explicit fixture preparation removes only empty new tables. Source policies/business rows remain,
+        // creating a populated predecessor before actual migration SQL rebuilds the feature.
+        await removeEmptyPermissionTables();
         for (const name of permissionTables) expect(await runner.hasTable(name)).toBe(false);
         expect(await existingDatabaseSnapshot()).toEqual(existing);
         try {
@@ -263,9 +292,116 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
+    /** Native integer literal defaults retain their actual meaning across driver quoting without migration-owned writes. */
+    it('[mysql] accepts actual equivalent quoted link defaults without altering source rows or schema', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+        const remaining = await fixtureColumnDefinition('permission_links', 'remaining_uses');
+        const revoked = await fixtureColumnDefinition('permission_links', 'revoked');
+        await runner.query("ALTER TABLE permission_links ALTER COLUMN remaining_uses SET DEFAULT '1', ALTER COLUMN revoked SET DEFAULT '0'");
+        const before = await permissionFixtureSnapshot();
+        const queries = vi.spyOn(runner, 'query');
+        try {
+            await migration.up(runner);
+            expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+            expect(await permissionFixtureSnapshot()).toEqual(before);
+        } finally {
+            queries.mockRestore();
+            await runner.query(`ALTER TABLE permission_links MODIFY ${remaining}, MODIFY ${revoked}`);
+        }
+    }));
+
+    /** Real changed defaults must refuse the entire operation before repairing another missing permission table. */
+    it.each([
+        {case: 'zero finite-use default', table: 'permission_links', column: 'remaining_uses',
+            alter: 'ALTER TABLE permission_links ALTER COLUMN remaining_uses SET DEFAULT 0'},
+        {case: 'absent finite-use default', table: 'permission_links', column: 'remaining_uses',
+            alter: 'ALTER TABLE permission_links ALTER COLUMN remaining_uses DROP DEFAULT'},
+        {case: 'revoked-by-default links', table: 'permission_links', column: 'revoked',
+            alter: 'ALTER TABLE permission_links ALTER COLUMN revoked SET DEFAULT 1'},
+        {case: 'constant tracking timestamp', table: 'permission_groups', column: 'created_at',
+            constant: '2026-01-01 00:00:00.000000'},
+    ])('[mysql] refuses actual $case before creating a missing target', withIntegrationDatabaseFixture(async function ownedMigrationCase({table, column, alter, constant}) {
+        const definition = await fixtureColumnDefinition(table, column);
+        const queries = vi.spyOn(runner, 'query');
+        try {
+            if (alter) await runner.query(alter);
+            else {
+                // MariaDB can leave this TIMESTAMP unchanged after ALTER COLUMN SET DEFAULT.
+                // Modify only the default within its captured native definition and prove both physical/ORM premises.
+                const changed = definition.replace(/DEFAULT CURRENT_TIMESTAMP\(6\)/iu, `DEFAULT '${constant!}'`);
+                expect(changed).not.toBe(definition);
+                await runner.query(`ALTER TABLE \`${table}\` MODIFY ${changed}`);
+                expect(await fixtureColumnDefinition(table, column)).toBe(changed);
+                const [physical] = await runner.query(`SELECT COLUMN_DEFAULT AS defaultValue FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`, [table, column]) as Array<Record<string, string>>;
+                const defaults = [constant, `'${constant!}'`];
+                expect(defaults).toContain(physical!.defaultValue);
+                expect(defaults).toContain((await runner.getTable(table))!.findColumnByName(column)!.default);
+            }
+            await runner.query('DROP TABLE permission_link_pairs');
+            const before = await permissionFixtureSnapshot();
+            queries.mockClear();
+            await expect(migration.up(runner)).rejects.toThrow(`Incompatible existing permission column ${table}.${column}`);
+            expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+            expect(await runner.hasTable('permission_link_pairs')).toBe(false);
+            expect(await permissionFixtureSnapshot()).toEqual(before);
+            await expectLegacyPreserved();
+        } finally {
+            queries.mockRestore();
+            await runner.query(`ALTER TABLE \`${table}\` MODIFY ${definition}`);
+            await migration.up(runner);
+        }
+    }));
+
+    /** Physical column display order may differ while the resource-first composite PRIMARY ordinals retain their contract. */
+    it('[mysql] accepts real reordered columns while preserving physical composite primary-key order and source rows', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+        const acceptance = await fixtureColumnDefinition('permission_acceptances', 'capability');
+        const linkPair = await fixtureColumnDefinition('permission_link_pairs', 'responsibility');
+        const primaryBefore = [await readPrimaryKeyColumns(runner, 'permission_acceptances'), await readPrimaryKeyColumns(runner, 'permission_link_pairs')];
+        await runner.query(`ALTER TABLE permission_acceptances MODIFY ${acceptance} FIRST`);
+        await runner.query(`ALTER TABLE permission_link_pairs MODIFY ${linkPair} FIRST`);
+        const before = await permissionFixtureSnapshot();
+        try {
+            expect(await runner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'permission_acceptances' AND ORDINAL_POSITION = 1`))
+                .toEqual([{name: 'capability'}]);
+            expect(await runner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'permission_link_pairs' AND ORDINAL_POSITION = 1`))
+                .toEqual([{name: 'responsibility'}]);
+            await migration.up(runner);
+            expect([await readPrimaryKeyColumns(runner, 'permission_acceptances'), await readPrimaryKeyColumns(runner, 'permission_link_pairs')]).toEqual(primaryBefore);
+            expect(await permissionFixtureSnapshot()).toEqual(before);
+        } finally {
+            await runner.query(`ALTER TABLE permission_acceptances MODIFY ${acceptance} AFTER resource_id`);
+            await runner.query(`ALTER TABLE permission_link_pairs MODIFY ${linkPair} AFTER capability`);
+        }
+    }));
+
+    /** Key member sets and physical ordinals must both match before a missing suffix table can be created. */
+    it.each([
+        {case: 'reordered', columns: 'capability, resource_id, resource_type, responsibility'},
+        {case: 'missing', columns: 'resource_type, resource_id, responsibility'},
+        {case: 'additional', columns: 'resource_type, resource_id, capability, responsibility, created_at'},
+    ])('[mysql] refuses an actual $case primary-key component contract before creating a missing target', withIntegrationDatabaseFixture(async function ownedMigrationCase({columns}) {
+        await runner.query(`ALTER TABLE permission_acceptances DROP PRIMARY KEY, ADD PRIMARY KEY (${columns})`);
+        await runner.query('DROP TABLE permission_link_pairs');
+        const before = await permissionFixtureSnapshot();
+        const queries = vi.spyOn(runner, 'query');
+        try {
+            await expect(migration.up(runner)).rejects.toThrow('Incompatible existing permission table permission_acceptances');
+            expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+            expect(await runner.hasTable('permission_link_pairs')).toBe(false);
+            expect(await permissionFixtureSnapshot()).toEqual(before);
+            await expectLegacyPreserved();
+        } finally {
+            queries.mockRestore();
+            await runner.query('ALTER TABLE permission_acceptances DROP PRIMARY KEY, ADD PRIMARY KEY (resource_type, resource_id, capability, responsibility)');
+            await migration.up(runner);
+        }
+    }));
+
     /**
      * Persist trailing-space and additional-responsibility byte identities separately, retain them on retry and
-     * refuse populated reversal.
+     * preserve them through universal reversal refusal.
      */
     it('preserves distinct trailing-space and additional responsibility identities in the real tuple primary key', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const pairs = [['future.capability', 'review'], ['future.capability ', 'review'],
@@ -283,7 +419,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             const before = await permissionFixtureSnapshot();
             await migration.up(runner);
             expect(await permissionFixtureSnapshot()).toEqual(before);
-            await expect(migration.down(runner)).rejects.toThrow('populated');
+            await expect(migration.down(runner)).rejects.toThrow('original schema');
             expect(await permissionFixtureSnapshot()).toEqual(before);
         } finally {
             await runner.query('DELETE FROM permission_acceptances WHERE resource_id = ?', [rootId]);
@@ -291,8 +427,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     /**
-     * Create a same-named CHECK on another table and verify it cannot become owned JSON validity or reversal
-     * evidence.
+     * Create a same-named CHECK on another table and verify it cannot become owned JSON validity evidence.
      */
     it('[mysql] keeps JSON check ownership separate from an unrelated table with the same constraint name', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         await runner.query(`CREATE TABLE permission_json_check_peer (id int NOT NULL,
@@ -301,7 +436,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             const before = await permissionFixtureSnapshot();
             await migration.up(runner);
             expect(await permissionFixtureSnapshot()).toEqual(before);
-            await migration.down(runner);
+            await removeEmptyPermissionTables();
             expect(await runner.hasTable('permission_json_check_peer')).toBe(true);
             await migration.up(runner);
         } finally {
@@ -311,8 +446,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     /**
-     * Make definition reads unavailable only after owned CHECKs disappear and require creation/repeated empty
-     * reversal without querying nonexistent definitions.
+     * Make definition reads unavailable after owned CHECKs disappear and require creation without querying nonexistent definitions.
      */
     it('creates the real schema without querying unavailable definitions when no owned CHECK exists', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const complete = await permissionSchema();
@@ -329,16 +463,18 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                 definitionReads++;
                 throw new Error('CHECK definitions are unavailable in this fixture');
             }
-            return realQuery(...args);
+            const result = await realQuery(...args);
+            if (args[0].startsWith('CREATE TABLE `permission_')) definitionsUnavailable = false;
+            return result;
         });
         try {
-            await migration.down(runner);
+            await removeEmptyPermissionTables();
             const before = await existingDatabaseSnapshot();
             definitionsUnavailable = true;
 
-            // With the real permission tables absent, both directions must
-            // use actual ownership discovery without requiring definitions.
-            await migration.down(runner);
+            // With the real permission tables absent, preflight must use actual ownership discovery
+            // without requiring unavailable definitions. Reversal separately refuses without reading them.
+            await removeEmptyPermissionTables();
             await migration.up(runner);
             expect(definitionReads).toBe(0);
             expect(await permissionSchema()).toEqual(complete);
@@ -351,8 +487,8 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     /**
-     * Retain a real owned CHECK but remove/blank/fail its definition evidence; both directions must refuse before
-     * observed DDL.
+     * Retain a real owned CHECK but remove/blank/fail its definition evidence; upgrade must refuse before DDL.
+     * Reversal independently refuses before reading that evidence.
      */
     it.each(['unavailable', 'missing', 'empty'] as const)
         ('refuses %s definitions for a real CHECK before any DDL and preserves the retained schema', withIntegrationDatabaseFixture(async function ownedMigrationCase(mode) {
@@ -386,12 +522,12 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                 inspectDefinitions = true;
                 if (mode === 'unavailable') {
                     await expect(migration.up(runner)).rejects.toBe(unavailable);
-                    await expect(migration.down(runner)).rejects.toBe(unavailable);
+                    await expect(migration.down(runner)).rejects.toThrow('original schema');
                 } else {
                     await expect(migration.up(runner)).rejects.toThrow('Incomplete permission CHECK definition');
-                    await expect(migration.down(runner)).rejects.toThrow('Incomplete permission CHECK definition');
+                    await expect(migration.down(runner)).rejects.toThrow('original schema');
                 }
-                expect(definitionReads).toBe(2);
+                expect(definitionReads).toBe(1);
                 expect(ddl).toEqual([]);
                 expect(await permissionFixtureSnapshot()).toEqual(before);
                 expect(await runner.hasTable('permission_link_pairs')).toBe(false);
@@ -421,7 +557,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         try {
             const before = await permissionFixtureSnapshot();
             await expect(migration.up(runner)).rejects.toThrow('permission_groups.policy_json');
-            await expect(migration.down(runner)).rejects.toThrow('permission_groups.policy_json');
+            await expect(migration.down(runner)).rejects.toThrow('original schema');
             expect(await permissionFixtureSnapshot()).toEqual(before);
             expect(await runner.hasTable('permission_group_members')).toBe(false);
         } finally {
@@ -611,9 +747,6 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         {case: 'link-pair primary-key capability prefix',
             alter: 'ALTER TABLE permission_link_pairs DROP PRIMARY KEY, ADD PRIMARY KEY (link_id, capability(1), responsibility)',
             restore: 'ALTER TABLE permission_link_pairs DROP PRIMARY KEY, ADD PRIMARY KEY (link_id, capability, responsibility)'},
-        {case: 'required resource index changed to FULLTEXT',
-            alter: 'ALTER TABLE permission_groups DROP INDEX idx_permission_group_resource, ADD FULLTEXT INDEX idx_permission_group_resource (resource_type, resource_id)',
-            restore: 'ALTER TABLE permission_groups DROP INDEX idx_permission_group_resource, ADD INDEX idx_permission_group_resource (resource_type, resource_id)'},
         {case: 'purported redundant subject uniqueness with a resource prefix',
             alter: 'ALTER TABLE permission_audience_policies ADD UNIQUE INDEX idx_forbidden_subject_prefix (resource_type, resource_id(1), audience)',
             restore: 'ALTER TABLE permission_audience_policies DROP INDEX idx_forbidden_subject_prefix'},
@@ -629,6 +762,56 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         } finally {
             await runner.query(restore);
             await migration.up(runner);
+        }
+    }));
+
+    /** A real legacy FULLTEXT resource index has compatible text encodings; canonical ASCII cannot share that index with UTF-8 kinds. */
+    it('refuses physical required resource index changed to FULLTEXT before creating another missing target', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+        const originalDefinition = await fixtureColumnDefinition('permission_groups', 'resource_id');
+        const original = await permissionFixtureSnapshot();
+        const acceptance = original.find(table => table.name === 'permission_acceptances');
+        expect(acceptance).toBeDefined();
+        expect(acceptance!.rows).toEqual([]);
+        expect(acceptance!.triggers).toEqual([]);
+        const encoding = await getMigrationColumnEncoding(runner, 'permission_groups', 'resource_type');
+        expect(encoding!.characterSet).toMatch(/^[A-Za-z0-9_]+$/u);
+        expect(encoding!.collation).toMatch(/^[A-Za-z0-9_]+$/u);
+        const legacyDefinition = originalDefinition.replace(/^`resource_id` varchar\(36\)(?: CHARACTER SET [A-Za-z0-9_]+)?(?: COLLATE [A-Za-z0-9_]+)?/u,
+            `\`resource_id\` varchar(36) CHARACTER SET ${encoding!.characterSet} COLLATE ${encoding!.collation}`);
+        expect(legacyDefinition).not.toBe(originalDefinition);
+        let fulltextInstalled = false;
+        try {
+            // Matching native text encodings make the adverse index legal on both supported engines.
+            // Keep the original attributes after its type/encoding prefix and restore its exact native clause below.
+            await runner.query(`ALTER TABLE permission_groups MODIFY ${legacyDefinition}`);
+            await runner.query('ALTER TABLE permission_groups DROP INDEX idx_permission_group_resource, ADD FULLTEXT INDEX idx_permission_group_resource (resource_type, resource_id)');
+            fulltextInstalled = true;
+            expect((await runner.getTable('permission_groups'))!.indices.find(index => index.name === 'idx_permission_group_resource')!.isFulltext).toBe(true);
+            await runner.query('DROP TABLE permission_acceptances');
+            const before = await permissionFixtureSnapshot();
+            const queries = vi.spyOn(runner, 'query');
+            try {
+                await expect(migration.up(runner)).rejects.toThrow();
+                expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+                expect(await permissionFixtureSnapshot()).toEqual(before);
+                expect(await runner.hasTable('permission_acceptances')).toBe(false);
+                await expectLegacyPreserved();
+            } finally {
+                queries.mockRestore();
+            }
+        } finally {
+            if (fulltextInstalled) await runner.query('ALTER TABLE permission_groups DROP INDEX idx_permission_group_resource, ADD INDEX idx_permission_group_resource (resource_type, resource_id)');
+            await runner.query(`ALTER TABLE permission_groups MODIFY ${originalDefinition}`);
+
+            // Restore the captured empty predecessor exactly, including column order; migration bootstrap
+            // equivalence does not promise the synchronized fixture's original physical display order.
+            if (await runner.hasTable('permission_acceptances')) {
+                expect(await runner.query('SELECT 1 FROM permission_acceptances LIMIT 1')).toEqual([]);
+                await runner.query('DROP TABLE permission_acceptances');
+            }
+            await runner.query(acceptance!.definition!);
+            expect(await fixtureColumnDefinition('permission_groups', 'resource_id')).toBe(originalDefinition);
+            expect(await permissionFixtureSnapshot()).toEqual(original);
         }
     }));
 
@@ -649,7 +832,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }
     }));
 
-    /** Retain a later real CHECK/trigger on additive upgrade and refuse reversal that would discard it. */
+    /** Retain a later real CHECK/trigger on additive upgrade and through unconditional reversal refusal. */
     it.each(['check', 'trigger'] as const)('preserves a later %s on up and refuses destructive down', withIntegrationDatabaseFixture(async function ownedMigrationCase(kind) {
 
         // Up never writes existing rows or alters existing tables, so later current-schema
@@ -696,7 +879,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             expect(await runner.query('SELECT id, audience, created_at AS createdAt, updated_at AS updatedAt FROM permission_audience_policies WHERE id = ?', [7001]))
                 .toEqual([{id: 7001, audience: 'profile', createdAt: instant, updatedAt: instant}]);
 
-            // Even empty policy rows carry identity/lifetime meaning; this older down remains non-destructive.
+            // Policy rows retain identity/lifetime meaning; automatic reversal refuses without inspecting or deleting them.
             await expect(migration.down(runner)).rejects.toThrow();
             expect(await permissionFixtureSnapshot()).toEqual(before);
             await expectLegacyPreserved();
@@ -728,17 +911,17 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         for (const name of ['permission_personal_policies', 'permission_audience_policies', 'permission_groups',
             'permission_acceptances', 'permission_links']) {
             expect((await runner.getTable(name))!.findColumnByName('resource_id'))
-                .toMatchObject({type: 'char', length: '36'});
+                .toMatchObject({type: 'varchar', length: '36', charset: 'ascii', collation: 'ascii_general_ci'});
         }
         expect((await runner.getTable('permission_links'))!.foreignKeys
             .some(key => key.columnNames.includes('issuer_profile_id'))).toBe(false);
     }));
 
     /**
-     * Create a case-distinct external dependent under the explicitly required physical name mode and refuse
-     * destructive reversal.
+     * Create a case-distinct external dependent under the required physical name mode and retain it when automatic
+     * reversal refuses before inspecting that dependency.
      */
-    it('refuses a case-distinct external dependent in the same disposable schema before any destructive DDL', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+    it('retains a case-distinct external dependent when reversal refuses before schema inspection', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const [{mode}] = await runner.query('SELECT @@lower_case_table_names AS mode') as Array<PermissionStorageMigrationMode>;
         expect(Number(mode), 'Case-sensitive migration coverage requires lower_case_table_names=0').toBe(0);
 
@@ -748,12 +931,12 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                 WHERE BINARY TABLE_SCHEMA = BINARY DATABASE() AND BINARY TABLE_NAME = BINARY ?`, ['Permission_Links']);
         expect(existing).toEqual([]);
         const id = (await runner.getTable('permission_groups'))!.findColumnByName('id')!;
-        const columnType = id.type + (id.length ? `(${id.length})` : '');
+        const columnType = fixtureUuidStorage(id);
         await runner.query(`CREATE TABLE \`Permission_Links\` (group_id ${columnType} NOT NULL,
                 CONSTRAINT fk_case_only_external_group FOREIGN KEY (group_id) REFERENCES permission_groups (id)) ENGINE=InnoDB`);
         try {
             const before = await permissionFixtureSnapshot();
-            await expect(migration.down(runner)).rejects.toThrow('external');
+            await expect(migration.down(runner)).rejects.toThrow('original schema');
             expect(await permissionFixtureSnapshot()).toEqual(before);
         } finally {
             await runner.query('DROP TABLE \`Permission_Links\`');
@@ -772,7 +955,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         const complete = await permissionSchema();
         await runner.query('CREATE TABLE `Permission_Links` LIKE `permission_links`');
         try {
-            await migration.down(runner);
+            await removeEmptyPermissionTables();
             const before = await snapshotMigrationDatabase(runner);
             const lookup = await runner.getTable('permission_links');
             const [{count}] = await runner.query(`SELECT COUNT(*) AS count FROM information_schema.TABLES
@@ -804,8 +987,8 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         const complete = await permissionSchema();
         const sourceBefore = await existingDatabaseSnapshot();
         const profileId = (await runner.getTable('profiles'))!.findColumnByName('id')!;
-        const columnType = profileId.type + (profileId.length ? `(${profileId.length})` : '');
-        await migration.down(runner);
+        const columnType = fixtureUuidStorage(profileId);
+        await removeEmptyPermissionTables();
         const realQuery = runner.query.bind(runner);
         let injected = false;
 
@@ -891,8 +1074,15 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             }
             await runner.query('DROP TABLE permission_link_pairs');
             const before = await permissionFixtureSnapshot();
-            await expect(migration.up(runner)).rejects.toThrow('Unresolved');
-            expect(await permissionFixtureSnapshot()).toEqual(before);
+            const queries = vi.spyOn(runner, 'query');
+            try {
+                await expect(migration.up(runner)).rejects.toThrow('UUID migration refused orphaned UUID reference permission_personal_policies.profile_id');
+                expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+                expect(await runner.hasTable('permission_link_pairs')).toBe(false);
+                expect(await permissionFixtureSnapshot()).toEqual(before);
+            } finally {
+                queries.mockRestore();
+            }
         } finally {
             await runner.query('SET FOREIGN_KEY_CHECKS = 1');
             await runner.query('DELETE FROM permission_personal_policies WHERE id = 8001');
@@ -903,7 +1093,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     /** Occupy a required FK name in a foreign physical owner and refuse before target creation. */
     it('refuses a foreign owner occupying a required FK name before any target CREATE', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const id = (await runner.getTable('profiles'))!.findColumnByName('id')!;
-        const columnType = id.type + (id.length ? `(${id.length})` : '');
+        const columnType = fixtureUuidStorage(id);
         await runner.query('DROP TABLE permission_link_pairs');
         await runner.query(`CREATE TABLE permission_migration_foreign_owner (profile_id ${columnType} NULL,
                 CONSTRAINT fk_permission_pair_link FOREIGN KEY (profile_id) REFERENCES profiles (id)) ENGINE=InnoDB`);
@@ -918,16 +1108,16 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     /**
-     * Reference an empty owned Group from an unrelated table and refuse reversal before any normalized table drops.
+     * Reference an empty owned Group from an unrelated table and retain both through universal reversal refusal.
      */
-    it('refuses an ordinary external FK owner before dropping any empty normalized tables', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+    it('retains an ordinary external FK owner and empty normalized tables through universal reversal refusal', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const id = (await runner.getTable('permission_groups'))!.findColumnByName('id')!;
-        const columnType = id.type + (id.length ? `(${id.length})` : '');
+        const columnType = fixtureUuidStorage(id);
         await runner.query(`CREATE TABLE permission_migration_external (group_id ${columnType} NOT NULL,
                 CONSTRAINT fk_permission_migration_external_group FOREIGN KEY (group_id) REFERENCES permission_groups (id)) ENGINE=InnoDB`);
         try {
             const before = await permissionFixtureSnapshot();
-            await expect(migration.down(runner)).rejects.toThrow('external');
+            await expect(migration.down(runner)).rejects.toThrow('original schema');
             expect(await permissionFixtureSnapshot()).toEqual(before);
         } finally {
             await runner.query('DROP TABLE permission_migration_external');

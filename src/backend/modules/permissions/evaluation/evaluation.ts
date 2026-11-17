@@ -27,7 +27,7 @@ import type {
     PermissionEvaluationBudget
 } from '../../../../types/server/PermissionTypes';
 
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {
     assertPermissionPairs,
     assertPermissionRecipient,

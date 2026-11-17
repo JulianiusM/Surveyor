@@ -106,7 +106,8 @@ import {APIError} from '../modules/lib/errors';
 import {ValidationError} from '../modules/lib/errors';
 import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/files/fileCommons';
 import {ENTITIES} from '../../common/lib/entityIdentity';
-import {generateUniqueId, sameUuid, uuidKey, groupByUuid} from '../modules/lib/identity/uuid';
+import {sameUuid, uuidKey, groupByUuid} from '../../common/lib/uuid';
+import {generateUniqueId} from '../modules/lib/identity/generation';
 import {countListItems} from '../modules/lib/util';
 
 // Template constant for create errors

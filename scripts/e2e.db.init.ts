@@ -28,6 +28,8 @@ import * as dotenv from 'dotenv';
 import {DataSource} from 'typeorm';
 import {Profile} from '../src/backend/modules/database/entities/user/Profile';
 import {User} from '../src/backend/modules/database/entities/user/User';
+import {migrations} from '../src/backend/modules/database/__index__';
+import {generateUniqueId} from '../src/backend/modules/lib/identity/generation';
 
 dotenv.config({path: process.env.E2E_DOTENV_FILE ?? '.env.e2e'});
 
@@ -53,7 +55,7 @@ export const E2EDataSource = new DataSource({
     // @ts-ignore common driver option
     dateStrings: ['DATE'],
     entities: ['src/backend/modules/database/entities/**/*.ts'],
-    migrations: ['src/backend/migrations/*.ts'],
+    migrations,
     subscribers: ['src/backend/modules/database/subscribers/**/*.ts'],
 
     // Disable implicit synchronization; the guarded reset below explicitly
@@ -105,12 +107,13 @@ async function main() {
     }));
 
     // The local login controller stores the first profile on the session.
-    // Keep the seed realistic by creating the same user profile that normal registration creates.
+    // Allocate explicitly through the shared owner and retain creation-only collision rejection.
     const profileRepo = E2EDataSource.getRepository(Profile);
-    await profileRepo.save(profileRepo.create({
+    await profileRepo.insert({
+        id: generateUniqueId(),
         name: process.env.E2E_ADMIN_USERNAME!,
         user: adminUser,
-    }));
+    });
     console.log("Users created...")
 
     await E2EDataSource.destroy();

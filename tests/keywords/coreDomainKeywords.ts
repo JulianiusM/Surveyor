@@ -46,7 +46,13 @@ import {
  */
 export async function persistIntegrationProfile(overrides: Partial<User> = {}): Promise<Profile> {
     const user = await AppDataSource.getRepository(User).save(createUserEntity(overrides));
-    return await AppDataSource.getRepository(Profile).save(createProfileEntity(user));
+    const profile = createProfileEntity(user);
+
+    // Factory allocation is create-only, just like the production UUID creators. Keep the explicit
+    // relationship projection previously returned by save without installing fixture-only ORM hooks.
+    profile.userId = user.id;
+    await AppDataSource.getRepository(Profile).createQueryBuilder().insert().values(profile).useTransaction(true).execute();
+    return profile;
 }
 
 /**

@@ -7,7 +7,8 @@
  * Ownership, concrete relationships and business rules belong to their separate entity and feature owners.
  */
 
-import {Column, CreateDateColumn, PrimaryGeneratedColumn, UpdateDateColumn} from 'typeorm';
+import {Column, CreateDateColumn, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn} from 'typeorm';
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 
 /**
  * Embeds automatic creation and last-update timestamps in persistent records.
@@ -40,11 +41,13 @@ export abstract class NumericBase extends TrackedBase {
 }
 
 /**
- * Supplies a generated UUID identifier and ordinary row timestamps.
+ * Supplies a plain canonical UUID primary key and ordinary row timestamps.
  * Profiles, guests and resource roots reuse this metadata without acquiring ownership relationships.
+ * Their creation DBAL owners allocate IDs through the shared generator before INSERT; TypeORM never
+ * substitutes an engine-specific UUID type or generates an identity while hydrating an entity.
  */
 export abstract class UuidBase extends TrackedBase {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
+    @PrimaryColumn({...UUID_COLUMN_OPTIONS, name: 'id'})
     id!: string;
 }
 
@@ -67,11 +70,12 @@ export abstract class NumericEntityItem extends BaseEntityItem {
 }
 
 /**
- * Adds generated UUID identity to titled tracked items.
- * Use this branch for UUID-keyed slots and items without changing the title or timestamp columns.
+ * Adds a plain canonical UUID primary key to titled tracked items.
+ * Creation owners supply IDs explicitly through the shared generator, retaining ordinary title and
+ * timestamp behavior without a constructor initializer, listener or driver-dependent generated column.
  */
 export abstract class UuidEntityItem extends BaseEntityItem {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
+    @PrimaryColumn({...UUID_COLUMN_OPTIONS, name: 'id'})
     id!: string;
 }
 

@@ -31,8 +31,8 @@ import type {CivilDateWindow} from '../../../../types/shared/CivilDateTypes';
 import {Between, EntityManager, Equal, In, Not, Raw} from 'typeorm';
 
 import {toParticipantKey} from '../../../../common/activity/requirements';
-import {generateUniqueId, sameUuid, uuidKey} from '../../lib/identity/uuid';
-import {sqlUuidEqual} from '../utils/textComparison';
+import {canonicalUuid, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 import {AppDataSource} from '../dataSource';
 import {ActivityAssignment} from '../entities/activity/ActivityAssignment';
 import {ActivityAssignmentRole} from '../entities/activity/ActivityAssignmentRole';
@@ -46,6 +46,7 @@ import {Event} from '../entities/event/Event';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import * as entityAdminService from './EntityAdminService';
 import {preparedRootReference} from './EntityLifecycleService';
+import {composedSubquery} from './QueryCompositionService';
 import {RootIdentityScopeError} from '../errors';
 import { profileReference } from './UserService';
 
@@ -188,7 +189,8 @@ export async function saveActivityAssignmentRole(
 ): Promise<void> {
     if (assignmentId === undefined) {
         const repo = manager.getRepository(ActivityAssignment);
-        const assignment = await repo.save(repo.create({entity: {id: planId}, item: {id: itemId}, profile: {id: profileId}}));
+        const assignment = await repo.save(repo.create({entity: {id: canonicalUuid(planId)},
+            item: {id: canonicalUuid(itemId)}, profile: {id: canonicalUuid(profileId)}}));
         assignmentId = assignment.id;
     }
     const roleRepo = manager.getRepository(ActivityAssignmentRole);
@@ -199,6 +201,12 @@ export async function saveActivityAssignmentRole(
 export async function writeAssignmentChanges(
     manager: EntityManager, planId: string, removals: number[], additions: ActivityRoleAssignmentReference[],
 ): Promise<void> {
+
+    // Admit the finite replacement's UUID references before removing any existing
+    // assignments; numeric assignment and role keys keep their native meaning.
+    planId = canonicalUuid(planId);
+    additions = additions.map(addition => ({...addition, itemId: canonicalUuid(addition.itemId),
+        profileId: canonicalUuid(addition.profileId)}));
     if (removals.length) await manager.getRepository(ActivityAssignment).delete(removals);
     if (!additions.length) return;
     for (const addition of additions) {
@@ -233,7 +241,7 @@ export async function ensureRoleId(planId: string, roleNames: string[] | string,
                 title: name,
                 isDefault: isDefault ?? false,
                 description: description,
-                entity: {id: planId}
+                entity: {id: canonicalUuid(planId)}
             }));
         }
 
@@ -270,7 +278,8 @@ export async function ensureAssignment(
         return ass.id;
     }
 
-    ass = repo.create({item: {id: itemId}, entity: {id: planId}, profile: {id: profileId}});
+    ass = repo.create({item: {id: canonicalUuid(itemId)}, entity: {id: canonicalUuid(planId)},
+        profile: {id: canonicalUuid(profileId)}});
 
     return (await repo.save(ass)).id
 }
@@ -290,7 +299,11 @@ export async function replaceActivityAssignmentRoles(
     if (rows.length) await repo.save(rows);
 }
 
-/** Create an explicit Activity identity with native primary-key enforcement. */
+/**
+ * Insert a caller-supplied Activity identity with native primary-key enforcement.
+ * A null or omitted Event creates a standalone plan; a supplied Event UUID receives strict canonical admission.
+ * This creation-only owner never replaces an existing plan or retries an identity collision.
+ */
 export async function createActivityPlan(
     id: string,
     ownerId: string,
@@ -298,24 +311,28 @@ export async function createActivityPlan(
     desc: string,
     startDate: string,
     endDate: string,
-    eventId?: string,
+    eventId?: string | null,
 ) {
     const repo = AppDataSource.getRepository(ActivityPlan);
-    const rootId = uuidKey(id);
+    const rootId = canonicalUuid(id);
 
     const plan = repo.create({
         id: rootId,
-        owner: {id: ownerId},
+        owner: {id: canonicalUuid(ownerId)},
         title,
         description: desc,
         startDate,
         endDate,
-        ...(eventId !== undefined ? {event: {id: eventId}} : {}),
+        ...(eventId != null ? {event: {id: canonicalUuid(eventId)}} : {}),
     });
     await repo.insert(plan);
 }
 
-/** Persist root and initial slots atomically; optional completion prepares caller output before commit. */
+/**
+ * Insert a fresh Activity plan and its initial slots atomically, retaining their creation-only identities.
+ * A null or omitted Event means standalone; a supplied Event UUID receives strict canonical admission.
+ * Optional completion prepares caller output before this existing transaction commits.
+ */
 export async function createActivityPlanTx(
     ownerId: string,
     title: string,
@@ -323,7 +340,7 @@ export async function createActivityPlanTx(
     startDate: string,
     endDate: string,
     slots: Partial<ActivitySlot>[],
-    eventId?: string,
+    eventId?: string | null,
     headerImg?: string | null,
     complete?: ActivityCreationCompletion,
 ) {
@@ -343,13 +360,13 @@ export async function createActivityPlanTx(
             // root insertion still precedes every plain snapshot read and child.
             await planRepo.insert({
                 id,
-                owner: {id: ownerId},
+                owner: {id: canonicalUuid(ownerId)},
                 title,
                 description: desc,
                 startDate,
                 endDate,
                 headerImg,
-                ...(eventId !== undefined ? {event: {id: eventId}} : {}),
+                ...(eventId != null ? {event: {id: canonicalUuid(eventId)}} : {}),
             });
 
             if (slots.length) {
@@ -369,7 +386,7 @@ export async function createActivityPlanTx(
                         maxAssignees: s.maxAssignees,
                     })
                 );
-                await slotRepo.save(slotEntities);
+                await slotRepo.insert(slotEntities);
             }
 
             // The optional caller prepares its result while this existing transaction
@@ -391,7 +408,7 @@ export async function getActivityPlanById(id: string, manager: EntityManager = A
 
 /** Delete the selected plan on the feature operation's manager. */
 export async function deleteActivityPlan(id: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    await manager.getRepository(ActivityPlan).delete({id});
+    await manager.getRepository(ActivityPlan).delete({id: canonicalUuid(id)});
 }
 
 /** Discover owned plans with parent/owner relations; administration and participation use their separate predicates. */
@@ -420,14 +437,13 @@ export function getActivityParticipationQuery(profileId: string, manager: Entity
     const query = manager.getRepository(ActivityPlan).createQueryBuilder('plan');
     if (!profileId) return query.where('0');
 
-    // EXISTS returns each plan once even when the profile has several assignments.
-    // Inspect the raw FKs: a physical CI alias is neither this Profile nor this
-    // plan. The shared UUID comparison applies to native and text representations.
+    // EXISTS returns each plan once even when the Profile has several assignments. Canonical UUID columns share
+    // ordinary equality; the supplied Profile alias is admitted before it becomes a query parameter.
     return query
         .whereExists(manager.getRepository(ActivityAssignment)
             .createQueryBuilder('ass')
-            .where(sqlUuidEqual('ass.entity_id', 'plan.id'))
-            .andWhere(sqlUuidEqual('ass.profile_id', ':profileId'), {profileId})
+            .where('ass.entity_id = plan.id')
+            .andWhere('ass.profile_id = :profileId', {profileId: canonicalUuid(profileId)})
         );
 }
 
@@ -445,7 +461,7 @@ export async function updateActivityPlanProperties(
     patch: ActivityPropertyPatch,
     manager: EntityManager = AppDataSource.manager,
 ): Promise<void> {
-    await manager.getRepository(ActivityPlan).update(planId, patch);
+    await manager.getRepository(ActivityPlan).update(canonicalUuid(planId), patch);
 }
 
 /** Read only: the slot/property feature decides whether an excluded slot makes a proposed range invalid. */
@@ -475,16 +491,19 @@ export async function getActivityPlanTextFieldById(id: string) {
     });
 }
 
-/** Generate and save one shared text field under the admitted plan, returning the stored field for projection. */
+/** Allocate and insert one shared text field under the admitted plan, returning its prepared defaults for projection. */
 export async function createActivityPlanTextField(planId: string, title: string, text: string) {
     const repo = AppDataSource.getRepository(ActivityPlanTextField);
     const field = repo.create({
         id: generateUniqueId(),
-        entity: {id: planId},
+        entity: {id: canonicalUuid(planId)},
         title,
         text,
     });
-    await repo.save(field);
+
+    // Preserve the creator's existing returned RelationId without a second metadata-driven lifecycle.
+    field.entityId = canonicalUuid(planId);
+    await repo.createQueryBuilder().insert().values(field).useTransaction(true).execute();
     return field;
 }
 
@@ -493,17 +512,17 @@ export async function updateActivityPlanTextField(id: string, text: string, titl
     const repo = AppDataSource.getRepository(ActivityPlanTextField);
     const updates: Partial<ActivityPlanTextField> = {text};
     if (title !== undefined) updates.title = title;
-    await repo.update(id, updates);
+    await repo.update(canonicalUuid(id), updates);
 }
 
 /** Delete the already admitted shared field without changing any other plan content. */
 export async function deleteActivityPlanTextField(id: string) {
-    await AppDataSource.getRepository(ActivityPlanTextField).delete(id);
+    await AppDataSource.getRepository(ActivityPlanTextField).delete(canonicalUuid(id));
 }
 
 /** Persist only the selected header reference; upload validation and filesystem cleanup belong to the image operation. */
 export async function updateHeaderImage(id: string, headerImg?: string | null) {
-    await AppDataSource.getRepository(ActivityPlan).update(id, {headerImg});
+    await AppDataSource.getRepository(ActivityPlan).update(canonicalUuid(id), {headerImg});
 }
 
 /** Discover plans through the shared ownership/administrator predicate, independently of effective action grants. */
@@ -528,29 +547,32 @@ export async function addActivitySlot(planId: string, slot: Partial<ActivitySlot
  * validation and the caller may already own the surrounding transaction. */
 export async function addActivitySlots(planId: string, slots: Partial<ActivitySlot>[], profileId: string, manager?: EntityManager) {
 
+    // Detach role identities and caller fields before the first asynchronous boundary.
+    const rootId = canonicalUuid(planId);
+    const creatorId = canonicalUuid(profileId);
+    const admitted = slots.map(slot => ({...slot, id: slot.id === undefined ? undefined : canonicalUuid(slot.id)}));
+
     /** Materialize the existing slot projection and save the batch together. */
     async function saveSlots(manager: EntityManager): Promise<void> {
 
         // Map only the established stored fields and creator relationship.
         const repo = manager.getRepository(ActivitySlot);
-        const slotEntities: ActivitySlot[] = [];
-        for (const slot of slots) {
-            slotEntities.push(repo.create({
-                id: slot.id,
-                entity: {id: planId},
-                title: slot.title,
-                description: slot.description,
-                day: slot.day,
-                pos: slot.pos,
-                startTime: slot.startTime,
-                endTime: slot.endTime,
-                maxAssignees: slot.maxAssignees,
-                profile: {id: profileId},
-            }));
-        }
+        const slotEntities = admitted.map(slot => repo.create({
+            id: slot.id === undefined ? generateUniqueId() : slot.id,
+            entity: {id: rootId},
+            title: slot.title,
+            description: slot.description,
+            day: slot.day,
+            pos: slot.pos,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            maxAssignees: slot.maxAssignees,
+            profile: {id: creatorId},
+        }));
 
-        // Use this same manager for the batch; no additional transaction is added.
-        await repo.save(slotEntities);
+        // Slot additions are create-only, including candidates already allocated by the feature.
+        // Public transaction handling reuses held work and otherwise preserves save(array)'s atomicity.
+        if (slotEntities.length) await repo.createQueryBuilder().insert().values(slotEntities).useTransaction(true).execute();
     }
     if (manager) await saveSlots(manager);
     else await AppDataSource.transaction(saveSlots);
@@ -631,7 +653,7 @@ export async function updateActivitySlot(slotId: string, fields: Partial<Activit
     // successful save when the row exists; no synthetic scalar write is needed.
     if (Object.keys(updateData).length === 0) return repo.existsBy({id: slotId});
 
-    const result = await repo.update(slotId, updateData);
+    const result = await repo.update(canonicalUuid(slotId), updateData);
 
     // Drivers may report zero changed rows for an identical value. Confirm the
     // row rather than treating an idempotent save as a vanished slot.
@@ -640,7 +662,7 @@ export async function updateActivitySlot(slotId: string, fields: Partial<Activit
 
 /** Delete the admitted slot through the default manager, retaining its existing foreign-key dependent cleanup. */
 export async function deleteActivitySlot(slotId: string) {
-    await AppDataSource.getRepository(ActivitySlot).delete(slotId);
+    await AppDataSource.getRepository(ActivitySlot).delete(canonicalUuid(slotId));
 }
 
 /** Write the supplied positions for slots still belonging to this plan.
@@ -648,11 +670,14 @@ export async function deleteActivitySlot(slotId: string) {
  * validation and any surrounding operation guarantees remain with the caller. */
 export async function reorderActivitySlots(planId: string, order: ActivitySlotPosition[]) {
 
+    // UUID admission completes before any concurrent position update is started.
+    order = order.map(entry => ({...entry, slotId: canonicalUuid(entry.slotId)}));
+
     // Each existing update retains both item and plan predicates before dispatch.
     const repo = AppDataSource.getRepository(ActivitySlot);
     await Promise.all(
         order.map((o) =>
-            repo.update({id: o.slotId, entity: preparedRootReference(planId)}, {pos: o.pos})
+            repo.update({id: canonicalUuid(o.slotId), entity: preparedRootReference(planId)}, {pos: o.pos})
         )
     );
 }
@@ -769,20 +794,19 @@ export async function countActivityPlanParticipants(planId: string, eventId: str
         .getRepository(ActivityAssignment)
         .createQueryBuilder("assignment")
         .select("assignment.profile_id", "profileId")
-        .setFindOptions({where: {entity: preparedRootReference(planId, 'participantPlan'), item: {entity: preparedRootReference(planId, 'participantPlan')}}});
+        .setFindOptions({where: {entity: preparedRootReference(planId), item: {entity: preparedRootReference(planId)}}});
     const registered = AppDataSource
         .getRepository(EventRegistration)
         .createQueryBuilder("registration")
         .select("registration.profile_id", "profileId")
-        .where({event: eventId === null ? Raw(() => '0') : preparedRootReference(eventId, 'participantEvent')});
+        .where({event: eventId === null ? Raw(() => '0') : preparedRootReference(eventId)});
 
-    // Keep generated table/schema names and bound parameters with their owning
-    // queries; only the UUID set is materialized before the database counts it.
-    // Nullable historical relationships contribute no profile identity.
-    const result = await AppDataSource.createQueryBuilder()
-        .select("COUNT(participants.profileId)", "count")
-        .from(`(${assigned.getQuery()} UNION ${registered.getQuery()})`, "participants")
-        .setParameters({...assigned.getParameters(), ...registered.getParameters()})
+    // Independently built native operators can reuse parameter names. The existing composition owner isolates
+    // each branch's bindings before UNION deduplicates assignments/registrations; nullable FKs add no identity.
+    const query = AppDataSource.createQueryBuilder().select('COUNT(participants.profileId)', 'count');
+    const assignedSource = composedSubquery(query, assigned, 'assignedParticipants');
+    const registeredSource = composedSubquery(query, registered, 'registeredParticipants');
+    const result = await query.from(`(${assignedSource} UNION ${registeredSource})`, 'participants')
         .getRawOne<ActivityCountString>();
     return Number(result!.count);
 }
@@ -909,7 +933,7 @@ export async function addActivitySlotRoles(slotId: string, roles: number[]) {
     // Materialize only this slot's supplied role relationships before saving.
     const repo = AppDataSource.getRepository(ActivitySlotRole);
     const entries = roles.map((roleId) =>
-        repo.create({item: {id: slotId}, role: {id: roleId}, maxQty: 1})
+        repo.create({item: {id: canonicalUuid(slotId)}, role: {id: roleId}, maxQty: 1})
     );
     await repo.save(entries);
 }
@@ -950,7 +974,7 @@ export async function updateActivitySlotRoles(slotId: string, roles: number[]) {
             // completes this transaction without changing existing retained quotas.
             const newRoles: ActivitySlotRole[] = [];
             for (const roleId of toCreate) {
-                newRoles.push(repo.create({item: {id: slotId}, role: {id: roleId}, maxQty: 1}));
+                newRoles.push(repo.create({item: {id: canonicalUuid(slotId)}, role: {id: roleId}, maxQty: 1}));
             }
 
             await repo.save(newRoles);

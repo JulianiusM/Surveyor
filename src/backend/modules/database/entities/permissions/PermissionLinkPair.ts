@@ -5,6 +5,7 @@
  */
 
 import {Entity, JoinColumn, ManyToOne, PrimaryColumn} from 'typeorm';
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {PERMISSION_IDENTIFIER_BYTE_LIMITS, permissionIdentifierTransformer} from '../../utils/permissionPolicyEncoding';
 import {PermissionLink} from './PermissionLink';
 import {TrackedBase} from '../abstract/tracking';
@@ -16,7 +17,7 @@ import {TrackedBase} from '../abstract/tracking';
  */
 @Entity('permission_link_pairs')
 export class PermissionLinkPair extends TrackedBase {
-    @PrimaryColumn('uuid', {name: 'link_id'})
+    @PrimaryColumn({...UUID_COLUMN_OPTIONS, name: 'link_id'})
     linkId!: string;
 
     @PrimaryColumn('varbinary', {length: PERMISSION_IDENTIFIER_BYTE_LIMITS.capability, transformer: permissionIdentifierTransformer('capability')})

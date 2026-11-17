@@ -33,7 +33,7 @@ import {
 } from '../../../../common/activity/requirements';
 import {APIError} from '../../lib/errors';
 import {projectEventParticipants} from '../../lib/util';
-import {uuidKey, sameUuid, indexByUuid} from '../../lib/identity/uuid';
+import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import settings from '../../settings';
 import {requireRecommendationContext} from './context';
 

@@ -4,20 +4,81 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-08
+last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current persistence, transaction, identity and migration contracts; historical evidence consolidated separately
+verification-scope: approved UUID implementation and complete local functional verification; separate permission performance and installed-data acceptance remain outside scope
 source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/permissions/management/cleanup.ts; src/backend/modules/event/linkage.ts
 next-review: persistence-or-approved-phase-change
 -->
 
 ## Current status
 
+**16 November scoped amendment:** the maintainer approved the separate shared UUID implementation at
+[its authorization owner](AUTHORIZATION.md#operative-amendment-shared-uuid-persistence-implementation--2026-11-16).
+Canonical lowercase live UUID columns and ORM inputs replace the earlier physical-spelling-preservation/no-storage-
+conversion boundary for this implementation only. The known unpublished permission migration is consolidated;
+older production/unknown migrations remain protected. Scoped ORM, migration and runtime functional verification is complete.
+The [continuation amendment](AUTHORIZATION.md#operative-amendment-uuid-creation-and-verification-continuation--2026-11-16)
+selects explicit shared allocation with create-only inserts and narrowly classified legacy target admission;
+clean storage proof and runtime source simplification are reconciled. The final complete native application batch
+and prepared MySQL compatibility passed on reviewed unchanged inputs, including creation defaults/RelationId,
+collision refusal, historical conversion, browser continuity and permission-source/lock behavior. The
+[approved local limits](AUTHORIZATION.md#operative-amendment-uuid-local-limits-and-count-based-completion--2026-11-17)
+remain exactly scoped; duplicate preservation reads use the complete shared refusal oracle without changing other
+deadlines or assertions. All three additionally granted full opportunities are used and owned resources are removed.
+Original failures and the full focused ledger remain in [history](history/HISTORY.md). Separate permission-performance,
+installed-data conversion, activation and later-phase acceptance remain outside this UUID functional closeout.
+Preserve the original P2 scope and all unaffected contracts below.
+
 P2 supplies dormant target persistence, identity coordination and one unpublished direct permission migration.
 It does not establish lossless installed-data conversion, live target authority or later-phase acceptance. Current
 cohesion/DRY review applies to all affected source, including pre-existing contracts and implementation duplication;
 old PASS labels cannot substitute for that work. The [adapted handoff](CONCEPT_ADAPTATION_HANDOFF.md),
 [concept](SURVEYOR_PERMISSION_CONCEPT.md) and exact [authorization](AUTHORIZATION.md) govern the current contract.
+
+## UUID implementation contract
+
+Live UUID identities use lowercase strings through [the shared utility](../../src/common/lib/uuid.ts).
+Use `canonicalUuid` before ORM admission; it requires the complete hexadecimal spelling without imposing UUID
+version/variant restrictions. `uuidKey` is a permissive comparison key that preserves opaque text, not write admission.
+Credentials, numeric IDs, provider identities, Session JSON and frozen evidence keep their separate contracts.
+
+The [shared column options](../../src/backend/modules/database/utils/uuidColumns.ts) select ordinary
+`varchar(36)` / ASCII / `ascii_general_ci` on both supported engines. Primary keys are plain columns;
+creation owners/factories explicitly use [the sole backend generator](../../src/backend/modules/lib/identity/generation.ts).
+New candidates, including IDs already allocated by a controller, use INSERT and native collision rejection.
+Deliberate existing-record updates remain separate. Do not add generated decorators, UUID transformers,
+constructor defaults, persistence interceptors, namespace scans or collision retries. Normal relations and
+`RelationId` use the same plain strings; direct ORM callers must supply canonical IDs.
+
+Public TypeORM INSERT may merge returned defaults into its input object. Keep declared scalar keys and update
+criteria separate from that mutable candidate. Reload through the ordinary repository when actual stored defaults
+are needed; do not introduce a custom hydration layer or reuse the entire insert candidate as WHERE criteria.
+
+Runtime UUID equality and membership use native indexed columns. Retired physical-spelling probes and conversion
+predicates supply no alternate serving path. Exact non-UUID text, declared UUID grammar, missing-source failures,
+complete permission frames, reference discovery and actual transaction/lock coordination remain required.
+
+The [consolidated migration](../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts)
+runs through the existing settings-aware migration workflow. Stop incompatible writers, verify the database/files
+backup and supply a new exclusive `SURVEYOR_UUID_MANIFEST` path plus `SURVEYOR_UUID_BACKUP_REFERENCE` operator
+attestation before UUID conversion. The manifest retains schema and reconciliation digests, not original row values
+or proof that the backup exists. Preserve it on success/failure. Interrupted DDL requires reviewed manual recovery;
+automatic down refuses before SQL. Restore a backup only without later writes; otherwise use reviewed forward repair.
+Keep any old unpublished execution record: the new identity runs normally without replaying or editing that record.
+The 25 older published/unknown migration identities remain unchanged.
+
+Any failed conversion, including reconciliation after every UUID column and FK already looks canonical, requires
+reviewed recovery against the original manifest and backup before re-entry. An already-canonical schema or a
+successful idempotent `up` does not prove the earlier original rows reconciled: a new invocation derives its
+baseline from current rows. Keep writers stopped and retain the original evidence; do not treat a fresh manifest
+path or a repeated command as recovery. The migration provides no universal programmatic refusal of manual re-entry.
+
+The eight polymorphic ID columns retain their type/ID structures. The five normalized permission reference families
+address several root namespaces; visibility preferences intentionally retain inert orphan choices; the two legacy
+families include UUID roots/items, numeric items and unknown evidence. None has a single existing parent table with
+compatible lifetime. An ordinary FK would require a registry or per-host schema/lifetime redesign, which is outside
+the approved simple UUID conversion. Known live UUID branches canonicalize; numeric and unknown evidence stays exact.
 
 ## Persistence ownership
 

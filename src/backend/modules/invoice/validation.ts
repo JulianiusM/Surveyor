@@ -27,7 +27,7 @@ import type {ConfirmedInvoiceChange} from '../../../types/server/InvoicePoolType
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
 import {APIError} from '../lib/errors';
 import {ExpectedError} from '../lib/errors';
-import {sameUuid} from '../lib/identity/uuid';
+import {sameUuid} from '../../../common/lib/uuid';
 
 /**
  * Require the supplied saved pool to belong to eventId and have a closed calculation for export.

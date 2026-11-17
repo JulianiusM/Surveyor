@@ -16,7 +16,7 @@ import {surveyOccurrences, surveyWeekdays} from '../../../common/generated/domai
 import {getCombinationsBySurveyId, getSurveyById} from '../database/services/SurveyService';
 import {APIError} from '../lib/errors';
 import {projectEntityHeader} from '../lib/presentation/entityCards';
-import {sameUuid} from '../lib/identity/uuid';
+import {sameUuid} from '../../../common/lib/uuid';
 import {projectPermissionDescription} from '../permissions/delivery/information';
 import {withPermissionResourceRead} from '../permissions/reading/reading';
 import {presentSurveyView} from './presentation';

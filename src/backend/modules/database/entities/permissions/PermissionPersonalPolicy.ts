@@ -4,6 +4,7 @@
  * Interpretation, comparison and activation remain with permission operations rather than ORM loading.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 import type {EntityType} from '../../../../../types/shared/UtilityTypes';
 import {NumericBase} from '../abstract/tracking';
@@ -32,7 +33,7 @@ export class PermissionPersonalPolicy extends NumericBase {
     @Column('varchar', {name: 'resource_type', length: 32})
     resourceType!: EntityType;
 
-    @Column('char', {name: 'resource_id', length: 36})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'resource_id'})
     resourceId!: string;
 
     // Preserve the existing personal-header attribution without changing its meaning or FK behavior.

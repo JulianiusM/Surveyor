@@ -28,7 +28,7 @@ import {RootIdentityScopeError} from '../../database/errors';
 import {ProfileReferenceScopeError} from '../../database/errors';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
 import {PermissionStorageScopeError} from '../../database/errors';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {assertPermissionPairs, capturePermissionRecipient, permissionAudiencePosition} from '../evaluation/resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_EXPLICIT_VALUES} from '../catalogue/values';
 import {permissionPairIndex, PERMISSION_MAX_COMPILED_BYTES, validateCompiledPermissionInput} from '../evaluation/compilation';

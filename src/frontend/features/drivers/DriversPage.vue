@@ -12,6 +12,7 @@
  */
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import {listCapacityState} from '../../../common/lib/listCapacity';
 import type {DriversApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, DriversInlineField} from '../../../types/browser/FrontendListTypes';
 import {computed, reactive, ref, watch} from 'vue';
@@ -43,7 +44,7 @@ const route = useRoute();
 const context = useFrontend();
 const api = useDriversApi(context);
 const {messages} = context;
-const listId = computed(() => String(route.params.listId).toLowerCase());
+const listId = computed(() => uuidKey(String(route.params.listId)));
 const key = computed(() => driversKeys.detail(context.session.value?.context, listId.value));
 const editorOpen = ref(false);
 const editing = ref(0);

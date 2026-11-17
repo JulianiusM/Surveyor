@@ -4,6 +4,7 @@
  * The two mandatory positive connection Uses are evaluated independently and have no optional row.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Entity, PrimaryColumn} from 'typeorm';
 import type {EntityType} from '../../../../../types/shared/UtilityTypes';
 import {PERMISSION_IDENTIFIER_BYTE_LIMITS, permissionIdentifierTransformer} from '../../utils/permissionPolicyEncoding';
@@ -20,7 +21,7 @@ export class PermissionAcceptance extends TrackedBase {
     @PrimaryColumn('varchar', {name: 'resource_type', length: 32})
     resourceType!: EntityType;
 
-    @PrimaryColumn('char', {name: 'resource_id', length: 36})
+    @PrimaryColumn({...UUID_COLUMN_OPTIONS, name: 'resource_id'})
     resourceId!: string;
 
     @PrimaryColumn('varbinary', {length: PERMISSION_IDENTIFIER_BYTE_LIMITS.capability, transformer: permissionIdentifierTransformer('capability')})

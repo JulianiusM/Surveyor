@@ -7,6 +7,7 @@
 import type {TestMigrationOwnerPreservationStorage, MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName, MigrationOwnerPreservationProfilesIdUser_id} from '../../src/types/tests/TestMigrationTypes';
 import type {TestNamedRow, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {QueryRunner, TableForeignKey} from 'typeorm';
+import type {IdColumnMetadata, MigrationReference} from '../../src/types/server/MigrationTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {AddProfiles1785610467095} from '../../src/backend/migrations/1785610467095-AddProfiles';
@@ -23,6 +24,8 @@ import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
+import {UUID_COLUMN_OPTIONS} from '../../src/backend/modules/database/utils/uuidColumns';
+import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {
     createActivitySlotEntity, createPackingItemEntity, createProfileEntity, createUserEntity,
 } from '../factories/integrationEntityFactory';
@@ -48,21 +51,30 @@ const migrationPredecessorTables = [
     'activity_assignments', 'survey_responses', 'survey_combinations',
 ] as const;
 
+/**
+ * Read the actual selected-schema FK graph without loading unrelated TypeORM column/index metadata.
+ * Snapshot definitions remain the complete preservation oracle; this narrow projection supplies only the
+ * parent closure and the real UUID-reference roles needed by historical fixture reconstruction.
+ */
+async function fixtureReferences(): Promise<MigrationReference[]> {
+    return runner.query(`SELECT TABLE_NAME AS \`table\`, COLUMN_NAME AS \`column\`,
+        REFERENCED_TABLE_NAME AS referencedTable, REFERENCED_COLUMN_NAME AS referencedColumn
+        FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE()
+            AND REFERENCED_TABLE_NAME IS NOT NULL`);
+}
+
 /** Retain the complete migration inventory and its actual FK-parent closure.
  * One synchronized schema supplies the independent full-current golden and real
  * definitions; ordinary adverse vectors need only this historical dependency graph. */
 async function capturePredecessorSchema(): Promise<void> {
     completeSchema = await snapshotMigrationDatabase(runner);
-    const tables = await runner.getTables(completeSchema.map(table => table.name));
+    const references = await fixtureReferences();
     const selected = new Set<string>(migrationPredecessorTables);
     let previousSize = -1;
     while (previousSize !== selected.size) {
         previousSize = selected.size;
-        for (const table of tables) {
-            if (!selected.has(table.name)) continue;
-            for (const key of table.foreignKeys) {
-                selected.add(runner.dataSource.driver.parseTableName(key.referencedTableName).tableName);
-            }
+        for (const reference of references) {
+            if (selected.has(reference.table)) selected.add(reference.referencedTable);
         }
     }
     predecessorSchema = completeSchema.filter(table => selected.has(table.name));
@@ -102,12 +114,15 @@ async function restorePredecessorSchema(): Promise<void> {
     }
 }
 
-/** Historical UUID columns use the selected driver's real native/text representation. */
-function physicalUuidType(): string {
-    const column = AppDataSource.getMetadata(Profile).primaryColumns[0]!;
-    const type = AppDataSource.driver.normalizeType(column);
-    const length = AppDataSource.driver.getColumnLength(column);
-    return type + (length ? `(${length})` : '');
+/**
+ * Copy the actual parent identifier's type, charset and collation into a fixture-only temporary reference.
+ * Read storage at the current fixture stage rather than relying on live entity defaults or caching across
+ * historical reconstructions; missing parent evidence refuses setup before the new reference is created.
+ */
+async function parentIdentityStorage(parent: string): Promise<string> {
+    const storage = await getMigrationColumnStorage(runner, parent, 'id');
+    if (!storage) throw new Error(`Missing owner-preservation fixture parent ${parent}.id`);
+    return storage.definition;
 }
 
 /** Capture the shared native definitions once. Positive migration controls live in
@@ -176,14 +191,26 @@ async function ownerEvidence() {
 async function prepareProfileStorage(storage: TestMigrationOwnerPreservationStorage): Promise<void> {
     const snapshot = await snapshotMigrationDatabase(runner);
 
-    // UUID is semantic ORM metadata on both engines: MySQL physically stores it
-    // as text, so filtering only native SQL DATA_TYPE=uuid would do no conversion.
-    const semanticUuidColumns = new Set(AppDataSource.entityMetadatas.flatMap(entity => entity.columns
-        .filter(column => column.type === 'uuid' || column.generationStrategy === 'uuid')
-        .map(column => `${entity.tableName}.${column.databaseName}`)));
-    const physical = await runner.query(`SELECT TABLE_NAME AS tableName, COLUMN_NAME AS columnName
-        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`) as Array<MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName>;
-    const identifiers = physical.filter(column => semanticUuidColumns.has(`${column.tableName}.${column.columnName}`));
+    // UUID allocation is explicit now. Select actual primary keys with the one shared string mapping,
+    // then their real FK children; mixed numeric/opaque polymorphic fields are not UUID parent keys.
+    const parents = AppDataSource.entityMetadatas.flatMap(entity => entity.primaryColumns
+        .filter(column => column.type === UUID_COLUMN_OPTIONS.type && Number(column.length) === UUID_COLUMN_OPTIONS.length
+            && column.charset === UUID_COLUMN_OPTIONS.charset && column.collation === UUID_COLUMN_OPTIONS.collation)
+        .map(column => ({tableName: entity.tableName, columnName: column.databaseName})));
+    const primaryKeys = new Set(parents.map(column => `${column.tableName}.${column.columnName}`));
+    const identifiers = new Map(parents.map(column => [`${column.tableName}.${column.columnName}`, column]));
+    for (const reference of await fixtureReferences()) {
+        if (primaryKeys.has(`${reference.referencedTable}.${reference.referencedColumn}`)) {
+            identifiers.set(`${reference.table}.${reference.column}`, {tableName: reference.table, columnName: reference.column});
+        }
+    }
+    const presentTables = new Set(snapshot.map(table => table.name));
+    const selected = [...identifiers.values()].filter(column => presentTables.has(column.tableName));
+    expect(selected.length).toBeGreaterThan(0);
+    expect(selected).toEqual(expect.arrayContaining([
+        {tableName: 'profiles', columnName: 'id'}, {tableName: 'guests', columnName: 'id'},
+        ...rootTables.map(tableName => ({tableName, columnName: 'owner_id'})),
+    ]));
     const definition = storage === 'text' ? 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin' : 'binary(16)';
 
     // Restore a complete consistent graph, including its original constraints.
@@ -194,15 +221,17 @@ async function prepareProfileStorage(storage: TestMigrationOwnerPreservationStor
     try {
         for (const table of snapshot) {
             let create = table.definition;
-            for (const column of identifiers.filter(column => column.tableName === table.name)) {
+            for (const column of selected.filter(column => column.tableName === table.name)) {
                 const escaped = column.columnName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-                create = create.replace(new RegExp('(`' + escaped + '`\\s+)(?:uuid|varchar\\([0-9]+\\))'
+                const converted = create.replace(new RegExp('(`' + escaped + '`\\s+)(?:uuid|varchar\\([0-9]+\\))'
                     + '(?:\\s+CHARACTER SET\\s+[A-Za-z0-9_]+)?(?:\\s+COLLATE\\s+[A-Za-z0-9_]+)?', 'iu'), '$1' + definition);
+                expect(converted).not.toBe(create);
+                create = converted;
             }
             await runner.query(create);
         }
         for (const table of snapshot) {
-            const uuidColumns = new Set(identifiers.filter(column => column.tableName === table.name).map(column => column.columnName));
+            const uuidColumns = new Set(selected.filter(column => column.tableName === table.name).map(column => column.columnName));
             for (const saved of table.rows) {
                 const row = JSON.parse(saved) as Record<string, unknown>;
                 const columns = Object.keys(row);
@@ -219,6 +248,20 @@ async function prepareProfileStorage(storage: TestMigrationOwnerPreservationStor
             }
         }
     } finally { await runner.query('SET FOREIGN_KEY_CHECKS = 1'); }
+
+    // Prove the requested predecessor really exists before invoking the production migration. Every selected
+    // PK/FK column must have the requested storage; a removed ORM generation marker cannot make this case vacuous.
+    const actual: Array<MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName & IdColumnMetadata> = await runner.query(`
+        SELECT TABLE_NAME AS tableName, COLUMN_NAME AS columnName, COLUMN_TYPE AS columnType,
+            CHARACTER_SET_NAME AS characterSet, COLLATION_NAME AS collation
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`);
+    const prepared = actual.filter(column => selected.some(expected => expected.tableName === column.tableName && expected.columnName === column.columnName));
+    expect(prepared).toHaveLength(selected.length);
+    for (const column of prepared) {
+        expect(column).toMatchObject(storage === 'text'
+            ? {columnType: 'varchar(36)', characterSet: 'utf8mb4', collation: 'utf8mb4_bin'}
+            : {columnType: 'binary(16)', characterSet: null, collation: null});
+    }
     for (const {rows} of await ownerEvidence()) expect(rows).toEqual([expect.objectContaining({orphan: 0})]);
 }
 
@@ -270,7 +313,7 @@ describe('Profile migration preserves proven ownership across the complete appli
     /** Initialize and capture the guarded synchronized schema and historical FK-parent closure once. */
     beforeAll(async () => {
         await withIntegrationDatabaseFixture(prepareProfileMigrationFixture)();
-    });
+    }, 60_000);
 
     /**
      * Drain prior work, honor cancellation and restore the selected complete or historical predecessor outside a
@@ -360,8 +403,9 @@ describe('Profile migration preserves proven ownership across the complete appli
     it('[mysql] converts uniquely mapped numeric User owners with empty and matching temporary columns and safely retries', withIntegrationDatabaseFixture(async () => {
         const {profile} = await seedProfileOwnership();
         await prepareNumericOwners();
+        const profileStorage = await parentIdentityStorage('profiles');
         for (const table of rootTables) {
-            await runner.query(`ALTER TABLE \`${table}\` ADD owner_profile_id ${physicalUuidType()} NULL`);
+            await runner.query(`ALTER TABLE \`${table}\` ADD owner_profile_id ${profileStorage} NULL`);
 
             // One real predecessor contains both resumable states. Each table
             // still proves its final owner/FK and all retained rows below.
@@ -448,7 +492,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                         const extra = await AppDataSource.getRepository(Profile).save(createProfileEntity(user, {name: 'Ambiguous second profile'}));
                         undo.push(async () => { await AppDataSource.getRepository(Profile).delete(extra.id); });
                     } else {
-                        await runner.query(`ALTER TABLE surveys ADD owner_profile_id ${physicalUuidType()} NULL`);
+                        await runner.query(`ALTER TABLE surveys ADD owner_profile_id ${await parentIdentityStorage('profiles')} NULL`);
                         undo.push(async () => { await runner.query('ALTER TABLE surveys DROP COLUMN owner_profile_id'); });
                         const otherUser = await AppDataSource.getRepository(User).save(createUserEntity());
                         undo.push(async () => { await AppDataSource.getRepository(User).delete(otherUser.id); });
@@ -548,7 +592,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                 const undo: TestValueFactory<Promise<void>>[] = [];
                 try {
                     if (scenario.includes('sibling identity')) {
-                        await runner.query(`ALTER TABLE packing_items ADD user_id int NULL, ADD guest_id ${physicalUuidType()} NULL`);
+                        await runner.query(`ALTER TABLE packing_items ADD user_id int NULL, ADD guest_id ${await parentIdentityStorage('guests')} NULL`);
                         undo.push(async () => { await runner.query("ALTER TABLE packing_items DROP COLUMN guest_id, DROP COLUMN user_id"); });
                         if (scenario === 'missing sibling identity') {
                             await runner.query('UPDATE packing_items SET user_id = 2000000000, profile_id = NULL, updated_at = updated_at');
@@ -572,7 +616,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                     } else if (scenario === 'conflicting entity target') {
                         const other = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Other retained list', owner: profile});
                         undo.push(async () => { await AppDataSource.getRepository(PackingList).delete(other.id); });
-                        await runner.query(`ALTER TABLE packing_items ADD list_id ${physicalUuidType()} NULL`);
+                        await runner.query(`ALTER TABLE packing_items ADD list_id ${await parentIdentityStorage('packing_lists')} NULL`);
                         undo.push(async () => { await runner.query("ALTER TABLE packing_items DROP COLUMN list_id"); });
                         await runner.query('UPDATE packing_items SET list_id = ?, updated_at = updated_at', [other.id]);
                         expect(other.id).not.toBe(packing.id);
@@ -582,7 +626,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                         undo.push(async () => { await AppDataSource.getRepository(ActivitySlot).delete(otherSlot.id); });
                         const addedFixtureRow4 = await AppDataSource.getRepository(ActivityAssignment).save({entity: activity, item: slot, profile});
                         undo.push(async () => { await AppDataSource.getRepository(ActivityAssignment).delete(addedFixtureRow4.id); });
-                        await runner.query(`ALTER TABLE activity_assignments ADD slot_id ${physicalUuidType()} NULL`);
+                        await runner.query(`ALTER TABLE activity_assignments ADD slot_id ${await parentIdentityStorage('activity_slots')} NULL`);
                         undo.push(async () => { await runner.query("ALTER TABLE activity_assignments DROP COLUMN slot_id"); });
                         await runner.query('UPDATE activity_assignments SET slot_id = ?, updated_at = updated_at', [otherSlot.id]);
                         expect(otherSlot.id).not.toBe(slot.id);

@@ -15,7 +15,7 @@ import {RootIdentityScopeError} from '../../database/errors';
 import * as storage from '../../database/services/PermissionStorageService';
 import {isEntityType} from '../../../../common/lib/entityIdentity';
 import {createHourlyJob} from '../../lib/jobs';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import settings from '../../settings';
 
 let running: Promise<PermissionCleanupResult> | undefined;
@@ -44,18 +44,12 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
         // Reuse that manager and never acquire its Event afterward.
         const current = prepared === undefined ? await lifecycle.lockTarget(transaction, reference) : prepared;
 
-        // A text primary key's collation can lock a different logical identity.
-        // That held row cannot authorize deleting this reference's permission state.
+        // Only this held root can authorize deleting the reference's permission state.
         if (current && !sameUuid(current.id, reference.id)) throw new RootIdentityScopeError();
-
-        // A canonical PK miss does not prove that retained binary text is absent.
-        // These plain reads only refuse destructive work; unheld identities never
-        // become writable facts, additional locks, or permission persistence here.
-        if (!current && await lifecycle.rootIdentityExists(transaction, reference)) throw new RootIdentityScopeError();
 
         // Managed deletion has no domain action left when its selected Root is
         // already absent. Orphan sweeping owns leftover metadata; invoking a
-        // captured delete here could race a fresh canonical creation after this read.
+        // captured delete or rereading for an old spelling could race a fresh canonical creation.
         if (!current) return;
         await lifecycle.resolveRootIdentityIds(transaction, reference.type, [reference.id]);
 

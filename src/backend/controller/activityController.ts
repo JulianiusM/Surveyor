@@ -137,7 +137,8 @@ import {
 import * as adminService from '../modules/database/services/EntityAdminService';
 import {getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
 import {projectEventParticipants} from '../modules/lib/util';
-import {uuidKey, sameUuid, resolveUuidReferences, generateUniqueId} from '../modules/lib/identity/uuid';
+import {uuidKey, sameUuid, resolveUuidReferences} from '../../common/lib/uuid';
+import {generateUniqueId} from '../modules/lib/identity/generation';
 import {fromISOtoLocal, validateCalendarDate} from '../modules/lib/calendar';
 import {civilDateWeeks, civilDateWindow, parseCivilDate} from '../../common/lib/civilDate';
 import {archiveKey} from '../modules/archive/policy';

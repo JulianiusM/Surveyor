@@ -11,7 +11,7 @@ import type {ActivityParticipantRoleIds, ActivityParticipantSummary, Participant
 import type {ParticipantRow} from '../../../../types/server/EventTypes';
 import type {ActivityRole} from '../../database/entities/activity/ActivityRole';
 import {calculateParticipantRequirement, toParticipantKey} from '../../../../common/activity/requirements';
-import {uuidKey} from '../../lib/identity/uuid';
+import {uuidKey} from '../../../../common/lib/uuid';
 
 /**
  * Summarize one plan's complete requirement configuration, registration attendance, assignments and roles.

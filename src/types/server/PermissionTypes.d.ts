@@ -1030,9 +1030,9 @@ export interface PermissionCompiledSourceRead {
     readonly participantEventIds: readonly string[];
 }
 
-/** Private positional UNION transport. UUIDs use common text; exact symbolic pair identifiers remain binary until decoded. */
+/** Private positional UNION transport. UUIDs remain native canonical strings; exact symbolic pairs stay binary until decoded. */
 export interface PermissionCompiledSourceRow extends PermissionPolicyDataSourceRow {
-    readonly kind: 'root' | 'personal' | 'audience' | 'group' | 'accepted' | 'profile' | 'registration' | 'participant';
+    readonly kind: 'root' | 'personal' | 'audience' | 'group' | 'accepted' | 'registration' | 'participant';
     readonly scopeType: string | null;
     readonly scopeId: string | null;
     readonly resourceType: string | null;
@@ -1046,7 +1046,6 @@ export interface PermissionCompiledSourceRow extends PermissionPolicyDataSourceR
     readonly responsibility: Buffer | null;
     readonly ownerProfileId: string | null;
     readonly eventId: string | null;
-    readonly physicalCandidateId: string | null;
 }
 
 /** ORM raw UNION metadata may expose a physical INT header as canonical decimal text. */

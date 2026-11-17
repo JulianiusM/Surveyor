@@ -11,6 +11,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {EntityResourceEntryContract, GuestRegistrationInputContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendResponseStatus} from '../../../types/shared/FrontendTypes';
 
@@ -30,7 +31,7 @@ import GuestEntryPage from '../identity/GuestEntryPage.vue';
 const context = useFrontend();
 const api = usePackingApi(context);
 const route = useRoute();
-const listId = computed(() => String(route.params.listId).toLowerCase());
+const listId = computed(() => uuidKey(String(route.params.listId)));
 const guestRoute = computed(() => resourceRouteIntent(route) === 'guest');
 
 // Initial admission belongs to one URL and identity. Reusing this wrapper for another

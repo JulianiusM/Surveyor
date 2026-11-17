@@ -27,14 +27,7 @@ import {
     sanitizeForEmail
 } from '../../src/backend/modules/lib/util';
 import {createHourlyJob} from '../../src/backend/modules/lib/jobs';
-import {
-    uuidKey,
-    sameUuid,
-    indexByUuid,
-    groupByUuid,
-    resolveUuidReferences,
-    resolveCompleteUuidOrder
-} from '../../src/backend/modules/lib/identity/uuid';
+import {canonicalUuid, uuidKey, sameUuid, indexByUuid, groupByUuid, resolveUuidReferences, resolveCompleteUuidOrder} from '../../src/common/lib/uuid';
 import {
     DEFAULT_PERM, getInitialPerms, getPermMeta, getPresetMask, PERM, toMask, toMaskFromBodyValue,
 } from '../../src/backend/modules/lib/permissions';
@@ -224,6 +217,23 @@ describe('backend application behavior suite', () => {
             expect(sameUuid(null, null)).toBe(false);
             expect(sameUuid(undefined, undefined)).toBe(false);
             expect(sameUuid('', '')).toBe(false);
+        });
+
+        /**
+         * Distinguish strict persistence admission from permissive comparison keys with independent
+         * malformed, nil and unrestricted-version inputs. Existing request-specific rules remain separate.
+         */
+        it('admits only complete UUID strings before returning a canonical persistence key', () => {
+            for (const value of [first, 'a1234567-b89c-9def-a123-456789abcdef',
+                '00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff']) {
+                expect(canonicalUuid(value.toUpperCase())).toBe(value);
+            }
+
+            // Strict admission never repairs padding, separators, opaque values or nonstring evidence.
+            for (const value of [null, undefined, 1, '', 'OpaqueTokenABC', first + '\n', ' ' + first, first.replaceAll('-', '')]) {
+                expect(() => canonicalUuid(value)).toThrow(TypeError);
+            }
+            expect(uuidKey('OpaqueTokenABC')).toBe('OpaqueTokenABC');
         });
 
         /**

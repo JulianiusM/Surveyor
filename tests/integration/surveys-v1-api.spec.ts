@@ -9,6 +9,7 @@
  * ballot replacement is not claimed as atomic concurrent replacement, and Survey gains no general mask/admin model.
  */
 
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {SurveyCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
@@ -81,8 +82,8 @@ async function prepareNativeIntegrationFixture(): Promise<void> {
     participant = await persistIntegrationProfile({name: 'Account participant'});
 
     // A real registered Guest/Profile is a distinct collaboration actor, with credentials excluded from result projection.
-    const identity = await AppDataSource.getRepository(Guest).save({username: 'Registered guest', token: randomUUID()});
-    guest = await AppDataSource.getRepository(Profile).save({name: 'Guest participant', guest: identity});
+    const identity = await AppDataSource.getRepository(Guest).save({id: generateUniqueId(), username: 'Registered guest', token: randomUUID()});
+    guest = await AppDataSource.getRepository(Profile).save({id: generateUniqueId(), name: 'Guest participant', guest: identity});
 }
 beforeAll(
 

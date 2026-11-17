@@ -4,27 +4,57 @@ documentation-metadata
 audience: permission implementation agents; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-15
+last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: planned steps and P0-P11 current status only; concise useful workload findings at their existing history owner
+verification-scope: approved UUID implementation and complete local functional verification finished; later permission phases retain their boundaries
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
 next-review: all-runner-review-outcomes-or-authorized-phase-change
 -->
 
 ## Current status
 
-Functional corrections are independently reviewed and verified at their actual scopes. Twenty-five focused invocations
-passed across twenty cases, with at most two attempts per case. Two test-only failures from the latest full run
-passed covered checks after correction; that native run retains its failed verdict.
+The [approved UUID implementation](AUTHORIZATION.md#operative-amendment-shared-uuid-persistence-implementation--2026-11-16)
+and complete local functional verification are finished. The final native application workload and prepared MySQL
+compatibility both passed on unchanged reviewed inputs; owned resources are removed. Every prior failure and focused
+attempt remains in history. All three additional full-run opportunities are used; no further loop is implied.
 
-The normal-load batch took 26 minutes 46.737 seconds; the twenty-minute objective remains open. Shared broad
-consumption is 93 minutes 56.201 seconds of seventy minutes; three complete opportunities are used. Owned resources
-are cleaned up. The approved diagnostic measured predominantly temporary Git write cost; an optimization is unapproved.
+No existing polymorphic column has a single compatible parent and lifetime; retain its approved type/ID structure.
+Separate permission-performance assessment, installed-data operations, activation and guide publication retain
+their existing phase authority. Test runtime remains separate from ordinary working runtime.
 
-P5 preparation is verified; activation retains P6/P7, P9 and P10 dependencies. [Phase contracts](FUTURE_PHASE_CONTRACTS.md)
-own requirements; [history](history/HISTORY.md) retains evidence.
+Preserve earlier outcomes and focused limits. P5 retains P6/P7, P9 and P10 activation dependencies.
+[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements; [history](history/HISTORY.md) owns evidence.
 
 ## Planned phases
+
+### Step 7 — UUID shared admission, mapping and caller inventory
+
+Status: complete and independently/root reviewed; shared utility, concrete admission, explicit create-only allocation
+and plain primary/FK mapping have supported-engine ORM and full application proof. Retain one browser-safe identity
+owner, the backend allocator and shared column options. Numeric/polymorphic evidence, Session JSON, credentials,
+frozen documents and operation-specific validation keep their approved boundaries.
+
+### Step 8 — UUID ORM compatibility and lossless migration
+
+Status: complete at the approved fixture scopes, including real TypeORM relations/RelationId, creation/raw values,
+conversion, recorded predecessors and adverse preservation checks. Preserve the consolidated unpublished migration's
+full preflight, reconciliation and explicit stopped-writer backup/manifest recovery contract. Late re-entry does not
+prove original-row recovery. Older migration identities remain protected; no installed-data operation is authorized.
+
+### Step 9 — UUID runtime simplification and browser continuity
+
+Status: complete and independently/root reviewed after reconciled storage proof and full application/browser
+verification. Retain native indexed UUID predicates through existing services, unchanged locks/authority/freshness,
+uppercase route compatibility and bounded local Packed continuity through the same shared UUID utility. Manual
+retry/error behavior and exact non-UUID evidence remain required.
+
+### Step 10 — UUID review, verification and polymorphic decisions
+
+Status: complete local UUID functional verification, independent/root source review and actual outcome reconciliation.
+All distinct oracles remain, including the consolidated refusal owner; supported serialized integration runs every
+file once. Retain every failed run and focused attempt. No justified polymorphic-to-ordinary conversion exists within
+the current parent/lifetime model. Representative permission performance assessment, installed-data conversion,
+activation and guide publication remain conditional on their actual phase contracts and authority.
 
 ### Phase 1 — Correction: inventory and governing rules
 

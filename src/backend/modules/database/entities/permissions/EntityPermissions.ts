@@ -20,6 +20,7 @@
  * separate dormant storage until their authorized conversion and coherent reader cutover.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Column, Entity, Index} from 'typeorm';
 import type {Audience} from '../../../../../types/server/PermissionTypes';
 import type {CombEntityType} from '../../../../../types/shared/UtilityTypes';
@@ -38,7 +39,7 @@ export class EntityPermissions extends NumericBase {
     @Column("varchar", {name: "entity_type", length: 32})
     entityType!: CombEntityType;
 
-    @Column("char", {name: "entity_id", length: 36})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'entity_id'})
     entityId!: string;
 
     @Column("enum", {name: "audience", enum: ENTITY_PERM_AUDIENCE})

@@ -4,7 +4,7 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-15
+last-verified: 2026-11-16
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: retained handover and resumed scoped checkpoint reviews; no complete repository or runtime-workload acceptance
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
@@ -16,6 +16,48 @@ This is the single consolidated evidence record for the permission rework. Curre
 [concept](../SURVEYOR_PERMISSION_CONCEPT.md) and [phase contracts](../FUTURE_PHASE_CONTRACTS.md), and actual decision
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
+
+## 16 November UUID investigation and implementation authority
+
+The investigation found 73 UUID-mapped columns (16 generated primary keys, 53 implicit joins and four explicit
+columns), eight additional polymorphic references and 67 RelationId declarations across 45 entity tables.
+Database-free installed-TypeORM probes verified plain-string generation/mapping and exposed inverse RelationId
+loss when parent and FK spelling differed. Independent review rejected the initial case-preserving proposal,
+required separate canonical-spelling/storage decisions and identified Session HMAC and browser Packed continuity.
+These probes used controlled ORM metadata/results, not production database round trips or performance tests.
+
+The maintainer approved R1–R5 from that final plan and then expressly directed full implementation, independent
+critical review, removal/consolidation of non-production migrations and separate decisions for polymorphic IDs.
+Actual scope is retained at AUTHORIZATION; this record supplies no broader authority. Prior failed binary/journal
+attempts and their run/attempt ledgers remain evidence, not approvals or reset opportunities.
+
+The pre-UUID active plan recorded 25 passing focused invocations across 20 cases, at most two per case; two repaired
+test-only failures did not change the latest native full run's failed verdict. Its normal-load batch took
+26 minutes 46.737 seconds and its recorded broad consumption was 93 minutes 56.201 seconds of 70 minutes across
+three complete opportunities. The Git timing diagnostic found predominantly temporary-write cost, not an approved
+optimization. These are that earlier repair's source-scoped observations, not a reset or current UUID acceptance.
+
+Implementation relocated shared UUID semantics to the browser-safe owner and prepared concrete writer admission,
+ordinary scalar options, Packed compatibility and the consolidated unpublished migration. Actual decorated metadata
+then disproved the proposed Generated/varchar recipe: TypeORM forces its logical UUID type. Explicit generation
+ownership remains unapproved. Native-MariaDB source review also identified invalid length metadata on three partial
+FK conversions; those edits and the generated bases were deferred together, withdrawing their affected acceptance.
+No driver/library patch or generation workaround was made.
+
+Independent review corrected pre-mutation admission for empty finance replacements and complete recommendation/
+override UUID sets, retained exact Session/frozen evidence, and corrected decimal reconciliation and dependency
+inspection in the migration. One new mounted Packed other-tab regression passed on its first focused invocation,
+recorded in the existing root ledger; no broad command or database operation ran in this implementation turn.
+Server/frontend/SSR/test typechecks and the development checker passed at their recorded source scopes. Ordinary
+checks do not establish real ORM, migration, recovery or performance acceptance. Automatic review twice rejected
+the separate legacy ACL target-normalization patch despite the R1 evidence; target handling remains unchanged
+pending an explicit exact decision. Numeric/unknown evidence and the polymorphic storage model remain preserved.
+
+Further nonauthor review rejected reusing the recorded unpublished migration identity: TypeORM would skip the
+new transition on valuable non-production databases that already recorded it. The R4 consolidation therefore
+replaces only that source with `CanonicalUuidPermissionStorage1794787200000`, preserving prior execution records
+and all 25 older migration identities. Added unrun fixtures exercise real executor selection and explicit
+manifest-based recovery after a committed FK DROP; a schema reset is not claimed as recovery evidence.
 
 ## 9 November repository-wide correction
 
@@ -1060,3 +1102,593 @@ twenty cases, with at most two attempts per case; broad consumption and the orig
 This establishes temporary repository writes as a bounded performance candidate, not a proven whole-run saving.
 A fixture-process-only flush-policy trial and any subsequent whole performance verification remain unapproved.
 No maintained performance source, user configuration, production Git behavior, test budget or assertion changed.
+
+## 16 November UUID continuation decisions and interrupted-DDL coverage
+
+The maintainer explicitly approved the four individually explained continuation requests R6–R9. R6 selects plain
+UUID string primary keys with explicit allocation at creation owners and create-only native inserts, superseding
+the earlier public-generated-decorator choice that TypeORM rewrote to logical `uuid`. R7 authorizes the narrowly
+classified legacy target canonicalization previously rejected twice by automatic approval review; those rejections
+remain historical facts, and the new decision does not validate an earlier unauthorized action. R8 and R9 authorize
+distinct prospective prerequisite/final phases of fifteen/sixty minutes without erasing any earlier failed outcomes,
+consumption or focused attempts. Their exact scope is at the authorization owner; neither batch has started.
+
+The migration fixture author added a committed-first-column-ALTER interruption witness beside the committed-FK-DROP
+witness. Each retains the manifest, refuses blind rerun without new writes, and explicitly restores original schema
+and full source-row evidence from manual manifest instructions. The nonauthor found no static blocker in that added
+coverage; both witnesses remain unrun. The root requires actual guarded two-engine proof before runtime compensation
+retirement and complete independent/root review of creation ownership and real TypeORM relation behavior.
+
+## 16 November canonical-string prerequisite batch
+
+After generation, server/test typechecks, zero-finding development diagnostics, whitespace inspection and fresh
+independent/root source review, root admitted the one R8 batch. Four disjoint commands executed each approved file
+once per engine. Ordinary workflow/canonicalization files used schema-only accounts; genuine adversarial
+storage/migration files used the exact owned containers' existing DDL administrator under the Testing Guide.
+No logging/security variable or privilege was changed. Runtime settings/files and mail targets were isolated.
+
+The unchanged-source batch ran 697,347 ms (11 minutes 37.347 seconds), with 7,717 ms owned cleanup and 705,074 ms
+wall time. MariaDB ordinary passed 41 cases; MySQL ordinary passed 40 and honestly skipped the unsupported native-UUID
+case. Storage/migration phases passed 99/100 cases and failed 6/5 respectively: 280 passes, 11 failed executions
+across six distinct cases, one skip. Both declared container IDs were removed; unrelated containers were untouched.
+Raw native results and retained closed-phase/attempt histories are under `artifacts/uuid-string-proof/r8`.
+
+Failures distinguish incompatible fixture setup/restoration from the unresolved MariaDB timestamp-default premise:
+non-ASCII malformed-page source cannot fit the new ASCII column; two old charset fixtures failed exact restoration;
+FULLTEXT setup mixed incompatible character sets; orphan refusal now occurs earlier with a different precise reason;
+and a changed tracking-default witness unexpectedly resolved only on MariaDB. Every creation/RelationId/cardinality,
+new canonicalization, interrupted-DDL/manual-restoration and recorded-predecessor executor case passed on both
+applicable engines. Those scoped passes do not erase failed native verdicts or establish complete prerequisite proof,
+especially where physical-restoration failures could contaminate later storage cases. R3 removal and conditional R9
+remain gated. Root authorized bounded exact-case repair without resetting earlier attempts or inferring a broad repeat.
+
+Bounded metadata experiments then proved that the exact old MariaDB timestamp ALTER left its physical/default
+metadata unchanged, and that replaying a captured native column clause restores omitted default-charset spelling
+on both engines. Each experiment used only one empty owned table per engine and dropped it afterward; neither
+executed a migration or test body. Fixture repairs preserve native refusal, malformed-reference counts, complete
+row/schema/FK/trigger snapshots and existing budgets. Canonical resource-column guards now run before/after each
+storage case, preventing the cross-case charset leak. No production change was needed for these failures.
+
+Fourteen genuine one-case invocations took 366,713 ms: twelve passed, two failed, with at most three attempts per
+case across both engines. FULLTEXT's first repair failed exact cleanup column order; native captured empty-table
+restoration fixed it. MySQL cursor attempt two exposed explicit-versus-implicit charset display; one shared exact
+native-clause restoration helper fixed it without normalizing the strict snapshot oracle. Both failures remain in
+the ledger. The original abbreviated FULL… test identity is retained with an explicit current-selector alias.
+The shared ledger now has 71 actual focused invocations and none running. FULLTEXT and cursor each consumed three;
+the other four repaired cases consumed two. MariaDB cursor/binary whole-case passes predate the final helper change;
+the final helper has whole-case MySQL proof and the bounded both-engine SQL probe, not a new MariaDB whole-file pass.
+
+Both fresh repair containers had zero other clients before verified ID/label cleanup and were removed, as were the
+earlier R8 pair. Final test typechecking, whitespace and zero-finding development checks passed at their actual scopes.
+Unchanged ordinary R8 ORM/conversion results remain valid; failed/contaminated storage owners still need clean
+proof. Independent/root review narrowed the next necessary proposal to those two complete files on both engines,
+without inferring approval. R9 remains unused and conditional; no R3 retirement, installed migration, library patch,
+permission activation, performance acceptance or broad repeat occurred.
+
+## 16 November approved clean storage proof and R3 gate
+
+The maintainer explicitly approved R10's reviewed two-file/two-engine proposal, adding ten minutes to R8's allowance
+(twenty-five minutes total) while retaining 697,347 ms and every earlier outcome/attempt. Only the repaired storage
+owners were repeated; unchanged ordinary UUID workflow/conversion evidence was reused. Fresh localhost-only owned
+containers and their existing DDL administrator served the two adversarial fixture files; SQL readiness confirmed
+the actual databases/accounts/versions and case mode without logging/security changes or new privileges.
+
+Both native reports contain exactly the complete storage 63 and migration 42 cases: 105 passed per engine, zero
+failed/pending/skipped. R10 consumed 471,126 ms, cumulative prerequisite consumption 1,168,473 / 1,500,000 ms;
+cleanup took 2,356 ms and wall time 473,479 ms. Source identity remained unchanged and both exact owned container
+IDs were removed. Root and a read-only nonauthor independently reconciled JSON selections, native exits, admitted
+scope, source identity, ledger hash and cleanup. Raw evidence is under `artifacts/uuid-string-proof/r10`.
+
+The original failed R8 remains failed. Valid ordinary R8 results (MariaDB 41, MySQL 40 plus the one unsupported
+native-UUID skip) combine with R10's clean storage results to satisfy only the approved R3 prerequisite. Root released
+source implementation/review of R3; R9 remains unused and conditional on the completed reviewed source. No installed
+migration, permission activation, full application/performance acceptance or further broad opportunity follows.
+
+## 16 November reviewed native UUID runtime simplification and final preparation
+
+After root released the proved R3 prerequisite, shared DBAL readers adopted native canonical equality/membership.
+Root/Profile/registration spelling-only probes, UUID SQL renderers, physical-root selection and compiled spelling
+channels/maps were removed. Parenthesized native projections preserve TypeORM UNION order; only requested bind
+keys receive ASCII typing. Complete source kind/grammar/vocabulary/frame checks, missing roots/Events, numeric
+header families, row attribution, source snapshots and actual reference/owner/root locks remain intact.
+
+Independent review found two real domain regressions: absent actor lookup became an exception, and independently
+built participant queries could overwrite an automatic ORM parameter. Existing sentinel outcomes and the shared
+query-composition namespace fixed them. Reciprocal whole-owner test review found missing same-root positive
+controls after four Deny removals; each now proves its Allow before/after transition. Old binary/accent/collision
+oracles use actual conversion or exact unchanged preflight refusal, followed by native uniqueness/ASCII refusal
+and preserved privacy, finance, roster, locking and source-attribution controls. Root reconciled the findings.
+
+Automatic review twice rejected removal of broader-looking Profile/integrity code. The rejected edits did not run.
+Actual PK/unique constraints and callers proved the removed Profile branch consumed only a greater-than-one
+spelling count, accepted zero rows and owned no existence check. Nonauthor challenge and narrower reviewed patches
+resolved the rejections; real discovery/existence/lock owners remain. No retrospective approval was invented.
+
+The optional test loader uses one private exact-target/file DDL manifest under the existing fixture exception,
+with complete credential-pair agreement and ordinary-account reset for unlisted files. One real-loader Node case
+passed its first focused invocation in 50,961 ms: native setup precedes inert module observations, reused-worker
+selection stays exact, malformed/mismatched manifests refuse before modules, and absent input preserves mapping.
+The shared ledger retains 72 invocations and all earlier limits. No database/application imports occur in that case.
+
+Proper server and test Vue typechecks, development checks (518 sources, 105 readability files, 135 operations) and
+whitespace passed at their actual scopes. An earlier plain editor tsc attempt failed on its broad Vue/NodeNext
+configuration and exposed two legacy-test typing issues; both were corrected before the proper test check passed.
+R9's separate final batch remains prepared and unused. Fresh owned localhost MariaDB/MySQL containers have three
+independent integration schemas, separate E2E storage and schema-only ordinary accounts; native versions/grants
+were read without changing server variables. Controller review caught receipt-failure accounting and target-to-
+container binding gaps; corrections require fresh review before admission. No installed migration, permission
+activation, broad repetition, full application or thousand-context performance acceptance follows from this record.
+
+Final preparation review additionally found the E2E safety-name mismatch and one missed explicit UUID creation
+owner in `scripts/e2e.db.init.ts`. Root verified the unused predecessor schema had zero tables/clients, replaced it
+with a separately granted `e2e_test` schema, preserved the E2E guard and changed only the seed Profile to shared
+allocation plus INSERT. Explicit invented admin credentials and E2E-precedence configuration make absent-dotenv
+setup controlled. A final root search found an obsolete ASCII Overview projection; native UUID columns now supply
+that metadata directly, with its private parent-only cast flag removed. Fresh nonauthor review accepted the exact
+seed/Overview changes and corrected controller, including independent outcome accounting and strict owned-target
+bindings. Proper server typechecking and the updated engineering/whitespace scope passed. R9 remains unstarted
+until actual controller admission; these preparations do not consume its prospective clock or grant another batch.
+
+## 16 November final batch failure, browser-boundary correction and pending opportunity
+
+The independently/root-reviewed controller admitted and launched R9 once. Native `npm run test:all` failed during
+its production frontend build because `frontendBoundary`'s explicit shared-source inventory lacked the newly
+shared UUID file. The parent ran no test cases and did not reach test-contract preparation. The required gate
+therefore withheld prepared MySQL. Native exit was 1 with no signal, authored source stayed unchanged and both
+exact owned containers were removed. Actual broad consumption is 156,890 ms of R9's 3,600,000 ms; 3,443,110 ms
+(57m23.110s) remains. Raw evidence is under `artifacts/uuid-final/r9` and its identified native execution receipt.
+The one R9 opportunity is used; its unused relative allowance supplies no automatic repetition.
+
+The browser adoption review had missed this exact shared-source boundary, so its earlier acceptance was incomplete.
+Fresh independent/root inspection confirmed the approved R1/R5 shared browser owner has no private runtime imports.
+The correction admits only `src/common/lib/uuid.ts`, preserving folder, dependency, SSR, backend and resolved-symlink
+restrictions. One existing real-Vite component case now builds the actual UUID module and still rejects an adjacent
+undeclared common file, backend source and a public-folder junction. Its first exact focused invocation passed in
+3,084 ms with exactly one executed case; no database/application initialization occurred. The global ledger now
+retains 73 invocations. Two older, pre-HEAD Activity/Event test-name aliases were also preserved against their actual
+original attempt IDs; five R3 title changes have no prior invocation. Missing older raw reports were not recreated.
+
+A standalone native `npm run build` then completed successfully, including server/frontend/SSR compilation,
+production bundles, print styling and asset/contracts copying. This is ordinary correction verification, not
+full application/Packed/HTTP acceptance or a new broad suite. Source review and current cheap checks retain their
+actual scopes. Full application/MySQL verification remains incomplete. R11 is an individually explained proposal
+for one additional identical native batch within R9's retained allowance, with no added minutes, attempt reset,
+framework-budget change, installed operation or permission activation; only an actual maintainer reply may grant it.
+
+## 16 November R11 execution and bounded UUID repairs
+
+The maintainer subsequently replied **R11: approved**. The reviewed controller admitted exactly the additional
+native full batch, retaining R9's allowance and all 73 focused invocations. Authored source stayed at its frozen
+identity throughout execution. `npm run test:all` ran from 20:31:07.246Z to 21:04:40.361Z, exited 1 without a
+signal and consumed 2,013,110 ms. Its native production build and test-contract preparation succeeded, so the
+independently planned `npm run test:mysql -- --prepared` ran despite ordinary assertion failures. It ran from
+21:04:40.392Z to 21:10:48.821Z, exited 1 without a signal and consumed 368,447 ms. Neither command was cancelled
+for allowance or estimate expiry. Raw controller evidence is under `artifacts/uuid-final/r11`; native receipts are
+`all-6ba8603f-43fc-41ea-a269-0e0585db9f61` and `mysql-9072a42b-fc1a-4d66-aa11-c2da216ecf9f` under
+`artifacts/test-runs`.
+
+The main merged report contains 2,976 passes, 75 failures and 28 pending cases across 160 files. Its database-free
+main/generator selections passed 2,068 and 13 cases respectively; the separate client-browser selection passed
+69. Tooling and advisory selections retained their recorded scopes. Built E2E, disabled-auth and source-browser
+startup failed before executing cases because the E2E migration glob treated newly exported async migration
+helpers as constructors. Prepared MySQL passed 45 selected cases, skipped 216 and failed one suite's 30-second
+preparation hook; these skips do not prove those case bodies. Main assertion failures included the Activity
+nullable-Event regression, schema/index ordering reconciliation, stale target-schema fixtures, wrong first
+collision attribution, owner fixture charset mismatches, absent-root reread and real framework timeouts.
+
+R11 consumed 2,381,557 ms. R9 plus R11 therefore retains 2,538,447 ms of the approved 3,600,000 ms, leaving
+1,061,553 ms (17m41.553s). R11's opportunity is used; remaining minutes grant no new complete run. Its two exact
+root-owned containers were removed after native completion, with 2,615 ms cleanup recorded. Subsequent ordinary
+repair and genuine one-case invocations are outside that broad clock, without resetting any earlier verdict.
+
+Fresh independent/root review reconstructed the production repairs. Activity creation now treats both null and
+undefined Event relations as deliberate standalone creation while strictly admitting every non-null UUID. The
+E2E initializer adopts the application's existing generated migration-class array instead of a glob; explicit
+Profile allocation/INSERT remains intact. Managed deletion immediately returns after a locked absent root instead
+of performing a second ordinary existence reread that could reject a newly created canonical root. Actual current
+root/reference locks, admission, owner checks, present-root callbacks and the orphan-sweep preservation guard remain.
+
+A schema-only diagnostic retained native post-DDL SHOW CREATE beside the original exclusive migration manifest
+on the exact unchanged-schema reconciliation error. It captures no row values, adds no SQL mutation or replay,
+and rethrows the original migration error even when diagnostic collection fails. The captured Activity recommendation
+table had identical non-target clauses except for two independent secondary KEY declarations changing order.
+Native MODIFY/FK restoration caused that serialization difference; names, ordered compound columns, options,
+constraints/actions, other columns and table options were unchanged. Within R4, reconciliation now compares exact
+plain KEY/UNIQUE KEY declarations as a multiset, retaining duplicate counts; PRIMARY, constraints, other index
+kinds and all remaining clauses stay ordered and exact. Original manifests, row hashes, preflight and recovery
+boundaries are unchanged. Existing checks do not independently prove changed-column physical ordinals; MODIFY
+does not request column movement. New real post-DDL index-drop and compound-order corruption witnesses challenge
+the narrowed comparison, while the earlier decimal-cent corruption witness remains unchanged.
+
+Five ordinary Group runtime cases no longer execute unrelated historical conversion; they assert canonical
+physical storage and retain all malformed-identity, isolation, local-setting and effective-Deny checks. Four genuine
+historical collision cases retain refusal/conversion and complete preservation, now expecting the actual first
+composite collision `permission_group_members.PRIMARY`. Owner migration fixtures copy actual parent identifier
+storage into temporary references and select real canonical UUID/FK graphs after plain-column adoption, asserting
+nonempty historical text/binary reconstruction. The archival predecessor test explicitly composes the current UUID
+transition before comparing against current schema, never automatically replaying a failed conversion. Published
+migration source bytes and identities remain unchanged.
+
+The source-loading matrix now requires native malformed-write refusal at each of its six real source boundaries,
+canonicalizes positive direct fixture writes through the shared utility and independently tests uppercase resource,
+recipient and SQL inputs. Physical lowercase facts, five Allow paths, Group Deny, actual Event participation and
+no-partial-row/retained-parent assertions remain. Its first focused attempt exposed TypeORM save's composite-key
+lookup producing collation error 1267 before INSERT. A fresh reviewed correction uses public INSERT only for the
+new member fixture, preserving strict native encoding error 1366 and every oracle; its second attempt passed.
+Discovery fixture admission now canonicalizes supplied UUIDs while retaining actual uppercase navigation and
+private-parent/grouping/wire-contract checks. The exhausted cursor case retains all four historical byte-visitation
+vectors and exact-once checks, proves unchanged visitation, explicitly reconstructs its known disposable accent
+rows as malformed ASCII before restoring captured canonical storage, then retains native refusal and actual cleanup
+survivor assertions. It executes no migration and supplies no installed conversion/recovery proof. Its exhausted
+three-attempt history and five-second budget remain unchanged; the correction is source-reviewed, unexecuted.
+
+Root-only repair proof under `artifacts/uuid-final/r11-repair` added 14 actual focused invocations: twelve passed,
+two failed, with all earlier outcomes retained. Passed responsibilities are Activity view creation, empty Group
+admission, independent Group/Deny identity, absent-root concurrent birth, MySQL numeric-owner conversion/retry,
+historical binary-owner preservation, archival upgrade/retry, historical UTF-8 Activity context/slot/recommendation
+conversion, changed-index rejection on MariaDB, missing-index rejection on MySQL, source-loading identity matrix
+and historical same-resource Group collision/preservation. The native E2E initializer separately completed on its
+own verified empty schema, seeding one canonical Profile with its numeric User; it is startup/seed evidence, not
+built-browser workflow acceptance. Current server and test Vue typechecks, native `build:server`, engineering
+checks (518 sources, 139 reviewed operations) and whitespace passed at their actual scopes.
+
+The focused ledger now retains 87 invocations. An earlier alias missed the generated nested Activity fixture
+description, causing the diagnostic controller's local admission to number that actual family invocation as one
+instead of two. Root corrected aliases and recorded the actual family count before its final invocation, preserving
+the original plan/admission and failed receipt. That final invocation correctly admitted attempt three and passed.
+Both UTF-8/UCS2 variants share this exhausted obligation. The analogous nested nullable-Event alias is retained
+without a new invocation. Cursor remains three of three; mixed-case deletion and private-parent discovery remain
+two of three each. No engine, rename, correction or continuation resets an obligation.
+
+Independent review identified eight still-timing-out five-second conversion cases and three thirty-second legacy
+workflows; private-parent discovery is a separate five-second ordinary-read timeout. Their observed durations
+include timeout/drain effects, not established successful completion timings or application SLAs. No framework
+deadline was widened, no assertions were moved into hooks and no new broad opportunity was taken. Individual
+deadline/opportunity proposals require actual separate answers. Full application, hosted timing and thousand-context
+permission-performance acceptance remain incomplete; no permission activation, library patch, installed-data
+operation or polymorphic redesign follows. After every owned writer settled, both exact repair containers were
+stopped, removed and verified absent. Failed schema manifests remain retained for their scoped evidence.
+
+## 17 November approved bounded completion preparation
+
+The maintainer replied **R12-R20: approved**, then directed finishing implementation and local verification with
+at most three verification runs. The eight individually approved deadline choices were applied only to their
+existing case registrations: five historical source encodings, accented Group membership, accented resource
+authorization and historical text-reference deletion at thirty seconds; only the UTF-8 Profile-collision case at
+sixty seconds; uppercase Event policy-source and actor-alias cache workflows at 120 seconds; private-parent
+discovery at ten seconds. No shared deadline, hook, title, assertion or serving-path performance requirement changed.
+Independent/root review reconstructed each actual registration. R16's earlier explanation incorrectly described a
+passing UCS2 sibling in the Profile-collision cohort. The actual current and HEAD cohort contains only UTF-8;
+UCS2 witnesses exist elsewhere. The approved existing UTF-8 scope is unchanged, and no sibling was invented.
+
+R20 authorizes exactly one additional complete batch and forty-five added minutes, retaining R9/R11 consumption
+of 2,538,447 ms inside 6,300,000 ms total. Root and the independent reviewer apply the new three-run ceiling
+conservatively: R9 and R11 are the two earlier final-phase runs, R20 is the third. No automatic repetition or
+attempt reset follows. The prepared controller validates those exact closed native receipts, IDs, phase commands,
+finished outcomes, original source identity, two-resource cleanup records and consumption; it binds the exact
+allowance, root phase, third-run/single-opportunity limits, current source and settled focused-ledger identities.
+Actual container IDs, image names, localhost ports and schema/account inventories are checked. Native commands
+and children finish naturally; successful native build and test-contract preparation gate independently planned
+prepared MySQL even after ordinary assertion failures. No broad clock starts during preparation.
+
+Fresh source review corrected the shared UUID mapping comment: plain column metadata allows names, primary-key
+and nullability choices, while actual creation owners allocate UUIDs explicitly before INSERT. It no longer
+suggests TypeORM generation metadata that would contradict R6. A bounded Activity creation/duplication/slot/text/
+recommendation self-audit found no new concrete defect; that author inspection is not independent acceptance.
+
+Eligible exact native checks first verified a historical encoding, accented Group membership, converted-reference
+deletion, private-parent discovery, UTF-8 Profile collisions, Event policy-source conversion and actor-alias cache
+workflows under their approved deadlines. Historical focused IDs and all earlier outcomes remain. Root reconciled
+actual unique nested case names against R11's native report without ambiguous matches and grouped the five charset
+fixture choices as one focused source-selection obligation; neither spelling nor fixture changes grant a reset.
+
+The accented resource-authorization case's first invocation reached a previously hidden affected-row assertion:
+the original acceptance object had been passed to public INSERT and then reused as whole update criteria. Source
+inspection confirmed TypeORM merges returned defaults into its insert candidate. A detached candidate copy now
+preserves the declared four-component primary-key criteria, retaining strict affected-one/refusal/snapshot oracles.
+Timestamp precision as the exact cause of zero affected rows was an inference, not captured native evidence.
+The second invocation passed that stage but failed cleanup because an accented candidate was bound in an IN
+predicate against the converted ASCII column. Cleanup now reads native-representable candidate rows by kind/pair,
+filters exact stored kind and the fixture's finite three-ID set, then removes only those actual rows through
+TypeORM. Its identifier-only removal preserves unrelated collation aliases and avoids hydrated tracking criteria.
+No assertion, error suppression, deadline increase, production workaround or library patch was added. Both failed
+invocations remain failed evidence; the final eligible attempt requires independent/root review before execution.
+
+Independent migration review also established a manual recovery limitation: if all UUID DDL and FK restoration
+finished before a late row reconciliation failed, a subsequent explicit `up` can derive a new baseline from already-
+canonical current rows instead of comparing against the earlier manifest. Runtime initialization does not apply
+migrations automatically, and re-entry itself adds no new lost row or automatic replay. The approved stopped-writer,
+manual reviewed-recovery boundary therefore remains essential after every failure. P2 now explicitly states that
+canonical schema, an idempotent call or a new manifest path is not original-row recovery proof. Existing-manifest
+consistency checks are technically possible but are not implemented; no journal or new recovery mechanism is
+inferred. Existing row-corruption, early-DDL interruption and recovery witnesses retain only their actual scopes.
+
+The final eligible query-authorization invocation passed every original assertion and cleanup under its approved
+thirty-second deadline. Current bounded preparation therefore added ten exact focused invocations: eight passes
+cover the eight approved deadline choices (one representative of the five-encoding family), and both earlier query
+failures remain retained. The shared ledger holds 97 invocations with no running entry; query authorization,
+converted-reference deletion and private-parent discovery now join the earlier exhausted obligations at three.
+No further focused invocation for those obligations is authorized. Current server/test typechecks, engineering
+and whitespace checks passed; only unchanged production source and the final fixture correction required their
+applicable checks. The separate focused MariaDB container was stopped, removed and verified absent after every
+writer settled. Fresh full-batch MariaDB/MySQL containers have separate schema-only integration and E2E accounts;
+the complete R20 batch remains unstarted pending final freeze, independent/root readiness review and admission.
+
+## 17 November final batch outcome and post-batch fixture adoption
+
+Independent/root review admitted the single R20 opportunity on frozen authored input
+`67566b8aca75883230f0ce92b9e1c40346adefe15af2a952ac1f25a61fb18c71`. Actual native `npm run test:all` began at
+23:35:11.736Z on 16 November and closed at 00:10:35.725Z on 17 November, exit 1 without a signal, consuming
+2,123,980 ms. Native build and test-contract preparation succeeded, so the planned prepared MySQL command ran
+from 00:10:35.753Z to 00:17:33.856Z, exit 1 without a signal, consuming 418,117 ms. Source stayed unchanged
+through both commands and all admitted children finished naturally. Both exact full-batch containers were removed;
+cleanup consumed 2,716 ms. Raw evidence is under `artifacts/uuid-final/r20`; native receipts are
+`all-a7b1856d-f7cf-4ca0-9b78-e2397856115b` and `mysql-5549f858-1f9d-4c9c-9651-3d1a8bed62db`.
+
+The merged main report has 160 files and 3,081 cases: 3,079 passed, two failed, none pending. Both failures were
+direct legacy Activity recommendation fixtures omitting IDs after R6's plain-key change. The 29-case Activity API
+file passed. Built E2E passed 162 cases and failed three; all three stopped before credential workflow assertions
+at the same password-reset fixture's Profile write, also lacking an explicit ID. Client-browser passed 69,
+disabled authentication passed one and source-browser integration passed three. Application tooling, generator and
+advisory stages completed at their reported scopes. Report replay retained the actual main failures; it was not
+another execution or a new attempt. Earlier creation-fixture adoption review had missed these direct writers,
+hidden in R11 by earlier creation/startup failures; the affected acceptance needed fresh review and proof.
+
+Prepared MySQL passed 47 selected cases and skipped 216, with seven files passing and one suite failing its
+thirty-second preparation hook. The two selected owner-case bodies did not execute in that aggregate invocation;
+the remaining skips retain the existing filter's meaning. No deadline was widened to hide this failure. R20
+consumed 2,542,097 ms, bringing R9/R11/R20 consumption to 5,080,544 ms of 6,300,000 ms. All three final-run
+opportunities are used. The remaining 1,219,456 ms (20m19.456s) grants no fourth batch or focused-attempt reset.
+
+After the entire batch closed, the two legacy recommendation fixtures adopted the shared allocator, public
+INSERT and ordinary primary-key readback. Pairing-known and swap-group values remain omitted, preserving real
+database false/null defaults and both complete migration/refusal/review/application oracles. The password-reset
+fixture now allocates its new Profile through the same generator and uses INSERT without a needless return DTO.
+The second Profile-workflow creator also uses a scalar allocated ID and INSERT, acquiring cleanup ownership only
+after successful creation; collision refusal cannot delete a preexisting Profile. User/Guest creation, credentials,
+default flags, callbacks and cleanup order remain unchanged. No production or published migration source changed.
+These actual edits received fresh independent/root review rather than retaining the earlier missed adoption claim.
+
+One exact native MySQL golden case and one exact numeric-owner case investigated the failed preparation under
+the same DDL role and unchanged thirty-second hooks. Both passed their real bodies and preservation assertions.
+Temporary fixed-label phase diagnostics measured initialization/schema work at 13,668 ms on the empty target and
+18,745 ms on the populated target; complete native snapshots took 180/197 ms and FK closure five ms. Per-case
+clear/create took 1,772/3,950 ms and 2,918/4,120 ms respectively. These observations do not explain the aggregate
+32,534 ms hook failure or establish stable aggregate timing. No unsupported optimization, split hook, skipped
+snapshot or deadline increase followed. Diagnostics were removed, restoring the exact frozen owner-suite hash
+`396c965681e43f9091cee5cc696a6b3b0c4d136b7b91c1f467561049d700324c`; the shared initializer and original
+capture/restoration code remain. The aggregate preparation/timing limitation is unresolved, not repaired or passed.
+
+Root then verified both corrected Activity cases separately and all three formerly blocked credential cases
+through the actual built application. One existing Profile transfer/deactivation workflow verified the second
+changed Profile creator and captured-ID cleanup after ownership movement. Each browser invocation first listed
+exactly one native case, then ran only that case with one worker, retries zero, real guarded initialization and
+the managed built-server lifetime. No application source changed from the R20 build. The temporary controller's
+review corrected actual-child settlement, report/publication error accounting and E2E-prefixed private file paths
+before execution; missing reports cannot leave a finished invocation labeled running or abandon its child.
+
+Post-batch repair added eight actual focused invocations, all passing: the two MySQL owner cases, two Activity
+cases and four browser cases. The ledger now retains 105 invocations and every earlier failure, with none active.
+Numeric-owner proof was its second invocation; all seven other selected cases used their first. Only
+`tests/integration/activity-production-boundaries.spec.ts` and `tests/keywords/identity/fixtures.ts` differ from
+the frozen full-batch input inventory. Current test typechecking, engineering and whitespace checks passed.
+After every writer and managed browser/server lifetime settled, both exact final-repair containers were stopped,
+removed and verified absent. The scoped implementation and affected-case functional evidence are complete;
+R20 remains failed and full-suite acceptance is not established. The separate aggregate timing and thousand-context
+permission-performance objectives remain outside that acceptance; no library patch, installed-data operation,
+polymorphic redesign, permission activation or further verification opportunity follows.
+
+## 17 November renewed UUID completion preparation
+
+The maintainer rejected stopping with unresolved verification and no decision request, explicitly directed finishing
+UUID implementation and verification, and granted three additional verification runs. Root acknowledged the
+incomplete closeout. Independent/root review treats this as three new opportunities, retaining every failed result,
+all 105 focused invocations and 5,080,544 ms consumed within 6,300,000 ms. The positive 1,219,456 ms remainder
+permits starting one more admitted complete batch; the policy allows that batch and its declared children to finish
+naturally beyond the remainder. No added minutes or focused reset is inferred. Further starts after exhaustion
+need a time decision rather than another unsupported closeout.
+
+Current reviewed source retains the two corrected fixture files after R20. No production defect or causal MySQL
+hook correction is established. The next plan therefore preserves original hooks/assertions and all unique cases:
+freeze current inputs, verify fresh MariaDB integration/E2E and MySQL targets, then execute native full application
+verification followed by prepared MySQL after native build/test-contract success. Existing clean ORM/conversion
+and eight post-batch focused passes remain scoped evidence. The separate mixed thousand-context permission
+latency objective is not a UUID completion gate and grants no benchmark or optimization authority.
+
+## 17 November first renewed batch outcome and remaining decisions
+
+Independent/root readiness review reconciled the actual new grant, selected profile, current source and all prior
+failed outcomes. Fresh MariaDB and MySQL containers supplied five verified empty schema-only targets; the existing
+eleven-file MySQL DDL-role boundary remained. The 829 authored input entries differed from frozen R20 only in the
+two reviewed creation-fixture files. Equivalent absent-source inventory markers were normalized during a read-only
+comparison; the two retired owners remained absent. Root refreshed and reconciled the caller context before launch.
+
+The controller admitted first additional opportunity/cumulative final run four on source
+`5a34a09cebe29d554682aa287ca4fa3b6f3bd8145523c4117499680676d2e6e4`. Native `npm run test:all` began at
+05:08:53.777Z and ended at 05:41:52.487Z, exit one/null signal, consuming 1,978,723 ms. Build and test-contract
+preparation passed. Main Vitest has 160 files and 3,081 cases: 3,080 passed and one failed, none pending. Both
+corrected Activity recommendation cases passed in their full file. Client-browser passed 69, built E2E passed all
+165 including the three previously blocked credential workflows, disabled authentication passed one and
+source-browser passed three. Application tooling, generator and advisory stages completed at their reported scopes;
+report replay retained the original failure without another invocation. Raw evidence is under
+`artifacts/uuid-final/completion1`; native all receipt is `all-37821010-fb1b-426c-a49f-a643edc4806d`.
+
+The sole main failure is the existing historical byte-cursor case in permission storage: a five-second deadline
+at its registration, reported 5,216.23 ms, without an internal assertion/SQL failure location. The exact frozen R20
+source passed in 2,620.51 ms. Source review retains four charset/column variants, ten schema changes/restorations,
+twenty-two distinct complete permission snapshots, exact-once progress checks and native refusal/cleanup/survival
+assertions. No justified work removal or causal production defect emerged. The older focused MySQL pass predates
+later R3 fixture/runtime changes and is not current-source timing proof. Independent review challenged an initially
+suggested thirty seconds as excessive; root and the author reconciled a proposed ten seconds for only this case.
+That proposal is not implemented or approved. Its three focused invocations remain exhausted.
+
+The independently planned prepared MySQL command ran from 05:41:52.509Z to 05:48:40.413Z, exit one/null signal,
+consuming 407,915 ms. Seven files passed; the owner suite again failed its original initial thirty-second hook
+at 31,646 ms. The 47 passing and 216 skipped results retain the filter's actual scope: both selected owner bodies
+were blocked, not passed. Receipt is `mysql-1c1fecd0-7314-48e8-81cf-a2531d36614e`. A bounded read-only diagnostic
+confirmed the exact owned MySQL container running without OOM and an active schema query; silence in buffered
+output was not evidence of a hang or authority to cancel. No writer was interrupted. The repeated aggregate
+hook failures and passing earlier isolated bodies justify proposing a separate sixty-second deadline only for
+that suite's initial preparation hook. Every body, other hook, native snapshot and assertion remains unchanged;
+neither a causal SQL explanation nor a production speed improvement is claimed. No deadline change is approved.
+
+Both planned phases and all managed children finished naturally. Source remained unchanged. Exact containers
+`23f08bc44750fcbfdaeed84f7fc8ba5719929bd62cad1ec503385321d3cdfc02` and
+`2221c8b55c7c84c8a4acf3ca7be78a53913442ef7cb169eaddb3632d32d84339` were removed and independently checked absent;
+cleanup consumed 2,739 ms. The actual broad batch consumed 2,386,638 ms, bringing retained R9/R11/R20/new
+consumption to 7,467,182 ms, 1,167,182 ms beyond the 6,300,000 ms allowance. An admitted batch may finish beyond
+that allowance; another start may not. One of the three additional opportunities is used, with no automatic
+repetition or focused reset. All 105 focused invocations remain, none active. A separate proposed forty-five-minute
+extension would make 150 minutes total, retaining consumption and leaving 1,532,818 ms before the next start;
+it does not supply forty-five fresh minutes or another opportunity. Deadline changes and further broad work await
+their individual conversational decisions. Current implementation proof remains scoped; clean aggregate acceptance
+and separate permission-performance acceptance are not claimed.
+
+## 17 November approved local limits and second renewed batch preparation
+
+The maintainer separately approved R21, R22 and R23 and explicitly clarified that a test allowance governs rather
+than elapsed test runtime consuming working runtime. Independent/root interpretation preserves R23's approved
+150-minute arithmetic and every observed prior duration as history, while making the remaining two granted run
+opportunities the prospective start boundary for this UUID continuation. No further time request or timer-based
+stop follows while a count opportunity remains. This is a scoped override, not a general policy rewrite or a reset
+of 105 focused invocations. First renewed failure and every earlier failure remain failed.
+
+Root applied exactly two registration arguments: ten seconds on the existing historical permission byte-cursor
+case and sixty seconds on the owner-preservation suite's initial preparation hook. Bodies, all four charset/storage
+vectors, complete snapshots, progress/duplicate stop, native refusal and cleanup oracles, shared defaults and all
+other hooks/case limits remain unchanged. No production or migration implementation changed. The second renewed
+batch requires fresh guarded targets, actual nonauthor/root review, current input freeze and one native full run
+followed by prepared MySQL after actual native build/test-contract success. Ordinary assertion failures preserve
+the independently planned MySQL phase. All admitted children finish naturally without automatic retries.
+
+## 17 November second renewed outcome and exact refusal-oracle consolidation
+
+Independent/root review verified the two registration-only source changes against the previous 829-input freeze,
+fresh five-schema targets, actual approval/context and second additional/cumulative fifth-run identity. Controller
+review found an unsafe missing-report cleanup path before launch. Root corrected it to require a terminal native
+receipt with settled stages before associated resource removal, defer unproved closure for writer inspection,
+retain per-container cleanup errors and continue unaffected cleanup/reporting. Legitimate advisory and prerequisite
+terminal states remain recognized; documentation findings cannot suppress the independently planned MySQL phase.
+The exact corrected controller received fresh nonauthor/root review and was hash-bound at admission.
+
+On frozen source `eba3f90fbc25ea0264d7492a7ef42b31614a4e0ecad98c4ba2cf718b5c559d15`, native full execution
+ran 06:59:31.211Z–07:34:36.881Z, exit one/null signal, 2,105,670 ms. Build/test contracts passed. Main results
+are 160 files, 3,081 cases: 3,080 passed and one failed, none pending. All 63 permission-storage cases passed;
+the historical byte-cursor completed under its approved ten seconds, reported 5,377 ms. Client-browser passed 69,
+built E2E passed 165, disabled authentication passed one and source-browser passed three. Application tooling,
+generator and advisory owners completed at their reported scopes; replay preserved the original failure.
+Evidence is `artifacts/uuid-final/completion2` and native receipt `all-7f8f8c2b-e8ac-4bfd-855a-bac165a2389a`.
+
+Prepared MySQL ran 07:34:36.906Z–07:42:03.728Z, exit zero/null signal, 446,833 ms. All eight files and all 49
+selected cases passed; 214 unselected cases retain the existing filter's meaning. Both previously blocked owner
+bodies executed successfully with the approved initial hook limit, unchanged bodies and all other hooks/limits.
+Receipt is `mysql-11004387-95eb-40dc-83e6-34dde80ec368`. Both native closures were proved, all children finished
+naturally and source stayed unchanged. Exact containers `20443f7d975c59516fb8c09acb7d154396acc5b015aef7873651408e2903c99b`
+and `87a4d0f93561eb866764deaf663e0a48d6dfd274b7fef8e6ea782e2d2c9d67ce` were removed and separately verified absent;
+cleanup took 4,698 ms. This batch's 2,552,503 ms brings historical elapsed execution to 10,019,685 ms. That is
+observation only under the actual count-based clarification, not working-runtime consumption or a new start barrier.
+Two additional opportunities are used and one remains. Ledger stays at 105 focused invocations with none active.
+
+The sole new failure is the UTF-8 uppercase Profile conversion/policy/membership workflow. The native stack names
+its unchanged thirty-second callback at line 1961; reported 64,160.6654 ms includes fixture hooks/restoration and
+does not measure callback-only work. The unchanged case reported successful 52,468.9391 ms in R20 and 49,117.522 ms
+in the first renewed run. No internal assertion mismatch or phase-specific cause was captured. Its independent
+historical preparation hook retains 300,000 ms; no deadline or work relocation is inferred from these durations.
+
+Independent review identified two outer complete snapshot pairs, one per uppercase/mixed spelling, that exactly
+repeat the shared refusal helper's own complete before/after preservation oracle. The shared owner also asserts
+the exact collision refusal and zero write statements. No intervening mutation or distinct concurrency/failure
+witness makes the outer copies meaningful. The existing approved test-oracle/DRY consolidation authority therefore
+applies without introducing an optimization mechanism, benchmark or changed requirement. After every broad child
+settled, root removed only those four duplicate snapshot calls and added an ownership comment. Both row expectations,
+spelling variants, permission/group/current-lock checks, Event participation, invoice retraction, native canonical
+collision refusal and final delete/rekey/real conversion remain. The complete helper and all deadlines/hooks stay
+unchanged. Fresh nonauthor/root review accepted the actual patch; no duration benefit or passing verdict is claimed.
+This distinct case has no earlier focused invocation after the full ledger/alias inspection. Verify its first
+eligible exact attempt on a fresh owned target before freezing the last count-bound complete batch.
+
+The exact first repair invocation subsequently passed one native case, with 41 unselected cases and zero failures,
+under the original thirty-second callback. Native case time was 22,071.83 ms including its lifecycle; invocation
+ran 07:54:19.750Z–07:54:57.191Z, 37,456 ms, exit zero/null signal. Evidence is
+`artifacts/uuid-final/completion2repair/profile_conversion-mariadb-1`. The independent reviewer checked the actual
+one-case report, unchanged deadline/unique assertions and cleanup. Root/peer controller review corrected guarded
+log closure and publication-error accounting before launch, retaining actual child settlement on every path.
+The ledger now retains 106 invocations, none active. Exact repair container
+`7e43bdefd5a19f826b24c967bc0eabea1da79a5d41f6aa842ac012c633eedb24` was removed and separately verified absent.
+This proves the case at that isolated scope, not a measured timing benefit or final aggregate acceptance.
+
+For the last granted full opportunity, source review selected the runner's existing supported single-integration
+mode to reduce simultaneous schema rebuilding without changing test selection or in-case concurrency. Omit
+`SURVEYOR_TEST_DATABASES_JSON` entirely: supplying a one-record array is explicitly rejected by the existing parser.
+All integration files run once through one serialized owner; built E2E waits for integration and retains its
+separate pinned target. Client-browser, tooling, generator, replay and source-browser retain their actual native
+dependencies. Two additionally prepared Maria schemas are unused, not substituted for tests. Earlier three-lane
+integration durations totaled 3,293,083 ms; build/E2E/source-browser and MySQL add their real work. Investigated
+expectation is roughly 65–95 minutes with uncertainty, not a cancellation or working-runtime boundary.
+
+Independent/root review also confirmed that the repository admission checker represents relative milliseconds
+only and cannot express the actual count-based qualification. A temporary root-owned count guard must therefore
+admit the final batch honestly, binding the two closed additional receipts and every earlier outcome, frozen
+source/controller/context/history/ledger/target identities, actual SQL readiness and the exact native commands.
+It derives third of three additional/cumulative six of six, uses one-shot launch protection and retains all elapsed
+execution as observation only. Do not fabricate a time allowance, reset consumption, mark an unstarted phase running
+or patch the repository checker to obtain a passing receipt. The last full launch remains pending its actual
+fresh-target, context, source-freeze, independent/root and count-admission review.
+
+## 17 November final count-bound UUID functional verification
+
+The final actual plan bound source `aeab98c24e1a5bbd23e30634238f00faae80d4fa5fb82a81a2d5c01b81449639`,
+controller/context/history/private-fixture/readiness/ledger identities and the last third additional/cumulative
+sixth final opportunity. The root-owned count guard derived two closed additional runs and zero opportunities after
+this start, without a relative-time gate or fictional passing repository-checker result. Actual native admission
+stored and reread `mayStartBatch: true`; an exclusive immutable `admitted-plan.json` preserves the admitted bytes
+separately from mutable phase progress. One-shot execution reservation precedes the first spawn. Independent/root
+review checked the actual prepared plan and all five fresh schema-only target records before launch.
+
+Native `npm run test:all` ran 08:23:34.022Z–09:09:51.789Z, exit zero/null signal, 2,777,750 ms. The selected
+inventory retained all 197 owners. Actual assignment and report audit proved 102 database-free files, all 57
+integration files in one serialized owner, and one trailing generator file: exactly 160 unique main files with no
+missing, duplicate or unexpected merged file. Their 2,068 + 1,000 + 13 cases total 3,081 passed, zero failed,
+pending or todo. The historical Profile file passed 42/42, including the repaired conversion workflow under its
+unchanged callback; its 35,566.42 ms reported lifecycle is not callback-only latency. UUID workflows passed 24/24
+and decorated metadata checks passed 16/16. Every native application/tooling/generator/replay stage exited zero;
+no Vitest blob was missing. Native all receipt is `all-7bf919d8-2c9f-4d11-83e2-e3f1f1c7fdff`.
+
+Browser reports passed every expected case: built E2E 165, client-browser 69, separate disabled authentication one,
+source-browser three. Each has zero skipped, unexpected or flaky cases, retries zero and no report errors. Built
+E2E waited for the complete integration owner, kept its separate schema, and source-browser retained its native
+dependencies. The two unused prepared integration schemas did not substitute for any file or case. Advisory
+report status was clean at its reported scope; no documentation baseline was silently renewed.
+
+Prepared `npm run test:mysql -- --prepared` ran 09:09:51.823Z–09:17:02.867Z, exit zero/null signal, 431,063 ms.
+All eight selected files and all 49 selected compatibility cases passed. The 214 filtered-out cases retain the
+unchanged MySQL tag filter's scope; they are not asserted as executed. Both formerly blocked owner cases ran with
+the approved initial hook deadline and unchanged bodies/other hooks. Receipt is
+`mysql-2135087c-6206-4a26-8f6e-ad99e030cb41`. Both native phase receipts proved settled closure before cleanup,
+and every planned child finished naturally without retry, timer cancellation or another appended command.
+
+Source stayed unchanged throughout both commands. Exact final containers
+`9f800d818ce4cfd6ad97049da189290da5ace38a6827b34cb84b9af250cd30e5` and
+`c57c24bb0b461333f12b6f22a7715a83a199aa0ef385d35a8aa06779fe0068e0` were removed and separately verified absent.
+Cleanup took 2,412 ms. The last batch's 3,208,813 ms and cumulative final-phase 13,228,498 ms are observations only,
+not working-runtime charges or additional authority. The immutable admitted-plan hash, raw admitted-context hash
+and execution's count-admission hash were checked after completion and still match. All three additional full
+opportunities are used; the focused ledger retains 106 invocations with none active. Every previous failed run
+remains failed evidence. Raw final receipts, input inventory and root reconciliation are under
+`artifacts/uuid-final/completion3`.
+
+Final nonauthor/root evidence and status review accepted the approved UUID implementation and complete local
+functional verification. It does not claim a measured UUID/permission latency target,
+the separate thousand-context assessment, installed-data conversion, deployment or later permission activation.
+The eight polymorphic fields keep their reviewed type/ID structures: none has one existing compatible parent and
+lifetime without a registry/per-host/lifetime redesign. No such redesign or library/upstream patch was introduced.
+Stop-writer, verified-backup/original-manifest and reviewed manual recovery requirements remain the operator
+boundary; in particular, late canonical re-entry is not proof of original-row reconciliation. Future phases and
+guide publication retain their actual authority and prerequisites.
+
+Post-run root reconciliation separately checked native source/closure, exact resource absence, immutable admission
+and original context identities. Current whitespace inspection found no whitespace errors. The optional final
+documentation report checked 72 Markdown files and 1,475 internal links: zero broken links, missing scripts/paths,
+metadata/profile/classification or active-plan errors. Its sole advisory finding is the existing unregistered source
+baseline mismatch; no baseline was renewed and no application gate was inferred. Final current-status and exact
+conversational wording retain UUID completion separately from later permission/installed-data/performance authority.

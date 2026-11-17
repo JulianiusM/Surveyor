@@ -5,6 +5,7 @@
  */
 
 import {Entity, Index, JoinColumn, ManyToOne, PrimaryColumn} from 'typeorm';
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Profile} from '../user/Profile';
 import {TrackedBase} from '../abstract/tracking';
 import {PermissionGroup} from './PermissionGroup';
@@ -17,10 +18,10 @@ import {PermissionGroup} from './PermissionGroup';
 @Entity('permission_group_members')
 @Index('idx_permission_group_member_profile', ['profileId'])
 export class PermissionGroupMember extends TrackedBase {
-    @PrimaryColumn('uuid', {name: 'group_id'})
+    @PrimaryColumn({...UUID_COLUMN_OPTIONS, name: 'group_id'})
     groupId!: string;
 
-    @PrimaryColumn('uuid', {name: 'profile_id'})
+    @PrimaryColumn({...UUID_COLUMN_OPTIONS, name: 'profile_id'})
     profileId!: string;
 
     @ManyToOne(() => PermissionGroup, {nullable: false, onDelete: 'CASCADE', onUpdate: 'CASCADE'})

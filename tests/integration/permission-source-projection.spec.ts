@@ -2,14 +2,16 @@
  * Exercises complete normalized permission-source projections against real roots, inline policy frames and Group memberships.
  * Canonical editor/current readers retain empty policy lifetimes and full explicit rosters; recipient-selected compiled readers
  * retain every selected word without disclosing unrelated memberships. Cases cover bounded transfer and cached byte extents,
- * malformed unrequested evidence, UUID/collation qualification and shared immutable upstream Event facts.
- * Reversible physical-column fixtures compare point, batched and relational evaluation with explicit full-roster inspection.
+ * malformed unrequested evidence, historical UUID conversion/refusal and shared immutable upstream Event facts.
+ * Historical physical fixtures invoke the real migration before canonical point/batch/relational and full-roster inspection.
  * Tracked setup/cases drain before datasource closure, and encoding fixtures restore their captured columns and rows.
  * These direct prepared entry points do not authenticate HTTP sessions, activate normalized routes or convert legacy grants.
  */
 
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {QueryRunner} from 'typeorm';
-import type {TestValueFactory} from '../../src/types/tests/TestTypes';
+import {QueryFailedError} from 'typeorm';
+import type {TestValueCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {PermissionPair, PermissionResourceReference, PermissionQueryScope} from '../../src/types/server/PermissionTypes';
 
 import {randomUUID} from 'node:crypto';
@@ -40,22 +42,23 @@ import {writePermissionGroupDecisions} from '../../src/backend/modules/permissio
 import {permissionPairIndex, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {
-    readPermissionIdentityColumnStorage, preparePermissionIdentityTextStorage,
+    readPermissionIdentityColumnStorage, preparePermissionIdentityTextStorage, migratePermissionIdentityFixture, expectPermissionIdentityMigrationRefusal,
 } from '../support/permissionIdentityStorage';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
+import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
 const resourceIdentityStorage = [
-    {charset: 'utf8mb4', collation: 'utf8mb4_unicode_ci', aliases: true},
-    {charset: 'utf8mb4', collation: 'utf8mb4_bin', aliases: false},
-    {charset: 'latin1', collation: 'latin1_swedish_ci', aliases: true},
-    {charset: 'ucs2', collation: 'ucs2_general_ci', aliases: true},
-    {charset: 'ucs2', collation: 'ucs2_bin', aliases: false},
+    {charset: 'utf8mb4', collation: 'utf8mb4_unicode_ci'},
+    {charset: 'utf8mb4', collation: 'utf8mb4_bin'},
+    {charset: 'latin1', collation: 'latin1_swedish_ci'},
+    {charset: 'ucs2', collation: 'ucs2_general_ci'},
+    {charset: 'ucs2', collation: 'ucs2_bin'},
 ] as const;
 
 /**
@@ -63,10 +66,10 @@ const resourceIdentityStorage = [
  * Capture its SHOW CREATE definition, physical information_schema attributes and driver-returned rows on an owned QueryRunner.
  * Restore that exact definition and compare retained rows/attributes after the action, then attempt runner release even if restoration fails.
  * The caller supplies a listed charset/collation and owns removal of its inserted headers before restoration;
- * this helper alters a polymorphic text reference on the initialized disposable schema, never a root FK or installed migration.
+ * this helper prepares only the disposable polymorphic text reference; its action explicitly owns any real fixture migration.
  */
 async function withAudienceResourceStorage(encoding: (typeof resourceIdentityStorage)[number],
-    action: TestValueFactory<Promise<void>>): Promise<void> {
+    action: TestValueCallback<QueryRunner, Promise<void>>): Promise<void> {
     const runner = AppDataSource.createQueryRunner();
     try {
 
@@ -86,7 +89,7 @@ async function withAudienceResourceStorage(encoding: (typeof resourceIdentitySto
             await runner.query(`ALTER TABLE ${table} MODIFY ${column} char(36) CHARACTER SET ${encoding.charset} COLLATE ${encoding.collation} NOT NULL`);
 
             // Run the supplied assertions only after the actual column encoding changed; its inner cleanup must remove case-created rows before restoration.
-            await action();
+            await action(runner);
         } finally {
 
             // Restore the exact captured column syntax before comparing every retained row and physical information_schema attribute.
@@ -160,10 +163,10 @@ describe('complete inline permission-source projections',
             await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource, audience: 'guest',
                 policyData: inlinePolicyData('survey', [{...read, value: 'deny'}])});
             await AppDataSource.getRepository(PermissionPersonalPolicy).save({...resource, profile: {id: outsider.id}, policyData: inlinePolicyData('survey')});
-            const activeGroup = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Selected decisions',
+            const activeGroup = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...resource, name: 'Selected decisions',
                 policyData: inlinePolicyData('survey', [{...read, value: 'deny'}, {...description, value: 'allow'}])});
-            const emptyGroup = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Selected empty source', policyData: inlinePolicyData('survey')});
-            const otherGroup = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Other recipient', policyData: inlinePolicyData('survey')});
+            const emptyGroup = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...resource, name: 'Selected empty source', policyData: inlinePolicyData('survey')});
+            const otherGroup = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...resource, name: 'Other recipient', policyData: inlinePolicyData('survey')});
             await AppDataSource.getRepository(PermissionGroupMember).insert([
                 {groupId: activeGroup.id, profileId: actor.id}, {groupId: emptyGroup.id, profileId: actor.id},
                 {groupId: activeGroup.id, profileId: outsider.id}, {groupId: otherGroup.id, profileId: outsider.id},
@@ -340,7 +343,7 @@ describe('complete inline permission-source projections',
             const index = permissionPairIndex({...read, responsibility: 'pass'});
             const bits = Buffer.alloc(Math.floor(index / 8) + 1);
             bits[Math.floor(index / 8)] = 1 << (index % 8);
-            const group = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Malformed complete evidence',
+            const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...resource, name: 'Malformed complete evidence',
                 policyData: {...data, allow: bits, deny: bits}});
             await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: owner.id});
 
@@ -458,20 +461,19 @@ describe('complete inline permission-source projections',
         }));
 
         /**
-         * For the selected physical resource_id charset/collation, insert uppercase/mixed-case audience keys and require both point and scoped relational Allow.
-         * Change an inactive audience key to an accent-expanded spelling: the declared CI encodings must report incomplete evidence,
-         * while the binary encodings retain complete Allow because that malformed row is outside their physical candidate set.
-         * Delete exact inserted headers/root before the helper restores the original column and retained rows.
+         * Seed each real historical resource encoding with mixed UUID case and an accent-expanded inactive audience.
+         * Require unchanged migration refusal, explicitly correct that fixture row and convert through the real migration.
+         * Canonical point/query reads retain Allow; native ASCII refuses the malformed update without altering retained data.
          */
         it.each(resourceIdentityStorage)('keeps complete case-aware source selection under $collation', withIntegrationDatabaseFixture(async encoding => {
             await withAudienceResourceStorage(encoding,
 
                 /**
                  * Create and remove this case's real Survey/audience rows while the helper holds the selected resource text encoding.
-                 * Compare point and scoped relational source qualification before and after the inactive audience acquires an accent-expanded key.
+                 * Compare actual historical refusal with canonical point/query qualification and native malformed-write rejection.
                  * The inner finally removes its exact headers/root before the outer helper restores retained column and row evidence, including after assertion failure.
                  */
-                async () => {
+                async runner => {
                     const owner = await persistIntegrationProfile();
                     const actor = await persistIntegrationProfile();
                     const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
@@ -483,56 +485,42 @@ describe('complete inline permission-source projections',
                         title: 'Physical candidate identity', owner: {id: owner.id}});
                     try {
 
-                        // Uppercase and mixed-case physical policy keys force the complete
-                        // fallback on binary storage while CI storage can use its index.
+                        // Retain actual historical case variants before conversion, including inactive policies.
                         const everyone = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource,
                             resourceId: resource.resourceId.toUpperCase(), audience: 'everyone', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])});
                         headers.push(everyone.id);
                         const inactive = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource,
                             resourceId: `AbCdEf${resource.resourceId.slice(6)}`, audience: 'guest', policyData: inlinePolicyData('survey', [{...read, value: 'deny'}])});
                         headers.push(inactive.id);
+                        // Every legacy encoding must preserve malformed evidence and refuse before mutation.
+                        await AppDataSource.getRepository(PermissionAudiencePolicy).update(inactive.id,
+                            {resourceId: `á${resource.resourceId.slice(1)}`});
+                        await expectPermissionIdentityMigrationRefusal(runner);
+                        await AppDataSource.getRepository(PermissionAudiencePolicy).update(inactive.id,
+                            {resourceId: `AbCdEf${resource.resourceId.slice(6)}`});
+
+                        // Real conversion precedes native UUID source reads, including inactive policies.
+                        await migratePermissionIdentityFixture(runner);
                         const request = {resource, recipient, context: 'ordinary' as const, pairs: [read]};
                         const selection = {resourceType: 'survey' as const, recipient, context: 'ordinary' as const, requiredPairs: [read]};
 
-                        /**
-                         * Restrict the supplied candidate query to this case's actual Survey root using a bound ID predicate.
-                         * Return that same query builder for normalized relational evaluation under the selected resource_id collation.
-                         * This synchronous scope supplies candidate syntax only; source qualification and the later count action retain separate owners.
-                         */
+                        /** Restrict the native authorization relation to this actual converted Survey. */
                         const scope: PermissionQueryScope = query => query
                             .where(`${query.alias}.id = :selectedRootId`, {selectedRootId: resource.resourceId});
                         expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
                         expect(await withPermissionQuery(selection, scope,
 
-                            /**
-                             * Count the actual relation admitted by normalized source authorization for the initial case-aware audience Allow.
-                             * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
-                             * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
-                             */
+                            /** Count only rows admitted after complete source qualification. */
                             query => query.getCount())).toEqual({status: 'complete', value: 1});
+                        const retainedPolicy = await AppDataSource.getRepository(PermissionAudiencePolicy).findOneByOrFail({id: inactive.id});
+                        await expect(AppDataSource.getRepository(PermissionAudiencePolicy).update(inactive.id,
+                            {resourceId: `á${resource.resourceId.slice(1)}`})).rejects.toThrow();
+                        expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneByOrFail({id: inactive.id})).toEqual(retainedPolicy);
+                        expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                        expect(await withPermissionQuery(selection, scope,
 
-                        // An inactive policy still carries relevant malformed evidence
-                        // when the actual CI column admits it as a physical candidate.
-                        await AppDataSource.getRepository(PermissionAudiencePolicy).update(inactive.id,
-                            {resourceId: `á${resource.resourceId.slice(1)}`});
-
-                        // Compare direct and relational outcomes after accent expansion; only physical candidate encodings declared as aliasing must reject incomplete evidence.
-                        const direct = await evaluatePermissions(request);
-                        const relational = await withPermissionQuery(selection, scope,
-
-                            /**
-                             * Count the actual relation admitted by normalized source authorization for the accent-expanded inactive audience outcome.
-                             * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
-                             * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
-                             */
-                            query => query.getCount());
-                        if (encoding.aliases) {
-                            expect(direct).toEqual({status: 'failed', reason: 'incomplete'});
-                            expect(relational).toEqual({status: 'failed', reason: 'incomplete'});
-                        } else {
-                            expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-                            expect(relational).toEqual({status: 'complete', value: 1});
-                        }
+                            /** Confirm failed malformed writes did not remove the healthy source. */
+                            query => query.getCount())).toEqual({status: 'complete', value: 1});
                     } finally {
 
                         // Delete only the inserted headers and root before restoring the original audience reference column and retained source rows.
@@ -540,76 +528,40 @@ describe('complete inline permission-source projections',
                         await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
                     }
                 });
-        }));
-        describe('binary Group identity witnesses',
+        }), 30_000);
+        describe('Group identity witnesses',
 
             /**
-             * Register malformed and competing Group identity witnesses on binary Group/member text columns.
-             * The suite-owned runner retains exact original metadata/rows for restoration, while each case creates and removes its own roots and selected Groups.
-             * Cases compare compiled, direct, batched, relational and explicit roster paths with recipient-local scope;
-             * separate physical UUID-case owners must never be merged or turned into global blockers.
+             * Register canonical malformed-Group checks and separate historical Group collision witnesses.
+             * Historical cases retain exact original metadata and rows; canonical cases use the initialized target columns directly.
+             * Conversion refuses competing owners unchanged; valid canonical cases compare compiled/direct/batch/relational
+             * and explicit roster paths without a runtime storage fallback or a global source blocker.
              */
             () => {
-                let identityRunner: QueryRunner;
-                let restoreIdentity: TestValueFactory<Promise<void>> | undefined;
-                beforeAll(
+                beforeEach(withIntegrationDatabaseFixture(
 
-                    /**
-                     * Register and await the named binary Group/member encoding preparation before these identity cases run.
-                     * Retain its connected runner and exact restoration callback for this nested suite.
-                     * The preparation owner handles setup failure; this hook does not substitute storage queries or bypass the disposable-schema guard.
-                     */
-                    async () => {
-                        await withIntegrationDatabaseFixture(
-
-                            /**
-                             * Connect a suite-owned runner and prepare the actual Group/member UUID columns with binary UTF-8 text storage.
-                             * The shared fixture owner validates the disposable schema and real FK relationships, captures retained rows/metadata
-                             * and returns the restoration callback used by this binary-identity suite. Setup failure attempts runner release before propagating;
-                             * if release also rejects, that rejection propagates instead of the earlier preparation error.
-                             * The surrounding tracked beforeAll owns the complete preparation lifetime and creates no malformed Group itself.
-                             */
-                            async function prepareGroupEncoding() {
-                                identityRunner = AppDataSource.createQueryRunner();
-                                try {
-                                    await identityRunner.connect();
-
-                                    // Prepare binary Group/member columns through the shared guarded FK fixture and retain its exact restoration closure.
-                                    restoreIdentity = await preparePermissionIdentityTextStorage(identityRunner, 'utf8mb4_bin');
-                                } catch (error) {
-
-                                    // Encoding preparation failed; attempt release before propagating that setup failure.
-                                    await identityRunner.release();
-                                    throw error;
-                                }
-                            })();
-                    });
-                afterAll(
-
-                    /**
-                     * Drain the binary identity cases before invoking their captured physical restoration through the fixture tracker.
-                     * Finally release the owned runner if it still exists and is held, including when restoration rejects.
-                     * Restoration failures remain hook failures; no malformed row is silently selected as a survivor or rewritten by this callback.
-                     */
-                    async () => {
-                        await drainIntegrationDatabaseFixtures();
+                    /** Confirm native canonical parent and member columns before any ordinary Group corruption. */
+                    async function requireCanonicalGroupStorage() {
+                        const runner = AppDataSource.createQueryRunner();
                         try {
-
-                            // Restore the exact binary fixture definitions, foreign keys and retained rows while its runner is held.
-                            if (restoreIdentity) await withIntegrationDatabaseFixture(restoreIdentity)();
+                            await runner.connect();
+                            for (const [table, column] of [['permission_groups', 'id'], ['permission_group_members', 'group_id']] as const) {
+                                expect(await readPermissionIdentityColumnStorage(runner, table, column))
+                                    .toMatchObject({type: 'varchar(36)', charset: 'ascii', collation: 'ascii_general_ci', nullable: 'NO'});
+                            }
                         } finally {
-
-                            // An encoding restoration rejection must still reach this runner release attempt.
-                            if (identityRunner && !identityRunner.isReleased) await identityRunner.release();
+                            await runner.release();
                         }
-                    });
+                    }));
+
 
                 /**
-                 * Under actual binary text Group/member columns, insert an empty Group ID and a valid physical FK from the root owner.
+                 * Under actual canonical ASCII Group/member columns, insert an empty Group ID and a valid physical FK from the root owner.
                  * The selected matrix row supplies either no explicit cells or one Allow cell, so an empty policy cannot hide malformed identity.
                  * Both direct and scoped relational paths must report incomplete evidence before protected owner Allow; finally remove the malformed Group and root.
                  */
                 it.each(['without cells', 'with an Allow cell'] as const)('refuses an empty physical Group ID %s before owner authority', withIntegrationDatabaseFixture(async scope => {
+
 
                     const owner = await persistIntegrationProfile();
                     const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
@@ -618,7 +570,7 @@ describe('complete inline permission-source projections',
                         title: 'Empty physical group source', owner: {id: owner.id}});
                     try {
 
-                        // Use real binary text storage for the empty owner and child FK; even a policy with no cells must retain its malformed identity.
+                        // Empty ASCII is physically representable in canonical storage; empty policy cells cannot hide its malformed identity.
                         await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: '', name: 'Empty retained identity',
                             policyData: inlinePolicyData('survey', scope === 'with an Allow cell' ? [{...read, value: 'allow'}] : [])});
                         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: '', profileId: owner.id});
@@ -644,18 +596,19 @@ describe('complete inline permission-source projections',
                         expect.soft(relational).toEqual({status: 'failed', reason: 'incomplete'});
                     } finally {
 
-                        // Remove the exact malformed Group and its root in finally before the suite restores native/text column evidence.
+                        // Remove the exact malformed Group and its root after the canonical runtime checks.
                         await AppDataSource.getRepository(PermissionGroup).delete({id: ''});
                         await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
                     }
                 }));
 
                 /**
-                 * Persist the exact selected opaque or whitespace Group ID with a genuine direct member and Allow frame on binary text storage.
+                 * Persist the exact selected opaque or whitespace Group ID with a genuine direct member and Allow frame on canonical ASCII storage.
                  * Require the raw compiled reader to reject its scope and both point/relational evaluation to return incomplete.
                  * Reread the same retained physical identity/name before finally deleting it and the root; no UUID coercion or survivor selection is accepted.
                  */
                 it.each(['opaque:retained-group', ' '])('refuses a non-UUID Group identity %j without changing its evidence', withIntegrationDatabaseFixture(async groupId => {
+
 
                     const owner = await persistIntegrationProfile();
                     const actor = await persistIntegrationProfile();
@@ -702,7 +655,7 @@ describe('complete inline permission-source projections',
                             .toMatchObject({id: groupId, name: 'Retained opaque identity'});
                     } finally {
 
-                        // Remove this exact malformed Group and its Survey before suite-level physical storage restoration.
+                        // Remove this exact malformed Group and its Survey after its canonical runtime checks.
                         await AppDataSource.getRepository(PermissionGroup).delete({id: groupId});
                         await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
                     }
@@ -734,6 +687,7 @@ describe('complete inline permission-source projections',
                         await AppDataSource.getRepository(PermissionGroupMember).insert([
                             {groupId: firstGroupId, profileId: actor.id}, {groupId: secondGroupId, profileId: actor.id},
                         ]);
+
 
                         // Inspect the first Group's explicit local Allow and both effective winning sources before changing either policy.
                         const request = {resource, recipient, context: 'access' as const, pairs: [read],
@@ -784,134 +738,225 @@ describe('complete inline permission-source projections',
                             query => query.getCount())).toEqual({status: 'complete', value: 0});
                     } finally {
 
-                        // Remove both exact independent Group owners and their Survey after success or failure, before suite-level storage restoration.
+                        // Remove both exact independent Group owners and their Survey after success or failure.
                         await AppDataSource.getRepository(PermissionGroup).delete([firstGroupId, secondGroupId]);
                         await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
                     }
                 }));
+                describe('historical Group collisions',
 
-                /**
-                 * Persist distinct physical lowercase/uppercase owners of one logical Group UUID in the selected same-root, two-root, empty-policy or child/Event graph.
-                 * The selected batch, relational query and complete editor projection must reject; single unlinked-root variants also challenge the current reader.
-                 * In the two-root variant a fresh first-root-only request still succeeds; the independent owner recipient remains complete because these Groups are not their sources.
-                 * Finally delete both physical Groups and every stored root before binary-column restoration; no global namespace scan or survivor rewrite is asserted.
-                 */
-                it.each(['same resource', 'different selected resources', 'empty groups', 'child and Event'] as const)('refuses competing binary group spellings at %s', withIntegrationDatabaseFixture(async scope => {
-
-                    const owner = await persistIntegrationProfile();
-                    const actor = await persistIntegrationProfile();
-                    const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
-
-                    // Build exactly the selected same-root, two-root, empty-policy or real child/Event source graph; only selected physical owners may conflict.
-                    const linked = scope === 'child and Event';
-                    const first: PermissionResourceReference = {resourceType: linked ? 'packing' : 'survey', resourceId: randomUUID()};
-                    const second = linked ? {resourceType: 'event' as const, resourceId: randomUUID()}
-                        : scope !== 'different selected resources' ? first : {...first, resourceId: randomUUID()};
-                    const resources = linked || first === second ? [first] : [first, second];
-                    const storedResources = linked ? [first, second] : resources;
-                    const groupId = `abcdef${randomUUID().slice(6)}`;
-                    const companion = groupId.toUpperCase();
-                    if (linked) {
-                        await AppDataSource.getRepository(Event).insert({id: second.resourceId, title: 'Binary group source Event',
-                            startDate: '2027-06-01', endDate: '2027-06-03', owner: {id: owner.id}});
-                        const child = {id: first.resourceId, title: 'Binary group source child', owner: {id: owner.id}, event: {id: second.resourceId}};
-                        await getRootRepository(AppDataSource.manager, 'packing').insert(child);
-                    } else await getRootRepository(AppDataSource.manager, 'survey').insert(resources.map(resource => ({id: resource.resourceId,
-                        title: 'Scoped binary group namespace', owner: {id: owner.id}})));
-                    try {
-                        await AppDataSource.getRepository(PermissionGroup).insert([
-                            {...first, id: groupId, name: 'First physical group',
-                                policyData: inlinePolicyData(first.resourceType, scope === 'empty groups' ? [] : [{...read, value: 'allow'}])},
-                            {...second, id: companion, name: 'Competing physical group',
-                                policyData: inlinePolicyData(second.resourceType, scope === 'empty groups' ? []
-                                    : [{...(scope === 'same resource' ? read : description), value: 'deny'}])},
-                        ]);
-                        await AppDataSource.getRepository(PermissionGroupMember).insert([
-                            {groupId, profileId: actor.id}, {groupId: companion, profileId: actor.id},
-                        ]);
-
-                        // Evaluate the selected resource graph as one batch and scoped relation, then compare complete editor/current projection failures.
-                        const requests = resources.map(resource => ({resource, context: 'ordinary' as const, pairs: [read, description]}));
-                        const batch = await evaluatePermissionBatch({recipient, requests});
-                        const relational = await withPermissionQuery({resourceType: first.resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
+                    /** Preserve complete historical collision evidence before testing converted, independent Group owners. */
+                    () => {
+                        let identityRunner: QueryRunner;
+                        let restoreIdentity: TestValueFactory<Promise<void>> | undefined;
+                        beforeEach(
 
                             /**
-                             * Restrict the supplied candidate query to only the actual resource IDs in this competing-Group selection using its existing bound ID predicate.
-                             * Return the same builder during synchronous query capture, before admitted asynchronous source evaluation.
-                             * This callback defines candidate scope only; recipient evidence validation and the protected count action remain separate.
+                             * Register and await the named binary Group/member encoding preparation before these identity cases run.
+                             * Retain its connected runner and exact restoration callback for this nested suite.
+                             * The preparation owner handles setup failure; this hook does not substitute storage queries or bypass the disposable-schema guard.
                              */
-                            query => query.where(`${query.alias}.id IN (:...selectedIds)`, {selectedIds: resources.map(resource => resource.resourceId)}),
+                            async () => {
+                                await withIntegrationDatabaseFixture(
+
+                                    /**
+                                     * Connect a suite-owned runner and prepare the actual Group/member UUID columns with binary UTF-8 text storage.
+                                     * The shared fixture owner validates the disposable schema and real FK relationships, captures retained rows/metadata
+                                     * and returns the restoration callback used by this binary-identity suite. Setup failure attempts runner release before propagating;
+                                     * if release also rejects, that rejection propagates instead of the earlier preparation error.
+                                     * The surrounding tracked setup hook owns the complete preparation lifetime and creates no malformed Group itself.
+                                     */
+                                    async function prepareGroupEncoding() {
+                                        restoreIdentity = undefined;
+                                        identityRunner = AppDataSource.createQueryRunner();
+                                        try {
+                                            await identityRunner.connect();
+
+                                            // Prepare binary Group/member columns through the shared guarded FK fixture and retain its exact restoration closure.
+                                            restoreIdentity = await preparePermissionIdentityTextStorage(identityRunner, 'utf8mb4_bin');
+                                        } catch (error) {
+
+                                            // Encoding preparation failed; attempt release before propagating that setup failure.
+                                            await identityRunner.release();
+                                            throw error;
+                                        }
+                                    })();
+                            });
+                        afterEach(
 
                             /**
-                             * Count the actual relation admitted by normalized source authorization for the actually selected competing-Group resource graph.
-                             * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
-                             * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
+                             * Drain the binary identity cases before invoking their captured physical restoration through the fixture tracker.
+                             * Finally release the owned runner if it still exists and is held, including when restoration rejects.
+                             * Restoration failures remain hook failures; no malformed row is silently selected as a survivor or rewritten by this callback.
                              */
-                            query => query.getCount());
-                        expect.soft(batch).toMatchObject({status: 'failed', reason: 'incomplete'});
-                        expect.soft(relational).toEqual({status: 'failed', reason: 'incomplete'});
-                        await expect(readPermissionAccess(storedResources, PERMISSION_WORD_COUNT * 4)).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                        if (!linked && resources.length === 1) {
-                            await expect(AppDataSource.transaction(
+                            async () => {
+                                await drainIntegrationDatabaseFixtures();
+                                try {
 
-                                /**
-                                 * Read current complete Access evidence for the single selected root on this actual transaction manager.
-                                 * Pass the finite compiled byte extent to the production current reader without acquiring a second connection.
-                                 * The outer case expects malformed competing Group identity to reject; this callback supplies no permission admission or repair.
-                                 */
-                                manager => readCurrentPermissionAccess(manager, first, PERMISSION_WORD_COUNT * 4)))
-                                .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                        } else if (!linked) {
+                                    // Restore the exact binary fixture definitions, foreign keys and retained rows while its runner is held.
+                                    if (restoreIdentity) await withIntegrationDatabaseFixture(restoreIdentity)();
+                                } finally {
 
-                            // Limit a fresh request to the independent first root; a companion belonging solely to another unselected resource cannot block or leak into it.
-                            const single = await evaluatePermissions({resource: first, recipient, context: 'ordinary', pairs: [read, description]});
-                            expect(single).toMatchObject({status: 'complete', results: [
-                                    {effectiveValue: 'allow'}, {effectiveValue: 'unavailable'},
-                                ]});
-                            expect(await withPermissionQuery({resourceType: 'survey', recipient, context: 'ordinary', requiredPairs: [read]},
+                                    // An encoding restoration rejection must still reach this runner release attempt.
+                                    if (identityRunner && !identityRunner.isReleased) await identityRunner.release();
+                                }
+                            });
 
-                                /**
-                                 * Restrict the supplied candidate query to only the independent first root outside the competing selection using its existing bound ID predicate.
-                                 * Return the same builder during synchronous query capture, before admitted asynchronous source evaluation.
-                                 * This callback defines candidate scope only; recipient evidence validation and the protected count action remain separate.
-                                 */
-                                query => query.where(`${query.alias}.id = :selectedId`, {selectedId: first.resourceId}),
+                        /**
+                         * Retain each same-root/two-root/empty/child-Event collision graph through exact migration refusal.
+                         * Replace only this fixture's known companion with an independent UUID, migrate, and prove native duplicate rejection.
+                         * Compare literal point/batch/query grants and complete editor/current rosters, retaining first-root isolation and independent owner authority.
+                         */
+                        it.each(['same resource', 'different selected resources', 'empty groups', 'child and Event'] as const)('refuses competing binary group spellings at %s', withIntegrationDatabaseFixture(async scope => {
 
-                                /**
-                                 * Count the actual relation admitted by normalized source authorization for the isolated first root outside the competing resource selection.
-                                 * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
-                                 * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
-                                 */
-                                query => query.getCount()))
-                                .toEqual({status: 'complete', value: 1});
-                        }
+                            const owner = await persistIntegrationProfile();
+                            const actor = await persistIntegrationProfile();
+                            const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
 
-                        // Reuse the actual selected graph with its independent owner recipient, whose source scope contains none of the malformed direct Groups.
-                        const unaffected = {accountKind: 'fullAccount' as const, profileId: owner.id};
-                        expect(await evaluatePermissionBatch({recipient: unaffected, requests})).toMatchObject({status: 'complete'});
-                        expect(await withPermissionQuery({resourceType: first.resourceType, recipient: unaffected, context: 'ordinary', requiredPairs: [read]},
+                            // Build exactly the selected same-root, two-root, empty-policy or real child/Event source graph; only selected physical owners may conflict.
+                            const linked = scope === 'child and Event';
+                            const first: PermissionResourceReference = {resourceType: linked ? 'packing' : 'survey', resourceId: randomUUID()};
+                            const second = linked ? {resourceType: 'event' as const, resourceId: randomUUID()}
+                                : scope !== 'different selected resources' ? first : {...first, resourceId: randomUUID()};
+                            const resources = linked || first === second ? [first] : [first, second];
+                            const storedResources = linked ? [first, second] : resources;
+                            const groupId = `abcdef${randomUUID().slice(6)}`;
+                            const companion = groupId.toUpperCase();
+                            const independentGroupId = randomUUID();
+                            if (linked) {
+                                await AppDataSource.getRepository(Event).insert({id: second.resourceId, title: 'Binary group source Event',
+                                    startDate: '2027-06-01', endDate: '2027-06-03', owner: {id: owner.id}});
+                                const child = {id: first.resourceId, title: 'Binary group source child', owner: {id: owner.id}, event: {id: second.resourceId}};
+                                await getRootRepository(AppDataSource.manager, 'packing').insert(child);
+                            } else await getRootRepository(AppDataSource.manager, 'survey').insert(resources.map(resource => ({id: resource.resourceId,
+                                title: 'Scoped binary group namespace', owner: {id: owner.id}})));
+                            try {
+                                await AppDataSource.getRepository(PermissionGroup).insert([
+                                    {...first, id: groupId, name: 'First physical group',
+                                        policyData: inlinePolicyData(first.resourceType, scope === 'empty groups' ? [] : [{...read, value: 'allow'}])},
+                                    {...second, id: companion, name: 'Competing physical group',
+                                        policyData: inlinePolicyData(second.resourceType, scope === 'empty groups' ? []
+                                            : [{...(scope === 'same resource' ? read : description), value: 'deny'}])},
+                                ]);
+                                await AppDataSource.getRepository(PermissionGroupMember).insert([
+                                    {groupId, profileId: actor.id}, {groupId: companion, profileId: actor.id},
+                                ]);
 
-                            /**
-                             * Restrict the supplied candidate query to the same selected graph for its unaffected actual owner using its existing bound ID predicate.
-                             * Return the same builder during synchronous query capture, before admitted asynchronous source evaluation.
-                             * This callback defines candidate scope only; recipient evidence validation and the protected count action remain separate.
-                             */
-                            query => query.where(`${query.alias}.id IN (:...selectedIds)`, {selectedIds: resources.map(resource => resource.resourceId)}),
+                                // Both memberships use the same actor, so their composite key collides before the parent key.
+                                await expectPermissionIdentityMigrationRefusal(identityRunner, 'UUID migration refused colliding key permission_group_members.PRIMARY');
 
-                            /**
-                             * Count the actual relation admitted by normalized source authorization for the independent root owner across the selected graph.
-                             * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
-                             * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
-                             */
-                            query => query.getCount())).toEqual({status: 'complete', value: resources.length});
-                    } finally {
+                                // Only this fixture retires its known competing row and seeds a different UUID owner.
+                                // The production migration must neither choose a survivor nor merge those histories.
+                                await AppDataSource.getRepository(PermissionGroup).delete(companion);
+                                await AppDataSource.getRepository(PermissionGroup).insert({...second, id: independentGroupId,
+                                    name: 'Independent canonical Group', policyData: inlinePolicyData(second.resourceType,
+                                        scope === 'empty groups' ? [] : [{...(scope === 'same resource' ? read : description), value: 'deny'}])});
+                                await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: independentGroupId, profileId: actor.id});
+                                await migratePermissionIdentityFixture(identityRunner);
+                                const beforeDuplicate = await snapshotMigrationDatabase(identityRunner);
+                                await expect(AppDataSource.getRepository(PermissionGroup).insert({...first, id: companion,
+                                    name: 'Rejected canonical duplicate', policyData: inlinePolicyData(first.resourceType)}))
+                                    .rejects.toBeInstanceOf(QueryFailedError);
+                                expect(await snapshotMigrationDatabase(identityRunner)).toEqual(beforeDuplicate);
 
-                        // Delete both physical owners before restoring the original Group/member storage;
-                        // restoration must never select a survivor or rekey retained data.
-                        await AppDataSource.getRepository(PermissionGroup).delete([groupId, companion]);
-                        for (const resource of storedResources) await getRootRepository(AppDataSource.manager, resource.resourceType).delete(resource.resourceId);
-                    }
-                }), 30_000);
+                                // Evaluate only the converted selected graph and retain complete editor/current projections.
+                                const requests = resources.map(resource => ({resource, context: 'ordinary' as const, pairs: [read, description]}));
+                                const batch = await evaluatePermissionBatch({recipient, requests});
+                                const relational = await withPermissionQuery({resourceType: first.resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
+
+                                    /**
+                                     * Restrict the supplied candidate query to only the actual resource IDs in this competing-Group selection using its existing bound ID predicate.
+                                     * Return the same builder during synchronous query capture, before admitted asynchronous source evaluation.
+                                     * This callback defines candidate scope only; recipient evidence validation and the protected count action remain separate.
+                                     */
+                                    query => query.where(`${query.alias}.id IN (:...selectedIds)`, {selectedIds: resources.map(resource => resource.resourceId)}),
+
+                                    /**
+                                     * Count the actual relation admitted by normalized source authorization for the actually selected competing-Group resource graph.
+                                     * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
+                                     * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
+                                     */
+                                    query => query.getCount());
+                                const firstRead = scope === 'same resource' || scope === 'empty groups' ? 'unavailable' : 'allow';
+                                // Literal fixture policy placement determines these grants independently of the reader.
+                                const expectedEntries = resources.map(function expectedScopeGrant(_resource, index) {
+                                    return {results: [{effectiveValue: index === 0 ? firstRead : 'unavailable'}, {effectiveValue: 'unavailable'}]};
+                                });
+                                expect.soft(batch).toMatchObject({status: 'complete', entries: expectedEntries});
+                                expect.soft(relational).toEqual({status: 'complete', value: firstRead === 'allow' ? 1 : 0});
+                                for (const [index, resource] of resources.entries()) {
+                                    expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read, description]}))
+                                        .toMatchObject({status: 'complete', results: [{effectiveValue: index === 0 ? firstRead : 'unavailable'},
+                                                {effectiveValue: 'unavailable'}]});
+                                }
+                                const access = await readPermissionAccess(storedResources, PERMISSION_WORD_COUNT * 4);
+                                const selectedGroupIds: string[] = [];
+                                for (const source of access) {
+                                    for (const group of source.groups) selectedGroupIds.push(group.id);
+                                }
+                                expect(selectedGroupIds.sort()).toEqual([groupId, independentGroupId].sort());
+                                const current = await AppDataSource.transaction(
+
+                                        /**
+                                         * Read current complete Access evidence for the single selected root on this actual transaction manager.
+                                         * Pass the finite compiled byte extent to the production current reader without acquiring a second connection.
+                                         * Compare that actual current projection with the independent ordinary Access snapshot.
+                                         */
+                                        manager => readCurrentPermissionAccess(manager, first, PERMISSION_WORD_COUNT * 4));
+                                expect(current).toEqual(access.find(source => source.resource.resourceType === first.resourceType
+                                    && source.resource.resourceId === first.resourceId));
+                                if (!linked && resources.length > 1) {
+
+                                    // Limit a fresh request to the independent first root; a companion belonging solely to another unselected resource cannot block or leak into it.
+                                    const single = await evaluatePermissions({resource: first, recipient, context: 'ordinary', pairs: [read, description]});
+                                    expect(single).toMatchObject({status: 'complete', results: [
+                                            {effectiveValue: 'allow'}, {effectiveValue: 'unavailable'},
+                                        ]});
+                                    expect(await withPermissionQuery({resourceType: 'survey', recipient, context: 'ordinary', requiredPairs: [read]},
+
+                                        /**
+                                         * Restrict the supplied candidate query to only the independent first root outside the competing selection using its existing bound ID predicate.
+                                         * Return the same builder during synchronous query capture, before admitted asynchronous source evaluation.
+                                         * This callback defines candidate scope only; recipient evidence validation and the protected count action remain separate.
+                                         */
+                                        query => query.where(`${query.alias}.id = :selectedId`, {selectedId: first.resourceId}),
+
+                                        /**
+                                         * Count the actual relation admitted by normalized source authorization for the isolated first root outside the competing resource selection.
+                                         * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
+                                         * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
+                                         */
+                                        query => query.getCount()))
+                                        .toEqual({status: 'complete', value: 1});
+                                }
+
+                                // The independent owner is not a member of these direct Groups and retains protected ownership.
+                                const unaffected = {accountKind: 'fullAccount' as const, profileId: owner.id};
+                                expect(await evaluatePermissionBatch({recipient: unaffected, requests})).toMatchObject({status: 'complete'});
+                                expect(await withPermissionQuery({resourceType: first.resourceType, recipient: unaffected, context: 'ordinary', requiredPairs: [read]},
+
+                                    /**
+                                     * Restrict the supplied candidate query to the same selected graph for its unaffected actual owner using its existing bound ID predicate.
+                                     * Return the same builder during synchronous query capture, before admitted asynchronous source evaluation.
+                                     * This callback defines candidate scope only; recipient evidence validation and the protected count action remain separate.
+                                     */
+                                    query => query.where(`${query.alias}.id IN (:...selectedIds)`, {selectedIds: resources.map(resource => resource.resourceId)}),
+
+                                    /**
+                                     * Count the actual relation admitted by normalized source authorization for the independent root owner across the selected graph.
+                                     * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
+                                     * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
+                                     */
+                                    query => query.getCount())).toEqual({status: 'complete', value: resources.length});
+                            } finally {
+
+                                // Delete both physical owners before restoring the original Group/member storage;
+                                // restoration must never select a survivor or rekey retained data.
+                                await AppDataSource.getRepository(PermissionGroup).delete([groupId, companion, independentGroupId]);
+                                for (const resource of storedResources) await getRootRepository(AppDataSource.manager, resource.resourceType).delete(resource.resourceId);
+                            }
+                        }), 30_000);
+                        });
             });
 
         describe('CI Group membership witnesses',
@@ -925,7 +970,7 @@ describe('complete inline permission-source projections',
             () => {
                 let identityRunner: QueryRunner;
                 let restoreIdentity: TestValueFactory<Promise<void>> | undefined;
-                beforeAll(
+                beforeEach(
 
                     /**
                      * Register and await the named CI Group/member text-encoding fixture on its own held runner.
@@ -938,10 +983,11 @@ describe('complete inline permission-source projections',
                             /**
                              * Connect this suite's runner and prepare actual Group/member UUID columns under utf8mb4_general_ci.
                              * Capture the shared physical fixture's restoration callback so accent-expanded FK references can be tested without changing runtime identity rules.
-                             * Setup failure attempts release before propagating; the tracked beforeAll awaits preparation, while individual cases own their inserted roots and members.
+                             * Setup failure attempts release before propagating; the tracked beforeEach awaits preparation, while individual cases own their inserted roots and members.
                              * A release rejection replaces the earlier preparation error at this existing cleanup boundary.
                              */
                             async function prepareGroupEncoding() {
+                                restoreIdentity = undefined;
                                 identityRunner = AppDataSource.createQueryRunner();
                                 try {
                                     await identityRunner.connect();
@@ -956,7 +1002,7 @@ describe('complete inline permission-source projections',
                                 }
                             })();
                     });
-                afterAll(
+                afterEach(
 
                     /**
                      * Drain the CI membership cases and await their tracked exact column/FK/row restoration.
@@ -978,8 +1024,8 @@ describe('complete inline permission-source projections',
 
                 /**
                  * Under actual CI text columns, persist a valid UUID Group and an accent-expanded member FK accepted by the physical collation.
-                 * Require point and relational evaluation to report incomplete despite that database FK success.
-                 * Update only the raw FK to the genuine parent UUID, then require complete Allow with that exact Group winner and one authorized row.
+                 * Require exact no-write migration refusal despite that native legacy FK success.
+                 * Correct only the fixture FK, convert, and require native ASCII rejection plus complete Allow with the exact Group winner.
                  * Finally remove the actual Group and root before the suite restores physical storage.
                  */
                 it('refuses an accent-expanded Group membership FK before accepting the actual UUID parent', withIntegrationDatabaseFixture(async () => {
@@ -999,6 +1045,15 @@ describe('complete inline permission-source projections',
                             policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])});
                         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: aliasId,
                             profileId: actor.id});
+                        await expectPermissionIdentityMigrationRefusal(identityRunner, 'UUID migration refused unrepresentable evidence');
+                        await AppDataSource.getRepository(PermissionGroupMember)
+                            .update({groupId: aliasId, profileId: actor.id}, {groupId: parentId});
+                        await migratePermissionIdentityFixture(identityRunner);
+                        const canonical = await snapshotMigrationDatabase(identityRunner);
+                        await expect(AppDataSource.getRepository(PermissionGroupMember)
+                            .update({groupId: parentId, profileId: actor.id}, {groupId: aliasId}))
+                            .rejects.toBeInstanceOf(QueryFailedError);
+                        expect(await snapshotMigrationDatabase(identityRunner)).toEqual(canonical);
                         const request = {resource, recipient, context: 'ordinary' as const, pairs: [read]};
                         const selection = {resourceType: 'survey' as const, recipient, context: 'ordinary' as const, requiredPairs: [read]};
 
@@ -1009,21 +1064,8 @@ describe('complete inline permission-source projections',
                          */
                         const scope: PermissionQueryScope = query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId});
 
-                        // The physical CI FK accepts the accent alias. UUID value
-                        // identity must still reject that malformed raw reference.
-                        expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
-                        expect(await withPermissionQuery(selection, scope,
-
-                            /**
-                             * Count the actual relation admitted by normalized source authorization for the accent-expanded member FK before repair.
-                             * Use the query supplied on the authorizer's held manager and return its real getCount promise unchanged.
-                             * The enclosing case owns its explicit expected count/failure; this action neither bypasses source qualification nor treats refusal as an empty success.
-                             */
-                            query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
-
-                        // Repair only this fixture's raw member FK to the actual UUID parent, then require the same point/query paths to recover with that precise winner.
-                        await AppDataSource.getRepository(PermissionGroupMember)
-                            .update({groupId: aliasId, profileId: actor.id}, {groupId: parentId});
+                        // Canonical storage rejects the unrepresentable FK before mutation; runtime evidence
+                        // retains the genuine parent and its precise Group winner without any UUID conversion query.
                         expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow',
                                 winners: [{policy: {kind: 'group', groupId: parentId}}]}]});
                         expect(await withPermissionQuery(selection, scope,
@@ -1040,13 +1082,13 @@ describe('complete inline permission-source projections',
                         await AppDataSource.getRepository(PermissionGroup).delete({id: parentId});
                         await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
                     }
-                }));
+                }), 30_000);
 
                 /**
                  * Persist two Groups joined to the actor and an outsider's accent-expanded raw FK to the second physical parent.
-                 * Require an actual SQL join to expose that alias/parent pair, ordinary actor point/query reads to remain complete,
-                 * and explicit full roster/current readers plus the malformed outsider's own evaluation to reject incomplete identity evidence.
-                 * Repair only that raw fixture FK, then inspect both real roster projections for the outsider under the second Group alone; finally remove Groups/root.
+                 * Observe the real legacy join and exact migration refusal, then correct only the fixture FK and convert.
+                 * Native ASCII rejects renewed corruption unchanged; ordinary actor Allow and outsider exclusion remain independent.
+                 * Both full editor/current rosters expose the outsider under the empty second Group alone; finally remove Groups/root.
                  */
                 it('checks full Group rosters against UUID parents without inspecting unrelated recipient sources', withIntegrationDatabaseFixture(async () => {
                     const runner = identityRunner;
@@ -1077,9 +1119,16 @@ describe('complete inline permission-source projections',
                         expect(await runner.query(`SELECT member.group_id AS childId, parent.id AS parentId
                     FROM permission_group_members member JOIN permission_groups parent ON parent.id = member.group_id
                     WHERE member.profile_id = ?`, [outsider.id])).toEqual([{childId: malformedReference, parentId: secondParent}]);
+                        await expectPermissionIdentityMigrationRefusal(runner, 'UUID migration refused unrepresentable evidence');
+                        await AppDataSource.getRepository(PermissionGroupMember).update({groupId: malformedReference, profileId: outsider.id}, {groupId: secondParent});
+                        await migratePermissionIdentityFixture(runner);
+                        const canonical = await snapshotMigrationDatabase(runner);
+                        await expect(AppDataSource.getRepository(PermissionGroupMember)
+                            .update({groupId: secondParent, profileId: outsider.id}, {groupId: malformedReference}))
+                            .rejects.toBeInstanceOf(QueryFailedError);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(canonical);
 
-                        // Ordinary recipient reads must not inspect another member's
-                        // malformed binding. The explicit full roster must inspect it.
+                        // Ordinary recipient reads use only that actor's memberships; full rosters remain a separate projection.
                         expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
                             .toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
                         expect(await withPermissionQuery({resourceType: 'survey', recipient, context: 'ordinary', requiredPairs: [read]},
@@ -1099,22 +1148,20 @@ describe('complete inline permission-source projections',
                             query => query.getCount()))
                             .toEqual({status: 'complete', value: 1});
 
-                        // Inspect explicit complete rosters independently of ordinary actor reads; selected full-roster evidence must qualify every member's raw parent reference.
-                        await expect.soft(readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4)).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                        await expect.soft(AppDataSource.transaction(
-
-                            /**
-                             * Inspect the selected Survey's current complete Group rosters on the supplied actual transaction manager.
-                             * Return the real reader promise so the outsider's malformed raw member FK remains a scope rejection.
-                             * The outer soft assertion observes that rejection independently of ordinary recipient-selected evaluation.
-                             */
-                            manager => readCurrentPermissionAccess(manager, resource, PERMISSION_WORD_COUNT * 4)))
-                            .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
+                        // The outsider belongs only to an empty second Group. Their real membership cannot borrow
+                        // the actor's first-Group Allow, and ordinary actor reads never need the complete roster.
                         expect(await evaluatePermissions({resource, recipient: {...recipient, profileId: outsider.id}, context: 'ordinary', pairs: [read]}))
-                            .toEqual({status: 'failed', reason: 'incomplete'});
+                            .toMatchObject({status: 'complete', results: [{effectiveValue: 'unavailable'}]});
+                        expect(await withPermissionQuery({resourceType: 'survey', recipient: {...recipient, profileId: outsider.id},
+                            context: 'ordinary', requiredPairs: [read]},
 
-                        // Repair only the outsider fixture's raw FK and reload both actual snapshot/current roster projections to verify assignment to the second parent alone.
-                        await AppDataSource.getRepository(PermissionGroupMember).update({groupId: malformedReference, profileId: outsider.id}, {groupId: secondParent});
+                            /** Keep the outsider's relational scope on this exact Survey; another member's Allow remains unrelated authority. */
+                            query => query.where(`${query.alias}.id = :outsiderRoot`, {outsiderRoot: resource.resourceId}),
+
+                            /** Count only rows admitted by the outsider's empty second Group, independently of the actor's point result. */
+                            query => query.getCount())).toEqual({status: 'complete', value: 0});
+
+                        // Complete editor/current rosters must still expose the outsider under the second parent alone.
                         for (const access of [
                             (await readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0]!,
                             await AppDataSource.transaction(

@@ -23,7 +23,7 @@ import type {
 } from '../../../../types/server/PermissionTypes';
 
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getProfilesByIds, getProfileReferences} from '../../database/services/UserService';
 import {readPermissionAccessOnManager} from '../../database/services/EntityAdminService';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';

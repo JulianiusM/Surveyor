@@ -4,15 +4,39 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-14
+last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: explicit repair resumption and current bounded topic; no complete implementation or runtime acceptance
+verification-scope: approved UUID boundaries and completed local functional proof; remaining permission-phase authority and limits retained
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
 ## Current authorized work
+
+The [16 November UUID amendment](AUTHORIZATION.md#operative-amendment-shared-uuid-persistence-implementation--2026-11-16)
+authorizes the separately reviewed canonical UUID implementation. The
+[continuation amendment](AUTHORIZATION.md#operative-amendment-uuid-creation-and-verification-continuation--2026-11-16)
+adds explicit creation ownership, narrowly classified legacy writes and two separate prospective proof phases.
+The [clean storage-proof amendment](AUTHORIZATION.md#operative-amendment-clean-uuid-storage-proof--2026-11-16)
+authorizes one additional two-file/two-engine opportunity with retained consumption and focused history.
+The [additional final opportunity](AUTHORIZATION.md#operative-amendment-additional-final-uuid-verification-opportunity--2026-11-16)
+permits one more complete batch within the retained final-phase allowance and attempt limits.
+The [bounded completion amendment](AUTHORIZATION.md#operative-amendment-uuid-case-deadlines-and-bounded-completion--2026-11-17)
+adds only the eight approved case-deadline choices and one further complete opportunity within its retained
+105-minute allowance. The [renewed completion](AUTHORIZATION.md#operative-amendment-renewed-uuid-completion--2026-11-17)
+adds three prospective verification opportunities after the incomplete closeout. Retain actual consumption and
+focused history. The later [local limits and count-based completion](AUTHORIZATION.md#operative-amendment-uuid-local-limits-and-count-based-completion--2026-11-17)
+approves only the cursor case's ten seconds and initial owner hook's sixty seconds. Its explicit clarification makes
+the remaining run count govern this continuation: test runtime stays separate from ordinary work and cannot consume
+working runtime or trigger another time request while an opportunity remains. Preserve actual elapsed history,
+the exact native prerequisite gate, independent review and every other framework/focused boundary.
+The [current plan](IMPLEMENTATION_PLAN.md) records the completed UUID functional scope; its final allowed batch
+has finished. Further permission phases, installed-data work and profile retirement retain their separate authority.
+Together these exact decisions supersede
+physical UUID spelling preservation and the unpublished migration's frozen-definition restriction only within
+that scope. Preserve all other identity, evidence, lifecycle, phase and verification boundaries below. Polymorphic
+ID conversion is investigation/decision preparation only; no such redesign is approved.
 
 The maintainer explicitly resumed repair after the 14 November stop and handover. Resolve the prepared review
 checkpoints one at a time, then work from the recorded gaps within the existing repair authorization.

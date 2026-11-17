@@ -29,7 +29,7 @@ import type {EventInvoice} from '../../database/entities/event/EventInvoice';
 import * as invoiceService from '../../database/services/EventInvoiceService';
 import {APIError} from '../../lib/errors';
 import {formatAmount} from '../../../../common/lib/invoiceCosts';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 import {resolveEmailRecipientName} from '../../email';
 
 import {requireLockedPool, assertLockedParticipant, savePoolChange, withInvoicePoolOperation} from './state';

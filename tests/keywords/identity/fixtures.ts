@@ -4,6 +4,7 @@
  * Scenarios receive bounded credentials/handles rather than a datasource or repositories. No seed account, SMTP provider, installed database or schema reset is changed here.
  */
 
+import {generateUniqueId} from '../../../src/backend/modules/lib/identity/generation';
 import type {TestCredentialWorkflowExercise, TestE2eCoreKeywordsAccountContact, E2EProfileWorkflowFixture} from '../../../src/types/tests/TestIdentityTypes';
 import type {TestValueCallback} from '../../../src/types/tests/TestTypes';
 import {createRequire} from 'node:module';
@@ -43,7 +44,9 @@ export async function withPasswordResetAccountForE2E(
             const fixture = createE2EPasswordResetAccount(await bcrypt.hash(password, 10));
             const user = await datasource.getRepository(User).save(fixture.user);
             userId = user.id;
-            await datasource.getRepository(Profile).save({...fixture.profile, user});
+
+            // Allocate this new Profile explicitly and let its native primary key reject a collision.
+            await datasource.getRepository(Profile).insert({...fixture.profile, id: generateUniqueId(), user});
             await exercise(user.username, password, fixture.user.resetToken!);
         } finally {
             if (userId !== undefined) {
@@ -93,12 +96,15 @@ export async function withProfileWorkflowFixtureForE2E(
                 email: accountContact === 'absent' ? '' : `workflow-${suffix}@example.invalid`,
                 password: await bcrypt.hash(password, 10), isActive: true});
             userId = user.id;
-            const profile = await datasource.getRepository(Profile).save({name: user.name, defaultForOwner: true, user});
-            profileIds.push(profile.id);
+
+            // The workflow needs only the allocated ID; create-only persistence must succeed before cleanup owns it.
+            const profileId = generateUniqueId();
+            await datasource.getRepository(Profile).insert({id: profileId, name: user.name, defaultForOwner: true, user});
+            profileIds.push(profileId);
             const guest = await userService.createGuest(`Guest workflow ${suffix}`, null, datasource.manager);
             guestId = guest.id;
             profileIds.push(guest.profile.id);
-            await exercise({account: {id: user.id, username: user.username, password, profileId: profile.id},
+            await exercise({account: {id: user.id, username: user.username, password, profileId},
                 guest: {id: guest.id, username: guest.username, profileId: guest.profile.id,
                     loginPath: `/guest/${guest.id}/login/${guest.token}`}});
         } finally {

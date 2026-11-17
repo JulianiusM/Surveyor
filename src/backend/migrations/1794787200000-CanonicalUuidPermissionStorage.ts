@@ -1,10 +1,10 @@
 /**
- * Defines the frozen seven-table normalized permission storage migration without activating its readers.
+ * Defines the unpublished UUID text conversion and seven-table normalized permission migration without activating readers.
  * Personal/audience/Group policy rows retain canonical JSON and derived vectors inline; membership,
  * acceptance and fixed-pair links keep their reviewed identities and lifetimes. Actual Profile storage
  * is validated before constructing compatible references. Upgrade accepts safe additive bootstrap
- * structure but preflights owned evidence before creation; reversal requires empty, unextended owned
- * structure and no external references. No live catalogue import, policy conversion or grant fallback occurs here.
+ * structure but preflights owned evidence before conversion or creation. Automatic reversal refuses to lose original
+ * source spelling/schema or later policy evidence. No live catalogue import, policy conversion or grant fallback occurs here.
  */
 
 import type {MigrationInterface, QueryRunner} from 'typeorm';
@@ -15,9 +15,12 @@ import {
     tableExists
 } from '../modules/database/utils/migrations/metadata';
 import {
-    migrationColumnDefault, migrationColumnLength, migrationReferenceColumn, migrationSchemaColumnDefinition
+    getMigrationColumnEncoding, migrationColumnDefault, migrationColumnLength, migrationReferenceColumn, migrationSchemaColumnDefinition
 } from '../modules/database/utils/migrations/columns';
-import type {MigrationCheckRow} from '../../types/server/MigrationTypes';
+import type {MigrationCheckRow, UuidMigrationPlan} from '../../types/server/MigrationTypes';
+import {
+    applyUuidCanonicalization, prepareUuidCanonicalization, projectedUuidTable, UUID_MIGRATION_STORAGE,
+} from './uuidCanonicalization';
 
 export const PERMISSION_STORAGE_TABLES = [
     'permission_personal_policies', 'permission_audience_policies',
@@ -39,48 +42,37 @@ async function assertFullLengthIndexes(runner: QueryRunner, tableName: string, i
 
 /**
  * Build the frozen permission table definitions after validating the runner's actual profiles.id key.
- * Require supported InnoDB/native or 36-character text identity, full-length primary indexing and no
- * case-equivalent text aliases, then derive compatible Profile references and the driver's UUID shape.
+ * Require the preflighted canonical Profile identity and full-length primary indexing, then derive compatible
+ * references and the frozen ordinary-string UUID shape shared by both supported database engines.
  * Return fresh Table metadata in dependency order without importing live entities/catalogues or issuing target DDL.
  */
-async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
+async function permissionSchema(runner: QueryRunner, conversion: UuidMigrationPlan): Promise<Table[]> {
 
-    // The real Profile FK supports both current MariaDB UUID and existing textual UUID installations.
+    // Existing native/text Profile keys were admitted by conversion preflight; every new FK uses its projected target.
     // Event identity is not mirrored here: optional selection belongs directly to its actual resource.
-    const profiles = await runner.getTable('profiles');
+    const profiles = projectedUuidTable(conversion, 'profiles');
     const profileId = profiles?.findColumnByName('id');
     if (!profileId) throw new Error('Permission storage requires profiles.id');
     const engines = await getMigrationTableEngines(runner, ['profiles']);
     if (engines.length !== 1 || engines[0].engine?.toLowerCase() !== 'innodb'
         || profiles!.primaryColumns.length !== 1 || !profileId.isPrimary || profileId.asExpression
-        || profileId.type !== 'uuid' && (!['varchar', 'char'].includes(profileId.type) || profileId.length !== '36')) {
+        || profileId.type !== 'varchar' || profileId.length !== '36' || profileId.charset !== 'ascii' || profileId.collation !== 'ascii_general_ci') {
         throw new Error('Unsupported permission Profile identity key, storage or table engine');
     }
     await assertFullLengthIndexes(runner, 'profiles', ['PRIMARY']);
 
-    // Binary text PKs can physically contain two spellings of the same application
-    // UUID. Establish semantic uniqueness before any target DDL; never pick a winner
-    // or rewrite legacy IDs. Native UUID storage already enforces this identity.
-    if (profileId.type === 'char' || profileId.type === 'varchar') {
-        const aliases = await runner.query(`SELECT LOWER(id) AS identityKey FROM profiles
-            GROUP BY LOWER(id) HAVING COUNT(*) > 1 LIMIT 1`);
-        if (aliases.length) throw new Error('Ambiguous case-equivalent Profile UUID identities require explicit repair');
-    }
-    const uuid = runner.dataSource.driver.normalizeType({type: 'uuid'});
+    // Whole-graph admission already proves physical Profile integrity and case-equivalent uniqueness.
+    // Frozen creation now uses the same target as the admitted existing-table conversion on both engines.
 
     /**
-     * Build one frozen UUID column named by the caller with optional primary/generated-shape choices.
-     * Use the enclosing runner's normalized UUID type and declared default length; generated identities
-     * retain the historical 36-character varchar representation where required. Return metadata only,
-     * without generating a UUID value, adding a database default or executing schema statements.
+     * Build one frozen UUID column named by the caller with its optional primary-key role.
+     * Use the same ASCII text definition for generated, scalar and reference identities without introducing a
+     * database default or a generation hook. Return metadata only; runtime generation remains with TypeORM callers.
      */
-    function uuidColumn(name: string, primary = false, generated = false): TableColumn {
+    function uuidColumn(name: string, primary = false): TableColumn {
 
-        // Generated UUID identities have TypeORM's 36-character representation. Explicit UUID
-        // properties instead use the normalized type's default length; native UUID has none.
-        const length = generated && uuid === 'varchar' ? '36'
-            : runner.dataSource.driver.dataTypeDefaults[uuid]?.length?.toString();
-        return new TableColumn({name, type: uuid, length, isPrimary: primary});
+        // Application generation changes no physical default or server generation ownership.
+        return new TableColumn({...UUID_MIGRATION_STORAGE, name, isPrimary: primary});
     }
 
     /**
@@ -95,7 +87,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
 
     /**
      * Build resource_type/resource_id metadata, optionally participating in the containing table's primary key.
-     * Retain the frozen open varchar kind and char UUID spelling rather than a finite current-host enum
+     * Retain the frozen open varchar kind and canonical text UUID rather than a finite current-host enum
      * or polymorphic target FK. Return fresh columns only; runtime resource validity and relationship
      * checks remain with actual source/feature owners, not this schema-construction helper.
      */
@@ -103,7 +95,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
 
         // This open physical kind uses the application-wide runtime owner, not a frozen current-host enum.
         return [new TableColumn({name: 'resource_type', type: 'varchar', length: '32', isPrimary: primary}),
-            new TableColumn({name: 'resource_id', type: 'char', length: '36', isPrimary: primary})];
+            uuidColumn('resource_id', primary)];
     }
 
     /**
@@ -186,7 +178,6 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
     // Retain the actual referenced encoding, including historical CHAR Profile identities.
     const memberProfile = migrationReferenceColumn(profileId, 'profile_id');
     memberProfile.isPrimary = true;
-    if (memberProfile.type === uuid) memberProfile.length = uuidColumn('profile_id').length;
 
     return [
         new Table({name: 'permission_personal_policies', columns: [...trackingColumns(), numericId(), ...resourceColumns(),
@@ -196,7 +187,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
         new Table({name: 'permission_audience_policies', columns: [...trackingColumns(), numericId(), ...resourceColumns(),
             new TableColumn({name: 'audience', type: 'enum', enum: ['everyone', 'profile', 'guest', 'fullAccount', 'participant']}), ...policyColumns()],
         indices: [index('uk_permission_audience_subject', ['resource_type', 'resource_id', 'audience'], true)]}),
-        new Table({name: 'permission_groups', columns: [...trackingColumns(), uuidColumn('id', true, true), ...resourceColumns(),
+        new Table({name: 'permission_groups', columns: [...trackingColumns(), uuidColumn('id', true), ...resourceColumns(),
             new TableColumn({name: 'name', type: 'varchar', length: '255'}), ...policyColumns()],
         indices: [index('idx_permission_group_resource', ['resource_type', 'resource_id'])]}),
         new Table({name: 'permission_group_members', columns: [...trackingColumns(), uuidColumn('group_id', true),
@@ -205,7 +196,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
             foreignKey('fk_permission_member_group', 'group_id', 'permission_groups'),
             foreignKey('fk_permission_member_profile', 'profile_id', 'profiles')]}),
         new Table({name: 'permission_acceptances', columns: [...trackingColumns(), ...resourceColumns(true), ...pairColumns()]}),
-        new Table({name: 'permission_links', columns: [...trackingColumns(), uuidColumn('id', true, true), ...resourceColumns(),
+        new Table({name: 'permission_links', columns: [...trackingColumns(), uuidColumn('id', true), ...resourceColumns(),
             new TableColumn({name: 'token', type: 'varchar', length: '64', charset: 'utf8mb4', collation: 'utf8mb4_bin'}),
             uuidColumn('issuer_profile_id'),
             new TableColumn({name: 'remaining_uses', type: 'int', unsigned: true, isNullable: true, default: '1'}),
@@ -219,17 +210,17 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
 /**
  * Validate an existing target table against expected frozen metadata on the supplied runner.
  * An absent table returns; otherwise check engine, physical primary order, owned columns/indexes/FKs,
- * full-length identity and resolved references. strict=false permits only compatible additive structure;
- * strict=true rejects removal-time extensions. Unsupported identity, uniqueness, lifetime or rows throw without DDL.
+ * full-length identity and resolved references, permitting only compatible additive structure.
+ * Unsupported identity, uniqueness, lifetime or rows throw without DDL; reversal separately refuses before reads.
  */
-async function inspectTable(runner: QueryRunner, expected: Table, strict: boolean,
-    checks: readonly MigrationCheckRow[]): Promise<void> {
-    const actual = await runner.getTable(expected.name);
+async function inspectTable(runner: QueryRunner, expected: Table,
+    checks: readonly MigrationCheckRow[], projected?: Table): Promise<void> {
+    const actual = projected ?? await runner.getTable(expected.name);
     if (!actual) return;
     const primary = expected.primaryColumns.map(column => column.name);
     const actualPrimary = actual.primaryColumns.map(column => column.name);
     const engines = await getMigrationTableEngines(runner, [expected.name]);
-    if (engines[0]?.engine?.toLowerCase() !== 'innodb' || strict && actual.columns.length !== expected.columns.length
+    if (engines[0]?.engine?.toLowerCase() !== 'innodb'
         || actualPrimary.length !== primary.length || primary.some(name => !actualPrimary.includes(name))) {
         throw new Error(`Incompatible existing permission table ${expected.name}`);
     }
@@ -245,15 +236,16 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
     // A later nullable description column is not grounds to reject current-schema bootstrap.
     for (const column of expected.columns) {
         const found = actual.findColumnByName(column.name);
-        const sameEnum = strict ? JSON.stringify(found?.enum) === JSON.stringify(column.enum)
-            : !column.enum || column.enum.every(value => found?.enum?.includes(value));
+        const encoding = column.charset || column.collation ? await getMigrationColumnEncoding(runner, expected.name, column.name) : undefined;
+        const sameEnum = !column.enum || column.enum.every(value => found?.enum?.includes(value));
         const sameType = found?.type === column.type || column.type === 'json' && found?.type === 'longtext'
             && found.collation === 'utf8mb4_bin' && checks.some(check => check.tableName === expected.name
                 && check.clause.replace(/[`\s]/g, '').toLowerCase() === 'json_valid(policy_json)');
         if (!found || !sameType || migrationColumnLength(runner, found) !== migrationColumnLength(runner, column) || found.precision !== column.precision
             || found.isNullable !== column.isNullable || found.isPrimary !== column.isPrimary
             || found.unsigned !== column.unsigned || migrationColumnDefault(found) !== migrationColumnDefault(column) || !sameEnum
-            || column.collation && found.collation !== column.collation || found.asExpression
+            || column.charset && (found.charset ?? encoding?.characterSet) !== column.charset
+            || column.collation && (found.collation ?? encoding?.collation) !== column.collation || found.asExpression
             || found.isGenerated !== column.isGenerated || found.onUpdate !== column.onUpdate) {
             throw new Error(`Incompatible existing permission column ${expected.name}.${column.name}`);
         }
@@ -292,13 +284,6 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
         ...ownedUniqueIndexes.map(index => index.name!)]);
     await assertFullLengthIndexes(runner, expected.name, [...fullLengthIndexes]);
 
-    // Up preserves future indexes and future-only references that retain the owned row's lifetime.
-    // Down is destructive and must refuse every unowned constraint instead of silently discarding it.
-    const unownedIndex = actual.indices.some(index => !expected.indices.some(candidate => candidate.name === index.name)
-        && (index.isUnique || !actual.foreignKeys.some(key => key.columnNames.join() === index.columnNames.join())));
-    if (strict && (actual.foreignKeys.length !== expected.foreignKeys.length || unownedIndex)) {
-        throw new Error(`Unexpected permission constraints on ${expected.name}`);
-    }
     for (const foreignKey of expected.foreignKeys) {
         const found = actual.foreignKeys.find(candidate => candidate.name === foreignKey.name
             || candidate.columnNames.join() === foreignKey.columnNames.join());
@@ -316,47 +301,29 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
 }
 
 /**
- * Reject permission-table triggers or unowned checks before destructive reversal using the supplied runner.
- * Allow only the exact historical policy_json validity check on policy-family parents; any selected
- * trigger or other check requires refusal even when rows are empty. The helper reads metadata only,
- * removing no constraint or table and granting no permission to bypass the retained object.
+ * Owns one stopped-writer UUID conversion and creation of dormant normalized permission storage.
+ * The consolidated unpublished identity remains pending when its predecessor is already recorded, without rewriting
+ * that history. It preflights the complete source and target schema before its first
+ * DDL, retains a durable operator manifest for actual conversions and creates only absent normalized tables.
+ * Reversal refuses to guess original UUID spellings or delete later permission evidence; activation stays separate.
  */
-async function inspectRemovalObjects(runner: QueryRunner, checks: readonly MigrationCheckRow[]): Promise<void> {
-    const placeholders = PERMISSION_STORAGE_TABLES.map(() => '?').join(',');
-    const triggers = await runner.query(`SELECT TRIGGER_NAME FROM information_schema.TRIGGERS
-        WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE IN (${placeholders}) LIMIT 1`, [...PERMISSION_STORAGE_TABLES]);
-
-    // JSON's own validity constraint is part of the authored schema. No other check
-    // is discarded merely because the target rows happen to be empty today.
-    const parents = new Set(['permission_personal_policies', 'permission_audience_policies', 'permission_groups']);
-    if (checks.some(check => !parents.has(check.tableName) || check.constraintName !== 'policy_json'
-        || check.clause.replace(/[`\s]/g, '').toLowerCase() !== 'json_valid(policy_json)') || triggers.length) {
-        throw new Error('Cannot revert extended permission checks or triggers');
-    }
-}
-
-/**
- * Owns direct creation and guarded retirement of the dormant normalized permission schema.
- * The stable migration identity builds frozen metadata through local helpers, validating real Profile
- * keys and all already present target tables before DDL. Up retains compatible additive structure; down
- * uses strict shape/emptiness/dependency admission without deleting policy data or switching runtime authority.
- */
-export class AddPermissionStorage1793923200000 implements MigrationInterface {
-    name = 'AddPermissionStorage1793923200000';
+export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInterface {
+    name = 'CanonicalUuidPermissionStorage1794787200000';
 
     /**
      * Preflight the frozen Profile/target schema before creating any missing normalized permission table.
      * Use the supplied runner to inspect all existing objects in additive mode and reserve required FK
-     * names for missing tables, then emit frozen columns/keys in dependency order. Existing rows and
-     * legacy grants stay untouched; native/guard failures propagate and already committed DDL may remain.
+     * names for missing tables, then convert admitted UUID values and emit frozen columns/keys in dependency order.
+     * Existing business values and grants retain their identity; native/guard failures propagate and committed DDL may remain.
      */
     public async up(runner: QueryRunner): Promise<void> {
 
         // Finish physical Profile and existing target compatibility checks before a target CREATE can commit.
-        const tables = await permissionSchema(runner);
+        const conversion = await prepareUuidCanonicalization(runner);
+        const tables = await permissionSchema(runner, conversion);
         const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
         for (const table of tables) {
-            await inspectTable(runner, table, false, checks);
+            await inspectTable(runner, table, checks, projectedUuidTable(conversion, table.name));
 
             // Existing equivalent constraints may use a later/generated name; no DDL will name them here.
             if (!await tableExists(runner, table.name)) {
@@ -364,11 +331,14 @@ export class AddPermissionStorage1793923200000 implements MigrationInterface {
             }
         }
 
+        // Only complete graph and permission-table admission permits the one-shot conversion to begin.
+        await applyUuidCanonicalization(runner, conversion);
+
         // Only missing targets are created; equivalent installed rows and compatible additive schema stay untouched.
         for (const table of tables) {
             if (await tableExists(runner, table.name)) continue;
 
-            // Frozen dependency order allows an interrupted DDL prefix to be retried without replacing data.
+            // Missing feature tables are created in dependency order; a failed UUID conversion requires explicit operator recovery.
             const definitions = table.columns.map(migrationSchemaColumnDefinition);
             definitions.push(`PRIMARY KEY (${table.primaryColumns.map(column => `\`${column.name}\``).join(', ')})`);
             for (const index of table.indices) {
@@ -380,47 +350,21 @@ export class AddPermissionStorage1793923200000 implements MigrationInterface {
             }
             await runner.query(`CREATE TABLE \`${table.name}\` (${definitions.join(',\n')}) ENGINE=InnoDB`);
         }
+
+        // Re-read actual physical metadata after creation; projected preflight alone cannot establish final schema adoption.
+        const finalChecks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
+        for (const table of tables) await inspectTable(runner, table, finalChecks);
     }
 
     /**
-     * Remove only empty, unextended permission storage with no external physical reference dependency.
-     * The supplied runner validates the frozen schema, removal checks/triggers, every target's strict
-     * shape/emptiness and cross-schema incoming FKs before its first DROP. Retire tables in reverse dependency
-     * order; retained policy/recovery evidence rejects rather than being deleted or converted into a fallback grant.
+     * Refuse automatic reversal before any database read or mutation.
+     * Lowercase text retains UUID values but cannot reconstruct original spelling or physical schema after later
+     * writes. The operator must use reviewed forward repair, or the paired pre-upgrade backup while no later writes
+     * exist; deleting permission tables or guessing an earlier encoding would discard recoverable source facts.
      */
-    public async down(runner: QueryRunner): Promise<void> {
+    public async down(_runner: QueryRunner): Promise<void> {
 
-        // Strict structural and whole-table emptiness checks protect every target before any destructive statement.
-        const tables = await permissionSchema(runner);
-        const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
-        await inspectRemovalObjects(runner, checks);
-        for (const table of tables) {
-            await inspectTable(runner, table, true, checks);
-            if (await tableExists(runner, table.name)) {
-                const rows = await runner.query(`SELECT 1 FROM \`${table.name}\` LIMIT 1`);
-                if (rows.length) throw new Error('Cannot revert populated permission storage without lossless conversion');
-            }
-        }
-
-        // Unknown dependents must not be detached to force a reversal MariaDB cannot atomically undo.
-        const names = tables.map(table => table.name);
-        const incoming = await runner.query(`SELECT TABLE_SCHEMA AS tableSchema, TABLE_NAME AS tableName
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE REFERENCED_TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IN (${names.map(() => '?').join(',')})
-                AND (BINARY TABLE_SCHEMA <> BINARY DATABASE() OR BINARY TABLE_NAME NOT IN (${names.map(() => '?').join(',')})) LIMIT 1`,
-        [...names, ...names]);
-
-        // A same-named table in another schema is still external. Compare the full
-        // physical identity before the first implicit-commit DROP, not just its bare name.
-        // Metadata collation may ignore case even on hosts with case-sensitive physical
-        // identifiers. Keep target discovery broad, then classify owned sources bytewise.
-        if (incoming.length) {
-            throw new Error('Cannot revert permission storage with external references');
-        }
-
-        // Dependency order is reversed only after all internal/external admission checks completed.
-        for (const table of [...tables].reverse()) {
-            if (await tableExists(runner, table.name)) await runner.query(`DROP TABLE \`${table.name}\``);
-        }
+        // No source provenance is synthesized and no permission row is discarded by migration:revert.
+        throw new Error('Cannot revert UUID canonicalization without original schema and source spelling; use reviewed lossless recovery');
     }
 }

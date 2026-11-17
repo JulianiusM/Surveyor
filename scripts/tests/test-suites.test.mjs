@@ -3,7 +3,8 @@
 /**
  * Exercises public test discovery/selection and orchestration with detached source inventories and observed Node children.
  * Native command argv, scoped environments, worker-lane overlap, drain ordering and actual report paths remain under the
- * real runner; only explicit framework/build delivery is replaced by inert executables. Cases protect complete scope,
+ * real runner; orchestration cases replace explicit framework/build delivery with inert executables. One loader
+ * consumer uses installed Vitest with inert modules to observe setup before imports. Cases protect complete scope,
  * focused preparation, advisory separation and private target/cache ownership without connecting to real databases.
  * Cleanup preserves any fixture whose possibly live descendant processes have not been confirmed drained.
  */
@@ -99,6 +100,25 @@ function invoke(directory, arguments_, environment = {}) {
 }
 
 /**
+ * Run installed Vitest against inert temporary specs and the actual repository environment setup file.
+ * This exercises pre-import credential selection without application/database imports or replacement frameworks.
+ * Native framework budgets retain their defaults; no outer agent timer interrupts an admitted child. Failed
+ * process ownership retains the existing fixture root for managed cleanup instead of deleting uncertain writers.
+ */
+function invokeEnvironmentLoader(directory, files, environment) {
+    const externalEnvironment = {...process.env, ...environment};
+    delete externalEnvironment.NODE_TEST_CONTEXT;
+    delete externalEnvironment.NODE_TEST_WORKER_ID;
+    for (const [key, value] of Object.entries(externalEnvironment)) if (value === undefined) delete externalEnvironment[key];
+    const result = spawnSync(process.execPath, [path.join(repository, 'node_modules/vitest/vitest.mjs'), 'run',
+        '--config', path.join(directory, 'loader.config.mjs'), '--reporter=dot', '--fsModuleCache=false', ...files], {
+        cwd: directory, env: externalEnvironment, encoding: 'utf8', windowsHide: true,
+    });
+    if (result.error || result.signal || result.status === null) unconfirmedFixtureWriters.add(path.resolve(directory));
+    return result;
+}
+
+/**
  * Invoke public list mode with selected arguments/environment and parse its actual sorted inventory.
  * Require successful native completion before JSON decoding, preserving the production selection implementation as
  * the tested owner rather than creating a parallel fixture-only selector.
@@ -126,6 +146,104 @@ function observeRunnerCommands(directory) {
     writeFixture(directory, 'node_modules/@playwright/test/cli.js', observation.replace('PHASE', "'playwright'"));
     return {log, environment: {npm_execpath: npm, SUITE_FIXTURE_LOG: log}};
 }
+
+/**
+ * Exercise actual Vitest setup before inert spec-module observations with invented credentials and no DB imports.
+ * Exact listed/unlisted/same-basename paths share one reused worker initialized with a prior complete DDL pair.
+ * Wrong-target and malformed-JSON manifests must fail before any spec side effect without echoing either secret;
+ * a final absent-manifest child retains the original five-field mapping and independent DB_TYPE behavior.
+ */
+test('actual environment loader confines DDL credentials to exact files before module evaluation', t => {
+    const directory = selectionFixture(t);
+    const files = ['tests/integration/ddl-environment.spec.ts', 'tests/integration/ordinary-environment.spec.ts',
+        'tests/integration/nested/ddl-environment.spec.ts'];
+    const observations = path.join(directory, 'loader-observations.jsonl');
+    const manifestFile = path.join(directory, 'loader-manifest.json');
+    const normal = {user: 'ordinary_loader_fixture', password: 'invented-normal-loader-secret'};
+    const ddl = {user: 'ddl_loader_fixture', password: 'invented-ddl-loader-secret'};
+    const target = {type: 'mysql', host: '127.0.0.1', port: '13306', database: 'surveyor_owned_loader_test'};
+    const manifest = {version: 1, repository: directory, target, normal, ddl, files: [files[0]]};
+    writeFixture(directory, 'loader-manifest.json', JSON.stringify(manifest));
+    writeFixture(directory, 'loader.config.mjs', 'export default ' + JSON.stringify({root: directory,
+        test: {environment: 'node', globals: false, include: files, isolate: false, fileParallelism: false,
+            maxWorkers: 1, pool: 'forks', setupFiles: [path.join(repository, 'tests/env.load.ts')]}}) + ';\n');
+    const vitest = fileURLToPath(import.meta.resolve('vitest')).replaceAll('\\', '/');
+    for (const file of files) {
+        writeFixture(directory, file, `
+import fs from 'node:fs';
+import {expect, test} from ${JSON.stringify(vitest)};
+const file = ${JSON.stringify(file)};
+const role = process.env.LOADER_FIXTURE_MODE === 'manifest' && file === process.env.LOADER_FIXTURE_SELECTED ? 'DDL' : 'NORMAL';
+const observed = {
+    file, pid: process.pid,
+    testUser: process.env.TEST_DB_USER === process.env['LOADER_FIXTURE_' + role + '_USER'],
+    testPassword: process.env.TEST_DB_PASSWORD === process.env['LOADER_FIXTURE_' + role + '_PASSWORD'],
+    user: process.env.DB_USER === process.env.TEST_DB_USER,
+    password: process.env.DB_PASSWORD === process.env.TEST_DB_PASSWORD,
+    host: process.env.DB_HOST === process.env.TEST_DB_HOST,
+    port: process.env.DB_PORT === process.env.TEST_DB_PORT,
+    database: process.env.DB_NAME === process.env.TEST_DB_NAME,
+    engine: process.env.DB_TYPE === process.env.LOADER_FIXTURE_ENGINE,
+};
+
+// Module evaluation observes setup before any test body and imports no application or database code.
+fs.appendFileSync(process.env.LOADER_FIXTURE_OBSERVATIONS, JSON.stringify(observed) + '\\n');
+test('receives only the selected fixture role before imports', () => {
+    expect(Object.values(observed).slice(2)).toEqual(Array(8).fill(true));
+
+    // Leave a complete prior DDL pair for the reused worker; the next file must select its own role again.
+    process.env.TEST_DB_USER = process.env.LOADER_FIXTURE_DDL_USER;
+    process.env.DB_USER = process.env.LOADER_FIXTURE_DDL_USER;
+    process.env.TEST_DB_PASSWORD = process.env.LOADER_FIXTURE_DDL_PASSWORD;
+    process.env.DB_PASSWORD = process.env.LOADER_FIXTURE_DDL_PASSWORD;
+});
+`);
+    }
+    const environment = {
+        DB_TYPE: target.type, TEST_DB_TYPE: target.type,
+        DB_HOST: target.host, TEST_DB_HOST: target.host, DB_PORT: target.port, TEST_DB_PORT: target.port,
+        DB_NAME: target.database, TEST_DB_NAME: target.database,
+        DB_USER: ddl.user, TEST_DB_USER: ddl.user, DB_PASSWORD: ddl.password, TEST_DB_PASSWORD: ddl.password,
+        SURVEYOR_TEST_DDL_MANIFEST: manifestFile,
+        LOADER_FIXTURE_MODE: 'manifest', LOADER_FIXTURE_SELECTED: files[0], LOADER_FIXTURE_ENGINE: target.type,
+        LOADER_FIXTURE_NORMAL_USER: normal.user, LOADER_FIXTURE_NORMAL_PASSWORD: normal.password,
+        LOADER_FIXTURE_DDL_USER: ddl.user, LOADER_FIXTURE_DDL_PASSWORD: ddl.password,
+        LOADER_FIXTURE_OBSERVATIONS: observations,
+    };
+    const valid = invokeEnvironmentLoader(directory, files, environment);
+    assert.equal(valid.status, 0, valid.stderr || valid.stdout || valid.error?.message);
+    const rows = fs.readFileSync(observations, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.map(row => row.file).sort(), [...files].sort());
+    assert.equal(new Set(rows.map(row => row.pid)).size, 1, 'All three actual files must reuse the native worker');
+    for (const row of rows) assert.ok(Object.values(row).slice(2).every(value => value === true));
+
+    // A target mismatch is configuration refusal, not an unsuccessful attempt to connect to another database.
+    fs.rmSync(observations);
+    writeFixture(directory, 'loader-manifest.json', JSON.stringify({...manifest, target: {...target, port: '13307'}}));
+    const wrong = invokeEnvironmentLoader(directory, [files[0]], environment);
+    assert.notEqual(wrong.status, 0);
+    assert.match(wrong.stdout + wrong.stderr, /Test database target does not match the DDL manifest/u);
+    assert.equal(fs.existsSync(observations), false, 'Manifest refusal must precede spec-module effects');
+    for (const secret of [normal.password, ddl.password]) assert.ok(!(wrong.stdout + wrong.stderr).includes(secret));
+
+    // Native JSON errors may contain input excerpts. The real loader must replace them with a safe diagnostic.
+    writeFixture(directory, 'loader-manifest.json', '{"password":' + JSON.stringify(ddl.password));
+    const malformed = invokeEnvironmentLoader(directory, [files[0]], environment);
+    assert.notEqual(malformed.status, 0);
+    assert.match(malformed.stdout + malformed.stderr, /Unable to read the test DDL manifest/u);
+    assert.equal(fs.existsSync(observations), false, 'Malformed input must precede spec-module effects');
+    for (const secret of [normal.password, ddl.password]) assert.ok(!(malformed.stdout + malformed.stderr).includes(secret));
+
+    // Without the optional manifest, preserve the existing TEST→DB mapping even when old DB mirrors differ.
+    const ordinary = invokeEnvironmentLoader(directory, [files[1]], {...environment,
+        SURVEYOR_TEST_DDL_MANIFEST: undefined, LOADER_FIXTURE_MODE: 'ordinary', LOADER_FIXTURE_ENGINE: 'mariadb',
+        DB_TYPE: 'mariadb', TEST_DB_TYPE: undefined, TEST_DB_USER: normal.user, TEST_DB_PASSWORD: normal.password,
+        DB_HOST: 'stale-host', DB_PORT: '9', DB_NAME: 'stale-name', DB_USER: 'stale-user', DB_PASSWORD: 'stale-password'});
+    assert.equal(ordinary.status, 0, ordinary.stderr || ordinary.stdout || ordinary.error?.message);
+    const [ordinaryRow] = fs.readFileSync(observations, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(ordinaryRow.file, files[1]);
+    assert.ok(Object.values(ordinaryRow).slice(2).every(value => value === true));
+});
 
 /**
  * Inspect actual maintained inventories and selections for exact file uniqueness, feature grouping and complete advisory inclusion.

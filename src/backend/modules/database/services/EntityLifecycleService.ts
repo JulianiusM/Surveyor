@@ -17,12 +17,12 @@ import type {UtilityIdentityRow, EntityType} from '../../../../types/shared/Util
 
 import type {ArchiveTargetAction, ArchiveTransactionEntry, ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext, LockedEventChildOperation, LockedRootOperation, RootLifecycleDescriptor, RootEventReference, LockedRootReference, RootEndDateRow} from '../../../../types/server/ArchiveTypes';
 import {
-    EntityManager, EntityTarget, Equal, In, IsNull, LessThanOrEqual, MoreThan, Raw, Repository,
+    EntityManager, EntityTarget, Equal, In, IsNull, LessThanOrEqual, MoreThan, Repository,
     type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder,
 } from 'typeorm';
 
 import {archiveKey} from '../../archive/policy';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {AppDataSource} from '../dataSource';
 import settings from '../../settings';
 import {BaseEntity} from '../entities/abstract/resources';
@@ -31,7 +31,6 @@ import {DriversList} from '../entities/drivers/DriversList';
 import {Event} from '../entities/event/Event';
 import {PackingList} from '../entities/packing/PackingList';
 import {Survey} from '../entities/surveys/Survey';
-import {sqlUuidEqual} from '../utils/textComparison';
 
 // This is the archive service's closed list of overview roots. The descriptor
 // records schema differences once: only linked roots have event_id, and only dated
@@ -119,35 +118,17 @@ function assertRootIdentityMatch(id: string | undefined, ref: ArchiveReference):
 /** Bind a nonempty exact application-root scope for source queries without physical-collation aliases. */
 export function rootIdentityWhere(ids: readonly string[]): FindOptionsWhere<BaseEntity>[] {
     if (!ids.length || ids.some(id => !isUuidIdentity(id))) throw new TypeError('Complete Root UUIDs are required');
-    return [...new Set(ids.map(uuidKey))].map((id, index) => ({
-        id: Raw(alias => sqlUuidEqual(alias, `:rootIdentity${index}`), {[`rootIdentity${index}`]: id}),
-    }));
+    return [...new Set(ids.map(canonicalUuid))].map(id => ({id: Equal(id)}));
 }
 
-/** Bind an actual prepared parent FK through native ORM predicates without accepting collation aliases. */
-export function preparedRootReference(id: string | readonly string[], namespace = 'preparedRoot') {
+/** Admit prepared Root references once and bind their canonical values through ordinary ORM equality or membership. */
+export function preparedRootReference(id: string | readonly string[]) {
     const ids = typeof id === 'string' ? [id] : [...id];
     if (ids.some(value => !isUuidIdentity(value))) throw new TypeError('Complete physical Root UUIDs are required');
-    if (!/^[A-Za-z_]\w*(?![\s\S])/.test(namespace)) throw new TypeError('A valid private query namespace is required');
 
-    // Callers already hold or loaded this physical Root key. The ordinary FK
-    // candidate preserves native/binary index access; the shared logical guard
-    // excludes accent and padding aliases on historical CI relationships.
-    if (!ids.length) return Raw(() => '0');
-    if (typeof id === 'string') {
-        return Raw(alias => `${alias} = :${namespace}Id AND ${sqlUuidEqual(alias, `:${namespace}Id`)}`,
-            {[`${namespace}Id`]: id});
-    }
-
-    // Batched sibling/child scopes keep their original indexed IN candidate;
-    // each prepared physical key still needs its own logical alias guard.
-    // Queries composing different scopes supply distinct private namespaces;
-    // repeated predicates for the same prepared set intentionally share binds.
-    const keys = [...new Set(ids)];
-    const parameters = Object.fromEntries(keys.map((key, index) => [`${namespace}${index}`, key]));
-    return Raw(alias => `${alias} IN (:...${namespace}Ids) AND (`
-        + keys.map((_key, index) => sqlUuidEqual(alias, `:${namespace}${index}`)).join(' OR ') + ')',
-    {...parameters, [`${namespace}Ids`]: keys});
+    // TypeORM owns parameter namespaces and empty IN behavior. Every accepted alias reaches the same canonical
+    // string as its parent and implicit FK, with no storage conversion or second comparison in the query.
+    return typeof id === 'string' ? Equal(canonicalUuid(id)) : In([...new Set(ids.map(canonicalUuid))]);
 }
 
 /** Resolve the actual source-owned Event relationship for shared lifecycle reads and writes. */
@@ -189,11 +170,9 @@ export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: Sel
     const alias = query.alias;
     if (descriptor.linked) {
 
-        // Compare parent UUID values through the common owner when projecting inherited archival state.
-        query.leftJoin(Event, 'overviewArchiveParent', sqlUuidEqual('overviewArchiveParent.id', `${alias}.event_id`))
-
-            // Retain the relationship's stored UUID spelling without rewriting its physical key.
-            .addSelect(`CONVERT(${alias}.event_id USING utf8mb4) COLLATE utf8mb4_bin`, 'eventId')
+        // Parent and FK share ordinary canonical UUID storage, so inherited state needs only their native equality.
+        query.leftJoin(Event, 'overviewArchiveParent', `overviewArchiveParent.id = ${alias}.event_id`)
+            .addSelect(`${alias}.event_id`, 'eventId')
             .addSelect(`(${alias}.archived_at IS NOT NULL OR overviewArchiveParent.archived_at IS NOT NULL)`, 'effectiveArchived');
     } else {
         query.addSelect('NULL', 'eventId')
@@ -325,7 +304,7 @@ export async function withLockedArchiveTarget<T>(
 
 /** Persist controller-normalized lifecycle columns on the caller's locked transaction. */
 export async function updateLifecycleMetadata(manager: EntityManager, ref: ArchiveReference, patch: ArchiveMetadataPatch): Promise<void> {
-    await getRootRepository(manager, ref.type).update(ref.id, patch);
+    await getRootRepository(manager, ref.type).update(canonicalUuid(ref.id), patch);
 }
 
 /** Persist only the actual relationship on the caller's transaction; the feature owns its consequences. */
@@ -343,7 +322,8 @@ export async function updateEventAssociation(manager: EntityManager, ref: Archiv
 
     // Preserve an unchanged relationship even for direct DBAL callers.
     if (current.eventId === eventId || sameUuid(current.eventId, eventId)) return;
-    await manager.createQueryBuilder().relation(getRootDescriptor(ref.type).entity, 'event').of(ref.id).set(eventId);
+    await manager.createQueryBuilder().relation(getRootDescriptor(ref.type).entity, 'event')
+        .of(canonicalUuid(ref.id)).set(eventId === null ? null : canonicalUuid(eventId));
 }
 
 /** Visit child discovery and current locked facts while the caller retains the Event lock. */

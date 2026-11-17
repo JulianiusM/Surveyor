@@ -2,12 +2,12 @@
  * Constructs unsaved instances using the real ORM entity classes for persistence and workflow integration fixtures.
  * Helpers supply account/Profile, Activity slot, Packing item and Drivers item defaults while retaining explicit
  * caller overrides.
- * Construction preserves entity prototypes and metadata, but repository/feature owners still validate, assign
- * generated keys and commit records.
+ * Construction preserves entity prototypes and metadata and allocates UUID candidates through the same shared
+ * generator as creation owners. Repository/feature owners retain validation, constraints and commits.
  * Pure algorithm tests use the scalar unit factory instead of importing this decorator graph.
  */
 
-import {randomUUID} from 'node:crypto';
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -50,8 +50,10 @@ export function createUserEntity(overrides: Partial<User> = {}): User {
  */
 export function createProfileEntity(user: User, overrides: Partial<Profile> = {}): Profile {
     return Object.assign(new Profile(), {
-        id: randomUUID(),
+        id: generateUniqueId(),
         name: user.name,
+        migrationToken: null,
+        migrationTokenExpiration: null,
         type: 'user',
         user,
         ...overrides,
@@ -65,6 +67,7 @@ export function createProfileEntity(user: User, overrides: Partial<Profile> = {}
  */
 export function createActivitySlotEntity(overrides: Partial<ActivitySlot> = {}): ActivitySlot {
     return Object.assign(new ActivitySlot(), {
+        id: generateUniqueId(),
         title: 'Breakfast setup',
         description: 'Prepare the dining hall',
         day: '2026-08-06',
@@ -83,7 +86,7 @@ export function createActivitySlotEntity(overrides: Partial<ActivitySlot> = {}):
  */
 export function createPackingItemEntity(overrides: Partial<PackingItem> = {}): PackingItem {
     return Object.assign(new PackingItem(), {
-        id: randomUUID(),
+        id: generateUniqueId(),
         title: 'Group tent',
         description: 'Shared sleeping tent',
         pos: 1,
@@ -100,7 +103,7 @@ export function createPackingItemEntity(overrides: Partial<PackingItem> = {}): P
  */
 export function createDriversItemEntity(overrides: Partial<DriversItem> = {}): DriversItem {
     return Object.assign(new DriversItem(), {
-        id: randomUUID(),
+        id: generateUniqueId(),
         title: 'Airport pickup',
         description: 'Collect arriving participants',
         pos: 1,

@@ -16,7 +16,7 @@ import type {PermissionListContent, PermissionListItemContent, PermissionLocalPa
 import type {Profile} from '../database/entities/user/Profile';
 import {APIError} from '../lib/errors';
 import {countListItems} from '../lib/util';
-import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../lib/identity/uuid';
+import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {projectEntityHeader} from '../lib/presentation/entityCards';
 import * as packing from '../database/services/PackingService';
 import * as drivers from '../database/services/DriverService';

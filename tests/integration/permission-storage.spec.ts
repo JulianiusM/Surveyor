@@ -4,8 +4,9 @@
  * Lifecycle cleanup is shared with real feature deletion/relinking, while these fixtures do not activate normalized
  * routes or establish end-user grant admission merely by entering the storage transaction.
  */
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {TestValueCallback, TestVoidCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
-import type {TestPermissionStorageHandles} from '../../src/types/tests/TestPermissionTypes';
+import type {TestPermissionResourceColumn, TestPermissionStorageHandles} from '../../src/types/tests/TestPermissionTypes';
 import type {TestResourceReferenceRow} from '../../src/types/tests/TestDomainTypes';
 import type {EntityManager, QueryRunner} from 'typeorm';
 import {QueryFailedError} from 'typeorm';
@@ -67,7 +68,8 @@ import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
-import {withPermissionIdentityTextStorage} from '../support/permissionIdentityStorage';
+import {withPermissionIdentityTextStorage, migratePermissionIdentityFixture, expectPermissionIdentityMigrationRefusal} from '../support/permissionIdentityStorage';
+import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 import {
     isProfileReferenceDiscoveryQuery, isSharedLockQuery, observeQuery, pauseAfterQuery, requireQueryAttempt,
 } from '../support/queryScheduling';
@@ -169,11 +171,39 @@ async function seedPhysicalPermissionEvidence(resource: TestResourceReferenceRow
 
     // Separate owners with the same physical reference expose destructive scope
     // expansion as well as discovery collapse; fixed selections must survive too.
-    const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...reference, name: `Physical evidence ${randomUUID()}`});
-    const link = await AppDataSource.getRepository(PermissionLink).save({...reference, token: generateUniqueToken(), issuerProfileId,
+    const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...reference, name: `Physical evidence ${randomUUID()}`});
+    const link = await AppDataSource.getRepository(PermissionLink).save({id: generateUniqueId(), ...reference, token: generateUniqueToken(), issuerProfileId,
         remainingUses: 1, expiresAt: null, revoked: false});
     await AppDataSource.getRepository(PermissionLinkPair).insert({linkId: link.id, ...reading});
     return {group, link};
+}
+
+/** Drain prior fixture work and reject a leaked physical encoding before another canonical storage case runs. */
+async function verifyPermissionStorageBaseline(): Promise<void> {
+    await drainIntegrationDatabaseFixtures();
+    const runner = AppDataSource.createQueryRunner();
+    try {
+        await runner.connect();
+        expect(await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id'))
+            .toMatchObject({columnType: 'varchar(36)', characterSet: 'ascii', collation: 'ascii_general_ci'});
+    } finally {await runner.release();}
+}
+
+/**
+ * Restore one fixture-owned resource column from its exact native SHOW CREATE clause in the pre-change snapshot.
+ * Preserve implicit table-default charset spelling as well as physical attributes; ORM reconstruction can add
+ * explicit clauses that leave a different native definition despite equivalent character metadata.
+ */
+async function restorePermissionGroupResourceColumn(runner: QueryRunner,
+    before: Awaited<ReturnType<typeof snapshotMigrationDatabase>>, columnName: TestPermissionResourceColumn): Promise<void> {
+    const definition = before.find(table => table.name === 'permission_groups')?.definition;
+    const identifier = runner.dataSource.driver.escape(columnName);
+    const clauses = definition?.split('\n').map(line => line.trim()).filter(line => line.startsWith(`${identifier} `));
+    if (clauses?.length !== 1) throw new Error('Expected one captured native permission resource column');
+
+    // The selected clause comes only from this held fixture's original native metadata. Reuse it verbatim instead
+    // of rebuilding defaults, character attributes or nullability from cached ORM column objects.
+    await runner.query(`ALTER TABLE \`permission_groups\` MODIFY ${clauses[0]!.replace(/,$/u, '')}`);
 }
 
 /**
@@ -192,8 +222,8 @@ describe('canonical permission persistence', () => {
         // Migration bootstrap equivalence has its own complete physical-schema case.
         await withIntegrationDatabaseFixture(initializeIntegrationDatabase)();
     }, 60_000); // Guarded full-schema DDL took 34s on the measured MySQL fixture; case budgets stay unchanged.
-    beforeEach(drainIntegrationDatabaseFixtures);
-    afterEach(drainIntegrationDatabaseFixtures);
+    beforeEach(verifyPermissionStorageBaseline);
+    afterEach(verifyPermissionStorageBaseline);
 
     /** Drain tracked operations before closing this file’s database owner. */
     afterAll(async () => {
@@ -218,11 +248,11 @@ describe('canonical permission persistence', () => {
         const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'), ...complete, audience: 'profile'});
         await setPolicyCells('personal', personal.id, [allowRead]);
         await setPolicyCells('audience', audience.id, [{...reading, value: 'deny'}]);
-        const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...complete, name: 'Complete orphan graph'});
+        const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...complete, name: 'Complete orphan graph'});
         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: live.owner.id});
         await setPolicyCells('group', group.id, [allowRead]);
         await AppDataSource.getRepository(PermissionAcceptance).insert({...complete, ...reading});
-        const link = await AppDataSource.getRepository(PermissionLink).save({...complete, token: generateUniqueToken(), issuerProfileId: live.owner.id,
+        const link = await AppDataSource.getRepository(PermissionLink).save({id: generateUniqueId(), ...complete, token: generateUniqueToken(), issuerProfileId: live.owner.id,
             remainingUses: 1, expiresAt: null, revoked: false});
         await AppDataSource.getRepository(PermissionLinkPair).insert({linkId: link.id, ...reading});
         const singleOwners = [];
@@ -248,7 +278,7 @@ describe('canonical permission persistence', () => {
                     break;
                 }
                 case 'group': {
-                    const header = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Group-only orphan'});
+                    const header = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...resource, name: 'Group-only orphan'});
                     groupId = header.id;
                     await AppDataSource.getRepository(PermissionGroupMember).insert({groupId, profileId: live.owner.id});
                     await setPolicyCells('group', groupId, [allowRead]);
@@ -256,7 +286,7 @@ describe('canonical permission persistence', () => {
                 }
                 case 'acceptance': await AppDataSource.getRepository(PermissionAcceptance).insert({...resource, ...reading}); break;
                 case 'link': {
-                    const header = await AppDataSource.getRepository(PermissionLink).save({...resource, token: generateUniqueToken(), issuerProfileId: live.owner.id,
+                    const header = await AppDataSource.getRepository(PermissionLink).save({id: generateUniqueId(), ...resource, token: generateUniqueToken(), issuerProfileId: live.owner.id,
                         remainingUses: 1, expiresAt: null, revoked: false});
                     linkId = header.id;
                     await AppDataSource.getRepository(PermissionLinkPair).insert({linkId, ...reading});
@@ -293,15 +323,28 @@ describe('canonical permission persistence', () => {
      */
     it('preserves every distinct malformed reference while deleting later canonical orphan pages', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
+        const runner = AppDataSource.createQueryRunner();
+        try {
+            await runner.connect();
+
+            // Non-ASCII UUID evidence cannot enter canonical ASCII storage. Prove the native rejection leaves
+            // every permission row and physical definition unchanged before exercising representable bad references.
+            const before = await snapshotMigrationDatabase(runner, table => table.startsWith('permission_'));
+            await expect(AppDataSource.getRepository(PermissionGroup).insert({id: generateUniqueId(),
+                policyData: inlinePolicyData('survey'), resourceType: 'packing',
+                resourceId: `á${randomUUID().slice(1)}`, name: 'Unrepresentable UUID evidence'}))
+                .rejects.toBeInstanceOf(QueryFailedError);
+            expect(await snapshotMigrationDatabase(runner, table => table.startsWith('permission_'))).toEqual(before);
+        } finally {await runner.release();}
         const fixtures = [];
-        for (const variant of ['accented-kind', 'uppercase-kind', 'trailing-kind', 'accented-id', 'future-kind', 'short-id'] as const) {
+        for (const variant of ['accented-kind', 'uppercase-kind', 'trailing-kind', 'non-hex-id', 'future-kind', 'short-id'] as const) {
             const resource: PermissionResourceReference = {resourceType: 'packing', resourceId: 'a' + randomUUID().slice(1)};
             const kinds = {'accented-kind': 'pácking', 'uppercase-kind': 'PACKING', 'trailing-kind': 'packing ',
-                'accented-id': 'packing', 'future-kind': 'future-extension', 'short-id': 'packing'};
+                'non-hex-id': 'packing', 'future-kind': 'future-extension', 'short-id': 'packing'};
             const retained = await seedPhysicalPermissionEvidence({resourceType: kinds[variant],
-                resourceId: variant === 'accented-id' ? 'á' + resource.resourceId.slice(1)
+                resourceId: variant === 'non-hex-id' ? 'g' + resource.resourceId.slice(1)
                     : variant === 'short-id' ? 'preserved-legacy-source' : resource.resourceId}, owner.id);
-            const canonical = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Canonical progress after ' + variant});
+            const canonical = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...resource, name: 'Canonical progress after ' + variant});
             fixtures.push({variant, retained, canonical});
         }
         try {
@@ -333,7 +376,7 @@ describe('canonical permission persistence', () => {
     it('protects a same-ID creator against an orphan sweep holding the real missing-root gap lock', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const resource: PermissionResourceReference = {resourceType: 'drivers', resourceId: randomUUID()};
-        const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Prior orphan metadata'});
+        const orphan = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...resource, name: 'Prior orphan metadata'});
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `drivers_lists`')
             && query.includes('FOR UPDATE') && Boolean(parameters?.includes(resource.resourceId)));
         const sweep = cleanupOrphanPermissionState(2);
@@ -375,10 +418,13 @@ describe('canonical permission persistence', () => {
     }));
 
     /**
-     * Vary actual reference charset/storage, reject repeated cursor visits and retain unsupported references while
-     * sweeping canonical orphans.
+     * Vary actual reference charset/storage and require unchanged, exact-once historical byte-cursor visits.
+     * Explicitly reconstruct canonical UUID storage before destructive cleanup, retaining native accent refusal,
+     * malformed ASCII/future-kind survival and exact final fixture restoration without replaying a migration here.
      */
     it('uses returned byte cursors through both physical columns and charsets without repeating pages', withIntegrationDatabaseFixture(async () => {
+        const live = await createResource('survey');
+        await seedSources(live.resource, live.owner.id);
         const runner = AppDataSource.createQueryRunner();
         try {
             await runner.connect();
@@ -387,6 +433,7 @@ describe('canonical permission persistence', () => {
                 ['resource_type', 'ucs2', 'ucs2_general_ci'], ['resource_id', 'ucs2', 'ucs2_general_ci'],
             ] as const) {
                 const table = (await runner.getTable('permission_groups'))!;
+                const before = await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'));
                 const physical = (await getMigrationColumnStorage(runner, 'permission_groups', columnName))!;
                 const original = table.findColumnByName(columnName)!.clone();
                 original.charset = physical.characterSet ?? undefined;
@@ -406,9 +453,10 @@ describe('canonical permission persistence', () => {
                     changed = true;
                     expect(await getMigrationColumnStorage(runner, 'permission_groups', columnName)).toMatchObject({characterSet: charset, collation});
                     for (const reference of references) {
-                        const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...reference, name: 'Physical charset cursor evidence'});
+                        const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...reference, name: 'Physical charset cursor evidence'});
                         groups.push(group.id);
                     }
+                    const historical = await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'));
                     const seen = new Set<string>();
                     await storage.visitPermissionResourceReferences(async reference => {
                         const key = `${reference.resourceType}:${reference.resourceId}`;
@@ -421,20 +469,53 @@ describe('canonical permission persistence', () => {
                         expect(Object.keys(reference).sort()).toEqual(['resourceId', 'resourceType']);
                     }, 1);
                     expect([...seen].sort()).toEqual([...expected].sort());
+                    expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(historical);
+                    if (columnName === 'resource_id') {
+
+                        // Historical accent aliases remain unchanged through the read-only cursor witness above.
+                        // Only this disposable fixture replaces its two known malformed values with distinct ASCII
+                        // evidence, retaining row identity, policy and audit facts before restoring the captured target.
+                        for (const [index, prefix] of ['g', 'z'].entries()) {
+                            await runner.query('UPDATE `permission_groups` SET resource_id = ?, updated_at = updated_at WHERE id = ?',
+                                [`${prefix}${resourceId.slice(1)}`, groups[index + 1]!]);
+                        }
+                        await restorePermissionGroupResourceColumn(runner, before, columnName);
+                        expect(await getMigrationColumnStorage(runner, 'permission_groups', columnName)).toEqual(physical);
+                        expect(physical).toMatchObject({columnType: 'varchar(36)', characterSet: 'ascii', collation: 'ascii_general_ci'});
+
+                        // Canonical storage must reject both former accent spellings without replacing any evidence.
+                        // Migration conversion/refusal has its own real fixtures; this case owns cursor and cleanup scope.
+                        const canonical = await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'));
+                        for (const [index, reference] of references.slice(1).entries()) {
+                            await expect(AppDataSource.getRepository(PermissionGroup).update(groups[index + 1]!,
+                                {resourceId: reference.resourceId})).rejects.toBeInstanceOf(QueryFailedError);
+                            expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(canonical);
+                        }
+                    }
                     const swept = await cleanupOrphanPermissionState(1);
                     expect(swept.preservedReferences).toBeGreaterThanOrEqual(2);
                     expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: groups[0]!})).toBeNull();
                     for (const id of groups.slice(1)) expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id})).not.toBeNull();
                 } finally {
-                    if (groups.length) await AppDataSource.getRepository(PermissionGroup).delete(groups);
-                    if (changed) {
-                        await runner.changeColumn('permission_groups', columnName, original);
-                        expect(await getMigrationColumnStorage(runner, 'permission_groups', columnName)).toEqual(physical);
+                    try {
+                        if (groups.length) await AppDataSource.getRepository(PermissionGroup).delete(groups);
+                    } finally {
+                        if (changed) {
+
+                            // Restore exact native spelling, including implicit table-default character attributes.
+                            await restorePermissionGroupResourceColumn(runner, before, columnName);
+                            const restored = await getMigrationColumnStorage(runner, 'permission_groups', columnName);
+                            expect(restored).toEqual(physical);
+                            if (columnName === 'resource_id') {
+                                expect(restored).toMatchObject({characterSet: 'ascii', collation: 'ascii_general_ci'});
+                            }
+                            expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(before);
+                        }
                     }
                 }
             }
         } finally {await runner.release();}
-    }));
+    }), 10_000);
 
     /**
      * Keep numeric policy namespaces separate, remove only submitted inherit cells and retain an empty personal
@@ -733,8 +814,9 @@ describe('canonical permission persistence', () => {
     }));
 
     /**
-     * Temporarily install each real text collation, resolve UUID aliases and refuse malformed/ambiguous Group/Link
-     * identities while restoring exact storage afterward.
+     * Seed historical text storage, prove unchanged refusal for malformed/colliding parents and children,
+     * then convert valid evidence once before exercising canonical Group/Link reads and guarded writes.
+     * Restore exact storage and all retained evidence after removing this fixture's records.
      */
     it.each(['utf8mb4_general_ci', 'utf8mb4_bin'] as const)('[mysql] preserves Group and Link UUID values on %s storage', withIntegrationDatabaseFixture(async function preservesPermissionUuidStorage(collation) {
 
@@ -742,21 +824,85 @@ describe('canonical permission persistence', () => {
         // Existing suite preparation and the fixture's exact restoration replace per-assertion schema resets.
 
         /**
-         * Exercise the selected physical encoding with real root/source writes and retire only this fixture’s
-         * managed root before restoration.
+         * Preserve historical refusal evidence, then exercise the real migrated rows through ordinary UUID predicates.
+         * Retire only this fixture's managed root before exact restoration.
          */
-        await withPermissionIdentityTextStorage(async function exerciseUuidStorage() {
+        await withPermissionIdentityTextStorage(async function exerciseUuidStorage(runner) {
             const {owner, resource} = await createResource();
             const {group, link} = await seedSources(resource, owner.id);
-            const groupId = `ABCDEF${group.id.slice(6).toUpperCase()}`;
-            const linkId = `ABCDEF${link.id.slice(6).toUpperCase()}`;
+            let groupId = `ABCDEF${group.id.slice(6).toUpperCase()}`;
+            let linkId = `ABCDEF${link.id.slice(6).toUpperCase()}`;
             try {
 
                 // ORM PK writes expose a legitimate retained uppercase spelling; real FK cascades
                 // govern the direct memberships/pairs without rewriting any unrelated fixture row.
                 await AppDataSource.getRepository(PermissionGroup).update(group.id, {id: groupId});
                 await AppDataSource.getRepository(PermissionLink).update(link.id, {id: linkId});
-                for (const selected of [groupId, groupId.toLowerCase()]) {
+
+                // Historical malformed references and competing owners must refuse conversion unchanged.
+                if (collation === 'utf8mb4_general_ci') {
+                    const malformedGroup = `À${groupId.slice(1)}`;
+                    const members = AppDataSource.getRepository(PermissionGroupMember);
+                    try {
+
+                        // A physically resolving FK still needs the selected Group's actual UUID value.
+                        await members.update({groupId}, {groupId: malformedGroup});
+                        expect(await members.findBy({groupId})).toEqual([expect.objectContaining({groupId: malformedGroup})]);
+                        await expectPermissionIdentityMigrationRefusal(runner);
+                    } finally {
+                        await members.update({groupId: malformedGroup}, {groupId});
+                    }
+                    const malformedChild = `À${linkId.slice(1)}`;
+                    const pairs = AppDataSource.getRepository(PermissionLinkPair);
+                    try {
+
+                        // The real CI FK still resolves, but its malformed logical ID cannot erase a fixed operation.
+                        await pairs.update({linkId}, {linkId: malformedChild});
+                        expect(await pairs.findBy({linkId})).toEqual([expect.objectContaining({linkId: malformedChild})]);
+                        await expectPermissionIdentityMigrationRefusal(runner);
+                    } finally {
+                        await pairs.update({linkId: malformedChild}, {linkId});
+                    }
+                }
+
+                if (collation === 'utf8mb4_bin') {
+                    await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId.toLowerCase(),
+                        name: 'Competing physical Group', policyData: inlinePolicyData(resource.resourceType)});
+                    await expectPermissionIdentityMigrationRefusal(runner);
+                    await AppDataSource.getRepository(PermissionGroup).delete(groupId.toLowerCase());
+                    await AppDataSource.getRepository(PermissionLink).insert({...resource, id: linkId.toLowerCase(), token: generateUniqueToken(),
+                        issuerProfileId: owner.id, remainingUses: 99, revoked: false});
+                    await expectPermissionIdentityMigrationRefusal(runner);
+                    await AppDataSource.getRepository(PermissionLink).delete(linkId.toLowerCase());
+                }
+
+                // Convert valid historical parents and their real cascading children exactly once.
+                await migratePermissionIdentityFixture(runner);
+                groupId = groupId.toLowerCase();
+                linkId = linkId.toLowerCase();
+                expect(await AppDataSource.getRepository(PermissionGroupMember).findBy({groupId}))
+                    .toEqual([expect.objectContaining({groupId, profileId: owner.id})]);
+                expect(await AppDataSource.getRepository(PermissionLinkPair).findBy({linkId}))
+                    .toEqual([expect.objectContaining({linkId, ...reading})]);
+
+                // Target ASCII storage rejects the former malformed FK aliases without losing a member or fixed pair.
+                const canonicalRows = await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'));
+                await expect(AppDataSource.getRepository(PermissionGroupMember).update({groupId}, {groupId: `À${groupId.slice(1)}`}))
+                    .rejects.toThrow();
+                expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(canonicalRows);
+                await expect(AppDataSource.getRepository(PermissionLinkPair).update({linkId}, {linkId: `À${linkId.slice(1)}`}))
+                    .rejects.toThrow();
+                expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(canonicalRows);
+
+                // The canonical PK contract rejects competing spellings without changing the original owner.
+                await expect(AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId.toUpperCase(),
+                    name: 'Must not replace', policyData: inlinePolicyData(resource.resourceType)})).rejects.toThrow();
+                expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(canonicalRows);
+                await expect(AppDataSource.getRepository(PermissionLink).insert({...resource, id: linkId.toUpperCase(),
+                    token: generateUniqueToken(), issuerProfileId: owner.id, remainingUses: 99, revoked: false})).rejects.toThrow();
+                expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(canonicalRows);
+
+                for (const selected of [groupId.toUpperCase(), groupId]) {
 
                     /**
                      * Resolve the chosen Group alias under the admitted transaction and retain its actual physical
@@ -770,13 +916,13 @@ describe('canonical permission persistence', () => {
                         expect(current.parent).toEqual({kind: 'group', id: groupId});
                         expect(current.canonical.cells).toEqual(expect.arrayContaining([allowRead, {...description, value: 'allow'}]));
 
-                        // A direct prepared Group write must resolve the same physical parent too.
+                        // A direct prepared Group write must resolve the same canonical parent too.
                         await storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: selected},
                             compilePermissionPolicy(resource.resourceType, current.canonical.cells));
                     }, [owner.id]);
                 }
                 expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).toMatchObject({id: groupId, name: 'Same UUID Group'});
-                for (const selected of [linkId, linkId.toLowerCase()]) {
+                for (const selected of [linkId.toUpperCase(), linkId]) {
                     expect(await storage.readPermissionLinkToken(resource, selected)).toBe(link.token);
 
                     /**
@@ -793,38 +939,8 @@ describe('canonical permission persistence', () => {
                     remainingUses: 2, pairs: [reading]})]);
                 expect(await storage.readPermissionLinkToken(resource, randomUUID())).toBeNull();
 
-                if (collation === 'utf8mb4_general_ci') {
-                    const malformedGroup = `À${groupId.slice(1)}`;
-                    const members = AppDataSource.getRepository(PermissionGroupMember);
-                    try {
-
-                        // A physically resolving FK still needs the selected Group's actual UUID value.
-                        await members.update({groupId}, {groupId: malformedGroup});
-                        expect(await members.findBy({groupId})).toEqual([expect.objectContaining({groupId: malformedGroup})]);
-                        await expect(locked(resource, manager => storage.replacePermissionGroupMembers(manager, resource, groupId, [owner.id]), [owner.id]))
-                            .rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    } finally {
-                        await members.update({groupId: malformedGroup}, {groupId});
-                    }
-                    const malformedChild = `À${linkId.slice(1)}`;
-                    const pairs = AppDataSource.getRepository(PermissionLinkPair);
-                    try {
-
-                        // The real CI FK still resolves, but its malformed logical ID cannot erase a fixed operation.
-                        await pairs.update({linkId}, {linkId: malformedChild});
-                        expect(await pairs.findBy({linkId})).toEqual([expect.objectContaining({linkId: malformedChild})]);
-                        await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(PermissionStorageScopeError);
-                        await expect(locked(resource, manager => storage.readCurrentPermissionLinks(manager, resource)))
-                            .rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    } finally {
-                        await pairs.update({linkId: malformedChild}, {linkId});
-                    }
-                    expect(await storage.readPermissionLinks(resource)).toEqual([expect.objectContaining({id: linkId, pairs: [reading]})]);
-                }
-
-                // Syntax admission precedes SQL and is shared by both physical
-                // encodings. Exercise every actual boundary once on CI storage;
-                // the binary fixture retains case selection and ambiguity proofs.
+                // Syntax admission still precedes SQL. Exercise each input boundary once;
+                // both historical encodings now use the same target column contract.
                 if (collation === 'utf8mb4_general_ci') {
                     for (const selected of [`À${groupId.slice(1)}`, `${groupId} `]) {
                         await expect(locked(resource, manager => storage.renamePermissionGroup(manager, resource, selected, 'Must not save')))
@@ -845,25 +961,6 @@ describe('canonical permission persistence', () => {
                 expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).toMatchObject({name: 'Same UUID Group'});
                 expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: linkId})).toMatchObject({remainingUses: 2, revoked: false});
                 expect(await AppDataSource.getRepository(PermissionLink).countBy(resource)).toBe(1);
-
-                if (collation === 'utf8mb4_bin') {
-
-                    // Distinct binary spellings are corrupt duplicate owners, never an arbitrary selected winner.
-                    await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId.toLowerCase(),
-                        name: 'Competing physical Group', policyData: inlinePolicyData(resource.resourceType)});
-                    await AppDataSource.getRepository(PermissionLink).insert({...resource, id: linkId.toLowerCase(), token: generateUniqueToken(),
-                        issuerProfileId: owner.id, remainingUses: 99, revoked: false});
-                    await expect(locked(resource, manager => storage.renamePermissionGroup(manager, resource, groupId, 'Must refuse ambiguity')))
-                        .rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    await expect(locked(resource, manager => storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: groupId},
-                        compilePermissionPolicy(resource.resourceType, [])))).rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    await expect(storage.readPermissionLinkToken(resource, linkId)).rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    await expect(locked(resource, manager => storage.updatePermissionLinkMetadata(manager, resource, linkId, {remainingUses: 1})))
-                        .rejects.toBeInstanceOf(PermissionStorageScopeError);
-                    await AppDataSource.getRepository(PermissionGroup).delete(groupId.toLowerCase());
-                    await AppDataSource.getRepository(PermissionLink).delete(linkId.toLowerCase());
-                }
 
                 /**
                  * Revoke the resolved Link and delete only the selected Group through the same guarded storage
@@ -1895,14 +1992,18 @@ describe('canonical permission persistence', () => {
 
     /**
      * Temporarily use binary reference collation and verify managed deletion removes a legitimate mixed-case
-     * reference before restoring physical attributes.
+     * reference after full offline UUID conversion, then restore physical attributes. The case deadline covers
+     * that schema rehearsal as well as deletion; it is not an application latency allowance.
      */
     it('removes legitimate mixed-case references through real deletion on binary-collated storage', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await createResource('packing', undefined, undefined, `abcdef${randomUUID().slice(6)}`);
+        const live = await createResource('survey');
+        await seedSources(live.resource, live.owner.id);
         const runner = AppDataSource.createQueryRunner();
         try {
             await runner.connect();
             const table = (await runner.getTable('permission_groups'))!;
+            const before = await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'));
             const physical = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id');
             if (!physical) throw new Error('Expected physical resource reference column');
             const original = table.findColumnByName('resource_id')!.clone();
@@ -1922,9 +2023,12 @@ describe('canonical permission persistence', () => {
                 // Only this disposable fixture's text comparison is changed temporarily.
                 await runner.changeColumn(table, original, binary);
                 changed = true;
-                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource,
+                const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('survey'), ...resource,
                     resourceId: `AbCdEf${resource.resourceId.slice(6)}`, name: 'Mixed-case binary reference'});
                 groupId = group.id;
+                await migratePermissionIdentityFixture(runner);
+                expect((await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).resourceId)
+                    .toBe(resource.resourceId);
                 await deleteManagedResource(resource, owner);
                 expect(await AppDataSource.getRepository(PackingList).findOneBy({id: resource.resourceId})).toBeNull();
                 expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
@@ -1935,28 +2039,48 @@ describe('canonical permission persistence', () => {
 
                     // Physical restoration and outer release must still run after fixture-row removal fails.
                     if (changed) {
-                        await runner.changeColumn('permission_groups', 'resource_id', original);
-                        expect(await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id')).toEqual(physical);
+                        await restorePermissionGroupResourceColumn(runner, before, 'resource_id');
+                        const restored = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id');
+                        expect(restored).toEqual(physical);
+                        expect(restored).toMatchObject({characterSet: 'ascii', collation: 'ascii_general_ci'});
+                        expect(await snapshotMigrationDatabase(runner, name => name.startsWith('permission_'))).toEqual(before);
                     }
                 }
             }
         } finally {
             await runner.release();
         }
-    }));
+    }), 30_000);
 
     /**
-     * Seed malformed physical kind/ID evidence and refuse normalized operations that would widen their admitted
-     * resource predicates.
+     * Reject non-ASCII UUID storage natively, then distinguish a valid other-resource UUID from an accented
+     * legacy kind alias. Local canonical policy creation stays valid while selected foreign handles retain
+     * their attribution, decisions and lifetimes outside every admitted write.
      */
     it.each(['kind', 'resourceId'] as const)('refuses normalized writes outside the physical %s scope', withIntegrationDatabaseFixture(async malformed => {
         const owner = await persistIntegrationProfile();
         const parent = await createResource('event', owner);
         const {resource} = await createResource('packing', owner, parent.root.id, `abcdef${randomUUID().slice(6)}`);
+        const personalRepository = AppDataSource.getRepository(PermissionPersonalPolicy);
+        if (malformed === 'resourceId') {
+
+            // Canonical ASCII columns reject malformed physical UUID text before it can become source evidence.
+            // This is a native storage refusal, separate from later valid wrong-resource handle isolation.
+            const before = await personalRepository.find({order: {id: 'ASC'}});
+            await expect(personalRepository.insert({policyData: inlinePolicyData('survey'), ...resource,
+                resourceId: `á${resource.resourceId.slice(1)}`, profile: {id: owner.id}, createdBy: 42}))
+                .rejects.toBeInstanceOf(QueryFailedError);
+            expect(await personalRepository.find({order: {id: 'ASC'}})).toEqual(before);
+        }
+        const otherResource = malformed === 'resourceId'
+            ? (await createResource('packing', owner, parent.root.id)).resource : resource;
+        if (malformed === 'resourceId') expect(otherResource.resourceId).not.toBe(resource.resourceId);
         const physical = {...resource, resourceType: malformed === 'kind' ? 'pácking' as EntityType : resource.resourceType,
-            resourceId: malformed === 'resourceId' ? `á${resource.resourceId.slice(1)}` : resource.resourceId};
-        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'), ...physical, profile: {id: owner.id}, createdBy: 42});
+            resourceId: otherResource.resourceId};
+        const personal = await personalRepository.save({policyData: inlinePolicyData('survey'), ...physical, profile: {id: owner.id}, createdBy: 42});
         const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'), ...physical, audience: 'profile'});
+        const localPersonalIds: number[] = [];
+        const localAudienceIds: number[] = [];
         const {group, link} = await seedPhysicalPermissionEvidence(physical, owner.id);
         await setPolicyCells('personal', personal.id, [{...reading, value: 'allow'}]);
         await setPolicyCells('audience', audience.id, [{...reading, value: 'allow'}]);
@@ -1968,9 +2092,22 @@ describe('canonical permission persistence', () => {
             // Go through the real admitted reference/root-lock entry. A numeric
             // parent or separately selected group/link ID cannot widen that scope.
             for (const target of [{kind: 'personal', profileId: owner.id}, {kind: 'audience', audience: 'profile'}] as const) {
-                await expect(locked(resource, manager => policies.ensurePermissionPolicy(manager, resource, target), [owner.id])).rejects.toThrow();
-                await expect(locked(resource, manager => policies.writePermissionDecisions(manager, resource, target, [{...reading, value: 'deny'}]), [owner.id]))
-                    .rejects.toThrow();
+                if (malformed === 'kind') {
+                    await expect(locked(resource, manager => policies.ensurePermissionPolicy(manager, resource, target), [owner.id])).rejects.toThrow();
+                    await expect(locked(resource, manager => policies.writePermissionDecisions(manager, resource, target, [{...reading, value: 'deny'}]), [owner.id]))
+                        .rejects.toThrow();
+                } else {
+
+                    // A distinct canonical UUID is another resource, not an alias that poisons local admission.
+                    // Ensure/write selects genuine local rows and must never reuse either foreign numeric handle.
+                    const local = await locked(resource, manager => policies.ensurePermissionPolicy(manager, resource, target), [owner.id]);
+                    expect(local.kind).toBe(target.kind);
+                    expect(local.id).not.toBe(target.kind === 'personal' ? personal.id : audience.id);
+                    if (local.kind === 'personal') localPersonalIds.push(local.id);
+                    if (local.kind === 'audience') localAudienceIds.push(local.id);
+                    await locked(resource, manager => policies.writePermissionDecisions(manager, resource, target, [{...reading, value: 'deny'}]), [owner.id]);
+                    expect((await policyCells(local.kind, local.id))[0]).toMatchObject({value: 'deny'});
+                }
                 await locked(resource, manager => admin.removePermissionPolicy(manager, resource, target), [owner.id]);
             }
             for (const selected of [{kind: 'personal', id: personal.id}, {kind: 'audience', id: audience.id}, {kind: 'group', id: group.id}] as const) {
@@ -1992,8 +2129,11 @@ describe('canonical permission persistence', () => {
             // other physical reference untouched, rather than importing its prior set.
             await locked(resource, manager => storage.replacePermissionAcceptedPairs(manager, resource, [description]));
             await locked(resource, manager => storage.replacePermissionAcceptedPairs(manager, resource, []));
-            expect(await AppDataSource.getRepository(PermissionAcceptance).findBy({resourceId: resource.resourceId}))
+            expect(await AppDataSource.getRepository(PermissionAcceptance).findBy({resourceId: physical.resourceId}))
                 .toEqual([expect.objectContaining({...physical, ...reading})]);
+            if (malformed === 'resourceId') {
+                expect(await AppDataSource.getRepository(PermissionAcceptance).findBy({resourceId: resource.resourceId})).toEqual([]);
+            }
             expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneBy({id: personal.id})).toMatchObject({createdBy: 42});
             expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: audience.id})).not.toBeNull();
             expect(((await policyCells('personal', personal.id))[0] ?? null)).toMatchObject({value: 'allow'});
@@ -2006,9 +2146,14 @@ describe('canonical permission persistence', () => {
         } finally {
             await AppDataSource.getRepository(PermissionPersonalPolicy).delete(personal.id);
             await AppDataSource.getRepository(PermissionAudiencePolicy).delete(audience.id);
+            if (localPersonalIds.length) await AppDataSource.getRepository(PermissionPersonalPolicy).delete(localPersonalIds);
+            if (localAudienceIds.length) await AppDataSource.getRepository(PermissionAudiencePolicy).delete(localAudienceIds);
             await AppDataSource.getRepository(PermissionGroup).delete(group.id);
             await AppDataSource.getRepository(PermissionLink).delete(link.id);
             await AppDataSource.getRepository(PermissionAcceptance).delete({resourceId: resource.resourceId});
+            if (physical.resourceId !== resource.resourceId) {
+                await AppDataSource.getRepository(PermissionAcceptance).delete({resourceId: physical.resourceId});
+            }
         }
     }));
 

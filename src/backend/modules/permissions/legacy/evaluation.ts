@@ -30,7 +30,7 @@ import * as entityAdminService from '../../database/services/EntityAdminService'
 import {isRegisteredForEvent} from '../../database/services/EventService';
 import {ALL_MASK, hasPerm, PERM} from '../../lib/permissions';
 import {jsonReplacer, normalizeToArray} from '../../lib/util';
-import {sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getDefaultPerms} from './defaults';
 
 /**

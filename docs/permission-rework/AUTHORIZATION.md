@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-15
+last-verified: 2026-11-17
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: actual single-case Git timing diagnostic and prior repair approvals; scope and provenance retained; no performance implementation approval
+verification-scope: exact UUID R1-R23 decisions and count-based completion clarification; current proof belongs to status and history, with no later-phase authority inferred
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
 next-review: authority-change-or-independent-reconciliation
 -->
@@ -15,6 +15,159 @@ This record identifies actual maintainer decisions and their current scope. Date
 to their original conversation, not another answer with the same identifier. An agent's interpretation, source
 change or passing check supplies no approval. Superseded instructions, implementation findings and execution
 evidence are consolidated in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+
+## Operative amendment: UUID local limits and count-based completion — 2026-11-17
+
+The maintainer explicitly replied **R21: approved**, **R22: approved** and **R23: approved**, then clarified:
+do not use times when a test allowance exists; test runtime must not consume working runtime. These are the
+three separately explained requests from the immediately preceding answer, with only their presented scopes:
+
+- R21 gives only the existing historical permission-cleanup byte-cursor case ten seconds, retaining all four
+  storage variants, schema/snapshot/progress/refusal/cleanup assertions, other cases and hooks.
+- R22 gives only the historical owner-preservation suite's initial preparation hook sixty seconds, retaining
+  its full guarded synchronization, native snapshots and FK closure; body limits and other hooks remain unchanged.
+- R23 approves the next complete native `npm run test:all` then `npm run test:mysql -- --prepared` on fresh targets
+  after independent review and source freeze. Native build and test-contract success gate the MySQL phase;
+  ordinary assertion failures do not suppress it. The earlier presented arithmetic is 150 minutes total,
+  retaining 7,467,182 ms consumed and 1,532,818 ms remaining before that next start.
+
+The explicit qualification makes the remaining test-run allowance govern this UUID continuation. Elapsed test
+runtime is historical evidence, separate from ordinary working runtime; it must not become a start/stop barrier
+or prompt another time-extension request while a granted opportunity remains. This prospectively supersedes the
+previous relative-start gate only within the remaining two of three additional opportunities. The next batch is
+second additional/cumulative final run five. Retain prior consumption and failures without manufacturing resets.
+No automatic retry, focused-attempt reset, other deadline change, new benchmark/optimization, installed-data
+operation, library patch, polymorphic redesign or permission activation is approved. Active admitted work finishes
+naturally. Every remaining invocation still needs actual investigation, independent/root review and guarded admission.
+
+## Operative amendment: renewed UUID completion — 2026-11-17
+
+After the incomplete closeout, the maintainer explicitly directed continuing until the UUID implementation is
+fully implemented and verified, and granted **an additional three verification runs**. This prospectively lifts
+the earlier final-run count stop; it does not erase the failed runs or widen framework budgets, focused limits,
+design authority or performance scope. Root and independent review reconcile the first new opportunity as
+cumulative final run four, with at most three new opportunities and no automatic retry.
+
+Retain the 105 actual focused invocations and 5,080,544 ms consumed within the existing 6,300,000 ms allowance.
+Its positive 1,219,456 ms remainder permits one reviewed native `npm run test:all` followed by prerequisite-gated
+`npm run test:mysql -- --prepared`. As the policy requires, an admitted batch finishes naturally beyond its
+estimate or remaining allowance. The continuation adds no relative minutes; another start after exhaustion needs
+its actual time decision even if an opportunity remains. Reuse earlier scoped proof, freeze current source and
+verify fresh disposable targets. Full UUID functional acceptance needs clean current aggregate evidence; the
+separate thousand-context permission-latency objective remains outside this UUID continuation.
+
+## Operative amendment: UUID case deadlines and bounded completion — 2026-11-17
+
+The maintainer explicitly replied **R12-R20: approved** to the immediately preceding nine individually explained
+requests, followed by a direction to finish implementation and local verification with at most three verification
+runs. Each approval has only its presented scope:
+
+- R12 gives the five historical source-selection charset variants a thirty-second case deadline.
+- R13 gives the single accented Group-membership conversion case a thirty-second deadline.
+- R14 gives the single accented resource-authorization conversion case a thirty-second deadline.
+- R15 gives the single historical text-reference managed-deletion case a thirty-second deadline.
+- R16 gives only the UTF-8 historical Profile-collision variant a sixty-second deadline; UCS2 stays unchanged.
+- R17 gives the single uppercase Event policy-source conversion workflow a 120-second deadline.
+- R18 gives the single actor-alias cache/registration conversion workflow a 120-second deadline.
+- R19 gives the single private-parent discovery workflow a ten-second case deadline.
+- R20 adds forty-five minutes to R9's relative allowance, making 105 minutes total while retaining 2,538,447 ms
+  consumed: 3,761,553 ms (62m41.553s) remains. It authorizes one additional complete native `npm run test:all`,
+  followed by `npm run test:mysql -- --prepared` only after successful native build and test-contract preparation,
+  including when ordinary assertions fail. Review and freeze source and verify fresh disposable targets first.
+
+These are case-local deadlines, not changed shared defaults, hooks, assertions or runtime performance requirements.
+Retain all 87 focused invocations, aliases, prior run consumption and failed outcomes; exhausted cases receive no
+new focused attempts. The additional three-run cap supplies no reset or automatic repetition beyond R20's one
+expressly approved opportunity. Expected full work is thirty-five to fifty-five minutes plus cleanup; admitted
+commands finish naturally. No installed-data operation, library/upstream patch, permission activation, polymorphic
+redesign or separate thousand-context latency acceptance is authorized.
+
+## Operative amendment: additional final UUID verification opportunity — 2026-11-16
+
+The maintainer explicitly replied **R11: approved** to the immediately preceding individually explained request.
+This authorizes one additional complete batch on reviewed, frozen source and fresh verified disposable targets:
+native `npm run test:all`, then `npm run test:mysql -- --prepared` only after that native build and test-contract
+preparation succeed. Ordinary assertion failures do not suppress the independently planned MySQL phase when those
+prerequisites succeeded. Expected work is thirty-five to fifty-five minutes plus cleanup; admitted work finishes naturally.
+
+Retain R9's sixty-minute allowance and 156,890 ms consumed: 3,443,110 ms remains. R11 adds no minutes, automatic
+retries, framework-budget changes or attempt resets. Preserve all 73 focused invocations, aliases and earlier failed
+outcomes. This is one additional opportunity, not another loop or approval of the separate thousand-context latency
+objective. No installed-data operation, library patch, polymorphic redesign or permission activation is authorized.
+
+## Operative amendment: clean UUID storage proof — 2026-11-16
+
+The maintainer explicitly replied **R10: approved** to the immediately preceding individually explained request.
+This permits one clean batch of complete `permission-storage.spec.ts` and `permission-storage-migration.spec.ts`
+on MySQL and MariaDB, once per file/engine, after independent/root review and source freeze on fresh disposable
+targets. Reuse the unaffected ordinary ORM/conversion passes; no repetition of those two owners is authorized.
+
+R10 adds ten minutes to the R8 allowance: twenty-five minutes total, retaining its 697,347 ms consumed and all
+earlier broad/focused history. Expected work is eight to twelve minutes plus cleanup. Preserve the existing
+DDL-fixture account boundary, assertions and framework budgets; admitted work finishes naturally. This is one
+additional two-file/two-engine opportunity, not permission for another loop or an installed-data operation.
+R3 remains gated on reconciled prerequisite proof; R9 stays separately approved, unused and conditional on R3.
+
+## Operative amendment: UUID creation and verification continuation — 2026-11-16
+
+The maintainer explicitly replied **R6: approved**, **R7: approved**, **R8: approved** and **R9: approved** to
+the immediately preceding four individually explained continuation requests. These decisions have only these scopes:
+
+- R6 supersedes R2's public ORM UUID-generation choice with ordinary string primary keys and explicit allocation
+  through the sole shared `generateUniqueId` at actual creation owners/factories. Newly allocated records use
+  create-only INSERT and native primary-key rejection, without vacancy scans, collision retries, hooks or metadata
+  patches. Deliberate existing-record updates remain separate; mixed operations retain transaction atomicity.
+- R7 explicitly authorizes the previously automatic-review-rejected legacy target normalization: known root UUIDs
+  and Activity/Packing/Drivers item UUIDs in existing personal ACL/default writers use the shared canonical utility.
+  Preserve numeric EventRegistration/Survey item identifiers and unknown kinds exactly; retain the polymorphic schema.
+- R8 authorizes one prerequisite batch containing the complete UUID-workflows, permission-storage,
+  permission-storage-migration and UUID-canonicalization-migration integration files on both MySQL and MariaDB.
+  Its prospective relative phase is fifteen minutes, beginning at actual broad execution after preparation,
+  independent review, source freeze and admission. Expected work is five to twelve minutes plus owned cleanup.
+  The admitted batch finishes naturally; it grants no repetition, assertion weakening or attempt reset.
+- R9 separately authorizes one final complete batch after R8 proof and the R3 simplification/review/freeze:
+  native `npm run test:all`, then `npm run test:mysql -- --prepared` only after successful native build and
+  test-contract preparation. Its prospective relative phase is sixty minutes; expected work is thirty-five to
+  fifty-five minutes plus cleanup, with admitted work finishing naturally. It grants no broad repetition or
+  framework-budget change and does not establish the separate thousand-context permission latency objective.
+
+The prior exhausted phase, failed outcomes and every focused attempt remain recorded. These are separately approved
+prospective phases, not a reset of earlier consumption. R3 runtime removal remains dependent on successful R8 proof
+and independent/root reconciliation. No installed-data operation, permission activation or other design change follows.
+
+## Operative amendment: shared UUID persistence implementation — 2026-11-16
+
+The maintainer explicitly directs implementing the preceding UUID investigation plan fully and approves its
+five individually explained decisions. These identifiers refer only to that UUID-plan answer:
+
+- R1 requires canonical lowercase values in classified live UUID key/reference columns and at application-owned
+  ORM admission. This prospectively supersedes physical spelling preservation for those UUID values only.
+  Preserve the same 128-bit identities, original recoverable source evidence, operation-specific admission,
+  Session JSON/HMAC context, credentials, frozen documents and unclassified/malformed evidence.
+- R2 selects one shared ordinary-string `varchar(36)` ASCII / `ascii_general_ci` mapping on MySQL and MariaDB,
+  with public TypeORM UUID generation. No UUID transformer, library/upstream patch, interceptor, custom generator
+  lifecycle or new engine support floor is authorized.
+- R3 permits retiring runtime storage-compensation predicates only after complete canonical-writer, ORM and
+  migration verification. Preserve authorization, exact resource kinds/keys, lock order, conflict checks,
+  snapshots and freshness; normalized permission activation remains dependent on its existing phases.
+- R4 selects stopped-writer lossless forward conversion with complete preflight, retained backup/schema evidence
+  and explicit recovery. Do not introduce automatic DDL replay or another journal/shadow-column subsystem.
+  The additional direction is to remove or collapse previous non-production migrations. The profile identifies
+  `AddPermissionStorage1793923200000` as unpublished; consolidation may change that migration's formerly frozen
+  definitions. Older migrations with unknown or applied production status retain their identities and definitions.
+- R5 permits compatibility for browser-local Packed preferences across UUID spelling changes through the shared
+  UUID utility, expressly without duplicated UUID code. Preserve local choices, manual retry/error behavior and
+  unrelated storage; no server preference store or background repair loop is authorized.
+
+The maintainer also requests finding polymorphic IDs that could become ordinary IDs and presenting individual
+decisions. This authorizes investigation and decision preparation, not a polymorphic schema redesign. Independent
+reviewers must keep critically challenging implementation. Approval does not reset broad execution consumption,
+focused attempts or earlier failed outcomes, and grants no installed-data mutation or permission cutover.
+
+Within R4, implementation uses one replacement identity, `CanonicalUuidPermissionStorage1794787200000`, rather
+than changing the recorded predecessor in place. Existing non-production databases may already contain the old
+unpublished execution record; it must remain untouched while the new consolidated migration runs normally.
+Only the known unpublished source is retired; the 25 older published/unknown identities remain unchanged.
 
 ## Operative amendment: final verification and protected-file waiver — 2026-11-15
 

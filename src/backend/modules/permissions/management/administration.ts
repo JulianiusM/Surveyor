@@ -30,7 +30,7 @@ import type {ProfileReferenceFact} from '../../../../types/server/UserTypes';
 import {comparisonToken} from '../../api/transport';
 import {APIError} from '../../lib/errors';
 import {requireSessionProfileId} from '../../lib/identity/session';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import * as admin from '../../database/services/EntityAdminService';
 import * as storage from '../../database/services/PermissionStorageService';
 import {

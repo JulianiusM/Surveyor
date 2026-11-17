@@ -20,7 +20,7 @@ import mailer, {prepareDeletionEmail, prepareMigrationEmail, resolveEmailRecipie
 import {ExpectedError} from '../../lib/errors';
 import {ValidationError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
-import {uuidKey} from '../../lib/identity/uuid';
+import {uuidKey} from '../../../../common/lib/uuid';
 import {requireIdentityName} from '../validation';
 
 /**

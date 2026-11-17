@@ -29,7 +29,7 @@ import type {
     PermissionEventResolution
 } from '../../../../types/server/PermissionTypes';
 
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getPermissionPairs, isPermissionPairApplicable, PERMISSION_CATALOGUE} from '../catalogue/catalogue';
 import {PERMISSION_AUDIENCES} from '../catalogue/values';
 

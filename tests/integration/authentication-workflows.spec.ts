@@ -4,6 +4,7 @@
  * preparation stays live; selected SMTP delivery and OIDC discovery boundaries are controlled. These direct callers
  * cover persistence and completion authority, not browser routing or a live provider handshake.
  */
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {
     IdentityResultContract,
     MutationResultContract,
@@ -900,7 +901,7 @@ async function ordinaryIdentityFixture(kind: OrdinaryIdentityKind, storedZero = 
         username = account.username;
         if (kind === 'profile') {
             const user = await userService.getUserById(account.id);
-            const second = await AppDataSource.getRepository(Profile).save({name: 'Second owned profile',
+            const second = await AppDataSource.getRepository(Profile).save({id: generateUniqueId(), name: 'Second owned profile',
                 defaultForOwner: false, user: user!});
             const current = await userService.getUserById(account.id);
             req.session.auth = {user: current!};

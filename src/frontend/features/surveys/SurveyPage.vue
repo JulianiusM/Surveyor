@@ -13,6 +13,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {SurveyViewContract} from '../../../types/shared/ApiSchemas';
 import type {SurveyCombinationDraft, SurveyPendingAction} from '../../../types/browser/FrontendSurveyTypes';
 
@@ -44,7 +45,7 @@ const context = useFrontend();
 const {messages} = context;
 const route = useRoute();
 const api = useSurveysApi(context);
-const surveyId = computed(() => String(route.params.surveyId).toLowerCase());
+const surveyId = computed(() => uuidKey(String(route.params.surveyId)));
 const key = computed(() => surveyKeys.detail(context.session.value?.context, surveyId.value));
 const editorOpen = ref(false);
 const answers = reactive<Record<string, Exclude<SurveyAnswer, null>>>({});

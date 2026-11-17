@@ -24,7 +24,7 @@ import type {
 } from '../../../types/server/ListTypes';
 import {listMetadataProjection, listMetadataResult, listPermissions} from '../../modules/lists/metadata';
 import {getHeaderImageVersion} from '../../modules/lib/presentation/entityCards';
-import {sameUuid, uuidKey} from '../../modules/lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import type {EntityBase} from '../../../types/server/UserTypes';
 import {comparisonActor, comparisonToken} from '../../modules/api/transport';
 import {ApiProblem} from '../../modules/api/errors';

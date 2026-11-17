@@ -40,7 +40,7 @@ import {Event} from '../entities/event/Event';
 import {preparedRootReference} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import { profileReference } from './UserService';
-import {sameUuid} from '../../lib/identity/uuid';
+import {canonicalUuid, sameUuid} from '../../../../common/lib/uuid';
 
 const rootTargets = {packing: PackingList, drivers: DriversList};
 const itemTargets = {packing: PackingItem, drivers: DriversItem};
@@ -111,7 +111,7 @@ export async function getLockedListAssignment<Type extends ListType>(type: Type,
  * An empty Profile ID or absent item returns zero. Reuse an optional held item, otherwise read only its
  * raw ID/Root FK without starting a transaction or taking a new root/Profile lock. Reject inconsistent
  * item identity or missing Root FK, then scope the DELETE by actual item, prepared parent and Profile
- * UUID value. Preserve historical duplicate removal and stored spelling; no Profile lookup, capacity
+ * UUID value. Preserve historical duplicate removal and canonical references; no Profile lookup, capacity
  * decision or feature-level response is manufactured.
  */
 export async function deleteListMemberships(type: ListType, itemId: string, profileId: string,
@@ -147,10 +147,15 @@ export async function deleteListMemberships(type: ListType, itemId: string, prof
 export async function insertListAssignment(type: ListType, itemId: string, profileId: string,
     manager: EntityManager = AppDataSource.manager): Promise<void> {
 
+    // Admit both external UUIDs before loading or persisting the relation tuple.
+    // TypeORM's relation grouping requires identical canonical string spelling.
+    const canonicalItemId = canonicalUuid(itemId);
+    const canonicalProfileId = canonicalUuid(profileId);
+
     // Resolve the original parent FK before creating this assignment's unchanged tuple.
-    const item = await manager.getRepository<PackingItem | DriversItem>(itemTargets[type]).findOneByOrFail({id: itemId});
+    const item = await manager.getRepository<PackingItem | DriversItem>(itemTargets[type]).findOneByOrFail({id: canonicalItemId});
     const repository = manager.getRepository<PackingAssignment | DriversAssignment>(assignmentTargets[type]);
-    await repository.save(repository.create({item: {id: itemId}, profile: {id: profileId}, entity: {id: item.entityId}}));
+    await repository.save(repository.create({item: {id: canonicalItemId}, profile: {id: canonicalProfileId}, entity: {id: item.entityId}}));
 }
 
 /**

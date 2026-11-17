@@ -173,3 +173,62 @@ export interface MigrationRollbackCheck {
     parameters?: readonly (string | number)[];
     reason: string;
 }
+
+/** Frozen UUID conversion field with its original metadata and complete target SQL definition. */
+export interface UuidMigrationColumn {
+    name: string;
+    mixedKind?: string;
+    original: import('typeorm').TableColumn;
+    target: import('typeorm').TableColumn;
+    definition: string;
+    changed: boolean;
+}
+
+/** Whole-row reconciliation evidence; hashes cover canonical expected UUIDs and every other saved value. */
+export interface UuidMigrationEvidence {
+    count: string;
+    sha256: string;
+}
+
+/** One existing affected table; definitions and rows are observed before any migration mutation. */
+export interface UuidMigrationTable {
+    original: import('typeorm').Table;
+    projected: import('typeorm').Table;
+    columns: UuidMigrationColumn[];
+    create: string;
+    evidence: UuidMigrationEvidence;
+}
+
+/** One actual same-schema foreign key detached only for a whole-graph conversion. */
+export interface UuidMigrationForeignKey {
+    table: string;
+    key: import('typeorm').TableForeignKey;
+}
+
+/** Read-only whole-graph admission passed to the single stopped-writer execution. */
+export interface UuidMigrationPlan {
+    database: string;
+    tables: UuidMigrationTable[];
+    foreignKeys: UuidMigrationForeignKey[];
+    triggers: Array<Record<string, unknown>>;
+    changed: boolean;
+}
+
+/** Physical cross-schema reference metadata, retaining exact constraint and table ownership. */
+export interface UuidMigrationReferenceRow {
+    schemaName: string;
+    tableName: string;
+    columnName: string;
+    constraintName: string;
+    parentSchema: string;
+    parentTable: string;
+    parentColumn: string;
+}
+
+/** Streaming SQL row digests avoid loading business rows into the migration process. */
+export interface UuidMigrationDigestRow {
+    digest: string;
+}
+
+/** One raw migration SQL statement with each shared UUID grammar occurrence bound as a value. */
+export type UuidMigrationStatement = [query: string, parameters: string[]];

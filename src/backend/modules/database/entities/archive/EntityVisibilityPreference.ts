@@ -12,6 +12,7 @@
  * the feature owner chooses when to create, replace or remove an override.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import type {StoredPersonalVisibility} from '../../../../../types/server/UserTypes';
 import {Column, Entity, Index, Unique} from 'typeorm';
 import type {EntityType} from '../../../../../types/shared/UtilityTypes';
@@ -34,7 +35,7 @@ export class EntityVisibilityPreference extends NumericProfileBase {
     @Column('varchar', {name: 'entity_type', length: 32})
     entityType!: EntityType;
 
-    @Column('char', {name: 'entity_id', length: 36})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'entity_id'})
     entityId!: string;
 
     // Store only overrides. Resetting to the default removes this profile's row,

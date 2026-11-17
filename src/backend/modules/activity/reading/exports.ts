@@ -25,7 +25,7 @@ import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
 import type * as activityService from '../../database/services/ActivityService';
 import {listCapacityState} from '../../../../common/lib/listCapacity';
 import {civilDateWeeks} from '../../../../common/lib/civilDate';
-import {uuidKey} from '../../lib/identity/uuid';
+import {uuidKey} from '../../../../common/lib/uuid';
 
 /** Project the legacy admitted plan, selected slots/rosters/roles and text into the retained UTC print calendar.
  * Reuse complete occupancy and the caller's participant count, retaining source values and a per-call generation time. */

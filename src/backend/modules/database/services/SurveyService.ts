@@ -26,8 +26,8 @@ import type {BasePicked, GroupedResponses, SurveyLockAction, MonthlySurveyDate} 
 import type {EntityManager} from 'typeorm';
 import type {BasicEntityPropertyPatch} from '../../../../types/server/EntityTypes';
 import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../../../types/shared/SurveyTypes';
-import {generateUniqueId, uuidKey} from '../../lib/identity/uuid';
-import {sqlUuidEqual} from '../utils/textComparison';
+import {canonicalUuid, uuidKey} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 
 import {AppDataSource} from '../dataSource';
 import {Survey} from '../entities/surveys/Survey';
@@ -73,7 +73,7 @@ export async function createSurveyTx(ownerId: string, title: string, desc: strin
 
             const survey: Survey = manager.create(Survey, {
                 id: surveyId,
-                owner: {id: ownerId},
+                owner: {id: canonicalUuid(ownerId)},
                 title,
                 description: desc,
                 headerImg,
@@ -106,7 +106,7 @@ export async function createSurveyTx(ownerId: string, title: string, desc: strin
  */
 export async function addCombination(surveyId: string, weekday: WeekDay, nthWeek: WeekInMonth) {
     const combo = AppDataSource.getRepository(SurveyCombination).create({
-        entity: {id: surveyId},
+        entity: {id: canonicalUuid(surveyId)},
         title: `${nthWeek} ${weekday}`,
         weekday,
         nthWeek,
@@ -145,13 +145,12 @@ export function getSurveyParticipationQuery(profileId: string, manager: EntityMa
     const query = manager.getRepository(Survey).createQueryBuilder('survey');
     if (!profileId) return query.where('0');
 
-    // A response of any value still establishes participation, but only through
-    // the actual Profile/root identities, never a collation-expanded alias.
+    // A response of any value still establishes participation through its canonical Profile/root FKs.
     return query
         .whereExists(manager.getRepository(SurveyResponse)
             .createQueryBuilder('resp')
-            .where(sqlUuidEqual('resp.entity_id', 'survey.id'))
-            .andWhere(sqlUuidEqual('resp.profile_id', ':userId'), {userId: profileId})
+            .where('resp.entity_id = survey.id')
+            .andWhere('resp.profile_id = :userId', {userId: canonicalUuid(profileId)})
         );
 }
 
@@ -161,7 +160,7 @@ export function getSurveyParticipationQuery(profileId: string, manager: EntityMa
  * The feature owns current-owner admission, permission-state composition and later header-file cleanup.
  */
 export async function deleteSurvey(id: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    await manager.getRepository(Survey).delete({id});
+    await manager.getRepository(Survey).delete({id: canonicalUuid(id)});
 }
 
 // Responses
@@ -173,8 +172,8 @@ export async function deleteSurvey(id: string, manager: EntityManager = AppDataS
  */
 export async function saveResponse(surveyId: string, profileId: string, combinationId: number, answer: SurveyAnswer) {
     const response = AppDataSource.getRepository(SurveyResponse).create({
-        entity: {id: surveyId},
-        profile: {id: profileId},
+        entity: {id: canonicalUuid(surveyId)},
+        profile: {id: canonicalUuid(profileId)},
         item: {id: combinationId},
         answer: answer || 'no',
     });
@@ -188,8 +187,8 @@ export async function saveResponse(surveyId: string, profileId: string, combinat
  */
 export async function deleteResponsesByProfileId(profileId: string, surveyId: string) {
     await AppDataSource.getRepository(SurveyResponse).delete({
-        profile: {id: profileId},
-        entity: {id: surveyId},
+        profile: {id: canonicalUuid(profileId)},
+        entity: {id: canonicalUuid(surveyId)},
     });
 }
 
@@ -249,7 +248,7 @@ export async function getResponsesSorted(surveyId: string): Promise<GroupedRespo
  * The image-swap and feature owners retain admission, prior-reference selection and best-effort cleanup.
  */
 export async function updateHeaderImage(surveyId: string, headerImg?: string | null) {
-    await AppDataSource.getRepository(Survey).update(surveyId, {headerImg});
+    await AppDataSource.getRepository(Survey).update(canonicalUuid(surveyId), {headerImg});
 }
 
 /**
@@ -273,5 +272,5 @@ export async function withSurveyLock<T>(id: string, action: SurveyLockAction<T>)
  * Field admission, current ownership and missing-root decisions remain with the feature under its existing lock.
  */
 export async function updateSurveyProperties(id: string, patch: BasicEntityPropertyPatch, manager: EntityManager): Promise<void> {
-    await manager.getRepository(Survey).update(id, patch);
+    await manager.getRepository(Survey).update(canonicalUuid(id), patch);
 }

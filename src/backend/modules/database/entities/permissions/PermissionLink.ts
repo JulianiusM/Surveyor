@@ -5,6 +5,7 @@
  * these offers remain distinct from Event registration bypass credentials.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Column, Entity, Index} from 'typeorm';
 import {PermissionResourceRecord} from '../abstract/permissions';
 
@@ -23,7 +24,7 @@ export class PermissionLink extends PermissionResourceRecord {
 
     // Creator attribution is retained as a value, not a foreign-key lifecycle dependency.
     // Profile deletion cannot erase or mutate the fixed operations in a distributed link.
-    @Column('uuid', {name: 'issuer_profile_id'})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'issuer_profile_id'})
     issuerProfileId!: string;
 
     // NULL is Unlimited; zero is retained as an unusable finite offer until an authorized edit.

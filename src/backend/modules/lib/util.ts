@@ -30,7 +30,7 @@ import crypto from 'node:crypto';
 import settings from '../settings';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
 import type {ParticipantRow} from '../../../types/server/EventTypes';
-import {uuidKey} from './identity/uuid';
+import {uuidKey} from '../../../common/lib/uuid';
 
 /**
  * Project already loaded Event registrations into the shared business participant-row contract.

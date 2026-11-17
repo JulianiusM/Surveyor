@@ -22,13 +22,14 @@
  */
 
 import {ActivityRecommendationScopeError} from '../errors';
-import {EntityManager, In} from 'typeorm';
+import {EntityManager, In, type Repository} from 'typeorm';
 import type {RecommendationInput} from '../../../../types/server/ActivityTypes';
 import {AppDataSource} from '../dataSource';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import {preparedRootReference} from './EntityLifecycleService';
 
-import {sameUuid} from '../../lib/identity/uuid';
+import {canonicalUuid, sameUuid} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 
 
 /** Validate only already-loaded references, preserving missing/nullable relation fallbacks. */
@@ -78,16 +79,30 @@ export async function invalidateGeneratedRecommendations(manager: EntityManager,
 export async function saveRecommendations(
     planId: string, recommendations: RecommendationInput[], manager: EntityManager = AppDataSource.manager,
 ): Promise<void> {
+
+    // Capture canonical UUID roles before creating the ORM batch; opaque pairing
+    // evidence and caller-owned objects remain untouched.
+    planId = canonicalUuid(planId);
+    const admitted = recommendations.map(canonicalRecommendation);
     const repo = manager.getRepository(ActivityAssignmentRecommendation);
-    const rows = recommendations.map((rec) => repo.create({
-        id: rec.id,
-        entity: {id: planId}, item: {id: rec.itemId}, profile: {id: rec.profileId ?? ''},
-        status: rec.status ?? 'PENDING', operation: rec.operation ?? 'ASSIGN',
-        sourceItem: rec.sourceItemId ? {id: rec.sourceItemId} : null,
-        manual: Boolean(rec.manual), hidden: Boolean(rec.hidden),
-        pairingKnown: rec.swapGroup !== undefined || rec.operation !== 'REASSIGN', swapGroup: rec.swapGroup ?? null,
-    }));
-    if (rows.length) await repo.save(rows);
+    const generated: ActivityAssignmentRecommendation[] = [];
+    const supplied: ActivityAssignmentRecommendation[] = [];
+    for (const rec of admitted) {
+        const row = createRecommendationEntity(repo, planId, rec);
+        (rec.id === undefined ? generated : supplied).push(row);
+    }
+    if (!generated.length && !supplied.length) return;
+
+    /** Keep generated INSERT and explicit-identity saves atomic on the caller's selected manager. */
+    async function persistRows(held: EntityManager): Promise<void> {
+        const repository = held.getRepository(ActivityAssignmentRecommendation);
+        if (supplied.length) await repository.save(supplied);
+        if (generated.length) await repository.insert(generated);
+    }
+
+    // Preserve save(array)'s implicit transaction without nesting another transaction in held work.
+    if (manager.queryRunner?.isTransactionActive) await persistRows(manager);
+    else await manager.transaction(persistRows);
 }
 
 /** Replace a validated snapshot atomically; reuse the feature operation's transaction when supplied. */
@@ -95,33 +110,70 @@ export async function replaceRecommendations(
     planId: string, recommendations: RecommendationInput[], manager?: EntityManager,
 ): Promise<void> {
 
-    /** Delete this plan's rows and save the replacement on the same selected manager. */
+    // Capture and admit all UUID roles before deleting any existing recommendations.
+    // The opaque swap-group token and numeric/business fields remain unchanged.
+    planId = canonicalUuid(planId);
+    const admitted = recommendations.map(canonicalRecommendation);
+
+    /** Delete this plan's rows and insert the complete replacement on the same selected manager. */
     async function replaceRows(transaction: EntityManager): Promise<void> {
-        await transaction.getRepository(ActivityAssignmentRecommendation).delete({entity: {id: planId}});
-        await saveRecommendations(planId, recommendations, transaction);
+        const repository = transaction.getRepository(ActivityAssignmentRecommendation);
+        await repository.delete({entity: {id: planId}});
+
+        // Replacement IDs preserve the selected lineage, but every replacement is now an insertion.
+        // A foreign-plan or repeated candidate must reject under the native primary-key constraint.
+        const rows = admitted.map(rec => createRecommendationEntity(repository, planId, rec));
+        if (rows.length) await repository.insert(rows);
     }
-    if (manager) await replaceRows(manager);
+    if (manager?.queryRunner?.isTransactionActive) await replaceRows(manager);
+    else if (manager) await manager.transaction(replaceRows);
     else await AppDataSource.transaction(replaceRows);
+}
+
+/**
+ * Materialize the admitted recommendation fields and their established defaults in one place.
+ * Allocate only omitted IDs through the shared generator. The calling operation chooses deliberate
+ * save or create-only INSERT; this mapping never queries identity namespaces or reinterprets pairing tokens.
+ */
+function createRecommendationEntity(repository: Repository<ActivityAssignmentRecommendation>, planId: string,
+    rec: ReturnType<typeof canonicalRecommendation>): ActivityAssignmentRecommendation {
+    return repository.create({
+        id: rec.id === undefined ? generateUniqueId() : rec.id,
+        entity: {id: planId}, item: {id: rec.itemId}, profile: {id: rec.profileId},
+        status: rec.status ?? 'PENDING', operation: rec.operation ?? 'ASSIGN',
+        sourceItem: rec.sourceItemId ? {id: rec.sourceItemId} : null,
+        manual: Boolean(rec.manual), hidden: Boolean(rec.hidden),
+        pairingKnown: rec.swapGroup !== undefined || rec.operation !== 'REASSIGN', swapGroup: rec.swapGroup ?? null,
+    });
+}
+
+/** Detach one supplied recommendation and admit only its actual UUID persistence roles. */
+function canonicalRecommendation(rec: RecommendationInput) {
+
+    // Detach only the finite input record and replace known UUID fields. Historical
+    // or opaque values carried in its other fields retain their exact text.
+    return {...rec, id: rec.id === undefined ? undefined : canonicalUuid(rec.id), itemId: canonicalUuid(rec.itemId),
+        profileId: canonicalUuid(rec.profileId), sourceItemId: rec.sourceItemId ? canonicalUuid(rec.sourceItemId) : rec.sourceItemId};
 }
 
 /** Mark selected rows of this plan APPLIED and hidden on the supplied manager; an empty selection is a no-op. */
 export async function markRecommendationsApplied(planId: string, ids: string[], manager: EntityManager = AppDataSource.manager): Promise<void> {
     if (!ids.length) return;
     await manager.getRepository(ActivityAssignmentRecommendation).update(
-        {id: In(ids), entity: preparedRootReference(planId)}, {status: 'APPLIED', hidden: true},
+        {id: In(ids.map(canonicalUuid)), entity: preparedRootReference(planId)}, {status: 'APPLIED', hidden: true},
     );
 }
 
 /** Delete only the selected row identities belonging to this plan through the default manager. */
 export async function deleteRecommendations(planId: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
-    await AppDataSource.getRepository(ActivityAssignmentRecommendation).delete({id: In(ids), entity: preparedRootReference(planId)});
+    await AppDataSource.getRepository(ActivityAssignmentRecommendation).delete({id: In(ids.map(canonicalUuid)), entity: preparedRootReference(planId)});
 }
 
 /** Record REJECTED for selected same-plan rows without changing their hidden/manual history fields. */
 export async function markRecommendationsRejected(planId: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await AppDataSource.getRepository(ActivityAssignmentRecommendation).update(
-        {id: In(ids), entity: preparedRootReference(planId)}, {status: 'REJECTED'},
+        {id: In(ids.map(canonicalUuid)), entity: preparedRootReference(planId)}, {status: 'REJECTED'},
     );
 }

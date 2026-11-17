@@ -1,29 +1,100 @@
 /**
- * Owns reversible physical UUID-encoding fixtures for the real permission Group/member and Link/pair relationships.
+ * Owns guarded historical UUID-encoding preparation and explicit real canonical conversion for permission fixtures.
  * Setup verifies the selected disposable schema and actual parent/child foreign keys before changing matching UUID
  * columns on one held QueryRunner.
  * Original definitions, foreign-key actions and driver-returned row values are retained and checked again during
  * restoration, including partial setup failure.
- * The tracked fixture lifetime includes the caller's assertions, restoration and runner release; it supplies no
- * application identity rewrite or installed migration.
+ * Reversible encoding closures retain their caller's assertions, exact restoration and runner release.
+ * The separate migration entry converts already seeded fixture rows once, restores operator environment and
+ * retains durable recovery evidence on a failed transition. It supplies no retry, automatic reversal or installed operation.
  */
 
 import type {EntityTarget, ObjectLiteral, QueryRunner} from 'typeorm';
 import type {TestValueCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {TestPermissionIdentityStoredColumn, TestPermissionIdentityReference, TestPermissionResourceColumnMetadata, TestPermissionSourceProjectionCollation} from '../../src/types/tests/TestPermissionTypes';
-import {expect} from 'vitest';
+import {mkdtemp, rm, stat, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {expect, vi} from 'vitest';
+import {CanonicalUuidPermissionStorage1794787200000} from '../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
 import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
 import {withIntegrationDatabaseFixture} from './database';
+import {snapshotMigrationDatabase} from './migrationSnapshot';
 
 // These are the exact permission-owned UUID parent/child pairs whose physical text encoding is exercised.
 const identityOwners = [
     {parent: PermissionGroup, child: PermissionGroupMember, column: 'group_id'},
     {parent: PermissionLink, child: PermissionLinkPair, column: 'link_id'},
 ];
+
+/** Treat only an absent manifest as safe preflight cleanup; unreadable recovery evidence must remain retained. */
+function retainUnreadableUuidFixtureManifest(error: unknown): boolean {
+    return !(error instanceof Error && 'code' in error && error.code === 'ENOENT');
+}
+
+/**
+ * Convert an explicitly prepared historical fixture once through the actual consolidated migration.
+ * Require the caller's already admitted test runner, retain inherited operator environment, and allocate
+ * one exclusive manifest path with a disposable-fixture backup attestation. Rejection propagates unchanged;
+ * callers own source snapshots, expected refusals and any subsequent deliberate fixture preparation.
+ */
+export async function migratePermissionIdentityFixture(runner: QueryRunner): Promise<void> {
+    const database = process.env.TEST_DB_NAME ?? '';
+    if (!/test/i.test(database) || await runner.getCurrentDatabase() !== database) {
+        throw new Error('Permission identity conversion requires the selected disposable integration database');
+    }
+    const previousManifest = process.env.SURVEYOR_UUID_MANIFEST;
+    const previousBackup = process.env.SURVEYOR_UUID_BACKUP_REFERENCE;
+    const directory = await mkdtemp(join(tmpdir(), 'surveyor-permission-identity-'));
+    const manifest = join(directory, 'schema.json');
+    let completed = false;
+    try {
+        process.env.SURVEYOR_UUID_MANIFEST = manifest;
+        process.env.SURVEYOR_UUID_BACKUP_REFERENCE = 'guarded-disposable-identity-fixture';
+        await new CanonicalUuidPermissionStorage1794787200000().up(runner);
+        completed = true;
+    } catch (error) {
+        const table = error instanceof Error
+            ? /^UUID migration unchanged-schema reconciliation failed for ([a-z0-9_]+);/u.exec(error.message)?.[1] : undefined;
+        if (table) {
+
+            // Keep actual post-DDL schema beside the original manifest before the caller restores its fixture.
+            // This diagnostic contains no row values and never replaces or replays the failed conversion.
+            try {
+                const definition = await runner.query(`SHOW CREATE TABLE ${runner.dataSource.driver.escape(table)}`);
+                await writeFile(join(directory, 'failed-schema.json'), JSON.stringify({table, definition}, null, 2), {flag: 'wx', mode: 0o600});
+            } catch {
+                process.stderr.write('UUID fixture post-DDL schema diagnostic unavailable; original conversion error retained\n');
+            }
+        }
+        throw error;
+    } finally {
+        if (previousManifest === undefined) delete process.env.SURVEYOR_UUID_MANIFEST;
+        else process.env.SURVEYOR_UUID_MANIFEST = previousManifest;
+        if (previousBackup === undefined) delete process.env.SURVEYOR_UUID_BACKUP_REFERENCE;
+        else process.env.SURVEYOR_UUID_BACKUP_REFERENCE = previousBackup;
+        const retained = !completed && await stat(manifest).then(() => true, retainUnreadableUuidFixtureManifest);
+        if (retained) process.stderr.write(`UUID fixture recovery manifest retained: ${manifest}\n`);
+        else await rm(directory, {recursive: true, force: true});
+    }
+}
+
+/** Require real preflight refusal without a write, retaining every source row, definition and trigger even if the expected error differs. */
+export async function expectPermissionIdentityMigrationRefusal(runner: QueryRunner, message = 'UUID migration refused'): Promise<void> {
+    const before = await snapshotMigrationDatabase(runner);
+    const queries = vi.spyOn(runner, 'query');
+    try {
+        await expect(migratePermissionIdentityFixture(runner)).rejects.toThrow(message);
+        expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+    } finally {
+        queries.mockRestore();
+        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+    }
+}
 
 /**
  * Read one column's actual information_schema attributes on the supplied held runner.

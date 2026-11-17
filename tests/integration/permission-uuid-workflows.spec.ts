@@ -9,11 +9,20 @@
  * HTTP Session middleware, browser workflow or normalized permission cutover is installed by this file.
  */
 
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {TestUuidOrmParent, TestUuidOrmChild, TestUuidOrmDetail, TestUuidOrmTag} from '../../src/types/tests/TestDomainTypes';
 import type {QueryRunner} from 'typeorm';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {randomUUID} from 'node:crypto';
-import {In} from 'typeorm';
+import {DataSource, EntitySchema, In} from 'typeorm';
+import type {CombEntityType} from '../../src/types/shared/UtilityTypes';
+import {ENTITY_ITEMS} from '../../src/common/lib/entityIdentity';
+import {UUID_COLUMN_OPTIONS} from '../../src/backend/modules/database/utils/uuidColumns';
+import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
+import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
+import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -62,6 +71,7 @@ import {
 } from '../../src/backend/modules/activity/participation/slots';
 import {getRecommendations, updateRecommendations} from '../../src/backend/modules/activity/recommendations/recommendations';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
+import * as userService from '../../src/backend/modules/database/services/UserService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
@@ -176,6 +186,242 @@ describe('canonical UUID permission and domain workflows',
             });
 
         /**
+         * Real creator returns preserve typed defaults, timestamps and their finite RelationId projections
+         * after explicit INSERT on either engine. Subsequent ordinary reads exercise owning/inverse one-to-one.
+         */
+        it('[mysql] preserves creator defaults and Profile RelationIds with ordinary UUID strings', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const guest = await userService.createGuest('Canonical UUID guest');
+            expect(guest.id).toMatch(/^[0-9a-f-]{36}$/);
+            expect(guest.profile.guestId).toBe(guest.id);
+            expect(guest.profile.guest?.id).toBe(guest.id);
+            expect(guest.profile.defaultForOwner).toBe(true);
+            expect(guest.profile.migrationToken).toBeNull();
+            expect(guest.profile.migrationTokenExpiration).toBeNull();
+            expect(guest.track.createdAt).toBeInstanceOf(Date);
+            expect(guest.profile.track.updatedAt).toBeInstanceOf(Date);
+            const storedGuest = await AppDataSource.getRepository(Guest).findOneOrFail({where: {id: guest.id}, relations: {profile: true}});
+            const storedProfile = await AppDataSource.getRepository(Profile).findOneOrFail({where: {id: guest.profile.id}, relations: {guest: true}});
+            expect(storedGuest.profile.id).toBe(guest.profile.id);
+            expect(storedProfile.guestId).toBe(guest.id);
+            expect(storedProfile.guest!.id).toBe(guest.id);
+
+            // An additional account Profile retains the native false default as an actual boolean.
+            const additional = await userService.createProfile(owner.user!.id, 'Canonical additional Profile');
+            expect(additional.userId).toBe(owner.user!.id);
+            expect(additional.user?.id).toBe(owner.user!.id);
+            expect(additional.defaultForOwner).toBe(false);
+            expect(additional.track.createdAt).toBeInstanceOf(Date);
+            expect(additional.migrationToken).toBeNull();
+            const planId = await activityService.createActivityPlanTx(owner.id, 'Canonical text owner', '', '2027-06-01', '2027-06-03', []);
+            const field = await activityService.createActivityPlanTextField(planId.toUpperCase(), 'Shared field', 'Saved text');
+            expect(field.entityId).toBe(planId);
+            expect(field.entity.id).toBe(planId);
+            expect(field.track.createdAt).toBeInstanceOf(Date);
+        }), 30_000);
+
+        /**
+         * Controller allocation occurs before DBAL creation. A controlled random candidate colliding with a
+         * real item must be rejected by INSERT, without modifying that item, its root or permission rows.
+         */
+        it.each(['packing', 'drivers'] as const)('[mysql] rejects controller-allocated %s item collisions', withIntegrationDatabaseFixture(async type => {
+            const owner = await persistIntegrationProfile();
+            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+            const rootId = randomUUID();
+            if (type === 'packing') await packingService.createPackingList(rootId, owner.id, 'Collision list', '');
+            else await driverService.createDriversList(owner.id, 'Collision list', '', undefined, null, rootId);
+            const id = randomUUID();
+            const repository = AppDataSource.getRepository<PackingItem | DriversItem>(type === 'packing' ? PackingItem : DriversItem);
+            await repository.insert({id, title: 'Keep existing offer', entity: {id: rootId}, profile: {id: owner.id}, pos: 0, maxAssignees: 1});
+            const before = await snapshotMigrationDatabase(runner);
+            const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+            try {
+                const operation = type === 'packing'
+                    ? packingController.createPackingItem(rootId, {title: 'Must not replace', description: null, maxAssignees: 2, requiredByAll: false}, session)
+                    : driversController.createDriversItem(rootId, {title: 'Must not replace', description: null, maxAssignees: 2}, session);
+                await expect(operation).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+                expect(random).toHaveBeenCalledTimes(1);
+            } finally { random.mockRestore(); }
+            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        }), 30_000);
+
+        /**
+         * Real mixed recommendation updates and full replacements cannot turn a candidate collision into an
+         * existing-row overwrite. Both failures must preserve the complete original recommendation rows.
+         */
+        it('[mysql] rolls mixed candidate and foreign replacement collisions back atomically', withIntegrationDatabaseFixture(async () => {
+            const {owner, participant, planId, slots} = await createActivityFixture();
+            const candidate = randomUUID();
+            const before = await snapshotMigrationDatabase(runner, name => name === 'activity_assignment_recommendations');
+            const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(candidate);
+            try {
+                await expect(recommendationService.saveRecommendations(planId, [
+                    {id: candidate, itemId: slots[1].id, profileId: participant.id, status: 'APPROVED'},
+                    {itemId: slots[1].id, profileId: participant.id, status: 'PENDING'},
+                ])).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+                expect(random).toHaveBeenCalledTimes(1);
+            } finally { random.mockRestore(); }
+            expect(await snapshotMigrationDatabase(runner, name => name === 'activity_assignment_recommendations')).toEqual(before);
+
+            // A replacement may preserve this plan's IDs, but may never update another plan's row.
+            const foreign = await activityService.createActivityPlanTx(owner.id, 'Foreign replacement', '', '2027-06-01', '2027-06-03',
+                [{title: 'Foreign slot', day: '2027-06-01', pos: 0}]);
+            const [foreignSlot] = await activityService.getActivitySlotsFlat(foreign);
+            await recommendationService.saveRecommendations(foreign, [{itemId: foreignSlot.id, profileId: participant.id}]);
+            const [foreignRow] = await recommendationService.getRecommendations(foreign);
+            await recommendationService.saveRecommendations(planId, [{itemId: slots[1].id, profileId: participant.id}]);
+            const retained = await snapshotMigrationDatabase(runner, name => name === 'activity_assignment_recommendations');
+            await expect(recommendationService.replaceRecommendations(planId, [{id: foreignRow.id,
+                itemId: slots[1].id, profileId: participant.id}]))
+                .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+            expect(await snapshotMigrationDatabase(runner, name => name === 'activity_assignment_recommendations')).toEqual(retained);
+        }), 30_000);
+
+        /**
+         * Exercise the five real legacy target writers with canonical root/item aliases while preserving
+         * decimal item and unknown-kind evidence. A malformed later argument must reject before mutation.
+         */
+        it('[mysql] normalizes known legacy UUID targets without changing numeric or opaque identities', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const subject = await persistIntegrationProfile();
+            const itemId = randomUUID();
+            const rootId = await packingService.createPackingListTx(owner.id, 'Legacy target admission', '', [{id: itemId, title: 'UUID target'}]);
+            await admin.addAdmin('packing', rootId.toUpperCase(), subject.id.toUpperCase(), 1);
+            await admin.upsertAdmin(ENTITY_ITEMS.PACKING, itemId.toUpperCase(), subject.id.toUpperCase(), 2);
+            await admin.updateAdminPerms('packing', rootId.toUpperCase(), subject.id.toUpperCase(), 0);
+            await admin.updatePerms('packing', rootId.toUpperCase(), {public: 0, guest: 1});
+            const grants = AppDataSource.getRepository(EntityAdminAssignment);
+            expect(await grants.findOneByOrFail({entityType: 'packing', entityId: rootId})).toMatchObject({entityId: rootId, profileId: subject.id, perms: 0});
+            expect(await grants.findOneByOrFail({entityType: ENTITY_ITEMS.PACKING, entityId: itemId})).toMatchObject({entityId: itemId, profileId: subject.id, perms: 2});
+            await admin.removeAdmin(ENTITY_ITEMS.PACKING, itemId.toUpperCase(), subject.id.toUpperCase());
+            expect(await grants.findOneBy({entityType: ENTITY_ITEMS.PACKING, entityId: itemId})).toBeNull();
+            await admin.updatePerms(ENTITY_ITEMS.EVENT, '007', {public: 1});
+            const futureKind = 'FutureKind' as CombEntityType;
+            await admin.updatePerms(futureKind, 'OpaqueKeyABC', {public: 2});
+            const defaults = AppDataSource.getRepository(EntityPermissions);
+            expect(await defaults.findOneByOrFail({entityType: ENTITY_ITEMS.EVENT, entityId: '007'})).toMatchObject({entityId: '007', perms: 1});
+            expect(await defaults.findOneByOrFail({entityType: futureKind, entityId: 'OpaqueKeyABC'})).toMatchObject({entityType: 'FutureKind', entityId: 'OpaqueKeyABC', perms: 2});
+            const before = await snapshotMigrationDatabase(runner);
+            await expect(admin.upsertAdmin('packing', rootId.toUpperCase(), 'malformed-profile', 4)).rejects.toBeInstanceOf(TypeError);
+            await expect(admin.updatePerms(ENTITY_ITEMS.PACKING, itemId + '\n', {public: 4})).rejects.toBeInstanceOf(TypeError);
+            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        }), 30_000);
+
+        /**
+         * Use ordinary shared UUID columns with real owning/inverse one-to-one, many-to-one, lazy
+         * one-to-many and eager/inverse many-to-many metadata. Extra tables exist only in this guarded
+         * disposable schema and are removed in FK order before the fixture source closes.
+         */
+        it('[mysql] round-trips ordinary UUID strings through every relation cardinality', withIntegrationDatabaseFixture(async () => {
+            const database = process.env.TEST_DB_NAME ?? '';
+            if (!/test/i.test(database) || AppDataSource.options.database !== database) throw new Error('UUID ORM fixture requires the selected disposable database');
+            const parent = new EntitySchema<TestUuidOrmParent>({name: 'UuidOrmParent', tableName: 'uuid_orm_fixture_parents',
+                columns: {id: {...UUID_COLUMN_OPTIONS, primary: true}, label: {type: 'varchar', length: 32}},
+                relations: {
+                    children: {type: 'one-to-many', target: 'UuidOrmChild', inverseSide: 'parent', lazy: true},
+                    detail: {type: 'one-to-one', target: 'UuidOrmDetail', inverseSide: 'parent'},
+                    tags: {type: 'many-to-many', target: 'UuidOrmTag', inverseSide: 'parents', eager: true,
+                        joinTable: {name: 'uuid_orm_fixture_parent_tags'}, onDelete: 'CASCADE'},
+                },
+                relationIds: {childIds: {relationName: 'children'}, detailId: {relationName: 'detail'}, tagIds: {relationName: 'tags'}},
+            });
+            const child = new EntitySchema<TestUuidOrmChild>({name: 'UuidOrmChild', tableName: 'uuid_orm_fixture_children',
+                columns: {id: {...UUID_COLUMN_OPTIONS, primary: true}},
+                relations: {parent: {type: 'many-to-one', target: 'UuidOrmParent', inverseSide: 'children',
+                    nullable: true, joinColumn: {name: 'parent_id'}, onDelete: 'SET NULL'}},
+                relationIds: {parentId: {relationName: 'parent'}},
+            });
+            const detail = new EntitySchema<TestUuidOrmDetail>({name: 'UuidOrmDetail', tableName: 'uuid_orm_fixture_details',
+                columns: {id: {...UUID_COLUMN_OPTIONS, primary: true}},
+                relations: {parent: {type: 'one-to-one', target: 'UuidOrmParent', inverseSide: 'detail',
+                    nullable: false, joinColumn: {name: 'parent_id'}, onDelete: 'CASCADE'}},
+                relationIds: {parentId: {relationName: 'parent'}},
+            });
+            const tag = new EntitySchema<TestUuidOrmTag>({name: 'UuidOrmTag', tableName: 'uuid_orm_fixture_tags',
+                columns: {id: {...UUID_COLUMN_OPTIONS, primary: true}},
+                relations: {parents: {type: 'many-to-many', target: 'UuidOrmParent', inverseSide: 'tags', lazy: true, onDelete: 'CASCADE'}},
+                relationIds: {parentIds: {relationName: 'parents'}},
+            });
+            const source = new DataSource({...AppDataSource.options, entities: [parent, child, detail, tag],
+                migrations: [], subscribers: [], synchronize: false, dropSchema: false});
+            const owned = ['uuid_orm_fixture_parent_tags', 'uuid_orm_fixture_details', 'uuid_orm_fixture_children',
+                'uuid_orm_fixture_tags', 'uuid_orm_fixture_parents'];
+            let fixtureRunner: QueryRunner | undefined;
+            let ownsTables = false;
+            try {
+                await source.initialize();
+                fixtureRunner = source.createQueryRunner();
+                await fixtureRunner.connect();
+                if (await fixtureRunner.getCurrentDatabase() !== database) throw new Error('UUID ORM fixture database changed');
+                for (const table of owned) {
+                    if (await fixtureRunner.hasTable(table)) throw new Error('UUID ORM fixture refuses a pre-existing table');
+                }
+
+                // All owned names were absent and the selected target is verified before schema writes.
+                ownsTables = true;
+                await source.synchronize();
+                const parents = source.getRepository(parent);
+                const children = source.getRepository(child);
+                const details = source.getRepository(detail);
+                const tags = source.getRepository(tag);
+                const parentId = generateUniqueId();
+                const childId = generateUniqueId();
+                const detailId = generateUniqueId();
+                const nil = '00000000-0000-0000-0000-000000000000';
+                const allOnes = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+                await parents.insert({id: parentId, label: 'Inserted'});
+                await parents.save({id: parentId, label: 'Saved existing'});
+                await parents.update(parentId, {label: 'Updated existing'});
+                await parents.upsert({id: parentId, label: 'Upsert existing'}, ['id']);
+                await children.insert({id: childId});
+                await details.insert({id: detailId, parent: {id: parentId}});
+                await tags.insert([{id: nil}, {id: allOnes}]);
+
+                // Relation commands consume the same canonical strings as entity and raw reads.
+                await source.createQueryBuilder().relation(child, 'parent').of(childId).set(parentId);
+                await source.createQueryBuilder().relation(parent, 'tags').of(parentId).add([nil, allOnes]);
+                const loaded = await parents.findOneByOrFail({id: parentId});
+                expect(loaded).toMatchObject({id: parentId, label: 'Upsert existing', childIds: [childId], detailId});
+                expect(loaded.tagIds).toEqual(expect.arrayContaining([nil, allOnes]));
+                expect(loaded.tags).toHaveLength(2);
+                expect(await loaded.children).toMatchObject([{id: childId, parentId}]);
+                const loadedTag = await tags.findOneByOrFail({id: nil});
+                expect(loadedTag.parentIds).toEqual([parentId]);
+                expect(await loadedTag.parents).toMatchObject([{id: parentId}]);
+                expect(await details.findOneByOrFail({id: detailId})).toMatchObject({id: detailId, parentId});
+                expect(await children.createQueryBuilder('child').select('child.parent_id', 'parentId').where({id: childId}).getRawOne())
+                    .toEqual({parentId});
+                const relationIds = await parents.createQueryBuilder('parent').loadAllRelationIds().where({id: parentId}).getOneOrFail();
+                expect(relationIds.tags).toEqual(expect.arrayContaining([nil, allOnes]));
+                expect(await relationIds.children).toEqual([childId]);
+                expect(await parents.createQueryBuilder('parent').leftJoinAndSelect('parent.detail', 'detail').where({id: parentId}).getOneOrFail())
+                    .toMatchObject({id: parentId, detail: {id: detailId, parentId}});
+
+                // Native unique/FK failures remain real failures; nullable relation edits retain SQL NULL.
+                await expect(parents.insert({id: parentId, label: 'Must not replace'})).rejects.toMatchObject({name: 'QueryFailedError'});
+                await expect(children.insert({id: generateUniqueId(), parent: {id: generateUniqueId()}})).rejects.toMatchObject({name: 'QueryFailedError'});
+                await source.createQueryBuilder().relation(child, 'parent').of(childId).set(null);
+                expect(await children.findOneByOrFail({id: childId})).toMatchObject({parentId: null});
+                await source.createQueryBuilder().relation(parent, 'tags').of(parentId).remove(allOnes);
+                expect(await source.createQueryBuilder().relation(parent, 'tags').of(parentId).loadMany()).toMatchObject([{id: nil}]);
+                await parents.delete(parentId);
+                expect(await details.findOneBy({id: detailId})).toBeNull();
+                expect(await tags.findOneBy({id: nil})).not.toBeNull();
+            } finally {
+
+                // Await each actual owned writer before removing only the admitted finite table set.
+                try {
+                    if (ownsTables && fixtureRunner && !fixtureRunner.isReleased) {
+                        for (const table of owned) await fixtureRunner.dropTable(table, true);
+                    }
+                } finally {
+                    try { if (fixtureRunner && !fixtureRunner.isReleased) await fixtureRunner.release(); }
+                    finally { if (source.isInitialized) await source.destroy(); }
+                }
+            }
+        }), 30_000);
+
+        /**
          * Run the single declared uppercase=true variant for both real Packing and Drivers roots on the ordinary schema.
          * Persist two positioned items plus a membership, then require actual detail/order baselines and the Packing duplicate projection.
          * Create a third item through the native feature owner and require its physical parent and next position 10.
@@ -278,11 +524,11 @@ describe('canonical UUID permission and domain workflows',
                 const foreign = await AppDataSource.getRepository(ActivityAssignment).save({
                     entity: {id: siblingPhysical}, item: {id: foreignSlots[0].id}, profile: {id: profileId},
                 });
-                const proposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({
+                const proposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({id: generateUniqueId(),
                     entity: {id: siblingPhysical}, item: {id: foreignSlots[0].id}, sourceItem: {id: foreignSlots[1].id},
                     profile: {id: profileId}, status: 'PENDING', operation: 'REASSIGN', manual: true,
                 });
-                const localProposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({
+                const localProposal = await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({id: generateUniqueId(),
                     entity: {id: localPhysical}, item: {id: slot.id}, profile: {id: profileId}, status: 'REJECTED', operation: 'ASSIGN',
                 });
 
@@ -336,7 +582,7 @@ describe('canonical UUID permission and domain workflows',
                 ], eventPhysical.toLowerCase());
                 const [outside] = await activityService.getActivitySlotsFlat(outsideId);
                 await AppDataSource.getRepository(ActivityAssignment).save({entity: {id: outsideId}, item: {id: outside.id}, profile: {id: unused.toUpperCase()}});
-                await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({entity: {id: outsideId}, item: {id: outside.id},
+                await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({id: generateUniqueId(), entity: {id: outsideId}, item: {id: outside.id},
                     profile: {id: unused.toUpperCase()}, status: 'PENDING', operation: 'ASSIGN'});
                 const guarded = await snapshotMigrationDatabase(runner);
                 const currentPlan = (await activityService.getActivityPlanById(localId))!;
@@ -602,7 +848,7 @@ describe('canonical UUID permission and domain workflows',
         it.each(['packing', 'drivers', 'activity'] as const)('persists the ordinary generated Event key through real $type creation', withIntegrationDatabaseFixture(async type => {
             const owner = await persistIntegrationProfile();
             const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
-            const event = await AppDataSource.getRepository(Event).save({owner: {id: owner.id}, title: 'Ordinary creation parent',
+            const event = await AppDataSource.getRepository(Event).save({id: generateUniqueId(), owner: {id: owner.id}, title: 'Ordinary creation parent',
                 startDate: '2027-06-01', endDate: '2027-06-03'});
 
             // Supply explicit zero default masks and the real Event FK to each selected native child-creation owner.
@@ -688,11 +934,11 @@ describe('canonical UUID permission and domain workflows',
                     startTime: '11:00', endTime: '12:00', maxAssignees: 1}]);
             const [foreignSlot] = await activityService.getActivitySlotsFlat(foreignPlanId);
             const base = {item: {id: slots[1].id}, profile: {id: participant.id}, operation: 'ASSIGN' as const};
-            const generated = await repository.save({...base, entity: {id: planId}, status: 'PENDING', manual: false});
-            const manual = await repository.save({...base, entity: {id: planId}, status: 'PENDING', manual: true});
-            const reviewed = await repository.save({...base, entity: {id: planId}, status: 'APPROVED', manual: false});
-            const foreignPending = await repository.save({...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'PENDING', manual: false});
-            const foreignReviewed = await repository.save({...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'APPROVED', manual: false});
+            const generated = await repository.save({id: generateUniqueId(), ...base, entity: {id: planId}, status: 'PENDING', manual: false});
+            const manual = await repository.save({id: generateUniqueId(), ...base, entity: {id: planId}, status: 'PENDING', manual: true});
+            const reviewed = await repository.save({id: generateUniqueId(), ...base, entity: {id: planId}, status: 'APPROVED', manual: false});
+            const foreignPending = await repository.save({id: generateUniqueId(), ...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'PENDING', manual: false});
+            const foreignReviewed = await repository.save({id: generateUniqueId(), ...base, entity: {id: foreignPlanId}, item: {id: foreignSlot.id}, status: 'APPROVED', manual: false});
             const retained = await repository.find({where: {id: In([foreignPending.id, foreignReviewed.id])}, order: {id: 'ASC'}});
             expect(retained.map(row => row.entityId)).toEqual([foreignPlanId, foreignPlanId]);
             const selected = [generated.id, manual.id, reviewed.id].sort();
@@ -710,7 +956,7 @@ describe('canonical UUID permission and domain workflows',
 
             // Challenge actual cross-plan target and source endpoints separately, keeping every other FK valid and removing each malformed row in finally.
             for (const endpoint of ['item', 'sourceItem'] as const) {
-                const crossPlan = await repository.save({...base, entity: {id: planId},
+                const crossPlan = await repository.save({id: generateUniqueId(), ...base, entity: {id: planId},
                     item: {id: endpoint === 'item' ? foreignSlot.id : slots[1].id},
                     sourceItem: endpoint === 'sourceItem' ? {id: foreignSlot.id} : null,
                     status: 'PENDING', operation: endpoint === 'sourceItem' ? 'REASSIGN' : 'ASSIGN'});
@@ -924,7 +1170,7 @@ describe('canonical UUID permission and domain workflows',
             const otherRole = await AppDataSource.getRepository(ActivityRole).save({entity: {id: otherPlanId}, title: 'Other-plan role', isDefault: false});
             await AppDataSource.getRepository(ActivityAssignmentRole).save({assignment: {id: ownAssignment.id}, role: {id: otherRole.id}});
             await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: otherRole.id}, requiredShifts: 1});
-            await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({entity: {id: planId}, item: {id: otherSlot.id},
+            await AppDataSource.getRepository(ActivityAssignmentRecommendation).save({id: generateUniqueId(), entity: {id: planId}, item: {id: otherSlot.id},
                 profile: {id: owner.id}, status: 'PENDING', operation: 'ASSIGN'});
             const before = await snapshotMigrationDatabase(runner);
             await expect(activityService.getActivitySlotAssignmentById(crossSlot.id)).rejects.toMatchObject({name: 'RootIdentityScopeError'});

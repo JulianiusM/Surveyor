@@ -26,7 +26,7 @@ import {getPermissionPairs} from './catalogue';
 import {assertPermissionPairs, samePermissionPair, samePermissionPolicyTarget} from '../evaluation/resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './values';
 import {isEntityType} from '../../../../common/lib/entityIdentity';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 
 const basicReading: readonly PermissionCapabilityId[] = ['resource.read', 'description.read'];
 const draftPairValidationOptions: PermissionPairValidationOptions = {

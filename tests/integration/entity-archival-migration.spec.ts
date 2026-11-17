@@ -1,7 +1,8 @@
 /**
  * Rehearses the actual archival migration against guarded disposable storage, comparing physical schema and retained
  * business rows. Temporary down/up operations model populated upgrade and refused rollback states; stored image
- * paths are references only, with no upload bytes created or removed.
+ * paths are references only, with no upload bytes created or removed. Historical archival definitions pass through
+ * the actual later UUID transition before comparison with the current synchronized schema.
  */
 import type {EntityArchivalMigrationColumnsTableNameColumnType} from '../../src/types/tests/TestMigrationTypes';
 import type {QueryRunner, Table} from 'typeorm';
@@ -27,6 +28,7 @@ import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
 } from '../support/database';
+import {migratePermissionIdentityFixture} from '../support/permissionIdentityStorage';
 
 // This suite deliberately performs real DDL against the guarded disposable integration
 // schema. It rehearses both a fresh schema bootstrap and an upgrade of populated old tables;
@@ -207,6 +209,7 @@ describe('entity archival migration rehearsal', () => {
         await migration.up(runner);
         expect(await archiveSchema()).toEqual(synchronizedSchema);
         await expectActiveRootsPreserved();
+        let canonicalConversionAttempted = false;
         try {
 
             // All fixtures are active and have no private preferences, so down is permitted.
@@ -216,17 +219,25 @@ describe('entity archival migration rehearsal', () => {
             expect(await runner.hasTable(preferenceTable)).toBe(false);
             for (const table of rootTables) expect(await runner.hasColumn(table, 'archived_at')).toBe(false);
 
-            // Reapply the actual migration, then compare its result with TypeORM's baseline
-            // and the original persisted fixtures. Another up checks the upgraded path too.
+            // Reapply the unchanged historical migration, whose preference target uses CHAR, then execute
+            // the real later UUID transition before requiring the current VARCHAR schema. Retained business
+            // rows and complete archival metadata remain independently compared below.
             await migration.up(runner);
+            canonicalConversionAttempted = true;
+            await migratePermissionIdentityFixture(runner);
             await expectActiveRootsPreserved();
             expect(await archiveSchema()).toEqual(synchronizedSchema);
             await migration.up(runner);
             expect(await archiveSchema()).toEqual(synchronizedSchema);
         } finally {
 
-            // Keep later preflight cases usable if a preservation assertion fails after the rehearsal.
+            // Complete fixture reconstruction if an earlier archival assertion failed before conversion.
+            // Never retry a failed canonical transition: its original recovery manifest must remain authoritative.
             await migration.up(runner);
+            if (!canonicalConversionAttempted) {
+                canonicalConversionAttempted = true;
+                await migratePermissionIdentityFixture(runner);
+            }
         }
     }), 120_000);
 

@@ -19,7 +19,7 @@
 import type {PermBundle} from '../../../../types/server/PermissionTypes';
 import * as activityService from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 
 /** Validate the direct shared-text defaults/lengths, trim its required title and return the saved field under the admitted plan. */
 export async function createTextField(planId: string, body: any) {

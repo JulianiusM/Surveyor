@@ -18,7 +18,7 @@ import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult} from
 import {archiveKey} from '../../archive/policy';
 import {getPermissionOverviewPages, permissionOverviewScope} from '../../database/services/UserService';
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {withPermissionQueryOnManager} from '../evaluation/evaluator';
 import {withPermissionActorRead} from '../reading/reading';
 import {presentEntityCard} from '../../lib/presentation/entityCards';

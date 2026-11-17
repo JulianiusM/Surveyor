@@ -11,6 +11,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {EventResourceEntryContract, GuestRegistrationInputContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendResponseStatus} from '../../../types/shared/FrontendTypes';
 
@@ -31,7 +32,7 @@ import GuestEntryPage from '../identity/GuestEntryPage.vue';
 const context = useFrontend();
 const api = useEventApi(context);
 const route = useRoute();
-const eventId = computed(() => String(route.params.eventId).toLowerCase());
+const eventId = computed(() => uuidKey(String(route.params.eventId)));
 const guestRoute = computed(() => resourceRouteIntent(route) === 'guest');
 const intent = computed(() => resourceRouteIntent(route));
 const regToken = computed(() => typeof route.query.regToken === 'string' ? route.query.regToken : undefined);

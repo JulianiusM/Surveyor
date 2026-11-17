@@ -27,7 +27,7 @@ import type {ImagePathUpdate, ImageSwapReceipt, UploadFileAllocation} from '../.
 import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
-import {v4 as uuidv4} from 'uuid';
+import {generateUniqueId} from '../identity/generation';
 import {EntityBase} from '../../../../types/server/UserTypes';
 
 import {APIError} from '../errors';
@@ -74,7 +74,7 @@ export function prepareFileUploader(dir: string, allowImg: boolean = true, allow
             if (!media.extensions.includes(ext)) {
                 return cb(new UploadRejectionError('Invalid file extension'), '');
             }
-            const filename = `${Date.now()}-${uuidv4()}${ext}`;
+            const filename = `${Date.now()}-${generateUniqueId()}${ext}`;
 
             // A feature may reserve durable ownership before storage opens a stream.
             // The generic uploader neither imports DBAL nor decides a file lifecycle.

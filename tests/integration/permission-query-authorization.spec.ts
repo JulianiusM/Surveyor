@@ -4,20 +4,21 @@
  * relation before counts, description predicates, representative grouping, ordering and pagination. Literal actor
  * grant sets, explicit last-pair failures and independent binary-word values supplement cross-path comparisons.
  * Mutable candidate inputs, composed recipients and hostile replacement filters challenge captured syntax and
- * private parameter namespaces. Binary collations in two character encodings, duplicate logical headers, malformed frames and
- * accent aliases distinguish unavailable evidence from incomplete identities without rewriting stored sources.
+ * private parameter namespaces. Historical binary encodings, duplicate logical headers and accented UUID evidence
+ * cross actual conversion/refusal boundaries before target-runtime assertions; malformed frames remain runtime evidence.
  * Native fixture writers and raw corruption setup cover source semantics rather than HTTP/Session admission;
  * trusted result consumers still own each information field's required permissions and projection. Tracked drains
  * and explicit observer/schema restoration retain the existing lifetimes and per-case budgets. These cases do
  * not activate prepared authorization on legacy routes or certify cleanup paths merely by describing them.
  */
 
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {TestPermissionCandidateRoots, TestPermissionDecodedWord, PermissionQueryAuthorizationGroupedTotal, PermissionQueryAuthorizationGroupedRepresentativeTotal} from '../../src/types/tests/TestPermissionTypes';
 import type {TestIdentifierRow} from '../../src/types/tests/TestTypes';
 import type {TestDatabaseModeRow} from '../../src/types/tests/TestMigrationTypes';
 import type {PermissionAudience, PermissionCapabilityId, PermissionExplicitValue, PermissionPair, PermissionRecipient, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 import {randomUUID} from 'node:crypto';
-import {In, QueryFailedError} from 'typeorm';
+import {In, QueryFailedError, type QueryRunner} from 'typeorm';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
@@ -53,9 +54,35 @@ import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
+import {expectPermissionIdentityMigrationRefusal, migratePermissionIdentityFixture} from '../support/permissionIdentityStorage';
+import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 const reading: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
+
+/**
+ * Restore the selected fixture resource columns from exact pre-change native clauses, including partial setup.
+ * Every name comes from the case's finite table cohort; native snapshot clauses retain all original attributes.
+ * Try every restoration before propagating failure so another fixture cannot inherit an unnoticed encoding change.
+ */
+async function restoreResourceFixtureColumns(runner: QueryRunner,
+    before: Awaited<ReturnType<typeof snapshotMigrationDatabase>>, tables: readonly string[]): Promise<void> {
+    const failures: unknown[] = [];
+
+    // Native clauses come only from the held fixture's original schema. Keep exact spelling and verify the
+    // canonical target attributes after each independent restoration, even when another restoration has failed.
+    for (const name of tables) {
+        try {
+            const definition = before.find(table => table.name === name)?.definition;
+            const clauses = definition?.split('\n').map(line => line.trim()).filter(line => line.startsWith('`resource_id` '));
+            if (clauses?.length !== 1) throw new Error('Expected one original permission resource column');
+            await runner.query(`ALTER TABLE ${runner.dataSource.driver.escape(name)} MODIFY ${clauses[0]!.replace(/,$/u, '')}`);
+            expect(await getMigrationColumnStorage(runner, name, 'resource_id'))
+                .toMatchObject({columnType: 'varchar(36)', characterSet: 'ascii', collation: 'ascii_general_ci'});
+        } catch (error) {failures.push(error);}
+    }
+    if (failures.length) throw failures[0];
+}
 
 /**
  * Persist a genuine root of the supplied permission host for ownerId, optionally linked to eventId.
@@ -313,11 +340,11 @@ describe('permission relational authorization',
         }));
 
         /**
-         * For the supplied utf8mb4/utf8mb4_bin or ucs2/ucs2_bin pair, capture and change four actual resource_id columns.
-         * Exercise mixed-case named, audience, Group and accepted Event Denies through real point/batch/SQL readers.
-         * Then insert duplicate logical empty headers/acceptances and require reader/writer refusal while both physical
-         * rows remain; replace malformed accepted input through the production writer. Reverse changed columns using
-         * independent physical metadata afterward; settle all metadata reads and attempt cleanup before unconditional runner release.
+         * Prepare two genuine historical binary encodings. Duplicate logical audience/personal/acceptance rows
+         * must refuse conversion with every source value and schema object intact; no runtime selects a survivor.
+         * Convert one valid mixed-case graph before testing independent Deny origins and canonical writers.
+         * Native target uniqueness prevents recreating the impossible duplicates, while exact symbolic acceptance
+         * cleanup remains a runtime responsibility. Restore selected fixture columns before releasing the runner.
          */
         it.each([['utf8mb4', 'utf8mb4_bin'], ['ucs2', 'ucs2_bin']] as const)(
             'preserves %s binary UUID-case source parity and refuses duplicate logical headers or accepted pairs', withIntegrationDatabaseFixture(async (charset, collation) => {
@@ -328,198 +355,149 @@ describe('permission relational authorization',
                     owner: {id: owner.id}, title: 'Binary permission source', event: {id: event.resourceId}});
                 const ref = {resourceType: 'packing' as const, resourceId: root.id};
                 const mixed = {...ref, resourceId: `AbCdEf${ref.resourceId.slice(6)}`};
+                const branchRef = await resource('packing', owner.id, event.resourceId);
+                const groupRef = await resource('packing', owner.id, event.resourceId);
+                const inheritedRef = await resource('packing', owner.id, event.resourceId);
+                const mixedBranch = {...branchRef, resourceId: branchRef.resourceId.toUpperCase()};
+                const mixedGroup = {...groupRef, resourceId: groupRef.resourceId.toUpperCase()};
+                const mixedInherited = {...inheritedRef, resourceId: inheritedRef.resourceId.toUpperCase()};
                 const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
-                const selection = {resourceType: 'packing' as const, recipient, context: 'ordinary' as const, requiredPairs: [reading]};
-
-                // Own startup, physical metadata capture and restoration through one outer runner-release boundary.
                 const runner = AppDataSource.createQueryRunner();
+                const personalIds: number[] = [];
+                const audienceIds: number[] = [];
+                const groupIds: string[] = [];
+                const changed: string[] = [];
                 try {
                     await runner.connect();
-                    const originalReads = ['permission_personal_policies', 'permission_audience_policies', 'permission_groups', 'permission_acceptances']
-                        .map(
-
-                            /**
-                             * Capture this named table's actual resource_id storage before the binary-encoding fixture changes it.
-                             * Read the ORM table and independent physical metadata, require that the column exists, and clone its column
-                             * definition with the actual charset/collation restored even when ORM metadata omits server-default attributes.
-                             * Return both forms for the existing reversal/equality check; this callback has no permission-decision role.
-                             */
-                            async name => {
-                                const table = (await runner.getTable(name))!;
-                                const physical = await getMigrationColumnStorage(runner, name, 'resource_id');
-                                if (!physical) throw new Error('Expected physical resource reference column');
-                                const column = table.findColumnByName('resource_id')!.clone();
-
-                                // ORM metadata omits charset/collation matching the server defaults;
-                                // restore the actual physical attributes, not those omitted values.
-                                column.charset = physical.characterSet ?? undefined;
-                                column.collation = physical.collation ?? undefined;
-                                return {name, table, column, physical};
-                            });
-
-                    // Retain every parallel metadata read through settlement before this owned connection can be released.
-                    const originals = await Promise.all(originalReads).finally(() => Promise.allSettled(originalReads));
-
-                    // Track only actual changed columns and inserted source identities for the existing reversal/removal sequence.
-                    const changed: string[] = [];
-                    const personalIds: number[] = [];
-                    const audienceIds: number[] = [];
-                    const groupIds: string[] = [];
-
-                    /**
-                     * Count only this binary-storage fixture's saved Packing root through the ordinary relational facade.
-                     * Capture its existing selection and parameterized physical ID on each invocation, then return the real count
-                     * result including controlled incomplete/unavailable status. The local helper opens fresh permission reads and
-                     * does not reuse a prior frame, synthesize duplicate detection or hide a failed relation as a zero count.
-                     */
-                    const count = () => withPermissionQuery(selection,
-                        scope => scope.where('authorizedRoot.id = :id', {id: ref.resourceId}), query => query.getCount());
+                    const before = await snapshotMigrationDatabase(runner);
                     try {
 
-                        // Native same-type changes preserve the fixture's rows and physical attributes.
-                        for (const {name, table, column} of originals) {
-                            const binary = column.clone();
-                            binary.charset = charset;
-                            binary.collation = collation;
-                            await runner.changeColumn(table, column, binary);
+                        // Historical encoding is prepared before seeding; target readers/writers run only after actual conversion.
+                        for (const name of ['permission_personal_policies', 'permission_audience_policies', 'permission_groups', 'permission_acceptances']) {
+                            await runner.query(`ALTER TABLE ${runner.dataSource.driver.escape(name)} MODIFY resource_id varchar(36) CHARACTER SET ${charset} COLLATE ${collation} NOT NULL`);
                             changed.push(name);
                             expect(await getMigrationColumnStorage(runner, name, 'resource_id')).toMatchObject({characterSet: charset, collation});
                         }
-                        const broad = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...ref, audience: 'everyone',
-                            policyData: policyData('packing', [{...reading, value: 'allow'}])});
+                        const audiences = AppDataSource.getRepository(PermissionAudiencePolicy);
+                        const namedPolicies = AppDataSource.getRepository(PermissionPersonalPolicy);
+                        const acceptances = AppDataSource.getRepository(PermissionAcceptance);
+                        const broad = await audiences.save({...ref, audience: 'everyone', policyData: policyData('packing', [{...reading, value: 'allow'}])});
                         audienceIds.push(broad.id);
+                        const otherBroad = await audiences.save([branchRef, groupRef, inheritedRef].map(reference => ({...reference,
+                            audience: 'everyone' as const, policyData: policyData('packing', [{...reading, value: 'allow'}])})));
+                        audienceIds.push(...otherBroad.map(policy => policy.id));
 
-                        // Each more-specific Deny must survive retained mixed-case references.
-                        const named = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...mixed, profile: {id: viewer.id},
-                            policyData: policyData('packing', [{...reading, value: 'deny'}])});
-                        personalIds.push(named.id);
-                        expect(await expectEquivalent([ref], recipient)).toEqual([]);
-                        await AppDataSource.getRepository(PermissionPersonalPolicy).delete(named.id);
-                        const branch = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...mixed, audience: 'profile',
-                            policyData: policyData('packing', [{...reading, value: 'deny'}])});
-                        audienceIds.push(branch.id);
-                        expect(await expectEquivalent([ref], recipient)).toEqual([]);
-                        await AppDataSource.getRepository(PermissionAudiencePolicy).delete(branch.id);
-                        const group = await AppDataSource.getRepository(PermissionGroup).save({...mixed, name: 'Binary direct group',
-                            policyData: policyData('packing', [{...reading, value: 'deny'}])});
-                        groupIds.push(group.id);
-                        await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: viewer.id});
-                        expect(await expectEquivalent([ref], recipient)).toEqual([]);
-                        await AppDataSource.getRepository(PermissionGroup).delete(group.id);
-                        await personal(event, viewer.id, 'deny');
-                        await AppDataSource.getRepository(PermissionAcceptance).save({...mixed, ...reading});
-                        expect(await expectEquivalent([ref], recipient)).toEqual([]);
-
-                        // Equivalent physical headers must fail, including empty duplicates.
-                        const duplicateAudience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...mixed, audience: 'everyone', policyData: policyData('packing')});
+                        // Conversion cannot choose one of two equivalent empty/ordinary audience headers.
+                        const duplicateAudience = await audiences.save({...mixed, audience: 'everyone', policyData: policyData('packing')});
                         audienceIds.push(duplicateAudience.id);
-                        expect(await evaluatePermissions({resource: ref, recipient, context: 'ordinary', pairs: [reading]}))
-                            .toEqual({status: 'failed', reason: 'incomplete'});
-                        expect(await count()).toEqual({status: 'failed', reason: 'incomplete'});
-                        for (const operation of [policies.ensurePermissionPolicy, admin.removePermissionPolicy]) {
-                            await expect(admin.withLockedPermissionWrite(ref, [owner.id, viewer.id],
+                        await expectPermissionIdentityMigrationRefusal(runner);
+                        expect(await audiences.countBy({id: In([broad.id, duplicateAudience.id])})).toBe(2);
+                        await audiences.delete(duplicateAudience.id);
 
-                                /**
-                                 * Attempt the current ensure-or-remove audience operation against the fixture's duplicate logical headers.
-                                 * Use the coordinated manager and exact everyone target rather than choosing either physical spelling.
-                                 * The enclosing rejection assertions require refusal and separately count both rows afterward.
-                                 */
-                                async manager => {
-                                    await operation(manager, ref, {kind: 'audience', audience: 'everyone'});
-                                })).rejects.toThrow();
-                        }
-                        await expect(admin.withLockedPermissionWrite(ref, [owner.id, viewer.id],
-
-                            /**
-                             * Attempt the production audience merge with an Inherit cell while duplicate everyone headers still exist.
-                             * Return the actual writer promise from the held manager so the guard's refusal reaches the enclosing assertion.
-                             * The attempted sparse change must not silently select a surviving header or manufacture an empty source.
-                             */
-                            manager =>
-                                policies.writePermissionDecisions(manager, ref, {kind: 'audience', audience: 'everyone'}, [{...reading, value: 'inherit'}])))
-                            .rejects.toThrow();
-                        expect(await AppDataSource.getRepository(PermissionAudiencePolicy).countBy({id: In([broad.id, duplicateAudience.id])})).toBe(2);
-                        await AppDataSource.getRepository(PermissionAudiencePolicy).delete(duplicateAudience.id);
-
-                        // Empty named headers still carry identity: two case-equivalent physical rows must be refused before any policy shortcut.
-                        const duplicateNamed = await AppDataSource.getRepository(PermissionPersonalPolicy).save([
+                        // Empty personal headers also retain identity; neither source may become an arbitrary winner.
+                        const duplicateNamed = await namedPolicies.save([
                             {...ref, profile: {id: viewer.id}, policyData: policyData('packing')},
                             {...mixed, profile: {id: viewer.id}, policyData: policyData('packing')}]);
                         personalIds.push(...duplicateNamed.map(policy => policy.id));
-                        expect(await evaluatePermissionBatch({recipient, requests: [{resource: ref, context: 'ordinary', pairs: [reading]}]}))
-                            .toEqual({status: 'failed', resource: ref, reason: 'incomplete'});
-                        expect(await count()).toEqual({status: 'failed', reason: 'incomplete'});
-                        for (const operation of [policies.ensurePermissionPolicy, admin.removePermissionPolicy]) {
-                            await expect(admin.withLockedPermissionWrite(ref, [owner.id, viewer.id],
+                        await expectPermissionIdentityMigrationRefusal(runner);
+                        expect(await namedPolicies.countBy({id: In(duplicateNamed.map(policy => policy.id))})).toBe(2);
+                        await namedPolicies.delete(duplicateNamed.map(policy => policy.id));
 
-                                /**
-                                 * Attempt the current ensure-or-remove personal operation for viewer.id against duplicate named headers.
-                                 * Use the already declared Profile references and exact resource on the supplied coordinated manager.
-                                 * The outer case requires rejection and preservation of both physical rows, rather than a test-selected survivor.
-                                 */
-                                async manager => {
-                                    await operation(manager, ref, {kind: 'personal', profileId: viewer.id});
-                                })).rejects.toThrow();
-                        }
-                        await expect(admin.withLockedPermissionWrite(ref, [owner.id, viewer.id],
+                        // A headerless acceptance collision receives the same complete unchanged preflight refusal.
+                        await acceptances.insert([{...ref, ...reading}, {...mixed, ...reading}]);
+                        await expectPermissionIdentityMigrationRefusal(runner);
+                        expect(await acceptances.countBy({resourceType: 'packing', resourceId: In([ref.resourceId, mixed.resourceId])})).toBe(2);
+                        await acceptances.delete({resourceType: 'packing', resourceId: In([ref.resourceId, mixed.resourceId])});
 
-                            /**
-                             * Attempt the named Allow merge while the binary fixture retains two equivalent personal headers.
-                             * Return the production writer promise with the exact viewer target and Read/Use cell.
-                             * The enclosing rejection and row-count assertions check refusal without replacing either stored header.
-                             */
-                            manager =>
-                                policies.writePermissionDecisions(manager, ref, {kind: 'personal', profileId: viewer.id}, [{...reading, value: 'allow'}])))
-                            .rejects.toThrow();
-                        expect(await AppDataSource.getRepository(PermissionPersonalPolicy).countBy({id: In(duplicateNamed.map(policy => policy.id))})).toBe(2);
-                        await AppDataSource.getRepository(PermissionPersonalPolicy).delete(duplicateNamed.map(policy => policy.id));
+                        // Seed each independent historical Deny once, then cross the real conversion boundary once.
+                        const named = await namedPolicies.save({...mixed, profile: {id: viewer.id}, policyData: policyData('packing', [{...reading, value: 'deny'}])});
+                        personalIds.push(named.id);
+                        const branch = await audiences.save({...mixedBranch, audience: 'profile', policyData: policyData('packing', [{...reading, value: 'deny'}])});
+                        audienceIds.push(branch.id);
+                        const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...mixedGroup,
+                            name: 'Binary direct group', policyData: policyData('packing', [{...reading, value: 'deny'}])});
+                        groupIds.push(group.id);
+                        await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: viewer.id});
+                        const eventNamed = await namedPolicies.save({...event, profile: {id: viewer.id}, policyData: policyData('event', [{...reading, value: 'deny'}])});
+                        personalIds.push(eventNamed.id);
+                        await acceptances.insert({...mixedInherited, ...reading});
+                        await migratePermissionIdentityFixture(runner);
+                        for (const name of changed) expect(await getMigrationColumnStorage(runner, name, 'resource_id'))
+                            .toMatchObject({columnType: 'varchar(36)', characterSet: 'ascii', collation: 'ascii_general_ci'});
 
-                        // A headerless duplicate acceptance is also incomplete; the next replacement probe deliberately adds a malformed tuple.
-                        await AppDataSource.getRepository(PermissionAcceptance).save({...ref, ...reading});
-                        expect(await evaluatePermissions({resource: ref, recipient, context: 'ordinary', pairs: [reading]}))
-                            .toEqual({status: 'failed', reason: 'incomplete'});
-                        expect(await count()).toEqual({status: 'failed', reason: 'incomplete'});
-                        await AppDataSource.getRepository(PermissionAcceptance).delete({resourceType: 'packing', resourceId: In([ref.resourceId, mixed.resourceId])});
-                        await AppDataSource.getRepository(PermissionAcceptance).insert([{...ref, ...reading},
-                            {...mixed, capability: 'resource.read ' as PermissionCapabilityId, responsibility: 'use'}]);
+                        // Separate roots keep other Deny origins from masking a lost converted source.
+                        expect(await expectEquivalent([ref], recipient)).toEqual([]);
+                        await namedPolicies.delete(named.id);
+                        expect(await expectEquivalent([ref], recipient)).toEqual([ref.resourceId]);
+                        expect(await expectEquivalent([branchRef], recipient)).toEqual([]);
+                        await audiences.delete(branch.id);
+                        expect(await expectEquivalent([branchRef], recipient)).toEqual([branchRef.resourceId]);
+                        expect(await expectEquivalent([groupRef], recipient)).toEqual([]);
+                        await AppDataSource.getRepository(PermissionGroup).delete(group.id);
+                        expect(await expectEquivalent([groupRef], recipient)).toEqual([groupRef.resourceId]);
+                        expect(await expectEquivalent([inheritedRef], recipient)).toEqual([]);
+                        await namedPolicies.delete(eventNamed.id);
+                        expect(await expectEquivalent([inheritedRef], recipient)).toEqual([inheritedRef.resourceId]);
+
+                        // Reuse a deleted numeric fixture ID so this unique-subject conflict cannot advance an
+                        // auto-increment counter. Native target constraints refuse ambiguity before any row exists.
+                        const canonicalAudienceBefore = await snapshotMigrationDatabase(runner);
+                        await expect(audiences.insert({id: duplicateAudience.id, ...mixed, audience: 'everyone', policyData: policyData('packing')}))
+                            .rejects.toBeInstanceOf(QueryFailedError);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(canonicalAudienceBefore);
                         await admin.withLockedPermissionWrite(ref, [owner.id, viewer.id],
 
-                            /**
-                             * Replace accepted pairs for the fixture root through the actual coordinated storage owner.
-                             * Submit only canonical resource Read/Use after raw setup inserted the mixed-case malformed capability row.
-                             * Return the real replacement promise so the surrounding persisted-row assertion observes actual cleanup/normalization.
-                             */
-                            manager => replacePermissionAcceptedPairs(manager, ref, [reading]));
-                        expect(await AppDataSource.getRepository(PermissionAcceptance).findBy({resourceType: 'packing', resourceId: In([ref.resourceId, mixed.resourceId])}))
-                            .toMatchObject([{resourceId: ref.resourceId, ...reading}]);
-                    } finally {
+                            /** Exercise ensure, sparse Inherit and removal against the one canonical audience header. */
+                            async manager => {
+                                expect(await policies.ensurePermissionPolicy(manager, ref, {kind: 'audience', audience: 'everyone'}))
+                                    .toEqual({kind: 'audience', id: broad.id});
+                                await policies.writePermissionDecisions(manager, ref, {kind: 'audience', audience: 'everyone'}, [{...reading, value: 'inherit'}]);
+                                await admin.removePermissionPolicy(manager, ref, {kind: 'audience', audience: 'everyone'});
+                            });
+                        expect(await audiences.findOneBy({id: broad.id})).toBeNull();
 
-                        // Attempt removals in their existing order, then reverse each changed physical column before outer release.
-                        // Retain the first cleanup failure only after all independent restoration attempts have settled.
+                        // A sole named header remains usable by all actual writers; its alias cannot create a companion.
+                        const runtimeNamed = await namedPolicies.save({...ref, profile: {id: viewer.id}, policyData: policyData('packing')});
+                        personalIds.push(runtimeNamed.id);
+                        const canonicalNamedBefore = await snapshotMigrationDatabase(runner);
+                        await expect(namedPolicies.insert({id: duplicateNamed[0]!.id, ...mixed, profile: {id: viewer.id}, policyData: policyData('packing')}))
+                            .rejects.toBeInstanceOf(QueryFailedError);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(canonicalNamedBefore);
+                        await admin.withLockedPermissionWrite(ref, [owner.id, viewer.id],
+
+                            /** Preserve the selected named header while the actual writer installs its local Allow. */
+                            async manager => {
+                                expect(await policies.ensurePermissionPolicy(manager, ref, {kind: 'personal', profileId: viewer.id}))
+                                    .toEqual({kind: 'personal', id: runtimeNamed.id});
+                                await policies.writePermissionDecisions(manager, ref, {kind: 'personal', profileId: viewer.id}, [{...reading, value: 'allow'}]);
+                            });
+                        expect(await expectEquivalent([ref], recipient)).toEqual([ref.resourceId]);
+                        await admin.withLockedPermissionWrite(ref, [owner.id, viewer.id], manager =>
+                            admin.removePermissionPolicy(manager, ref, {kind: 'personal', profileId: viewer.id}));
+                        expect(await expectEquivalent([ref], recipient)).toEqual([]);
+
+                        // Headerless target uniqueness is independent of exact symbolic capability validation/replacement.
+                        const canonicalAcceptanceBefore = await snapshotMigrationDatabase(runner);
+                        await expect(acceptances.insert({...mixedInherited, ...reading})).rejects.toBeInstanceOf(QueryFailedError);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(canonicalAcceptanceBefore);
+                        await acceptances.insert({...inheritedRef, capability: 'resource.read ' as PermissionCapabilityId, responsibility: 'use'});
+                        await admin.withLockedPermissionWrite(inheritedRef, [owner.id, viewer.id], manager => replacePermissionAcceptedPairs(manager, inheritedRef, [reading]));
+                        expect(await acceptances.findBy(inheritedRef)).toMatchObject([{resourceId: inheritedRef.resourceId, ...reading}]);
+                    } finally {
                         const failures: unknown[] = [];
                         for (const remove of [
                             () => personalIds.length ? AppDataSource.getRepository(PermissionPersonalPolicy).delete(personalIds) : undefined,
                             () => audienceIds.length ? AppDataSource.getRepository(PermissionAudiencePolicy).delete(audienceIds) : undefined,
                             () => groupIds.length ? AppDataSource.getRepository(PermissionGroup).delete(groupIds) : undefined,
-                            () => AppDataSource.getRepository(PermissionAcceptance).delete({resourceType: 'packing', resourceId: In([ref.resourceId, mixed.resourceId])}),
+                            () => AppDataSource.getRepository(PermissionAcceptance).delete({resourceType: 'packing',
+                                resourceId: In([ref.resourceId, mixed.resourceId, inheritedRef.resourceId, mixedInherited.resourceId])}),
                         ]) {
-                            try { await remove(); } catch (error) { failures.push(error); }
+                            try {await remove();} catch (error) {failures.push(error);}
                         }
-
-                        // Reverse each completed physical change even if another column's restoration fails.
-                        for (const {name, column, physical} of originals.reverse()) {
-                            if (changed.includes(name)) {
-                                try {
-                                    await runner.changeColumn(name, 'resource_id', column);
-                                    expect(await getMigrationColumnStorage(runner, name, 'resource_id')).toEqual(physical);
-                                } catch (error) { failures.push(error); }
-                            }
-                        }
+                        try {await restoreResourceFixtureColumns(runner, before, changed);} catch (error) {failures.push(error);}
                         if (failures.length) throw failures[0];
                     }
-                } finally {
-                    await runner.release();
-                }
+                } finally {await runner.release();}
             }), 60_000);
 
         /**
@@ -536,8 +514,8 @@ describe('permission relational authorization',
             const [allowed, denied, outside] = roots as TestPermissionCandidateRoots;
             await audience(allowed, 'everyone', 'allow');
             await audience(outside, 'everyone', 'allow');
-            await AppDataSource.getRepository(PermissionGroup).save([{...allowed, name: 'First candidate join', policyData: policyData('packing')},
-                {...allowed, name: 'Second candidate join', policyData: policyData('packing')}, {...denied, name: 'Denied candidate join', policyData: policyData('packing')}]);
+            await AppDataSource.getRepository(PermissionGroup).save([{id: generateUniqueId(), ...allowed, name: 'First candidate join', policyData: policyData('packing')},
+                {id: generateUniqueId(), ...allowed, name: 'Second candidate join', policyData: policyData('packing')}, {id: generateUniqueId(), ...denied, name: 'Denied candidate join', policyData: policyData('packing')}]);
             const selection = {resourceType: 'packing' as const, context: 'ordinary' as const, requiredPairs: [reading],
                 recipient: {accountKind: 'anonymous' as const, profileId: null}};
             expect(await withPermissionQuery(selection,
@@ -1326,7 +1304,7 @@ describe('permission relational authorization',
             const selection = {resourceType: 'packing' as const, recipient, context: 'ordinary' as const, requiredPairs: [reading]};
             await audience(child, 'everyone', 'allow');
             const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...child, profile: {id: viewer.id}, policyData: policyData('packing')});
-            const group = await AppDataSource.getRepository(PermissionGroup).save({...child, name: 'Empty direct group', policyData: policyData('packing')});
+            const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...child, name: 'Empty direct group', policyData: policyData('packing')});
             await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: viewer.id});
 
             // Empty personal and matching Group payloads remain real identity-bearing sources even when they contain no explicit decision.
@@ -1351,20 +1329,16 @@ describe('permission relational authorization',
         }));
 
         /**
-         * Construct real child/Event UUIDs containing a and seed uppercase-equivalent policy and acceptance references.
-         * Require parity while case varies, then replace a with an accented character separately in the child's policy,
-         * its actual associated Event policy and its headerless acceptance. Each malformed spelling must yield detailed
-         * and relational incomplete; restore canonical case between probes and preserve the existing explicit cleanup.
+         * Prepare deterministic child/Event UUIDs and genuine historical UTF8 references. Accented child-policy,
+         * Event-policy and headerless-acceptance evidence each refuses conversion without changing source rows
+         * or schema. Restore valid historical references, convert once, then prove ordinary canonical runtime
+         * parity and native target refusal of every formerly representable accented update.
          */
         it('rejects accent-expanded resource IDs while preserving valid UUID case variants', withIntegrationDatabaseFixture(async () => {
             const owner = await persistIntegrationProfile();
             const viewer = await persistIntegrationProfile();
-
-            // Select UUIDs containing the exact replacement character so uppercase equivalence and accented aliases use actual saved identities.
-            let id = randomUUID();
-            while (!id.includes('a')) id = randomUUID();
-            let eventId = randomUUID();
-            while (!eventId.includes('a')) eventId = randomUUID();
+            const id = `a${randomUUID().slice(1)}`;
+            const eventId = `a${randomUUID().slice(1)}`;
             await getRootRepository(AppDataSource.manager, 'event').save({id: eventId, owner: {id: owner.id}, title: 'Exact source Event UUID',
                 startDate: '2027-06-01', endDate: '2027-06-03'});
             const root = await getRootRepository(AppDataSource.manager, 'packing').save({id, owner: {id: owner.id},
@@ -1373,50 +1347,78 @@ describe('permission relational authorization',
             const event = {resourceType: 'event' as const, resourceId: eventId};
             const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
             const selection = {resourceType: 'packing' as const, recipient, context: 'ordinary' as const, requiredPairs: [reading]};
-            const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...child,
-                resourceId: root.id.toUpperCase(), audience: 'everyone', policyData: policyData('packing', [{...reading, value: 'allow'}])});
-            const eventPolicy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...event,
-                resourceId: eventId.toUpperCase(), audience: 'everyone', policyData: policyData('event', [{...reading, value: 'allow'}])});
+            const runner = AppDataSource.createQueryRunner();
+            const audiences = AppDataSource.getRepository(PermissionAudiencePolicy);
+            const acceptances = AppDataSource.getRepository(PermissionAcceptance);
+            const policyIds: number[] = [];
+            const changed: string[] = [];
             const acceptance = {...child, resourceId: root.id.toUpperCase(), ...reading};
+            const accentedChild = `á${root.id.slice(1)}`;
+            const accentedEvent = `á${eventId.slice(1)}`;
             try {
-                expect(await expectEquivalent([child], recipient)).toEqual([root.id]);
+                await runner.connect();
+                const before = await snapshotMigrationDatabase(runner);
+                try {
 
-                // Corrupt the child's policy reference first, require incomplete, then restore its supported uppercase spelling.
-                await AppDataSource.getRepository(PermissionAudiencePolicy).update(policy.id, {resourceId: root.id.replace('a', 'á')});
-                expect(await evaluatePermissions({resource: child, recipient, context: 'ordinary', pairs: [reading]}))
-                    .toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [reading]},
-                    () => {}, query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
-                await AppDataSource.getRepository(PermissionAudiencePolicy).update(policy.id, {resourceId: root.id.toUpperCase()});
-                expect(await expectEquivalent([child], recipient)).toEqual([root.id]);
+                    // These are historical columns only. No target authorization runs before valid conversion.
+                    for (const name of ['permission_audience_policies', 'permission_acceptances']) {
+                        await runner.query(`ALTER TABLE ${runner.dataSource.driver.escape(name)} MODIFY resource_id varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL`);
+                        changed.push(name);
+                    }
+                    const policy = await audiences.save({...child, resourceId: root.id.toUpperCase(), audience: 'everyone',
+                        policyData: policyData('packing', [{...reading, value: 'allow'}])});
+                    policyIds.push(policy.id);
+                    const eventPolicy = await audiences.save({...event, resourceId: eventId.toUpperCase(), audience: 'everyone',
+                        policyData: policyData('event', [{...reading, value: 'allow'}])});
+                    policyIds.push(eventPolicy.id);
 
-                // Associated Event owners follow their actual Event IDs, rather than the child ID.
-                await AppDataSource.getRepository(PermissionAudiencePolicy).update(eventPolicy.id, {resourceId: eventId.replace('a', 'á')});
-                expect(await evaluatePermissions({resource: child, recipient, context: 'ordinary', pairs: [reading]}))
-                    .toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await withPermissionQuery(selection, () => {}, query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
-                await AppDataSource.getRepository(PermissionAudiencePolicy).update(eventPolicy.id, {resourceId: eventId.toUpperCase()});
-                expect(await expectEquivalent([child], recipient)).toEqual([root.id]);
+                    // Keep the declared primary-key tuple separate from tracking values TypeORM adds to its insert candidate.
+                    await acceptances.insert({...acceptance});
 
-                // The acceptance source has no header and uses a different SQL owner alias.
-                await AppDataSource.getRepository(PermissionAcceptance).save({...acceptance});
-                const changedAcceptance = await AppDataSource.getRepository(PermissionAcceptance).update(acceptance,
-                    {resourceId: root.id.replace('a', 'á')});
-                expect(changedAcceptance.affected).toBe(1);
-                expect(await evaluatePermissions({resource: child, recipient, context: 'ordinary', pairs: [reading]}))
-                    .toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await withPermissionQuery(selection, () => {}, query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
-                await AppDataSource.getRepository(PermissionAcceptance).update({...acceptance, resourceId: root.id.replace('a', 'á')},
-                    {resourceId: root.id.toUpperCase()});
-                expect(await expectEquivalent([child], recipient)).toEqual([root.id]);
-            } finally {
+                    // Child, actual associated Event and headerless source references each retain a complete refusal oracle.
+                    await audiences.update(policy.id, {resourceId: accentedChild});
+                    await expectPermissionIdentityMigrationRefusal(runner);
+                    await audiences.update(policy.id, {resourceId: root.id.toUpperCase()});
+                    await audiences.update(eventPolicy.id, {resourceId: accentedEvent});
+                    await expectPermissionIdentityMigrationRefusal(runner);
+                    await audiences.update(eventPolicy.id, {resourceId: eventId.toUpperCase()});
+                    const changedAcceptance = await acceptances.update(acceptance, {resourceId: accentedChild});
+                    expect(changedAcceptance.affected).toBe(1);
+                    await expectPermissionIdentityMigrationRefusal(runner);
+                    await acceptances.update({...acceptance, resourceId: accentedChild}, {resourceId: root.id.toUpperCase()});
+                    await migratePermissionIdentityFixture(runner);
+                    expect((await audiences.findOneByOrFail({id: policy.id})).resourceId).toBe(root.id);
+                    expect((await audiences.findOneByOrFail({id: eventPolicy.id})).resourceId).toBe(eventId);
+                    expect(await acceptances.findBy(child)).toMatchObject([{resourceId: root.id, ...reading}]);
+                    expect(await expectEquivalent([child], recipient)).toEqual([root.id]);
+                    expect(await withPermissionQuery(selection, scope => scope.where('authorizedRoot.id = :uppercaseId',
+                        {uppercaseId: root.id.toUpperCase()}), query => query.getCount())).toEqual({status: 'complete', value: 1});
 
-                // Remove the canonical acceptance, then both actual policy rows in the existing sequential cleanup order.
-                await AppDataSource.getRepository(PermissionAcceptance).delete(acceptance);
-                await AppDataSource.getRepository(PermissionAudiencePolicy).remove(policy);
-                await AppDataSource.getRepository(PermissionAudiencePolicy).remove(eventPolicy);
-            }
-        }));
+                    // Canonical ASCII storage refuses these invalid writes before they can alter any runtime source.
+                    for (const update of [
+                        () => audiences.update(policy.id, {resourceId: accentedChild}),
+                        () => audiences.update(eventPolicy.id, {resourceId: accentedEvent}),
+                        () => acceptances.update({...child, ...reading}, {resourceId: accentedChild}),
+                    ]) {
+                        const canonicalBefore = await snapshotMigrationDatabase(runner);
+                        await expect(update()).rejects.toBeInstanceOf(QueryFailedError);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(canonicalBefore);
+                        expect(await expectEquivalent([child], recipient)).toEqual([root.id]);
+                    }
+                } finally {
+                    try {
+
+                        // Observe this fixture's currently representable keys before removal; an earlier failure may
+                        // leave historical or canonical storage. Exact kind/ID checks retain unrelated collation aliases.
+                        const fixtureResourceIds = new Set([root.id, root.id.toUpperCase(), accentedChild]);
+                        const candidates = await acceptances.findBy({resourceType: 'packing', ...reading});
+                        const owned = candidates.filter(row => row.resourceType === 'packing' && fixtureResourceIds.has(row.resourceId));
+                        await acceptances.remove(owned);
+                        if (policyIds.length) await audiences.delete(policyIds);
+                    } finally {await restoreResourceFixtureColumns(runner, before, changed);}
+                }
+            } finally {await runner.release();}
+        }), 30_000);
 
         /**
          * First require a fixed trusted-consumer programming error to propagate from the real relational facade.

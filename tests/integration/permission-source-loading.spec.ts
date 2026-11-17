@@ -9,9 +9,11 @@
  * legacy-route cutover or persistent source repair is supplied by these test definitions.
  */
 
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {QueryFailedError, QueryResult} from 'typeorm';
+import {canonicalUuid} from '../../src/common/lib/uuid';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
@@ -101,25 +103,6 @@ async function register(eventId: string, profileId: string) {
         arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
 }
 
-/**
- * Inspect actual table metadata for the supplied physical identity column on a separately owned QueryRunner.
- * Throw when the expected column is absent and return whether its driver type is exactly uuid, without inferring storage from TypeScript annotations.
- * Always attempt runner release after metadata inspection; this predicate chooses the existing native-refusal versus retained-text fixture path.
- */
-async function hasNativeUuidColumn(tableName: string, columnName: string): Promise<boolean> {
-    const runner = AppDataSource.createQueryRunner();
-    try {
-
-        // Use driver table metadata to choose the existing native UUID admission branch; no physical column is changed here.
-        const table = await runner.getTable(tableName);
-        const column = table?.findColumnByName(columnName);
-        if (!column) throw new Error('Expected identity fixture column');
-        return column.type === 'uuid';
-    } finally {
-        await runner.release();
-    }
-}
-
 describe('complete permission source loading',
 
     /**
@@ -152,9 +135,9 @@ describe('complete permission source loading',
             });
 
         /**
-         * Exercise six actual identity-source boundaries with uppercase UUIDs and deliberately accented identities.
-         * Native uuid storage must reject one representative malformed input without partial root/source writes; retained text paths must instead fail source completeness.
-         * For admitted uppercase fixtures, require matching detailed point/batch and relational results, including the Group deny's unavailable outcome.
+         * Exercise six actual identity-source boundaries with uppercase caller aliases and deliberately accented writes.
+         * Canonical ASCII storage must reject every accented write without partial root/source rows or damaged setup parents.
+         * Canonicalize positive fixture writes, then require uppercase point/batch and relational inputs to retain attribution and the Group deny's unavailable outcome.
          * Keep exact successful/attempted root evidence and remove this iteration's policy/Group/acceptance/root rows before the next source scan.
          */
         it('keeps owner, personal, Event and membership identity matching equivalent without expanding UUID aliases', withIntegrationDatabaseFixture(async () => {
@@ -174,8 +157,6 @@ describe('complete permission source loading',
                 {kind: 'registration', table: 'event_registrations', column: 'profile_id'},
             ] as const;
 
-            let nativeUuidRefusalVerified = false;
-
             // Run before deliberately malformed later fixtures: each SQL completeness scope sees only its own case.
             for (const uppercase of [false, true]) {
                 for (const testCase of cases) {
@@ -187,15 +168,15 @@ describe('complete permission source loading',
                     const groups: string[] = [];
 
                     /**
-                     * Produce this identity-matrix iteration's uppercase UUID spelling or deliberately accented first character.
-                     * Use the enclosing uppercase flag and supplied original identity without inserting an alternative identity resolver.
-                     * The accented form exercises real native rejection or retained-text incomplete evidence; the uppercase form must preserve UUID identity.
+                     * Admit this iteration's uppercase UUID through the shared utility before a direct ORM write, or retain a deliberately accented rejected value.
+                     * Positive fixture storage stays canonical; independent uppercase read inputs below exercise caller alias admission.
+                     * The accented form reaches actual native storage unchanged so its rejection cannot be mistaken for a test-side validation failure.
                      */
-                    const spelling = (value: string) => uppercase ? value.toUpperCase() : `á${value.slice(1)}`;
+                    const spelling = (value: string) => uppercase ? canonicalUuid(value.toUpperCase()) : `á${value.slice(1)}`;
 
                     /**
                      * Persist and account for one actual root in the current identity-matrix fixture.
-                     * Record its supplied UUID before awaiting creation so a native refusal can still be checked for absence; retain successful references and expected owner spelling.
+                     * Record its supplied UUID before awaiting creation so a native refusal can still be checked for absence; retain successful references and canonical expected owners.
                      * Return the genuine saved reference for subsequent source setup, with the surrounding finally deleting successful roots in reverse dependency order.
                      */
                     async function createRoot(type: PermissionResourceReference['resourceType'], ownerId: string, eventId?: string) {
@@ -205,19 +186,19 @@ describe('complete permission source loading',
                         attemptedRoots.push({resourceType: type, resourceId: suppliedId});
                         const reference = await resource(type, ownerId, eventId, suppliedId);
                         roots.push(reference);
-                        expectedOwners.set(reference.resourceId, ownerId.toLowerCase());
+                        expectedOwners.set(reference.resourceId, canonicalUuid(ownerId));
                         return reference;
                     }
 
                     /**
                      * Build the current identity-matrix variant using actual root, registration, policy or direct-membership persistence.
-                     * Vary only the selected owner/Event owner, personal Profile, associated Event, Group member or registration identity using this iteration's spelling function.
+                     * Vary only the selected owner/Event owner, personal Profile, associated Event, Group member or registration identity through this iteration's admission function.
                      * Track created roots and policy/Group keys for exact failure evidence and cleanup; return the target Packing reference when preparation succeeds.
-                     * Database FK/native UUID admission is retained, and no service result or expected permission decision is mocked.
+                     * Database FK/ASCII admission is retained, and no service result or expected permission decision is mocked.
                      */
                     async function prepare(): Promise<PermissionResourceReference> {
 
-                        // Construct only the selected malformed/uppercase source boundary; independent root/actor relations remain genuine database evidence.
+                        // Construct only the selected rejected/canonical source boundary; independent root/actor relations remain genuine database evidence.
                         if (testCase.kind === 'owner') return createRoot('packing', spelling(actor.id));
 
                         // Let the participant audience depend on one actual EventRegistration whose Profile identity carries this iteration's challenge.
@@ -252,61 +233,86 @@ describe('complete permission source loading',
                             policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
                         policies.push(policy.id);
 
-                        // Use a real direct Group deny to prove uppercase membership stays applicable and malformed text membership cannot be silently discarded.
+                        // A real direct Group deny must stay applicable to uppercase caller aliases; accented membership cannot enter canonical storage.
                         const group = await AppDataSource.getRepository(PermissionGroup).save({...target,
                             id: `a${randomUUID().slice(1)}`, name: 'Policy parent identity',
                             policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
                         groups.push(group.id);
-                        await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id,
+
+                        // Insert this new membership without a composite-key lookup, so malformed Profile text reaches the column's actual write admission.
+                        await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id,
                             profileId: testCase.kind === 'groupMember' ? spelling(actor.id) : actor.id});
                         return target;
                     }
 
+                    /**
+                     * Check the exact attempted roots and actor after this iteration's real persistence succeeds or rejects.
+                     * Failed inserts must leave no root, while legitimate setup parents retain their canonical owner and title.
+                     * These observations share no source evaluator and never repair the fixture before evidence is checked.
+                     */
+                    async function expectRootEvidence(): Promise<void> {
+                        for (const attempted of attemptedRoots) {
+                            const saved = roots.some(reference => reference.resourceId === attempted.resourceId);
+                            expect(await getRootRepository(AppDataSource.manager, attempted.resourceType).countBy({id: attempted.resourceId}))
+                                .toBe(saved ? 1 : 0);
+                        }
+                        for (const reference of roots) {
+                            expect(await getRootRepository(AppDataSource.manager, reference.resourceType).findOneByOrFail({id: reference.resourceId}))
+                                .toMatchObject({id: canonicalUuid(reference.resourceId), ownerId: expectedOwners.get(reference.resourceId), title: 'Source loading'});
+                        }
+                        expect(await AppDataSource.getRepository(Profile).findOneByOrFail({id: actor.id}))
+                            .toMatchObject({id: canonicalUuid(actor.id), name: 'Identity comparison viewer'});
+                    }
+
                     try {
 
-                        // Native UUID storage rejects malformed accents itself; retained text storage needs read parity.
-                        if (!uppercase && await hasNativeUuidColumn(testCase.table, testCase.column)) {
-
-                            // One physical UUID rejection establishes the driver's
-                            // admission boundary. Every actual uppercase source path
-                            // and every retained text-CI malformed path still runs.
-                            if (nativeUuidRefusalVerified) continue;
+                        // Every UUID column uses canonical ASCII storage. Check each selected rejected boundary independently, without skipping later source families.
+                        if (!uppercase) {
                             const rejectedWrite = prepare();
-                            await expect(rejectedWrite).rejects.toMatchObject({name: 'QueryFailedError'});
-                            await expect(rejectedWrite).rejects.toThrow(/uuid/i);
-
-                            // Check the exact failed root is absent and every legitimate setup parent remains intact.
-                            for (const attempted of attemptedRoots) {
-                                const saved = roots.some(reference => reference.resourceId === attempted.resourceId);
-                                expect(await getRootRepository(AppDataSource.manager, attempted.resourceType).countBy({id: attempted.resourceId}))
-                                    .toBe(saved ? 1 : 0);
-                            }
-                            for (const reference of roots) {
-                                expect(await getRootRepository(AppDataSource.manager, reference.resourceType).findOneByOrFail({id: reference.resourceId}))
-                                    .toMatchObject({id: reference.resourceId, ownerId: expectedOwners.get(reference.resourceId), title: 'Source loading'});
-                            }
+                            await expect(rejectedWrite, `Native ASCII UUID rejection at ${testCase.table}.${testCase.column}`)
+                                .rejects.toBeInstanceOf(QueryFailedError);
+                            await expect(rejectedWrite).rejects.toMatchObject({driverError: {errno: 1366}});
+                            await expectRootEvidence();
                             if (testCase.kind === 'personal') expect(await AppDataSource.getRepository(PermissionPersonalPolicy).countBy(roots[0]!)).toBe(0);
                             if (testCase.kind === 'groupMember') expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId: groups[0]!})).toBe(0);
                             if (testCase.kind === 'registration') expect(await AppDataSource.getRepository(EventRegistration).countBy({event: {id: roots[0]!.resourceId}})).toBe(0);
-                            expect(await AppDataSource.getRepository(Profile).findOneByOrFail({id: actor.id}))
-                                .toMatchObject({id: actor.id, name: 'Identity comparison viewer'});
-                            nativeUuidRefusalVerified = true;
                             continue;
                         }
 
-                        // Compare actual detailed and relational decisions only after the complete physical source fixture has been admitted.
+                        // Read actual stored scalar identities before testing aliases, so case-insensitive SQL alone cannot conceal noncanonical fixture writes.
                         const target = await prepare();
-                        const request = {resource: target, recipient, context: 'ordinary' as const, pairs: [read]};
+                        await expectRootEvidence();
+                        if (testCase.kind === 'eventOwner' || testCase.kind === 'eventReference' || testCase.kind === 'registration') {
+                            expect(await getRootRepository(AppDataSource.manager, 'packing').findOneByOrFail({id: target.resourceId}))
+                                .toMatchObject({eventId: canonicalUuid(roots[0]!.resourceId)});
+                        }
+                        if (testCase.kind === 'personal') {
+                            expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({id: personalPolicies[0]!}))
+                                .toMatchObject({profileId: canonicalUuid(actor.id)});
+                        }
+                        if (testCase.kind === 'groupMember') {
+                            expect(await AppDataSource.getRepository(PermissionGroupMember).findOneByOrFail({groupId: groups[0]!, profileId: actor.id}))
+                                .toMatchObject({groupId: canonicalUuid(groups[0]!), profileId: canonicalUuid(actor.id)});
+                        }
+                        if (testCase.kind === 'registration') {
+                            expect(await AppDataSource.getRepository(EventRegistration).findOneByOrFail({event: {id: roots[0]!.resourceId}, profile: {id: actor.id}}))
+                                .toMatchObject({eventId: canonicalUuid(roots[0]!.resourceId), profileId: canonicalUuid(actor.id)});
+                        }
+
+                        // Caller aliases remain supported at every public read boundary while the ORM receives only canonical fixture identities.
+                        const aliasedResource = {...target, resourceId: target.resourceId.toUpperCase()};
+                        const aliasedRecipient: PermissionRecipient = {...recipient, profileId: actor.id.toUpperCase()};
+                        const request = {resource: aliasedResource, recipient: aliasedRecipient, context: 'ordinary' as const, pairs: [read]};
                         const direct = await evaluatePermissions(request);
-                        const batch = await evaluatePermissionBatch({recipient, requests: [request]});
-                        const sql = await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [read]},
+                        const batch = await evaluatePermissionBatch({recipient: aliasedRecipient, requests: [request]});
+                        const sql = await withPermissionQuery({resourceType: 'packing', recipient: aliasedRecipient, context: 'ordinary', requiredPairs: [read]},
 
                             /**
                              * Bound the real Packing candidate relation to the current fixture's exact target ID using a parameterized predicate.
                              * Return the configured scope from its actual alias rather than computing expected authority or broadening to unrelated roots.
                              * The permission-query owner retains snapshot, complete-source validation and authorized-relation construction.
                              */
-                            scope => scope.where(`${scope.alias}.id = :identityProbeId`, {identityProbeId: target.resourceId}),
+                            scope => scope.where(`${scope.alias}.id = :identityProbeId`, {identityProbeId: aliasedResource.resourceId}),
 
                             /**
                              * Count the actual relation after permission-query authorization has applied its required read pair.
@@ -315,18 +321,11 @@ describe('complete permission source loading',
                              */
                             query => query.getCount());
 
-                        // Use the explicit spelling matrix as the oracle: accented text evidence fails completeness; uppercase identity keeps the actual source decision.
-                        const incomplete = !uppercase;
-                        if (incomplete) {
-                            expect(direct).toEqual({status: 'failed', reason: 'incomplete'});
-                            expect(batch).toEqual({status: 'failed', resource: target, reason: 'incomplete'});
-                            expect(sql).toEqual({status: 'failed', reason: 'incomplete'});
-                        } else {
-                            const allowed = uppercase && testCase.kind !== 'groupMember';
-                            expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: allowed ? 'allow' : 'unavailable'}]});
-                            expect(batch).toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: allowed ? 'allow' : 'unavailable'}]}]});
-                            expect(sql).toEqual({status: 'complete', value: allowed ? 1 : 0});
-                        }
+                        // An applicable direct Group Deny defeats the Everyone Allow; all five other actual attribution paths retain their independent Allow.
+                        const allowed = testCase.kind !== 'groupMember';
+                        expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: allowed ? 'allow' : 'unavailable'}]});
+                        expect(batch).toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: allowed ? 'allow' : 'unavailable'}]}]});
+                        expect(sql).toEqual({status: 'complete', value: allowed ? 1 : 0});
                     } finally {
 
                         // Remove only this case's rows before the next complete SQL source scan.
@@ -431,7 +430,7 @@ describe('complete permission source loading',
             const expectedHeaders = new Map<string, Set<string>>([
                 ['audience', new Set([String(everyone.id)])], ['personal', new Set([String(personal.id)])],
             ]);
-            const group = await AppDataSource.getRepository(PermissionGroup).save({...event, name: 'Shared Event group',
+            const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...event, name: 'Shared Event group',
                 policyData: inlinePolicyData('event', [{...description, value: 'allow'}])});
             await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: viewer.id});
 
@@ -691,7 +690,7 @@ describe('complete permission source loading',
                         .toMatchObject({characterSet: 'utf8mb4', collation: 'utf8mb4_unicode_ci'});
 
                     // Insert the padded Group and genuine member only after the physical PAD SPACE boundary has been established and checked.
-                    const group = await AppDataSource.getRepository(PermissionGroup).save({...root,
+                    const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...root,
                         resourceType: 'packing ' as 'packing', name: 'Malformed stored group',
                         policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
                     await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: owner.id});

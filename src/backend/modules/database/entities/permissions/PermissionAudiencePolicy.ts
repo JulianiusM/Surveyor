@@ -4,6 +4,7 @@
  * Evaluation, inheritance and coherent activation remain with their permission feature owners.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Column, Entity, Index} from 'typeorm';
 import type {EntityType} from '../../../../../types/shared/UtilityTypes';
 import type {PermissionAudience} from '../../../../../types/server/PermissionTypes';
@@ -26,7 +27,7 @@ export class PermissionAudiencePolicy extends NumericBase {
     @Column('varchar', {name: 'resource_type', length: 32})
     resourceType!: EntityType;
 
-    @Column('char', {name: 'resource_id', length: 36})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'resource_id'})
     resourceId!: string;
 
     @Column('enum', {enum: [...PERMISSION_AUDIENCES]})

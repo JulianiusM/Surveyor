@@ -24,7 +24,7 @@
 import type {RecommendationReferenceMode, SlotTimeboxCandidate, AttendanceCheck, AttendancePolicy, RecommendationWarningOptions, RecommendationInput, RecommendationWarningResult, AssignmentCandidate, AssignmentWarning} from '../../../../types/server/ActivityTypes';
 
 import {toParticipantKey} from '../../../../common/activity/requirements';
-import {uuidKey, sameUuid, indexByUuid} from '../../lib/identity/uuid';
+import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 
 import type {ParticipantAttendance} from '../../../../types/shared/ActivityRequirementTypes';
 import {parseTimeToMinutes, slotsOverlap} from './timebox';

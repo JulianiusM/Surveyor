@@ -37,7 +37,7 @@ import type {LockedArchiveContext} from '../../../types/server/ArchiveTypes';
 import {eventMethodCandidatePermission, eventMethodPermission, mayPerformEventMethod, entityMethodPermission} from '../permissions/legacy/declarations';
 import {entityPermissionKey, can, evaluateEntities, evaluateSubject, getEntityPermissionQueryScope} from '../permissions/legacy/evaluation';
 import {rewriteISOToZone, validateCalendarDate} from '../lib/calendar';
-import {sameUuid, uuidKey} from '../lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {requireSessionProfileId} from '../lib/identity/session';
 import {APIError} from '../lib/errors';
 import * as eventService from '../database/services/EventService';
@@ -55,7 +55,7 @@ import {
 import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/evaluation/resolution';
 import {readStoredPermissionPairs} from '../permissions/catalogue/catalogue';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
-import {isUuidIdentity} from '../lib/identity/uuid';
+import {isUuidIdentity} from '../../../common/lib/uuid';
 import {readPermissionConnection} from '../database/services/EntityAdminService';
 import {replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
 

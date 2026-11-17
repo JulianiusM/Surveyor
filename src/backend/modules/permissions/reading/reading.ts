@@ -36,7 +36,7 @@ import {
 } from '../management/administration';
 import {getPermissionPairs} from '../catalogue/catalogue';
 import {evaluatePermissionsOnManager} from '../evaluation/evaluator';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 import {samePermissionPair} from '../evaluation/resolution';
 
 const ordinaryRead: PermissionPair = Object.freeze({capability: 'resource.read', responsibility: 'use'});

@@ -102,7 +102,7 @@ import type {MessageKey} from '../../types/shared/LocalizationTypes';
 import {ApiProblem} from '../modules/api/errors';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {buildGuestLink} from '../modules/lib/util';
-import {uuidKey} from '../modules/lib/identity/uuid';
+import {uuidKey} from '../../common/lib/uuid';
 import {projectEntityCard} from '../modules/lib/presentation/entityCards';
 import {presentOverviewRegion} from '../modules/overview/presentation';
 import * as oidc from '../modules/oidc';

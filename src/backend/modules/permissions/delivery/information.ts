@@ -10,7 +10,7 @@
 import type {PermissionDescriptionProjection, PermissionParticipantProjection, PermissionParticipantSource, PermissionReadContext} from '../../../../types/server/PermissionTypes';
 
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {permissionReadAllows} from '../reading/reading';
 
 /**

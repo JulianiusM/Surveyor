@@ -13,7 +13,7 @@ import {unassignDriversItem} from '../database/services/DriverService';
 import {insertListAssignment} from '../database/services/ListService';
 import {ApiProblem} from '../api/errors';
 import {APIError} from '../lib/errors';
-import {sameUuid, uuidKey} from '../lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 
 /**
  * Select this Profile's item identities from an already loaded list-assignment collection.

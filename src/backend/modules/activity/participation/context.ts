@@ -20,7 +20,7 @@ import type {ActivityRecommendationPersistenceContext} from '../../../../types/s
 import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
 import * as activityService from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 
 /**
  * Acquire current graph evidence on the caller's manager and return the locked plan only after context checks.

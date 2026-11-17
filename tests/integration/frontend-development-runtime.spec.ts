@@ -190,7 +190,7 @@ describe('frontend public asset delivery', () => {
     });
 
     /**
-     * Build real source imports without writing output: the explicit shared media owner is public, private imports are refused.
+     * Build real source imports without writing output: shared media/UUID owners are public, private imports are refused.
      * Repeat through a public-folder junction to ensure filesystem aliasing cannot grant browser graph ownership.
      */
     it('rejects private sources and dependency paths in the actual browser build graph', async function rejectsPrivateBrowserImports() {
@@ -213,6 +213,18 @@ describe('frontend public asset delivery', () => {
             await expect(build({configFile: false, root: directory, logLevel: 'silent',
                 plugins: [frontendBoundary(directory)], build: {write: false, rollupOptions: {input}},
             })).resolves.toBeDefined();
+
+            // The shared UUID implementation must reach the browser without exposing neighboring common sources.
+            await fs.copyFile('src/common/lib/uuid.ts', path.join(directory, 'src/common/lib/uuid.ts'));
+            await fs.writeFile(input, 'export {canonicalUuid, uuidKey} from "../common/lib/uuid.ts";');
+            await expect(build({configFile: false, root: directory, logLevel: 'silent',
+                plugins: [frontendBoundary(directory)], build: {write: false, rollupOptions: {input}},
+            })).resolves.toBeDefined();
+            await fs.writeFile(path.join(directory, 'src/common/lib/private.ts'), 'export const secret = "private fixture";');
+            await fs.writeFile(input, 'export {secret} from "../common/lib/private.ts";');
+            await expect(build({configFile: false, root: directory, logLevel: 'silent',
+                plugins: [frontendBoundary(directory)], build: {write: false, rollupOptions: {input}},
+            })).rejects.toThrow('Private source cannot enter the browser module graph');
             await fs.writeFile(input, 'export {secret} from "../backend/private.ts";');
             await expect(build({configFile: false, root: directory, logLevel: 'silent',
                 plugins: [frontendBoundary(directory)], build: {write: false, rollupOptions: {input}},

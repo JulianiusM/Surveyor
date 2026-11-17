@@ -19,7 +19,7 @@ import type {
 import type {EntityDefaultReviewOptions, EntityAdministratorReviewOptions} from '../../../types/server/EntityTypes';
 import Joi from 'joi';
 import {coerceLimit, maskEmail, SQL_ALLOW_LIST} from '../../modules/lib/util';
-import {uuidKey} from '../../modules/lib/identity/uuid';
+import {uuidKey} from '../../../common/lib/uuid';
 import type {UserInfo} from '../../../types/server/UserTypes';
 import {comparisonToken, requireFieldComparison} from '../../modules/api/transport';
 import {ApiProblem} from '../../modules/api/errors';

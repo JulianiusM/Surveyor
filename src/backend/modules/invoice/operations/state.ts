@@ -31,7 +31,7 @@ import {ApiProblem} from '../../api/errors';
 import type {Event} from '../../database/entities/event/Event';
 import * as eventService from '../../database/services/EventService';
 import {evaluateSubject} from '../../permissions/legacy/evaluation';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 import type {SessionLike} from '../../../../types/server/PermissionTypes';
 
 /** Resolve authenticated event membership before an invoice operation selects

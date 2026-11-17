@@ -13,7 +13,7 @@ import {
     getParticipantRolesForPlan,
 } from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
-import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';

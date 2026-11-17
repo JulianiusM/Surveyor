@@ -17,7 +17,7 @@ import type {PermissionConnectionPresentation, PermissionConnectionPosition, Per
 import {getPermissionEventConnectionChoiceIds, readPermissionConnection} from '../../database/services/EntityAdminService';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
 import {withPermissionActorRead} from '../../permissions/reading/reading';
 import {encodeEventCursor, decodeEventCursor} from '../linkage';

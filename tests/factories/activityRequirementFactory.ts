@@ -5,6 +5,7 @@
  * remain fixture choices rather than expected results computed by the production requirement analyzer.
  */
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
 import {
     ActivityPlanRequirementOverride,
@@ -17,6 +18,7 @@ import type {ParticipantAttendance} from '../../src/types/shared/ActivityRequire
 /** Construct an unsaved required-assignment plan with caller overrides applied after the fixed period and rounding defaults. */
 export function createRequirementPlan(overrides: Partial<ActivityPlan> = {}): ActivityPlan {
     return Object.assign(new ActivityPlan(), {
+        id: generateUniqueId(),
         assignmentMode: 'REQUIRED',
         generalRequiredShifts: 5,
         roundingMode: 'CEIL',

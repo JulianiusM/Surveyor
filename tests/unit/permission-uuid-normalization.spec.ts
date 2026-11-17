@@ -1,22 +1,24 @@
 /**
  * Exercises UUID-value capture, root/source admission and portable ORM expression construction without connecting a
  * datasource.
- * Independent malformed, uppercase, nil and unrestricted-version values distinguish logical comparison from preserved
- * physical FK spelling and exact token text.
+ * Independent malformed, uppercase, nil and unrestricted-version values distinguish canonical UUID admission
+ * from exact token text.
  * Controlled manager observations prove early rejection or empty-scope return before repository access, while real
- * MySQL/MariaDB query builders expose bound parameters and SQL normalization.
+ * MySQL/MariaDB query builders expose native UUID predicates and bound canonical parameters.
  * These checks establish construction/guard behavior, not executed SQL collation, physical uniqueness, lock order or
  * persisted policy equivalence.
  */
 
 import type {Settings} from '../../src/types/server/SettingsTypes';
 import type {EntityManager} from 'typeorm';
-import {DataSource, FindOperator} from 'typeorm';
+import {DataSource, EntitySchema, FindOperator} from 'typeorm';
+import type {TestIdentifierRow} from '../../src/types/tests/TestTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {capturePermissionRecipient} from '../../src/backend/modules/permissions/evaluation/resolution';
-import {isUuidIdentity, uuidKey} from '../../src/backend/modules/lib/identity/uuid';
+import {isUuidIdentity, uuidKey} from '../../src/common/lib/uuid';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
-import {sqlTextEqual, sqlUuidEqual, sqlUuidKey} from '../../src/backend/modules/database/utils/textComparison';
+import {sqlTextEqual} from '../../src/backend/modules/database/utils/textComparison';
+import {UUID_COLUMN_OPTIONS} from '../../src/backend/modules/database/utils/uuidColumns';
 import {
     lockRootIdentity, lockTarget, preparedRootReference, resolveRootIdentityIds, rootIdentityExists,
     rootIdentityWhere,
@@ -28,6 +30,15 @@ import {PermissionStorageScopeError} from '../../src/backend/modules/database/er
 
 const profile = 'a1234567-b89c-4def-a123-456789abcdef';
 const resourceId = 'b1234567-b89c-4def-a123-456789abcdef';
+
+/** Prepare a minimal shared UUID mapping for actual ORM SQL construction without opening a connection. */
+class UuidExpressionSource extends DataSource {
+
+    /** Build only the supplied schema metadata; connection acquisition and schema synchronization remain unused. */
+    async prepare(): Promise<void> {
+        await this.buildMetadatas();
+    }
+}
 
 /**
  * Clear the recorded unit mock calls after each UUID boundary case without executing a database cleanup.
@@ -84,7 +95,7 @@ describe('UUID values at permission capture', () => {
 
 /**
  * Inspect real lifecycle/source guard ordering using a controlled manager whose repository access is observable.
- * Malformed identities must reject before access, an empty resource set must remain query-free, and ORM bindings retain logical versus physical spelling.
+ * Malformed identities reject before access, an empty resource set remains query-free, and ORM bindings use one canonical spelling.
  * Only construction and early-return behavior is exercised; no source existence, executed SQL, row lock or persisted permission result is established.
  */
 describe('approved UUID-only Root and permission-source boundaries', () => {
@@ -129,72 +140,80 @@ describe('approved UUID-only Root and permission-source boundaries', () => {
     });
 
     /**
-     * Construct real lifecycle ORM predicates from one uppercase caller-held physical Root UUID.
-     * Require lowercase logical discovery binding while prepared FK binding preserves that supplied physical spelling; empty prepared scope renders false and empty discovery scope rejects.
+     * Construct real lifecycle ORM predicates from one uppercase caller-held Root UUID.
+     * Require canonical native equality/membership for both discovery and prepared FK values; empty prepared
+     * scope stays empty while empty discovery scope rejects.
      * Inspect the actual FindOperator data without executing SQL, acquiring a lock or resolving a physical row.
      */
-    it('normalizes lookup values while preserving a caller-held physical FK spelling', () => {
+    it('binds lookup and prepared FK aliases as ordinary canonical equality and membership', () => {
         const physical = resourceId.toUpperCase();
         const lookup = rootIdentityWhere([physical])[0]!.id;
         expect(lookup).toBeInstanceOf(FindOperator);
         if (!(lookup instanceof FindOperator)) throw new Error('Expected a bound UUID lookup');
-        expect(lookup.objectLiteralParameters).toEqual({rootIdentity0: resourceId});
+        expect(lookup.type).toBe('equal');
+        expect(lookup.value).toBe(resourceId);
 
-        // Compare caller-held physical binding separately from normalized logical discovery, including their different empty-scope behavior.
-        expect(preparedRootReference(physical).objectLiteralParameters).toEqual({preparedRootId: physical});
-        expect(preparedRootReference([]).getSql?.('root.id')).toBe('0');
+        // Scalar and batch inputs share canonical identity, including case-only deduplication and empty scope.
+        expect(preparedRootReference(physical).type).toBe('equal');
+        expect(preparedRootReference(physical).value).toBe(resourceId);
+        expect(preparedRootReference([physical, resourceId]).type).toBe('in');
+        expect(preparedRootReference([physical, resourceId]).value).toEqual([resourceId]);
+        expect(preparedRootReference([]).value).toEqual([]);
         expect(() => rootIdentityWhere([])).toThrow(TypeError);
     });
 });
 
 /**
- * Inspect the actual selected-Group physical-owner guard with explicit malformed, repeated and competing UUID spellings.
- * Repeated evidence for one exact physical owner is valid, while malformed text or two physical owners for one logical UUID must refuse.
- * This finite supplied-evidence check neither scans a global Group namespace nor creates a membership or effective grant.
+ * Inspect selected-Group UUID grammar with malformed, repeated and case-equivalent supplied references.
+ * Persisted Group uniqueness belongs to actual native/migration fixtures; this pure check selects no stored owner,
+ * scans no namespace and creates no membership or effective grant.
  */
 describe('selected permission Group UUID evidence', () => {
 
     /**
      * Feed empty, accented and newline-suffixed identities to the actual selected-Group evidence guard and require its dedicated scope error.
-     * Then distinguish harmless repetition of the same physical ID from lowercase/uppercase physical owners sharing one logical UUID.
-     * These supplied evidence checks perform no repository access and select no survivor from an ambiguous namespace.
+     * Valid repeated/case-equivalent references remain admitted strings; they do not describe two persisted owners.
+     * These supplied evidence checks perform no repository access or physical uniqueness inference.
      */
-    it('refuses malformed and competing physical owners while allowing repeated evidence for one UUID', () => {
+    it('refuses malformed selected Group evidence while admitting complete UUID references', () => {
         for (const id of ['', 'á1234567-b89c-4def-a123-456789abcdef', resourceId + '\n']) {
             expect(() => assertPermissionGroupIdentityScope([id])).toThrow(PermissionStorageScopeError);
         }
 
-        // Repeated physical evidence remains valid, while a case-companion physical owner makes the selected logical identity ambiguous.
+        // Native canonical storage owns persisted uniqueness; repeated supplied aliases retain valid UUID shape.
         expect(() => assertPermissionGroupIdentityScope([resourceId, resourceId])).not.toThrow();
-        expect(() => assertPermissionGroupIdentityScope([resourceId, resourceId.toUpperCase()]))
-            .toThrow(PermissionStorageScopeError);
+        expect(() => assertPermissionGroupIdentityScope([resourceId, resourceId.toUpperCase()])).not.toThrow();
     });
 });
 
 /**
  * Build actual ORM expressions separately for the declared MySQL and MariaDB driver configurations.
- * Uninitialized DataSource/query-builder objects expose SQL and bound parameters for shared UUID versus exact-text comparison owners.
+ * Uninitialized DataSource/query-builder objects expose actual native UUID operators and exact-text expressions.
  * Construction connects no database and cannot prove physical collation, execution plans, uniqueness or live comparison outcomes.
  */
 describe.each(['mysql', 'mariadb'] satisfies readonly Settings['dbType'][])('portable ORM UUID expression construction: %s', type => {
 
     /**
-     * For this driver row, construct a real uninitialized DataSource/query builder using the common UUID equality and grouping-key expressions.
-     * Require the uppercase bound parameter, common-text lowercasing in SQL, absence of the lowercase fixture literal and no coercibility/regex/JSON work.
-     * The query is never executed, so this tests portable construction rather than actual database collation or physical identity uniqueness.
+     * Build a minimal schema from the shared UUID mapping and apply the actual Root predicates through TypeORM.
+     * Require canonical bound values and ordinary equality/membership SQL without conversion, casing or binary
+     * comparison wrappers. This is metadata/query construction, not an executed database comparison or plan.
      */
-    it('binds the original UUID data while equality and grouping share a common-text normalization', () => {
-        const database = new DataSource({type, database: 'uuid_expression_fixture'});
-        const query = database.createQueryBuilder().select(sqlUuidEqual('fixture.id', ':key'), 'matched')
-            .addSelect(sqlUuidKey('fixture.id'), 'logicalKey').from('uuid_expression_fixture', 'fixture')
-            .setParameter('key', profile.toUpperCase());
+    it('binds canonical UUID data through native ORM equality and membership', async () => {
+        const schema = new EntitySchema<TestIdentifierRow>({name: 'UuidExpressionFixture',
+            tableName: 'uuid_expression_fixture', columns: {id: {...UUID_COLUMN_OPTIONS, primary: true}}});
+        const database = new UuidExpressionSource({type, database: 'uuid_expression_fixture', entities: [schema]});
+        await database.prepare();
+        const query = database.getRepository(schema).createQueryBuilder('fixture').where(rootIdentityWhere([profile.toUpperCase()]))
+            .andWhere({id: preparedRootReference([profile.toUpperCase(), profile])});
 
         // Inspect actual driver SQL and bound data without initializing or executing the datasource.
         const [sql, parameters] = query.getQueryAndParameters();
-        expect(parameters).toEqual([profile.toUpperCase()]);
-        expect(sql).toContain('LOWER(CONVERT(fixture.id USING utf8mb4))');
-        expect(sql).not.toMatch(/COERCIBILITY|REGEXP|JSON_QUOTE/);
+        expect(parameters).toEqual([profile, profile]);
+        expect(sql).toContain(' = ?');
+        expect(sql).toContain(' IN (?)');
+        expect(sql).not.toMatch(/LOWER|CONVERT|BINARY|COLLATE|COERCIBILITY|REGEXP|JSON_QUOTE/);
         expect(sql).not.toContain(profile);
+        expect(database.isInitialized).toBe(false);
     });
 
     /**

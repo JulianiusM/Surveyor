@@ -27,7 +27,7 @@ import type {
 } from '../../../../types/server/PermissionTypes';
 
 import {ENTITIES, isEntityType} from '../../../../common/lib/entityIdentity';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {
     getPermissionCapabilities, getPermissionCapability, PERMISSION_CATALOGUE, readStoredPermissionPairs,
 } from '../catalogue/catalogue';

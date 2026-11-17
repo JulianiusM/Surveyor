@@ -41,7 +41,7 @@ import {RecommendationJobCoordinator} from '../recommendations/recommendationJob
 import {fingerprintRecommendationContext} from '../recommendations/recommendationFingerprint';
 import {RecommendationQueueFullError} from '../recommendations/errors';
 import {projectEventParticipants} from '../../lib/util';
-import {uuidKey, sameUuid, indexByUuid} from '../../lib/identity/uuid';
+import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import {generateFairRecommendations} from './fairAssignment';
 import {
     countInclusiveDays, hasCompleteStayRequirements, toParticipantKey,

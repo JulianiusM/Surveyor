@@ -20,7 +20,7 @@ import {declaredApiProblem} from './api/problem';
 import {APIError} from './lib/errors';
 import {requireSessionProfileId} from './lib/identity/session';
 import {entityPermissionKey, evaluateEntities, isOwner} from './permissions/legacy/evaluation';
-import {sameUuid, uuidKey} from './lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../common/lib/uuid';
 import {createHourlyJob} from './lib/jobs';
 import * as lifecycleService from './database/services/EntityLifecycleService';
 import * as userService from './database/services/UserService';

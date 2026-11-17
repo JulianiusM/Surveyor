@@ -18,7 +18,7 @@ import {toParticipantKey} from '../../../../common/activity/requirements';
 import {getActivitySlotRoles} from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
 import {countListItems} from '../../lib/util';
-import {groupByUuid, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {groupByUuid, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {projectEntityHeader} from '../../lib/presentation/entityCards';
 import settings from '../../settings';
 import {presentActivityParticipant} from './presentation';

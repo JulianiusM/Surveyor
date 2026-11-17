@@ -14,6 +14,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {
     IdentityResultContract,
     MutationResultContract,
@@ -456,7 +457,7 @@ async function submit(): Promise<void> {
 async function signIn(scope: FrontendRequestScope): Promise<IdentityResultContract> {
     try {
         if (mode.value === 'guest-login') {
-            return await context.api.guestLogin({guestId: String(route.params.guestId), token: String(route.params.token)}, scope);
+            return await context.api.guestLogin({guestId: uuidKey(String(route.params.guestId)), token: String(route.params.token)}, scope);
         }
         return await context.api.login({username: fields.username, password: fields.password, next: next.value}, scope);
     } catch (failure) {

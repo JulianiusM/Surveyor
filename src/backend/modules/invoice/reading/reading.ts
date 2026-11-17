@@ -16,7 +16,7 @@ import {getEventById} from '../../database/services/EventService';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, sameUuid} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {withPermissionActorRead} from '../../permissions/reading/reading';
 import {getInvoiceProofPath} from '../proofs/proofs';

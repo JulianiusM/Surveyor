@@ -26,6 +26,8 @@ import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
 import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial} from 'typeorm';
 
 import {formatAmount, invoiceCostTotals, toAmount} from '../../../../common/lib/invoiceCosts';
+import {canonicalUuid} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 
 import {AppDataSource} from '../dataSource';
 import {Event} from '../entities/event/Event';
@@ -40,7 +42,6 @@ import {Profile} from '../entities/user/Profile';
 import {InvoiceProofFile} from '../entities/event/InvoiceProofFile';
 
 import { getRegistrationsForEvent, lockEvent } from './EventService';
-import {sqlUuidEqual} from '../utils/textComparison';
 
 /** Load the pool and its relation collections from one repeatable-read database snapshot. */
 async function loadPool(poolId: string) {
@@ -103,13 +104,25 @@ async function lockPool(manager: EntityManager, poolId: string): Promise<EventIn
 
 /** Persist the feature-selected pool state without opening a separate transaction or refreshing derived rows. */
 export async function savePool(pool: EventInvoicePool, manager: EntityManager): Promise<void> {
+
+    // This writer receives the feature's mutable pool, not Session or frozen snapshot state.
+    // Only live relational UUIDs are canonicalized before TypeORM sees the row.
+    pool.id = canonicalUuid(pool.id);
+    if (pool.event) pool.event.id = canonicalUuid(pool.event.id);
     await manager.getRepository(EventInvoicePool).save(pool);
 }
 
 /** Insert or update the supplied invoice values on the feature's manager and return its saved ORM row. */
 export async function saveInvoice(values: DeepPartial<EventInvoice>, manager: EntityManager): Promise<EventInvoice> {
     const repo = manager.getRepository(EventInvoice);
-    return repo.save(repo.create(values));
+
+    // Numeric invoice/registration identities remain numeric; the pool and optional
+    // recorder are the only UUID roles in this caller-owned sparse value object.
+    return repo.save(repo.create({...values,
+        ...(values.pool?.id !== undefined ? {pool: {...values.pool, id: canonicalUuid(values.pool.id)}} : {}),
+        ...(values.recordedByProfile?.id !== undefined
+            ? {recordedByProfile: {...values.recordedByProfile, id: canonicalUuid(values.recordedByProfile.id)}} : {}),
+    }));
 }
 
 /** Reserve already selected file ownership before the uploader writes bytes.
@@ -220,6 +233,7 @@ export async function withProofMaintenanceLock<Result>(operation: DeferredDataba
 
 /** Persist an already selected share transition; settlement policy and aggregate refresh remain with the caller. */
 export async function saveShare(share: EventInvoiceShare, manager: EntityManager): Promise<void> {
+    if (share.pool) share.pool.id = canonicalUuid(share.pool.id);
     await manager.getRepository(EventInvoiceShare).save(share);
 }
 
@@ -253,12 +267,15 @@ export async function getProfile(profileId: string, manager: EntityManager): Pro
 /** Replace a pool's controller-selected assignment rows on its existing transaction. */
 export async function replaceAssignments(poolId: string, values: InvoiceParticipantFactorRow[], manager: EntityManager): Promise<void> {
 
+    // Validate the UUID scope before DELETE, including an empty replacement set.
+    poolId = canonicalUuid(poolId);
+
     // Delete the previous collection before materializing the replacement, including
     // the empty-input case; validation and factor policy remain with the caller.
     const repo = manager.getRepository(EventPoolAssignment);
     await repo.delete({pool: {id: poolId}});
     const rows = values.map(value => repo.create({
-        pool: {id: poolId}, registration: {id: value.registrationId}, isExempt: value.isExempt, factor: value.factor,
+        pool: {id: canonicalUuid(poolId)}, registration: {id: value.registrationId}, isExempt: value.isExempt, factor: value.factor,
     }));
     if (rows.length) await repo.save(rows);
 }
@@ -266,12 +283,15 @@ export async function replaceAssignments(poolId: string, values: InvoiceParticip
 /** Replace the admitted surcharge collection using the caller's transaction manager. */
 export async function replaceSurcharges(poolId: string, values: InvoiceSurchargeRow[], manager: EntityManager): Promise<void> {
 
+    // Empty replacement still deletes rows, so admission precedes every mutation.
+    poolId = canonicalUuid(poolId);
+
     // Persist the already selected amounts in the existing decimal storage format;
     // this replacement performs no settlement calculation or independent commit.
     const repo = manager.getRepository(EventInvoiceSurcharge);
     await repo.delete({pool: {id: poolId}});
     const rows = values.map(value => repo.create({
-        pool: {id: poolId}, registration: {id: value.registrationId},
+        pool: {id: canonicalUuid(poolId)}, registration: {id: value.registrationId},
         amount: formatAmount(value.amount), note: value.note, subtractFromPool: value.subtractFromPool,
     }));
     if (rows.length) await repo.save(rows);
@@ -289,13 +309,16 @@ export async function insertTakeovers(poolId: string, values: InvoiceTakeoverRow
     // graph validity and payment policy have already been decided by the caller.
     const repo = manager.getRepository(EventPoolTakeover);
     const rows = values.map(value => repo.create({
-        pool: {id: poolId}, payerRegistration: {id: value.payerId}, beneficiaryRegistration: {id: value.beneficiaryId},
+        pool: {id: canonicalUuid(poolId)}, payerRegistration: {id: value.payerId}, beneficiaryRegistration: {id: value.beneficiaryId},
     }));
     if (rows.length) await repo.save(rows);
 }
 
 /** Replace one pool's takeover collection inside the supplied persistence unit. */
 export async function replaceTakeovers(poolId: string, values: InvoicePendingTakeoverRow[], manager: EntityManager): Promise<void> {
+
+    // Retain the admitted scope even when no replacement insertion follows DELETE.
+    poolId = canonicalUuid(poolId);
 
     // Removal and shared insertion use the same manager; an empty collection clears
     // existing rows while leaving rollback/commit ownership with the caller.
@@ -307,7 +330,7 @@ export async function replaceTakeovers(poolId: string, values: InvoicePendingTak
 /** Insert the admitted participant adjustment using shared decimal formatting; return the saved row and generated ID. */
 export async function saveSurcharge(poolId: string, registrationId: number, amount: number, note: string, subtractFromPool: boolean, manager: EntityManager) {
     const repo = manager.getRepository(EventInvoiceSurcharge);
-    return repo.save(repo.create({pool: {id: poolId}, registration: {id: registrationId}, amount: formatAmount(amount), note, subtractFromPool}));
+    return repo.save(repo.create({pool: {id: canonicalUuid(poolId)}, registration: {id: registrationId}, amount: formatAmount(amount), note, subtractFromPool}));
 }
 
 /** Delete the caller-selected adjustment IDs on its transaction without recalculating saved shares. */
@@ -322,17 +345,20 @@ export async function getSurcharge(poolId: string, surchargeId: number, manager:
 
 /** Delete the selected adjustment within its pool after the caller's locked admission. */
 export async function deleteSurcharge(poolId: string, surchargeId: number, manager: EntityManager): Promise<void> {
-    await manager.getRepository(EventInvoiceSurcharge).delete({id: surchargeId, pool: {id: poolId}});
+    await manager.getRepository(EventInvoiceSurcharge).delete({id: surchargeId, pool: {id: canonicalUuid(poolId)}});
 }
 
 /** Replace a feature-projected share collection within the caller's existing transaction. */
 export async function replaceShares(poolId: string, values: ProjectedInvoiceShare[], manager: EntityManager): Promise<EventInvoiceShare[]> {
+
+    // Admit the complete replacement scope before clearing any existing shares.
+    poolId = canonicalUuid(poolId);
     const repo = manager.getRepository(EventInvoiceShare);
 
     // Projection and settlement carry-forward are already complete; this method only replaces their rows.
     await repo.delete({pool: {id: poolId}});
     const rows = values.map(value => repo.create({
-        ...value, pool: {id: poolId}, registration: {id: value.registrationId}, note: value.note || null,
+        ...value, pool: {id: canonicalUuid(poolId)}, registration: {id: value.registrationId}, note: value.note || null,
     }));
     if (rows.length) await repo.save(rows);
 
@@ -435,7 +461,8 @@ export async function createPool(
 
         // Business validation and checkbox normalization have already happened in the request module.
         const pool = poolRepo.create({
-            event: {id: eventId} as Event,
+            id: generateUniqueId(),
+            event: {id: canonicalUuid(eventId)} as Event,
             name,
             description: description || null,
             distributionMethod: distribution,
@@ -455,7 +482,8 @@ export async function createPool(
             surchargeOffsetAmount: 0,
             payableAmount: 0,
         });
-        const saved = await poolRepo.save(pool);
+        await poolRepo.insert(pool);
+        const saved = pool;
 
         // Assign-all membership is dynamic; only explicitly selected membership needs stored assignment rows.
         if (!assignAll && registrationIds.length) {
@@ -554,12 +582,11 @@ export async function getInvoiceWithRegistration(poolId: string, invoiceId: numb
 /** Read only the saved pool/Event association before an independently authorized invoice/proof projection. */
 export async function getPoolInformationReferences(poolId: string, manager: EntityManager): Promise<Pick<EventInvoicePool, 'id' | 'eventId'>[]> {
 
-    // This is a logical UUID lookup, not a prepared-physical-key read. Two candidates suffice to prove
-    // ambiguity on retained binary text schemas; the feature refuses rather than selecting one spelling.
-    // No financial values, collections or joined Event metadata enter the source-reference lookup.
+    // This minimal canonical UUID lookup retains its existing bounded result and source-reference projection.
+    // No financial values, collections or joined Event metadata enter the read.
     return manager.getRepository(EventInvoicePool).createQueryBuilder('pool')
         .select('pool.id', 'id').addSelect('pool.event_id', 'eventId')
-        .where(sqlUuidEqual('pool.id', ':informationPoolId'), {informationPoolId: poolId}).limit(2)
+        .where('pool.id = :informationPoolId', {informationPoolId: canonicalUuid(poolId)}).limit(2)
         .getRawMany<Pick<EventInvoicePool, 'id' | 'eventId'>>();
 }
 

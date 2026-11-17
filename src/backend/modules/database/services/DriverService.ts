@@ -26,8 +26,8 @@ import {Brackets, DeepPartial, EntityNotFoundError, Equal, type EntityManager} f
 import {assertListAssignmentRoot, deleteListMemberships, getLockedListAssignment} from './ListService';
 import type {BasicEntityPropertyPatch} from '../../../../types/server/EntityTypes';
 
-import {generateUniqueId, groupByUuid, uuidKey} from '../../lib/identity/uuid';
-import {sqlUuidEqual} from '../utils/textComparison';
+import {canonicalUuid, groupByUuid} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 import {AppDataSource} from '../dataSource';
 import {DriversAssignment} from '../entities/drivers/DriversAssignment';
 import {DriversItem} from '../entities/drivers/DriversItem';
@@ -49,18 +49,18 @@ export async function createDriversList(
     manager: EntityManager = AppDataSource.manager,
 ): Promise<string> {
     const repo = manager.getRepository(DriversList);
-    const id = uuidKey(listId);
+    const id = canonicalUuid(listId);
 
     // INSERT leaves duplicate primary-key rejection with the database.
 
     const creator: DeepPartial<DriversList> = {
         id,
-        owner: {id: ownerId},
+        owner: {id: canonicalUuid(ownerId)},
         title,
         description: desc,
         headerImg,
     };
-    if (eventId) creator.event = {id: eventId};
+    if (eventId) creator.event = {id: canonicalUuid(eventId)};
     const list = repo.create(creator);
     await repo.insert(list);
     return id;
@@ -68,12 +68,12 @@ export async function createDriversList(
 
 /** Persist the admitted root title through the default manager without changing membership or Event linkage. */
 export async function updateDriversListTitle(listId: string, title: string): Promise<void> {
-    await AppDataSource.getRepository(DriversList).update({id: listId}, {title});
+    await AppDataSource.getRepository(DriversList).update({id: canonicalUuid(listId)}, {title});
 }
 
 /** Delete the selected list on the feature operation's manager. */
 export async function deleteDriversList(listId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    await manager.getRepository(DriversList).delete({id: listId});
+    await manager.getRepository(DriversList).delete({id: canonicalUuid(listId)});
 }
 
 /** Read the nullable root and parent through the default manager; callers select missing-row and admission outcomes. */
@@ -88,12 +88,12 @@ export async function getDriversListByProfileId(profileId: string): Promise<Driv
 
 /** Store the caller-selected description without applying form normalization or a permission decision. */
 export async function updateDriversListDescription(listId: string, description: string): Promise<void> {
-    await AppDataSource.getRepository(DriversList).update({id: listId}, {description});
+    await AppDataSource.getRepository(DriversList).update({id: canonicalUuid(listId)}, {description});
 }
 
 /** Persist the approved header reference; file lifecycle remains outside DBAL. */
 export async function updateHeaderImage(listId: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager) {
-    await manager.getRepository(DriversList).update(listId, {headerImg});
+    await manager.getRepository(DriversList).update(canonicalUuid(listId), {headerImg});
 }
 
 /** Discover roots using the shared owner/administrator predicate also used by personal visibility writes. */
@@ -117,14 +117,13 @@ export function getDriversParticipationQuery(profileId: string, manager: EntityM
     const query = manager.getRepository(DriversList).createQueryBuilder('list');
     if (!profileId) return query.where('0');
 
-    // Both local roles use their stored Profile/root FKs, with exact logical
-    // identity even when historical columns have broader physical collations.
+    // Both local roles share canonical Profile/root FKs and retain their distinct participation alternatives.
     const passenger = manager.getRepository(DriversAssignment).createQueryBuilder('ass')
-        .select('1').where(sqlUuidEqual('ass.entity_id', 'list.id'))
-        .andWhere(sqlUuidEqual('ass.profile_id', ':userId'));
+        .select('1').where('ass.entity_id = list.id')
+        .andWhere('ass.profile_id = :userId');
     const driver = manager.getRepository(DriversItem).createQueryBuilder('item')
-        .select('1').where(sqlUuidEqual('item.entity_id', 'list.id'))
-        .andWhere(sqlUuidEqual('item.profile_id', ':userId'));
+        .select('1').where('item.entity_id = list.id')
+        .andWhere('item.profile_id = :userId');
     return query
         .where(new Brackets(function participationRoles(query) {
 
@@ -132,7 +131,7 @@ export function getDriversParticipationQuery(profileId: string, manager: EntityM
             // without allowing the first role to bypass that additional scope.
             // Values remain bound parameters on the root; only ORM-built SQL is composed.
             query.where(`EXISTS (${passenger.getQuery()})`).orWhere(`EXISTS (${driver.getQuery()})`);
-        })).setParameter('userId', profileId);
+        })).setParameter('userId', canonicalUuid(profileId));
 }
 
 // Drivers Items
@@ -141,9 +140,15 @@ export function getDriversParticipationQuery(profileId: string, manager: EntityM
  * this existing relationship write and preserve the controller's stored position. */
 export async function createDriversItem(listId: string, profileId: string, item: Partial<DriversItem>, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(DriversItem);
-    const list = await manager.getRepository(DriversList).findOneByOrFail({id: listId});
-    const entity = repo.create({...item, entity: list, profile: {id: profileId}});
-    await repo.save(entity);
+
+    // Admit UUID roles explicitly; ordinary item fields retain their existing values.
+    const list = await manager.getRepository(DriversList).findOneByOrFail({id: canonicalUuid(listId)});
+    const entity = repo.create({...item, id: item.id === undefined ? generateUniqueId() : canonicalUuid(item.id),
+        entity: list, profile: {id: canonicalUuid(profileId)}});
+
+    // This is an offer-creation owner, including when its controller already allocated the candidate.
+    // Preserve save's implicit transaction for INSERT/default hydration without an existing-row path.
+    await repo.createQueryBuilder().insert().values(entity).useTransaction(true).execute();
 }
 
 /** Persist the supported sparse ride fields and return exact affected-row evidence.
@@ -159,7 +164,7 @@ export async function updateDriversItem(
     if (!Object.keys(fields).length) return false;
 
     const result = await manager.getRepository(DriversItem).update(
-        {id: itemId},
+        {id: canonicalUuid(itemId)},
         fields
     );
 
@@ -168,15 +173,18 @@ export async function updateDriversItem(
 
 /** Remove the selected ride; database cascades remove its passenger assignments. */
 export async function deleteDriversItem(itemId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    await manager.getRepository(DriversItem).delete({id: itemId});
+    await manager.getRepository(DriversItem).delete({id: canonicalUuid(itemId)});
 }
 
 /** Preserve the scoped per-row order writes. A versioned caller supplies
  * its transaction after reviewing the complete current order in the controller. */
 export async function reorderDriversItems(listId: string, orders: Array<DriversItemPosition>, manager: EntityManager = AppDataSource.manager) {
+
+    // Capture admitted UUIDs before dispatching the unchanged concurrent writes.
+    orders = orders.map(order => ({...order, itemId: canonicalUuid(order.itemId)}));
     const repo = manager.getRepository(DriversItem);
     await Promise.all(
-        orders.map((o) => repo.update({id: o.itemId, entity: preparedRootReference(listId)}, {pos: o.position}))
+        orders.map((o) => repo.update({id: canonicalUuid(o.itemId), entity: preparedRootReference(listId)}, {pos: o.position}))
     );
 }
 
@@ -184,8 +192,7 @@ export async function reorderDriversItems(listId: string, orders: Array<DriversI
 export async function getDriversItems(listId: string): Promise<EnrichedDriversItem[]> {
     const repo = AppDataSource.getRepository(DriversItem);
 
-    // Keep the existing relation-ID shape while excluding malformed raw Root
-    // aliases from both the rides and their visible passenger occupancy.
+    // Keep the existing relation-ID shape and the same canonical Root scope on both rides and occupancy loading.
     const entities = await repo.createQueryBuilder('item').setFindOptions({
         where: {entity: preparedRootReference(listId)}, relations: {profile: true}, order: {pos: 'ASC'},
     }).loadRelationIdAndMap('item.assignments', 'item.assignments', 'assignment', query =>
@@ -220,7 +227,7 @@ export async function getDriversItemById(itemId: string): Promise<EnrichedDriver
                 .select("COUNT(*)")
                 .from("drivers_assignments", "da")
                 .where('da.item_id = pi.id')
-                .andWhere(sqlUuidEqual('da.entity_id', 'pi.entity_id'))
+                .andWhere('da.entity_id = pi.entity_id')
             , "pi_assignedCount")
         .where({id: Equal(itemId)})
         .getRawAndEntities();
@@ -348,7 +355,7 @@ export async function deleteDriversAssignment(assignId: number, manager: EntityM
 
 /** Persist only the normalized fields supplied by the controller in its existing transaction. */
 export async function updateDriversListProperties(id: string, patch: BasicEntityPropertyPatch, manager: EntityManager): Promise<void> {
-    await manager.getRepository(DriversList).update(id, patch);
+    await manager.getRepository(DriversList).update(canonicalUuid(id), patch);
 }
 
 /** Read the current root and parent on the caller's snapshot connection. */

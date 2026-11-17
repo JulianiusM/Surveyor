@@ -103,7 +103,7 @@ import {ENTITIES} from '../../common/lib/entityIdentity';
 import {projectEventParticipants, getResource} from '../modules/lib/util';
 import {convertToSingleList, getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
 import {rewriteISOToZone, validateCalendarDate} from '../modules/lib/calendar';
-import {uuidKey} from '../modules/lib/identity/uuid';
+import {uuidKey} from '../../common/lib/uuid';
 import {projectEntityCard} from '../modules/lib/presentation/entityCards';
 import {summarizeEventParticipants} from '../modules/event/participation/participants';
 import {requireSessionProfileId} from '../modules/lib/identity/session';

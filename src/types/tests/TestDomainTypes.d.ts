@@ -29,6 +29,7 @@ import type {EntityTarget, ObjectLiteral} from 'typeorm';
 import type {ApiActor} from '../server/ApiServerTypes';
 import type {DriversItem} from '../../backend/modules/database/entities/drivers/DriversItem';
 import type {PackingItem} from '../../backend/modules/database/entities/packing/PackingItem';
+import type {TestIdentifierRow} from './TestTypes';
 
 /**
  * State an independent civil-date range, three offset witnesses and weekly partition expectations for one time zone.
@@ -438,3 +439,36 @@ export type PackingManagementApiCasesValueSaved = {
     value: number | string | null;
     saved?: number | null;
 };
+
+/**
+ * Describe the finite parent model in the disposable UUID ORM compatibility graph.
+ * Ordinary reads expose real eager/lazy relationships and separate RelationId projections; the
+ * fixture also deliberately exercises TypeORM's loadAllRelationIds projection of those relationships.
+ */
+export interface TestUuidOrmParent extends TestIdentifierRow {
+    label: string;
+    children: Promise<TestUuidOrmChild[]>;
+    detail?: TestUuidOrmDetail | null;
+    tags: TestUuidOrmTag[];
+    childIds: string[];
+    detailId?: string | null;
+    tagIds: string[];
+}
+
+/** One nullable many-to-one relationship and its scalar ID in the real disposable ORM fixture. */
+export interface TestUuidOrmChild extends TestIdentifierRow {
+    parent?: TestUuidOrmParent | null;
+    parentId?: string | null;
+}
+
+/** One required owning one-to-one relationship and its scalar ID in the real disposable ORM fixture. */
+export interface TestUuidOrmDetail extends TestIdentifierRow {
+    parent?: TestUuidOrmParent;
+    parentId: string;
+}
+
+/** The inverse lazy many-to-many relationship and its independent scalar-ID collection. */
+export interface TestUuidOrmTag extends TestIdentifierRow {
+    parents: Promise<TestUuidOrmParent[]>;
+    parentIds: string[];
+}

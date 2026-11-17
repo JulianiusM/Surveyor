@@ -28,8 +28,8 @@ import type {PackingAssignmentAction, PackingSnapshotReader} from '../../../../t
 import {type EntityManager} from 'typeorm';
 import {assertListAssignmentRoot, deleteListMemberships, getLockedListAssignment} from './ListService';
 import type {BasicEntityPropertyPatch} from '../../../../types/server/EntityTypes';
-import {generateUniqueId, groupByUuid, sameUuid, uuidKey} from '../../lib/identity/uuid';
-import {sqlUuidEqual} from '../utils/textComparison';
+import {canonicalUuid, groupByUuid, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 import {AppDataSource} from '../dataSource';
 import {PackingAssignment} from '../entities/packing/PackingAssignment';
 import {PackingItem} from '../entities/packing/PackingItem';
@@ -45,15 +45,15 @@ import { profileReference } from './UserService';
 /** Create an explicit Packing identity with native primary-key enforcement. */
 export async function createPackingList(listId: string, ownerId: string, title: string, desc: string, eventId?: string, headerImg?: string | null,) {
     const repo = AppDataSource.getRepository(PackingList);
-    const id = uuidKey(listId);
+    const id = canonicalUuid(listId);
 
     const list = repo.create({
         id,
-        owner: {id: ownerId},
+        owner: {id: canonicalUuid(ownerId)},
         title,
         description: desc,
         headerImg,
-        ...(eventId !== undefined ? {event: {id: eventId}} : {}),
+        ...(eventId !== undefined ? {event: {id: canonicalUuid(eventId)}} : {}),
     });
     await repo.insert(list);
 }
@@ -71,6 +71,10 @@ export async function createPackingListTx(
     manager?: EntityManager
 ) {
 
+    // Admit supplied item UUIDs before this operation inserts its root. A caller
+    // managing the outer transaction must never receive partial creation work.
+    items = items.map(item => ({...item, id: item.id === undefined ? undefined : canonicalUuid(item.id)}));
+
     /** Insert a new Packing root before its caller-selected item identities on this transaction. */
     async function persist(manager: EntityManager) {
         const listId = uuidKey(generateUniqueId());
@@ -82,30 +86,32 @@ export async function createPackingListTx(
 
         const list = listRepo.create({
             id: listId,
-            owner: {id: ownerId},
+            owner: {id: canonicalUuid(ownerId)},
             title,
             description: desc,
             headerImg,
 
             // This is a new row: omitting an absent parent keeps the
             // original persisted NULL without inventing a nullable Event ID/relation.
-            ...(eventId !== undefined && eventId !== null ? {event: {id: eventId}} : {}),
+            ...(eventId !== undefined && eventId !== null ? {event: {id: canonicalUuid(eventId)}} : {}),
         });
         await listRepo.insert(list);
 
         // Empty input creates only the root. Supplied item IDs and values stay
         // with the controller's selection and share its parent/default transaction.
         if (items.length) {
-            const itemEntities = items.map(it => itemRepo.create({
-                id: it.id,
+            const itemEntities = items.map(item => itemRepo.create({
+                id: item.id === undefined ? generateUniqueId() : item.id,
                 entity: {id: listId},
-                title: it.title,
-                description: it.description,
-                maxAssignees: it.maxAssignees,
-                requiredByAll: it.requiredByAll,
-                pos: it.pos
+                title: item.title,
+                description: item.description,
+                maxAssignees: item.maxAssignees,
+                requiredByAll: item.requiredByAll,
+                pos: item.pos,
             }));
-            await itemRepo.save(itemEntities);
+
+            // Every initial item belongs to this new root; supplied IDs are creation candidates too.
+            await itemRepo.insert(itemEntities);
         }
 
         return listId;
@@ -120,7 +126,7 @@ export async function updatePackingListTitle(listId: string, title: string) {
 
 /** Delete the selected list on the feature operation's manager. */
 export async function deletePackingList(listId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    await manager.getRepository(PackingList).delete({id: listId});
+    await manager.getRepository(PackingList).delete({id: canonicalUuid(listId)});
 }
 
 /** Read the nullable root and parent on the default manager; callers choose missing-row and access outcomes. */
@@ -141,7 +147,7 @@ export async function updatePackingListDescription(listId: string, description: 
 /** Store only the controller-selected image reference in its supplied manager.
  * Filesystem validation/unlink and after-commit receipts belong to the image owner. */
 export async function updateHeaderImage(listId: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    await manager.getRepository(PackingList).update(listId, {headerImg});
+    await manager.getRepository(PackingList).update(canonicalUuid(listId), {headerImg});
 }
 
 /** Discover roots with the shared owner/administrator predicate used by personal visibility writes. */
@@ -165,13 +171,12 @@ export function getPackingParticipationQuery(profileId: string, manager: EntityM
     const query = manager.getRepository(PackingList).createQueryBuilder('list');
     if (!profileId) return query.where('0');
 
-    // Raw Profile and root FKs retain application identity rather than the
-    // stored collation's accent/PAD aliases. UUID casing remains equivalent.
+    // Canonical Profile/root FKs use ordinary equality without changing the assignment-based participation rule.
     return query
         .whereExists(manager.getRepository(PackingAssignment)
             .createQueryBuilder('ass')
-            .where(sqlUuidEqual('ass.entity_id', 'list.id'))
-            .andWhere(sqlUuidEqual('ass.profile_id', ':profileId'), {profileId})
+            .where('ass.entity_id = list.id')
+            .andWhere('ass.profile_id = :profileId', {profileId: canonicalUuid(profileId)})
         );
 }
 
@@ -182,16 +187,19 @@ export function getPackingParticipationQuery(profileId: string, manager: EntityM
 export async function createPackingItem(listId: string, item: Partial<PackingItem>, profileId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
     const repo = manager.getRepository(PackingItem);
     const entity = repo.create({
-        id: item.id,
-        entity: {id: listId},
+        id: item.id === undefined ? generateUniqueId() : canonicalUuid(item.id),
+        entity: {id: canonicalUuid(listId)},
         title: item.title,
         description: item.description,
         maxAssignees: item.maxAssignees,
         pos: item.pos,
         requiredByAll: item.requiredByAll,
-        profile: {id: profileId},
+        profile: {id: canonicalUuid(profileId)},
     });
-    await repo.save(entity);
+
+    // Controller-provided IDs are new candidates too. Preserve the original implicit transaction
+    // while allowing a primary-key collision to reject instead of overwriting an existing item.
+    await repo.createQueryBuilder().insert().values(entity).useTransaction(true).execute();
 }
 
 /** Persist the bulk collector's supported item fields and creator relation
@@ -200,16 +208,22 @@ export async function createPackingItem(listId: string, item: Partial<PackingIte
 export async function addPackingItems(listId: string, items: Partial<PackingItem>[], profileId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
     if (!items.length) return;
     const repo = manager.getRepository(PackingItem);
-    const entities = items.map(it => repo.create({
-        id: it.id,
-        entity: {id: listId},
-        title: it.title,
-        description: it.description,
-        maxAssignees: it.maxAssignees,
-        pos: it.pos,
-        profile: {id: profileId}
+    const rootId = canonicalUuid(listId);
+    const creatorId = canonicalUuid(profileId);
+
+    // Capture each UUID role and creation choice before entering an asynchronous transaction.
+    const entities = items.map(item => repo.create({
+        id: item.id === undefined ? generateUniqueId() : canonicalUuid(item.id),
+        entity: {id: rootId},
+        title: item.title,
+        description: item.description,
+        maxAssignees: item.maxAssignees,
+        pos: item.pos,
+        profile: {id: creatorId},
     }));
-    await repo.save(entities);
+
+    // Batch additions are create-only even when the caller supplied their candidate identities.
+    await repo.createQueryBuilder().insert().values(entities).useTransaction(true).execute();
 }
 
 /** Return nullable current item evidence through the caller's manager. Callers
@@ -235,23 +249,27 @@ export async function updatePackingItem(itemId: string, fields: Partial<PackingI
     if (Object.keys(updateData).length === 0) return;
 
     // Sparse field persistence deliberately leaves related assignments untouched.
-    const result = await repo.update(itemId, updateData);
+    const result = await repo.update(canonicalUuid(itemId), updateData);
     return result.affected === 1;
 }
 
 /** Delete the selected item directly; existing foreign-key cascades handle its
  * assignments. Authorization and root relationship checks belong to the controller. */
 export async function deletePackingItem(itemId: string, manager: EntityManager = AppDataSource.manager) {
-    await manager.getRepository(PackingItem).delete(itemId);
+    await manager.getRepository(PackingItem).delete(canonicalUuid(itemId));
 }
 
 /** Apply each supplied position only within the requested list. Direct callers
  * retain their partial-order writes; v1 supplies a complete reviewed order and
  * its existing transaction rather than making this DBAL own order policy. */
 export async function reorderPackingItems(listId: string, orders: any[], manager: EntityManager = AppDataSource.manager): Promise<void> {
+
+    // Malformed UUID input rejects before the first position write. Native write
+    // failures retain this direct helper's existing partial-order semantics.
+    orders = orders.map(order => ({...order, itemId: canonicalUuid(order.itemId)}));
     const repo = manager.getRepository(PackingItem);
     for (const order of orders) {
-        await repo.update({id: order.itemId, entity: preparedRootReference(listId)}, {pos: order.position});
+        await repo.update({id: canonicalUuid(order.itemId), entity: preparedRootReference(listId)}, {pos: order.position});
     }
 }
 
@@ -259,8 +277,7 @@ export async function reorderPackingItems(listId: string, orders: any[], manager
 export async function getPackingItems(listId: string): Promise<(PackingItem & ItemAssignmentCount)[]> {
     const repo = AppDataSource.getRepository(PackingItem);
 
-    // The Root was already loaded by the caller. Keep physical FK candidates
-    // and reject broad CI aliases before either items or occupancy are visible.
+    // The caller already loaded the Root. Apply the same canonical FK scope to both items and occupancy loading.
     const entities = await repo.createQueryBuilder('item').setFindOptions({
         where: {entity: preparedRootReference(listId)}, relations: {profile: true}, order: {pos: 'ASC'},
     }).loadRelationIdAndMap('item.assignments', 'item.assignments', 'assignment', query =>
@@ -396,12 +413,12 @@ export async function deletePackingAssignment(assignId: string, manager: EntityM
 
 /** Store the admitted Everyone flag only; feature interpretation and existing assignment retention stay with callers. */
 export async function togglePackingItemRequiredByAll(itemId: string, flag: boolean) {
-    await AppDataSource.getRepository(PackingItem).update(itemId, {requiredByAll: flag});
+    await AppDataSource.getRepository(PackingItem).update(canonicalUuid(itemId), {requiredByAll: flag});
 }
 
 /** Persist only the normalized fields supplied by the controller in its existing transaction. */
 export async function updatePackingListProperties(id: string, patch: BasicEntityPropertyPatch, manager: EntityManager): Promise<void> {
-    await manager.getRepository(PackingList).update(id, patch);
+    await manager.getRepository(PackingList).update(canonicalUuid(id), patch);
 }
 
 /** Read the root and parent through the caller's snapshot/transaction, without choosing an access policy. */

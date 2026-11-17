@@ -43,7 +43,7 @@ import {isIncompletePermissionSource, loadCompiledPermissionSources} from '../re
 import settings from '../../settings';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
 import {readCompiledPermissionSources} from '../../database/services/PermissionSourceService';
-import {sameUuid} from '../../lib/identity/uuid';
+import {sameUuid} from '../../../../common/lib/uuid';
 import {createHourlyJob} from '../../lib/jobs';
 import {createPermissionPolicyCache, readPermissionCache} from '../reading/cache';
 import {authorizePermissionQuery} from '../reading/query';

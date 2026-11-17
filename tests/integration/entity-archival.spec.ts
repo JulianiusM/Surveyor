@@ -5,6 +5,7 @@
  * file fixtures verify byte/reference retention; direct controller/feature callers do not claim HTTP/browser
  * behavior or whole-workflow atomicity beyond their actual transactions.
  */
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {OverviewVisibilityResultContract} from '../../src/types/shared/ApiSchemas';
 import type {OverviewCollection} from '../../src/types/server/UserTypes';
 import type {EntityArchivalCountPrimaryLockWaitersInfo} from '../../src/types/tests/TestDomainTypes';
@@ -657,7 +658,7 @@ describe('authoritative archival and personal overview visibility', () => {
         await fs.writeFile(proofPath, '%PDF-1.4 archival proof');
         await fs.writeFile(headerPath, 'archival header fixture');
         await eventService.updateHeaderImage(event.id, headerPath);
-        const pool = await AppDataSource.getRepository(EventInvoicePool).save({
+        const pool = await AppDataSource.getRepository(EventInvoicePool).save({id: generateUniqueId(),
             event: {id: event.id}, name: 'Closed shared costs', status: 'CLOSED', totalAmount: 25, invoiceAmount: 25,
         });
         const invoice = await AppDataSource.getRepository(EventInvoice).save({

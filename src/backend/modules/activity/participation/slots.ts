@@ -41,7 +41,8 @@ import {invalidateGeneratedRecommendations} from '../../database/services/Activi
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
 import {fromISOtoLocal} from '../../lib/calendar';
-import {generateUniqueId, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 
 /** Check self-assignment scope and optional role eligibility before removal exits.
  * Assign requests additionally require registration when configured; existing

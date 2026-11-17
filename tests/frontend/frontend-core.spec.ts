@@ -19,7 +19,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {MetadataDraft} from '../../src/frontend/composables/entity/metadataDraft';
-import {readPacked, writePacked} from '../../src/frontend/features/packing/packed';
+import {capturePackedKeys, packedStorageKey, readPacked, writePacked} from '../../src/frontend/features/packing/packed';
 import {FrontendApi} from '../../src/frontend/app/transport/api';
 import {ApiFailure} from '../../src/frontend/app/transport/errors';
 import {InvalidInputError} from '../../src/frontend/app/transport/errors';
@@ -873,6 +873,78 @@ describe('identity, refresh and local state boundaries', () => {
         expect(writePacked(undefined, listId, itemId, true)).toBe(false);
         expect(writePacked({setItem: () => { throw new Error('blocked'); }, removeItem: vi.fn()}, listId, itemId, true)).toBe(false);
         expect(writePacked({setItem: vi.fn(), removeItem: () => { throw new Error('blocked'); }}, listId, itemId, false)).toBe(false);
+    });
+
+    /**
+     * Keep saved mixed-case UUID aliases through read-only capture, then address the same preference
+     * through an explicit unchecked edit. Unknown storage remains byte-for-byte outside that edit.
+     */
+    it('reads historic Packed UUID aliases and retires them on an explicit edit without revival', () => {
+        const list = 'a1234567-b89c-4def-a123-456789abcdef';
+        const item = 'b1234567-b89c-4def-a123-456789abcdef';
+        const alias = `packed_${list.toUpperCase()}_${item.toUpperCase()}`;
+        const unknown = 'packed_unclassified_keep_this';
+        const values = new Map([[alias, '1'], [unknown, 'private-value']]);
+        const storage = {
+
+            /** Report the current simulated browser extent for each deliberate scope capture. */
+            get length() { return values.size; },
+            key: vi.fn((index: number) => [...values.keys()][index] ?? null),
+            getItem: (key: string) => values.get(key) ?? null,
+            setItem: (key: string, value: string) => { values.set(key, value); },
+            removeItem: (key: string) => { values.delete(key); },
+        };
+
+        // Multiple item reads share one captured key extent instead of rescanning browser storage.
+        const snapshot = capturePackedKeys(storage, list);
+        expect(readPacked(storage, list, item, snapshot)).toEqual({packed: true, available: true});
+        expect(readPacked(storage, list.toUpperCase(), item, snapshot)).toEqual({packed: true, available: true});
+        expect(storage.key).toHaveBeenCalledTimes(2);
+        expect(values.get(alias)).toBe('1');
+        expect(writePacked(storage, list, item, false, snapshot)).toBe(true);
+        expect([...values]).toEqual([[unknown, 'private-value']]);
+        expect(readPacked(storage, list, item, capturePackedKeys(storage, list))).toEqual({packed: false, available: true});
+    });
+
+    /**
+     * Treat contradictory saved aliases as unavailable evidence, retaining both until a deliberate
+     * edit resolves the preference. A partial alias-removal failure remains a failed write for Retry.
+     */
+    it('preserves conflicting Packed evidence and reports partial alias cleanup failures', () => {
+        const list = 'a1234567-b89c-4def-a123-456789abcdef';
+        const item = 'b1234567-b89c-4def-a123-456789abcdef';
+        const canonical = packedStorageKey(list, item);
+        const alias = `packed_${list.toUpperCase()}_${item.toUpperCase()}`;
+        const values = new Map([[canonical, '1'], [alias, '0']]);
+        let blocked = true;
+        const storage = {
+
+            /** Supply actual remaining keys after a partial write rather than manufacturing rollback. */
+            get length() { return values.size; },
+            key: (index: number) => [...values.keys()][index] ?? null,
+            getItem: (key: string) => values.get(key) ?? null,
+            setItem: (key: string, value: string) => { values.set(key, value); },
+            removeItem: (key: string) => {
+                if (blocked && key === alias) throw new Error('Alias removal blocked');
+                values.delete(key);
+            },
+        };
+        const snapshot = capturePackedKeys(storage, list);
+        expect(readPacked(storage, list, item, snapshot)).toEqual({packed: false, available: false});
+        expect([...values]).toEqual([[canonical, '1'], [alias, '0']]);
+
+        // A failed explicit uncheck keeps the surviving evidence and cannot claim durable success.
+        expect(writePacked(storage, list, item, false, snapshot)).toBe(false);
+        expect(values.has(canonical)).toBe(false);
+        expect(values.get(alias)).toBe('0');
+        blocked = false;
+        expect(writePacked(storage, list, item, false, snapshot)).toBe(true);
+        expect(values.size).toBe(0);
+        const unavailable = capturePackedKeys({length: 1, key: () => { throw new Error('Enumeration blocked'); },
+            getItem: storage.getItem}, list);
+        expect(readPacked(storage, list, item, unavailable)).toEqual({packed: false, available: false});
+        expect(writePacked(storage, list, item, true, unavailable)).toBe(false);
+        expect(values.size).toBe(0);
     });
 
     it('suppresses obsolete/confirmed-denial polling and honors server retry delay', () => {

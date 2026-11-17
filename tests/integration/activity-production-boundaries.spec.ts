@@ -16,6 +16,7 @@ import {applyRecommendations, updateRecommendations} from '../../src/backend/mod
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {
     ActivityPlanStayRequirement,
 } from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
@@ -80,8 +81,10 @@ describe('Activity production boundaries',
             const planId = await createEventActivityPlan(owner.id, eventId);
             const [first, second] = await activityService.getActivitySlotsFlat(planId);
             const repository = AppDataSource.getRepository(ActivityAssignmentRecommendation);
-            const legacy = await repository.save(repository.create({entity: {id: planId}, item: {id: second.id}, sourceItem: {id: first.id},
-                profile: {id: owner.id}, operation: 'REASSIGN', status: 'PENDING', manual: true}));
+            const candidate = repository.create({id: generateUniqueId(), entity: {id: planId}, item: {id: second.id}, sourceItem: {id: first.id},
+                profile: {id: owner.id}, operation: 'REASSIGN', status: 'PENDING', manual: true});
+            await repository.insert(candidate);
+            const legacy = await repository.findOneByOrFail({id: candidate.id});
 
             // Own a real runner for the schema reversal/upgrade exercise and retain restoration plus release in the following finally.
             const runner = AppDataSource.createQueryRunner();
@@ -195,8 +198,10 @@ describe('Activity production boundaries',
             const [first, second] = await activityService.getActivitySlotsFlat(planId);
             await assignActivitySlot(first.id, person.id);
             const repository = AppDataSource.getRepository(ActivityAssignmentRecommendation);
-            const legacy = await repository.save(repository.create({entity: {id: planId}, item: {id: second.id}, sourceItem: {id: first.id},
-                profile: {id: person.id}, operation: 'REASSIGN', status: 'APPROVED', manual: true}));
+            const candidate = repository.create({id: generateUniqueId(), entity: {id: planId}, item: {id: second.id}, sourceItem: {id: first.id},
+                profile: {id: person.id}, operation: 'REASSIGN', status: 'APPROVED', manual: true});
+            await repository.insert(candidate);
+            const legacy = await repository.findOneByOrFail({id: candidate.id});
 
             // Establish that the saved legacy move is unresolved, then require refusal with its actual source assignment intact.
             expect(legacy.pairingKnown).toBe(false);

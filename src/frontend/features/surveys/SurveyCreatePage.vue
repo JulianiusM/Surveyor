@@ -12,6 +12,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {SurveyCreateInputContract, SurveyCreatedContract} from '../../../types/shared/ApiSchemas';
 import type {SurveyCreationRow} from '../../../types/browser/FrontendSurveyTypes';
 import type {SurveysCreation as Creation} from '../../../types/browser/FrontendComponentTypes';
@@ -42,7 +43,7 @@ const context = useFrontend();
 const {messages} = context;
 const api = useSurveysApi(context);
 const route = useRoute();
-const sourceId = computed(() => typeof route.params.surveyId === 'string' ? route.params.surveyId.toLowerCase() : null);
+const sourceId = computed(() => typeof route.params.surveyId === 'string' ? uuidKey(route.params.surveyId) : null);
 const fields = reactive({title: '', description: ''});
 const rows = ref<SurveyCreationRow[]>([]);
 let rowKey = 0;

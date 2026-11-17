@@ -13,6 +13,7 @@
  */
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import {computed, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
@@ -42,7 +43,7 @@ const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
 const route = useRoute();
-const eventId = computed(() => String(route.params.eventId).toLowerCase());
+const eventId = computed(() => uuidKey(String(route.params.eventId)));
 const admin = computed(() => resourceRouteIntent(route) === 'admin');
 const key = computed(() => eventKeys.detail(context.session.value?.context, eventId.value, admin.value));
 const section = useEventSection(key, readEvent, computed(() => true));

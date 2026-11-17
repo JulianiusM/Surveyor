@@ -540,3 +540,17 @@ export interface PackingPackedRead {
     packed: boolean;
     available: boolean;
 }
+
+/**
+ * Retain one finite inventory of existing Packed aliases for the admitted list scope.
+ * The index contains only recognized UUID list/item keys; unknown local storage remains outside
+ * this feature. An incomplete inventory cannot establish a safe read or explicit alias cleanup.
+ */
+export interface PackingPackedKeySnapshot {
+    listId: string;
+    aliases: ReadonlyMap<string, readonly string[]>;
+    available: boolean;
+}
+
+/** Supply browser storage enumeration without requiring writers in the read-only snapshot operation. */
+export type PackingPackedStorageReader = Pick<Storage, 'getItem' | 'key' | 'length'>;

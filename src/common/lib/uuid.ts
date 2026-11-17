@@ -15,25 +15,15 @@
  */
 
 /**
- * Owns the server's shared UUID spelling, comparison, indexing and reference-order semantics.
- * Database and feature callers use one exact shape to fold UUID case while retaining opaque identifiers
- * and each source row's physical key spelling. Partial reference sequences preserve multiplicity;
- * complete reordering adds a uniqueness requirement. UUID generation supplies a candidate only, and
- * none of these operations validates actor control, proves source existence or rewrites a stored key.
+ * Owns the application's shared UUID spelling, comparison, indexing and reference-order semantics.
+ * Browser, database and feature callers use one exact shape to fold UUID case while retaining opaque identifiers.
+ * Live UUID persistence uses canonical strings; comparison helpers do not mutate supplied rows.
+ * Partial reference sequences preserve multiplicity;
+ * complete reordering adds a uniqueness requirement. These operations do not validate actor control,
+ * prove source existence or rewrite a stored key.
  */
 
-import type {UuidIdentitySelector, UtilityIdentityRow} from '../../../../types/shared/UtilityTypes';
-import {v4 as uuidv4} from 'uuid';
-
-/**
- * Generate one UUID-v4 value through the existing UUID library.
- * Return its ordinary string representation without querying or reserving a database identity.
- * Callers own storage constraints and whether a newly generated identifier is appropriate for their
- * operation; generation does not establish an existing resource or actor's authority over one.
- */
-export function generateUniqueId() {
-    return uuidv4();
-}
+import type {UuidIdentitySelector, UtilityIdentityRow} from '../../types/shared/UtilityTypes';
 
 // This classifies the spelling for identity comparison; request admission owns
 // UUID validity. Do not impose version bits or reinterpret non-UUID/opaque text.
@@ -57,11 +47,22 @@ export function isUuidIdentity(value: unknown): value is string {
 /**
  * Return the case-insensitive logical key only when id has the shared UUID spelling.
  * Lowercase recognized UUIDs, otherwise retain the original opaque text exactly, without trimming or
- * coercion. This is a comparison/index key rather than a replacement physical primary key: persistence
- * and presentation callers must keep the stored spelling supplied by their actual source owner.
+ * coercion. This permissive comparison key also supports retained mixed identity evidence; callers
+ * admitting a real UUID for persistence use canonicalUuid so malformed values cannot become write keys.
  */
 export function uuidKey(id: string): string {
     return isUuidIdentity(id) ? id.toLowerCase() : id;
+}
+
+/**
+ * Admit a complete UUID identity and return its canonical lowercase persistence spelling.
+ * Reject malformed and nonstring values without trimming, coercion or a UUID-version restriction.
+ * Request schemas retain their existing validity rules; this shared boundary supplies canonical IDs
+ * to ORM operations and browser identity keys without interpreting opaque tokens or proving authority.
+ */
+export function canonicalUuid(value: unknown): string {
+    if (!isUuidIdentity(value)) throw new TypeError('A complete UUID identity is required');
+    return uuidKey(value);
 }
 
 /**

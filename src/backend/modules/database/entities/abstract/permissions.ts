@@ -7,6 +7,7 @@
  * and row identities; locked DBAL operations validate referenced roots and feature owners decide authority.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Column} from 'typeorm';
 import type {EntityType} from '../../../../../types/shared/UtilityTypes';
 import type {StoredCanonicalPolicyDocument} from '../../../../../types/server/PermissionTypes';
@@ -42,6 +43,6 @@ export abstract class PermissionResourceRecord extends UuidBase {
     @Column('varchar', {name: 'resource_type', length: 32})
     resourceType!: EntityType;
 
-    @Column('char', {name: 'resource_id', length: 36})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'resource_id'})
     resourceId!: string;
 }

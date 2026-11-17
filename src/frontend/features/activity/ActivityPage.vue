@@ -14,6 +14,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {ActivityOrderInputContract, ActivitySlotViewContract, ActivityViewContract} from '../../../types/shared/ApiSchemas';
 import type {ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField} from '../../../types/browser/FrontendActivityTypes';
 
@@ -51,7 +52,7 @@ const route = useRoute();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);
-const planId = computed(() => String(route.params.planId).toLowerCase());
+const planId = computed(() => uuidKey(String(route.params.planId)));
 const windowStart = ref(typeof route.query.windowStart === 'string' ? route.query.windowStart : '');
 const key = computed(() => windowStart.value
     ? [...activityKeys.detail(context.session.value?.context, planId.value), {windowStart: windowStart.value}]

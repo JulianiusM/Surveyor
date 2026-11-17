@@ -20,6 +20,7 @@
  * lossless conversion/coherent cutover is separately authorized. Feature operations interpret grants.
  */
 
+import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
 import {Column, Entity, Unique} from 'typeorm';
 import type {CombEntityType} from '../../../../../types/shared/UtilityTypes';
 import {NumericProfileBase} from '../abstract/profiles';
@@ -35,7 +36,7 @@ export class EntityAdminAssignment extends NumericProfileBase {
     @Column("varchar", {name: "entity_type", length: 32})
     entityType!: CombEntityType;
 
-    @Column("char", {name: "entity_id", length: 36})
+    @Column({...UUID_COLUMN_OPTIONS, name: 'entity_id'})
     entityId!: string;
 
     @Column("int", {name: "perms", unsigned: true, default: 0})

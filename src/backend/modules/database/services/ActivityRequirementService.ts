@@ -35,8 +35,7 @@ import {ActivityPlan} from '../entities/activity/ActivityPlan';
 import {ActivityPlanRequirement} from '../entities/activity/ActivityPlanRequirement';
 import {ActivityPlanRequirementOverride} from '../entities/activity/ActivityPlanRequirementOverride';
 import {ActivityPlanStayRequirement} from '../entities/activity/ActivityPlanStayRequirement';
-import {sameUuid} from '../../lib/identity/uuid';
-import {sqlUuidEqual} from '../utils/textComparison';
+import {canonicalUuid, sameUuid} from '../../../../common/lib/uuid';
 import {preparedRootReference} from './EntityLifecycleService';
 
 
@@ -120,14 +119,13 @@ export async function getRequirementConfiguration(
         take: 1,
     })
 
-        // Keep optional collections in LEFT JOIN conditions. Native FK joins
-        // remain index candidates; their logical guards exclude retained aliases
-        // without requiring a role/override or changing the settings projection.
+        // Keep optional collections in LEFT JOIN conditions. Canonical FK equality preserves optional
+        // requirements/overrides without requiring either collection or changing the settings projection.
         .leftJoinAndSelect('plan.activityPlanRequirements', 'requirements',
-            sqlUuidEqual('requirements.entity_id', 'plan.id'))
+            'requirements.entity_id = plan.id')
         .leftJoinAndSelect('requirements.role', 'requirementRole')
         .leftJoinAndSelect('plan.activityPlanRequirementOverrides', 'overrides',
-            sqlUuidEqual('overrides.entity_id', 'plan.id'))
+            'overrides.entity_id = plan.id')
         .leftJoinAndSelect('overrides.role', 'overrideRole')
         .leftJoinAndSelect('overrides.profile', 'profile')
         .getOne();
@@ -160,6 +158,9 @@ export async function getRequirementConfiguration(
  * calling feature and no additional locks or business defaults are introduced here. */
 export async function replaceRoleRequirements(planId: string, requirements: RoleRequirementInput[]): Promise<void> {
 
+    // Admit the scope before clearing its collection, even for an empty replacement.
+    planId = canonicalUuid(planId);
+
     /** Delete and recreate only this plan's role requirement rows atomically. */
     await AppDataSource.transaction(async (manager) => {
 
@@ -172,7 +173,7 @@ export async function replaceRoleRequirements(planId: string, requirements: Role
         // Preserve the feature-supplied role IDs and required-shift values.
         const rows = requirements.map((req) =>
             repo.create({
-                entity: {id: planId},
+                entity: {id: canonicalUuid(planId)},
                 role: {id: req.roleId},
                 requiredShifts: req.requiredShifts,
             })
@@ -186,12 +187,17 @@ export async function replaceRoleRequirements(planId: string, requirements: Role
  * validation and the separately scoped requirement workflow remain unchanged. */
 export async function replaceRequirementOverrides(planId: string, overrides: RequirementOverrideInput[]): Promise<void> {
 
+    // Capture every supplied Profile UUID before DELETE so failed admission cannot
+    // leave partial replacement work on an enclosing caller-owned manager.
+    planId = canonicalUuid(planId);
+    overrides = overrides.map(override => ({...override, profileId: canonicalUuid(override.profileId)}));
+
     /** Clear and recreate only the selected plan's override collection. */
     await AppDataSource.transaction(async (manager) => {
 
         // Empty input intentionally commits the deletion without creating rows.
         const repo = manager.getRepository(ActivityPlanRequirementOverride);
-        await repo.delete({entity: {id: planId}});
+        await repo.delete({entity: {id: canonicalUuid(planId)}});
 
         if (!overrides.length) return;
 
@@ -199,9 +205,9 @@ export async function replaceRequirementOverrides(planId: string, overrides: Req
         const rows = overrides.map((override) =>
             repo.create({
                 id: override.id,
-                entity: {id: planId},
+                entity: {id: canonicalUuid(planId)},
                 role: override.roleId ? {id: override.roleId} : undefined,
-                profile: {id: override.profileId ?? ''},
+                profile: {id: canonicalUuid(override.profileId)},
                 requiredShifts: override.requiredShifts,
             })
         );
@@ -221,6 +227,11 @@ export async function replaceRequirements(
     manager?: EntityManager,
     stayReplacementThrough?: number,
 ): Promise<void> {
+
+    // Admit the entire finite UUID scope before any collection is cleared. Numeric
+    // role/override IDs and saved settings retain their existing representation.
+    planId = canonicalUuid(planId);
+    overrides = overrides.map(override => ({...override, profileId: canonicalUuid(override.profileId)}));
 
     // The calling feature supplies validated, reconciled rows under its plan lock. This callback
     // only maps those rows to persistence and participates in that same transaction.
@@ -265,13 +276,13 @@ export async function replaceRequirements(
         // Replace active inputs in their existing sequential order. An explicit
         // duration boundary retains values outside a shortened saved plan; the
         // feature supplied that boundary while holding its operation lock.
-        await roleRepo.delete({entity: {id: planId}});
-        await overrideRepo.delete({entity: {id: planId}});
-        await stayRepo.delete({entity: {id: planId},
+        await roleRepo.delete({entity: {id: canonicalUuid(planId)}});
+        await overrideRepo.delete({entity: {id: canonicalUuid(planId)}});
+        await stayRepo.delete({entity: {id: canonicalUuid(planId)},
             ...(stayReplacementThrough === undefined ? {} : {stayDays: LessThanOrEqual(stayReplacementThrough)})});
 
         if (Object.keys(planPatch).length) {
-            await planRepo.update({id: planId}, planPatch);
+            await planRepo.update({id: canonicalUuid(planId)}, planPatch);
         }
 
         // Empty active sets retain their deletion, while saved durations outside
@@ -279,7 +290,7 @@ export async function replaceRequirements(
         if (roleRequirements.length) {
             const roleRows = roleRequirements.map((req) =>
                 roleRepo.create({
-                    entity: {id: planId},
+                    entity: {id: canonicalUuid(planId)},
                     role: {id: req.roleId},
                     requiredShifts: req.requiredShifts,
                 })
@@ -291,9 +302,9 @@ export async function replaceRequirements(
             const overrideRows = overrides.map((override) =>
                 overrideRepo.create({
                     id: override.id,
-                    entity: {id: planId},
+                    entity: {id: canonicalUuid(planId)},
                     role: override.roleId ? {id: override.roleId} : undefined,
-                    profile: {id: override.profileId ?? ''},
+                    profile: {id: canonicalUuid(override.profileId)},
                     requiredShifts: override.requiredShifts,
                 })
             );
@@ -303,7 +314,7 @@ export async function replaceRequirements(
         if (stayRequirements.length) {
             const stayRows = stayRequirements.map((requirement) =>
                 stayRepo.create({
-                    entity: {id: planId},
+                    entity: {id: canonicalUuid(planId)},
                     stayDays: requirement.stayDays,
                     requiredShifts: requirement.requiredShifts,
                 })

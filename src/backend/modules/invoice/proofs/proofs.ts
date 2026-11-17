@@ -40,7 +40,7 @@ import {uploadFileMedia} from '../../../../common/lib/fileMedia';
 import {
     invoiceProofReconciliationActions, prepareProofReconciliationManifest, prepareProofRecoveryDays,
 } from '../operations/requests';
-import {generateUniqueId} from '../../lib/identity/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 
 // One process owns uploads and maintenance in the recorded deployment model.
 // A boot identity distinguishes abandoned work after a crash without an unsafe

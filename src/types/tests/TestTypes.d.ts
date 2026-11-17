@@ -1,9 +1,11 @@
 /**
- * Owns small row projections and generic callback signatures shared only by test infrastructure.
+ * Owns small row projections, generic callbacks and private run-input contracts shared only by test infrastructure.
  * Identifier/name/title rows describe selected observations, while callback parameters/results preserve the consuming fixture's own types.
  * These declarations implement no scheduling, persistence, cancellation or expected-value calculation.
  * Feature-specific wire fixtures reference their generated application contracts in the other test declaration owners rather than expanding this file into a competing application model.
  */
+
+import type {Settings} from '../server/SettingsTypes';
 
 /**
  * Select a fixture record's identifier and visible title for assertions or created-resource lookup.
@@ -71,3 +73,33 @@ export type TestOptionalValueCallback<Value, Result> = (value?: Value) => Result
  * This declaration changes no receiver binding, promise identity or operation lifetime; the executable wrapper owns those details.
  */
 export type TestRestCallback<Arguments extends unknown[], Result> = (...values: Arguments) => Result;
+
+/** Identify an existing fixture account role; this label grants no database privileges. */
+export type TestDatabaseRole = 'normal' | 'ddl';
+
+/** Bind a test-only role to its complete credential pair without defining application settings. */
+export interface TestDatabaseCredentials {
+    readonly user: string;
+    readonly password: string;
+}
+
+/** Identify the one externally verified disposable target admitted for the fixture run. */
+export interface TestDatabaseTarget {
+    readonly type: Settings['dbType'];
+    readonly host: string;
+    readonly port: string;
+    readonly database: string;
+}
+
+/**
+ * Root-owned private run input selecting existing DDL credentials for exact fixture files only.
+ * Runtime admission verifies configuration agreement; these declarations prove no container ownership or privilege.
+ */
+export interface TestDatabaseDdlManifest {
+    readonly version: 1;
+    readonly repository: string;
+    readonly target: Readonly<TestDatabaseTarget>;
+    readonly normal: Readonly<TestDatabaseCredentials>;
+    readonly ddl: Readonly<TestDatabaseCredentials>;
+    readonly files: readonly string[];
+}

@@ -11,7 +11,7 @@ import type {PermissionQuerySourceOrigin, PermissionCompiledSourceKind, Permissi
 import {deserialize, serialize} from 'node:v8';
 import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 
-import {UUID_IDENTITY_PATTERN} from '../../lib/identity/uuid';
+import {UUID_IDENTITY_PATTERN} from '../../../../common/lib/uuid';
 import {AppDataSource} from '../dataSource';
 import {Event} from '../entities/event/Event';
 import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
@@ -20,9 +20,8 @@ import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {getRootEventColumn, getRootRepository} from './EntityLifecycleService';
-import {getEventParticipationQuery, getEventRegistrationSourceQuery} from './EventService';
-import {getProfileIdentityQuery} from './UserService';
-import {sqlTextEqual, sqlUuidCandidate, sqlUuidEqual, sqlUuidKey} from '../utils/textComparison';
+import {getEventParticipationQuery} from './EventService';
+import {sqlTextEqual} from '../utils/textComparison';
 import {composedSubquery} from './QueryCompositionService';
 import {encodePermissionIdentifier, permissionPolicySqlWord} from '../utils/permissionPolicyEncoding';
 
@@ -103,29 +102,6 @@ function constrainCandidates(query: SelectQueryBuilder<ObjectLiteral>, candidate
     query.innerJoin(composedSubquery(query, candidates, 'candidate'), 'permissionCandidates', `permissionCandidates.id = ${key}`);
 }
 
-/** Refuse competing physical root spellings only in the actual candidate and associated-Event scope. */
-function rootIdentityProbes(manager: EntityManager, type: PermissionResourceType,
-    candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral>[] {
-    const roots = getRootRepository(manager, type).createQueryBuilder('selectedRoot').select('1');
-    constrainCandidates(roots, candidates, 'selectedRoot.id');
-    const companions = getRootRepository(manager, type).createQueryBuilder('companionRoot').select('1');
-    companions.where(sqlUuidEqual('companionRoot.id', 'selectedRoot.id'))
-        .andWhere(`NOT ${sqlTextEqual('companionRoot.id', 'selectedRoot.id')}`);
-    const probes = [roots.andWhere(exists(roots, companions, 'rootAmbiguity')).limit(1)];
-
-    const eventColumn = getRootEventColumn(manager, type);
-    if (!eventColumn) return probes;
-    const children = getRootRepository(manager, type).createQueryBuilder('selectedChild').select('1');
-    constrainCandidates(children, candidates, 'selectedChild.id');
-    const events = manager.getRepository(Event).createQueryBuilder('associatedEvent').select('COUNT(*)');
-    events.where(sqlUuidEqual('associatedEvent.id', `selectedChild.${manager.dataSource.driver.escape(eventColumn)}`));
-
-    // Count only Events at this real relationship. An unrelated duplicate must
-    // never fail a healthy scope, while an owner shortcut cannot select a survivor.
-    probes.push(children.andWhere(`${composedSubquery(children, events, 'eventAmbiguity')} > 1`).limit(1));
-    return probes;
-}
-
 /** Read real source-module participation without duplicating its relationship registry. */
 function participant(facts: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager,
     id: string | null, recipient: PermissionRecipient, prefix: string): string {
@@ -148,11 +124,11 @@ function decisionRelation(manager: EntityManager, selection: PermissionQuerySele
     const query = manager.createQueryBuilder().select('selectedScopeKeys.sourceKey', 'sourceKey');
     if (kind === 'personal') {
         query.from(PermissionPersonalPolicy, 'p')
-            .where(sqlUuidCandidate('p.profile_id', ':decisionProfile'), {decisionProfile: selection.recipient.profileId});
+            .where("(p.profile_id = :decisionProfile)", {decisionProfile: selection.recipient.profileId});
     } else if (kind === 'group') {
         query.from(PermissionGroup, 'p')
             .innerJoin(PermissionGroupMember, 'm', 'm.group_id = p.id')
-            .where(sqlUuidCandidate('m.profile_id', ':decisionProfile'), {decisionProfile: selection.recipient.profileId});
+            .where("(m.profile_id = :decisionProfile)", {decisionProfile: selection.recipient.profileId});
     } else {
         query.from(PermissionAudiencePolicy, 'p');
     }
@@ -186,7 +162,7 @@ function attachDecisionRelations(facts: SelectQueryBuilder<ObjectLiteral>, manag
         if (!relation) continue;
         const alias = `${origin}_${kind}`;
         facts.leftJoin(composedSubquery(facts, relation, alias), alias,
-            `${alias}.sourceKey = ${sqlUuidKey(id)} AND ${alias}.wordIndex = requestedWord.wordIndex`);
+            `${alias}.sourceKey = ${id} AND ${alias}.wordIndex = requestedWord.wordIndex`);
         families.set(kind, alias);
     }
 
@@ -224,7 +200,7 @@ function attachAcceptedPairs(facts: SelectQueryBuilder<ObjectLiteral>, manager: 
             .addSelect(`BIT_OR(CASE selectedWord.wordIndex ${words.join(' ')} ELSE 0 END)`, 'accepted')
             .groupBy('selectedScopeKeys.sourceKey').addGroupBy('selectedWord.wordIndex');
         facts.leftJoin(composedSubquery(facts, accepted, 'accepted'), 'acceptedWords',
-            `acceptedWords.sourceKey = ${sqlUuidKey('r.id')} AND acceptedWords.wordIndex = requestedWord.wordIndex`);
+            `acceptedWords.sourceKey = r.id AND acceptedWords.wordIndex = requestedWord.wordIndex`);
     }
     facts.addSelect(hasEvent ? 'COALESCE(acceptedWords.accepted, 0)' : '0', 'accepted');
 }
@@ -241,14 +217,14 @@ function buildPermissionQueryFacts(manager: EntityManager, selection: Permission
         .addSelect('requestedWord.required', 'required').addSelect('requestedWord.eventApplicable', 'eventApplicable')
         .addSelect('requestedWord.mandatory', 'mandatoryPairs');
     const eventColumn = getRootEventColumn(manager, selection.resourceType);
-    if (eventColumn) facts.leftJoin(Event, event, sqlUuidEqual(`${event}.id`, `${root}.${manager.dataSource.driver.escape(eventColumn)}`));
+    if (eventColumn) facts.leftJoin(Event, event, `(${event}.id = ${root}.${manager.dataSource.driver.escape(eventColumn)})`);
     const hasEvent = eventColumn ? `${event}.id IS NOT NULL` : '0';
-    const eventIdentity = eventColumn ? sqlUuidEqual(`${root}.${manager.dataSource.driver.escape(eventColumn)}`, `${event}.id`) : '0';
+    const eventIdentity = eventColumn ? `(${root}.${manager.dataSource.driver.escape(eventColumn)} = ${event}.id)` : '0';
     facts.addSelect(booleanWord(eventColumn ? `(${root}.${manager.dataSource.driver.escape(eventColumn)} IS NULL OR (${hasEvent} AND ${eventIdentity}))` : '1'), 'complete');
-    facts.addSelect(booleanWord(selection.recipient.profileId ? sqlUuidEqual(`${root}.owner_id`, `:${prefix}_recipient`) : '0'), 'owner')
+    facts.addSelect(booleanWord(selection.recipient.profileId ? `(${root}.owner_id = :${prefix}_recipient)` : '0'), 'owner')
         .setParameter(`${prefix}_recipient`, selection.recipient.profileId);
     facts.addSelect(booleanWord(eventColumn && selection.recipient.profileId
-        ? sqlUuidEqual(`${event}.owner_id`, `:${prefix}_recipient`) : '0'), 'eventOwner');
+        ? `(${event}.owner_id = :${prefix}_recipient)` : '0'), 'eventOwner');
     facts.addSelect(booleanWord(eventColumn ? participant(facts, manager, `${event}.id`, selection.recipient, prefix) : '0'), 'eventParticipant');
     facts.addSelect(booleanWord(participant(facts, manager, selection.resourceType === 'event' ? `${root}.id` : eventColumn ? `${event}.id` : null,
         selection.recipient, prefix)), 'rootParticipant');
@@ -279,36 +255,20 @@ function constrainIntegrityScope(manager: EntityManager, query: SelectQueryBuild
     }
     query.andWhere(`${policy}.resource_type = :integrityType`, {integrityType: sourceType})
         .innerJoin(composedSubquery(query, keys, 'scopeKeys'), 'selectedScopeKeys',
-            sqlUuidCandidate(`${policy}.resource_id`, 'CONVERT(selectedScopeKeys.sourceKey USING utf8mb4)'));
+            `${policy}.resource_id = selectedScopeKeys.sourceKey`);
 }
 
-/** Join each logical UUID source identity once, preserving case-equivalent values.
- * A correlated positive EXISTS can cache under a broader physical collation than the application's
- * candidate rule. A flat relation also exposes the existing resource lookup index to the optimizer. */
+/** Join each canonical UUID source once using the existing resource lookup index. */
 function integrityLogicalSourceKeys(manager: EntityManager, type: PermissionResourceType, sourceType: PermissionResourceType,
     candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> | null {
     const roots = getRootRepository(manager, type).createQueryBuilder('scopeRoot');
     const key = integritySourceKey(manager, type, sourceType, 'scopeRoot');
     if (!key) return null;
-    roots.select(sqlUuidKey(key), 'sourceKey').distinct(true);
+    roots.select(key, 'sourceKey').distinct(true);
 
-    // Repeated children may refer to one Event using different UUID casing. Deduplicate the
-    // actual logical key before joining acceptance rows, whose duplicate proof counts raw rows.
+    // Repeated children can refer to one Event. Keep that source once in the joined relation.
     constrainCandidates(roots, candidates, 'scopeRoot.id');
     return roots;
-}
-
-/** Inspect recipient identity only where at least one selected Root actually exists. */
-function recipientIdentityProbe(manager: EntityManager, type: PermissionResourceType,
-    recipient: PermissionRecipient, candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> | null {
-    if (!recipient.profileId) return null;
-
-    // Empty scopes remain complete and zero Profiles adds no existence/account
-    // requirement. The composed ID-only source keeps its private parameter names.
-    const profiles = getProfileIdentityQuery(manager, recipient.profileId).select('1').having('COUNT(*) > 1');
-    const scoped = getRootRepository(manager, type).createQueryBuilder('actorIdentityRoot').select('1');
-    constrainCandidates(scoped, candidates, 'actorIdentityRoot.id');
-    return scoped.where(exists(scoped, profiles, 'recipientIdentity')).limit(1);
 }
 
 /** Validate declared UUID evidence, using text grammar rather than a binary-regexp engine operand. */
@@ -338,32 +298,10 @@ function ownerIdentityProbe(manager: EntityManager, type: PermissionResourceType
     constrainCandidates(owners, candidates, 'integrityOwner.id');
     const invalidOwners = [`(integrityOwner.owner_id IS NOT NULL AND ${uuidSpellingFailure('integrityOwner.owner_id', ':ownerUuidPattern')})`];
     if (eventColumn) {
-        owners.leftJoin(Event, 'integrityOwnerEvent', sqlUuidEqual('integrityOwnerEvent.id', `integrityOwner.${manager.dataSource.driver.escape(eventColumn)}`));
+        owners.leftJoin(Event, 'integrityOwnerEvent', `(integrityOwnerEvent.id = integrityOwner.${manager.dataSource.driver.escape(eventColumn)})`);
         invalidOwners.push(`(integrityOwnerEvent.owner_id IS NOT NULL AND ${uuidSpellingFailure('integrityOwnerEvent.owner_id', ':ownerUuidPattern')})`);
     }
     return owners.where(`(${invalidOwners.join(' OR ')})`, {ownerUuidPattern: UUID_IDENTITY_PATTERN}).limit(1);
-}
-
-/** Inspect broad registration candidates without allowing a malformed raw FK to disappear. */
-function registrationIdentityProbe(manager: EntityManager, type: PermissionResourceType,
-    recipient: PermissionRecipient, candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> | null {
-    if (!recipient.profileId) return null;
-    const keys = integrityLogicalSourceKeys(manager, type, 'event', candidates);
-    if (!keys) return null;
-    const registration = getEventRegistrationSourceQuery(recipient.profileId, manager, true).select('1');
-    const broadKey = 'CONVERT(selectedRegistrationKeys.sourceKey USING utf8mb4)';
-    const exactKey = 'CONVERT(exactRegistrationKeys.sourceKey USING utf8mb4)';
-    registration.innerJoin(composedSubquery(registration, keys, 'registrationKeys'), 'selectedRegistrationKeys',
-            sqlUuidCandidate('registration.event_id', broadKey))
-        .leftJoin(composedSubquery(registration, keys, 'exactRegistrationKeys'), 'exactRegistrationKeys',
-            sqlUuidEqual('registration.event_id', exactKey))
-
-        // Registration storage validates against the whole selected logical Event set, unlike
-        // the per-reference policy guard. Keep that any-exact rule in a flat join: a correlated
-        // negative proof can reuse a healthy row's result for an accent alias under a CI cache key.
-        .andWhere(`(NOT ${sqlUuidEqual('registration.profile_id', ':profileId')}`
-            + ' OR exactRegistrationKeys.sourceKey IS NULL)');
-    return registration.limit(1);
 }
 
 /** Preserve missing associated Events as a separate completeness fact on the candidate snapshot. */
@@ -375,9 +313,9 @@ function missingEventProbe(manager: EntityManager, type: PermissionResourceType,
     // This remains a plain read on the existing snapshot, with the same scoped
     // relationship and missing-parent rule as the evaluator's source owner.
     const missingQuery = getRootRepository(manager, type).createQueryBuilder('integrityRoot').select('integrityRoot.id', 'id');
-    missingQuery.leftJoin(Event, 'integrityEvent', sqlUuidEqual('integrityEvent.id', `integrityRoot.${manager.dataSource.driver.escape(eventColumn)}`))
+    missingQuery.leftJoin(Event, 'integrityEvent', `(integrityEvent.id = integrityRoot.${manager.dataSource.driver.escape(eventColumn)})`)
         .where(`integrityRoot.${manager.dataSource.driver.escape(eventColumn)} IS NOT NULL`)
-        .andWhere(`(integrityEvent.id IS NULL OR NOT ${sqlUuidEqual(`integrityRoot.${manager.dataSource.driver.escape(eventColumn)}`, 'integrityEvent.id')})`);
+        .andWhere('integrityEvent.id IS NULL');
     constrainCandidates(missingQuery, candidates, 'integrityRoot.id');
     return missingQuery.limit(1);
 }
@@ -392,9 +330,9 @@ function integrityParentQuery(manager: EntityManager, kind: PermissionCompiledSo
 
     // Canonical/compiled values live on this actual row. No decision child remains to
     // multiply the identity proof or require a second Group FK interpretation.
-    if (kind === 'personal') query.andWhere(sqlUuidCandidate('policy.profile_id', ':integrityProfile'), {integrityProfile: recipient.profileId});
+    if (kind === 'personal') query.andWhere("(policy.profile_id = :integrityProfile)", {integrityProfile: recipient.profileId});
     if (kind === 'group') query.innerJoin(PermissionGroupMember, 'integrityMember', 'integrityMember.group_id = policy.id')
-        .andWhere(sqlUuidCandidate('integrityMember.profile_id', ':integrityProfile'), {integrityProfile: recipient.profileId});
+        .andWhere("(integrityMember.profile_id = :integrityProfile)", {integrityProfile: recipient.profileId});
     return query;
 }
 
@@ -417,15 +355,10 @@ function compiledFrameFailure(query: SelectQueryBuilder<ObjectLiteral>, frame: P
     return `(${failures.join(' OR ')})`;
 }
 
-/** Preserve the original per-reference source refusal, including broad CI aliases of another selected key. */
+/** Retain exact resource kinds and declared Group UUID grammar after native reference joins. */
 function sourceReferenceFailure(kind: PermissionCompiledSourceKind, owner: string): string[] {
-    const key = 'CONVERT(selectedScopeKeys.sourceKey USING utf8mb4)';
-    const failures = [`NOT ${sqlUuidEqual(`${owner}.resource_id`, key)}`,
-        `NOT ${sqlTextEqual(`${owner}.resource_type`, ':integrityType')}`];
-    if (kind === 'personal') failures.push(`NOT ${sqlUuidEqual('policy.profile_id', ':integrityProfile')}`);
-    if (kind === 'group') failures.push(uuidSpellingFailure('policy.id', ':integrityGroupUuidPattern'),
-        `NOT ${sqlUuidEqual('integrityMember.profile_id', ':integrityProfile')}`,
-        `NOT ${sqlUuidEqual('integrityMember.group_id', 'policy.id')}`);
+    const failures = [`NOT ${sqlTextEqual(`${owner}.resource_type`, ':integrityType')}`];
+    if (kind === 'group') failures.push(uuidSpellingFailure('policy.id', ':integrityGroupUuidPattern'));
     return failures;
 }
 
@@ -484,24 +417,12 @@ function integrityFamilyFacts(manager: EntityManager, type: PermissionResourceTy
     if (kind === 'audience') failures.push(`NOT ${exactVocabulary(query, 'policy.audience', vocabulary.audiences, 'validAudiences')}`);
     if (kind === 'accepted') failures.push(`NOT ${exactPairVocabulary(query, frame.acceptedPairs)}`);
 
-    // Personal rows in this selected reader all refer to the same admitted Profile after
-    // the raw-reference proof. Group IDs instead share one namespace across local/Event sources.
-    let logical = 'selectedScopeKeys.sourceKey';
-    if (kind === 'group') {
-        logical = sqlUuidKey('policy.id');
-    }
-    else if (kind === 'audience') logical = `BINARY CONCAT(HEX(selectedScopeKeys.sourceKey), ':', HEX(policy.audience))`;
-    else if (kind === 'accepted') logical = `BINARY CONCAT(HEX(selectedScopeKeys.sourceKey), ':', HEX(cell.capability), ':', HEX(cell.responsibility))`;
-    return query.select(':sourceKind', 'kind').addSelect(':identityScope', 'identityScope')
-        .addSelect(logical, 'logicalId').addSelect(kind === 'accepted' ? 'NULL' : 'HEX(policy.id)', 'physicalId')
-        .addSelect(`CASE WHEN ${failures.join(' OR ')} THEN 1 ELSE 0 END`, 'invalidIdentity')
-        .addSelect(kind === 'accepted' ? '0' : `CASE WHEN ${compiledFrameFailure(query, frame)} THEN 1 ELSE 0 END`, 'invalidCompiled')
-        .setParameters({sourceKind: kind, identityScope: kind === 'group' ? '' : sourceType});
+    // Native keys enforce owner uniqueness; complete row validation still precedes disclosure.
+    return query.select(`CASE WHEN ${failures.join(' OR ')} THEN 1 ELSE 0 END`, 'invalidIdentity')
+        .addSelect(kind === 'accepted' ? '0' : `CASE WHEN ${compiledFrameFailure(query, frame)} THEN 1 ELSE 0 END`, 'invalidCompiled');
 }
 
-/** Inspect every source family once, then reduce complete physical facts to scalar failure flags.
- * Grouping detects duplicate logical parents/acceptances, including competing Group spellings
- * across the local and actual Event source graph. Repeated physical Event reuse remains one identity. */
+/** Inspect every selected source family and reduce its complete validation to scalar flags. */
 async function readSelectedSourceIntegrity(manager: EntityManager, type: PermissionResourceType,
     sourceTypes: readonly PermissionResourceType[], recipient: PermissionRecipient,
     candidates: SelectQueryBuilder<ObjectLiteral>, localFrame: PermissionQueryFrame, eventFrame: PermissionQueryFrame,
@@ -517,17 +438,12 @@ async function readSelectedSourceIntegrity(manager: EntityManager, type: Permiss
             sources.push(composedSubquery(aggregate, family, 'integrityFamily'));
         }
     }
-    const grouped = manager.createQueryBuilder().select('MAX(f.invalidIdentity)', 'invalidIdentity')
-        .addSelect('MAX(f.invalidCompiled)', 'invalidCompiled')
-        .addSelect("CASE WHEN f.kind = 'accepted' THEN COUNT(*) > 1 ELSE COUNT(DISTINCT f.physicalId) > 1 END", 'duplicateIdentity')
-        .from(`(${sources.join(' UNION ALL ')})`, 'f')
-        .groupBy('f.kind').addGroupBy('f.identityScope').addGroupBy('f.logicalId');
 
-    // One final aggregate also returns a row for an empty candidate/family set. Source facts
-    // remain on the database side, and a corrupt unrequested/inactive row still makes MAX fail.
-    aggregate.select('COALESCE(MAX(g.invalidIdentity OR g.duplicateIdentity), 0)', 'invalidIdentity')
-        .addSelect('COALESCE(MAX(g.invalidCompiled), 0)', 'invalidCompiled')
-        .from(`(${grouped.getQuery()})`, 'g');
+    // Include every selected source, including inactive audiences and unrequested corrupt words.
+    // An empty source set still returns one row; source bodies remain inside the database.
+    aggregate.select('COALESCE(MAX(f.invalidIdentity), 0)', 'invalidIdentity')
+        .addSelect('COALESCE(MAX(f.invalidCompiled), 0)', 'invalidCompiled')
+        .from(`(${sources.join(' UNION ALL ')})`, 'f');
     const row = await aggregate.getRawOne<PermissionQueryIntegrityRow>();
     if (!row) throw new Error('Permission source integrity returned no result');
     return {invalidIdentity: Number(row.invalidIdentity) !== 0, invalidCompiled: Number(row.invalidCompiled) !== 0};
@@ -542,10 +458,7 @@ export async function readPermissionQueryIntegrity(manager: EntityManager, type:
     recipient: PermissionRecipient, candidates: SelectQueryBuilder<ObjectLiteral>, localFrame: PermissionQueryFrame,
     eventFrame: PermissionQueryFrame, vocabulary: PermissionQueryVocabulary): Promise<PermissionQueryIntegrity> {
     const selected = candidateRelationReference(manager);
-    const probes = [recipientIdentityProbe(manager, type, recipient, selected), rootUuidProbe(manager, type, selected),
-        ...rootIdentityProbes(manager, type, selected), ownerIdentityProbe(manager, type, selected),
-        registrationIdentityProbe(manager, type, recipient, selected)]
-        .filter((query): query is SelectQueryBuilder<ObjectLiteral> => query !== null);
+    const probes = [rootUuidProbe(manager, type, selected), ownerIdentityProbe(manager, type, selected)];
     const missing = missingEventProbe(manager, type, selected);
     const failures = await readIntegrityProbes(manager, type, missing ? [...probes, missing] : probes, candidates);
     if (failures.slice(0, probes.length).some(Boolean)) return {missingEvent: false, invalidIdentity: true, invalidCompiled: false};

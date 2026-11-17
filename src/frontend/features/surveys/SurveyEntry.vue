@@ -11,6 +11,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {GuestRegistrationInputContract, SurveyResourceEntryContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendResponseStatus} from '../../../types/shared/FrontendTypes';
 
@@ -30,7 +31,7 @@ import SurveyPage from './SurveyPage.vue';
 const context = useFrontend();
 const api = useSurveysApi(context);
 const route = useRoute();
-const surveyId = computed(() => String(route.params.surveyId).toLowerCase());
+const surveyId = computed(() => uuidKey(String(route.params.surveyId)));
 const guestRoute = computed(() => resourceRouteIntent(route) === 'guest');
 const initial = context.initialDocumentFor(route.fullPath);
 const initialEntry: SurveyResourceEntryContract | undefined = initial

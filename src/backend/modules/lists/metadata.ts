@@ -21,7 +21,7 @@ import type {PermEngineCaches, PermView, SessionLike} from '../../../types/serve
 
 import {comparisonActor, comparisonToken, requireFieldComparison} from '../api/transport';
 import {ApiProblem} from '../api/errors';
-import {sameUuid, uuidKey} from '../lib/identity/uuid';
+import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {entityPropertyPermission} from '../permissions/legacy/declarations';
 import {evaluateSubject} from '../permissions/legacy/evaluation';
 import {assertEntityPropertyContext} from '../event/linkage';

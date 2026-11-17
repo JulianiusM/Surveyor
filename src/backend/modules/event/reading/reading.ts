@@ -30,7 +30,7 @@ import {
 import {hasEventPools} from '../../database/services/EventInvoiceService';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, sameUuid} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {evaluatePermissionsOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';

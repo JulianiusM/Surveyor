@@ -26,7 +26,7 @@
 import {NextFunction, Request, Response, Router} from 'express';
 import {asyncParamHandler} from '../modules/lib/transport/asyncHandler';
 import {ExpectedError} from '../modules/lib/errors';
-import {isUuidIdentity} from '../modules/lib/identity/uuid';
+import {isUuidIdentity} from '../../common/lib/uuid';
 import type {ResourceLoader} from '../../types/server/UtilTypes';
 
 /**

@@ -13,8 +13,9 @@
  */
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import {listCapacityState} from '../../../common/lib/listCapacity';
-import type {PackingPageFreshItemTitle, PackingApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, PackingInlineField} from '../../../types/browser/FrontendListTypes';
+import type {PackingPageFreshItemTitle, PackingApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, PackingInlineField, PackingPackedKeySnapshot} from '../../../types/browser/FrontendListTypes';
 import {computed, onBeforeUnmount, onMounted, onUpdated, reactive, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {usePackingApi} from './api';
@@ -22,7 +23,7 @@ import {useFrontend} from '../../app/context';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queries/queryCache';
 import {overviewKeys, packingKeys} from '../../app/queries/queryKeys';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
-import {readPacked, writePacked} from './packed';
+import {capturePackedKeys, readPacked, writePacked} from './packed';
 import {listProblemKey, useListCommands, useListDetail} from '../../composables/entity/listDetail';
 import {useListReorder} from '../../composables/entity/listReorder';
 import {useListActions} from '../../composables/entity/listActions';
@@ -50,10 +51,13 @@ const context = useFrontend();
 const packedScope = context.capture();
 const api = usePackingApi(context);
 const {messages} = context;
-const listId = computed(() => String(route.params.listId).toLowerCase());
+const listId = computed(() => uuidKey(String(route.params.listId)));
 const key = computed(() => packingKeys.detail(context.session.value?.context, listId.value));
 const editorOpen = ref(false);
 const packed = ref<Record<string, boolean>>({});
+
+// Inventory historical UUID aliases once per admitted scope, independently of item reads and order.
+let packedKeySnapshot: PackingPackedKeySnapshot | undefined;
 
 // Values stay in the existing personal checklist. This set records only which
 // explicit changes could not be persisted; it is not another copy of those values.
@@ -85,6 +89,21 @@ const {list, data, denied, refresh: refreshCurrentList, isActive} = useListDetai
 // Shared detail retirement closes admission first; Packing separately releases
 // its temporary browser-preference fallback without introducing another lifetime.
 onBeforeUnmount(resetPacked);
+
+// Another tab can add a historical alias after this scope's first inventory. Retire only the
+// inventory on its browser event; the next normal read or deliberate edit captures one fresh extent.
+onMounted(() => { if (context.browser) window.addEventListener('storage', packedStorageChanged); });
+onBeforeUnmount(() => { if (context.browser) window.removeEventListener('storage', packedStorageChanged); });
+
+/**
+ * Invalidate captured alias names after an external Packed change or storage clear.
+ * This event changes no preference and retries no failed write; current mounted fallback stays owned
+ * by the page until its ordinary reconciliation or explicit edit obtains a fresh finite inventory.
+ */
+function packedStorageChanged(event: StorageEvent): void {
+    if (event.key === null || event.key.startsWith('packed_')) packedKeySnapshot = undefined;
+}
+
 usePageTitle(() => data.value?.title || messages.value.t('packing.items'));
 const items = computed(() =>
     [...(data.value?.items ?? [])].sort(
@@ -189,6 +208,7 @@ function storage(): Storage | undefined {
 function loadPacked(): void {
     if (!mayChangePacked()) return;
     const currentStorage = storage();
+    packedKeySnapshot ??= capturePackedKeys(currentStorage, listId.value);
     const nextPacked: Record<string, boolean> = {};
     const liveItems = new Set<string>();
     let failed = !currentStorage;
@@ -197,7 +217,7 @@ function loadPacked(): void {
     // A storage error supplies no new value, so preserve that row's current memory.
     for (const item of items.value) {
         liveItems.add(item.id);
-        const result = readPacked(currentStorage, listId.value, item.id);
+        const result = readPacked(currentStorage, listId.value, item.id, packedKeySnapshot);
         failed ||= !result.available;
         nextPacked[item.id] = pendingPackedWrites.has(item.id) || !result.available
             ? packed.value[item.id] ?? false : result.packed;
@@ -222,6 +242,7 @@ watch([listId, context.epoch, () => context.session.value?.context], resetPacked
  */
 function resetPacked(): void {
     packed.value = {};
+    packedKeySnapshot = undefined;
     pendingPackedWrites.clear();
     packedReadFailed.value = false;
 }
@@ -264,6 +285,9 @@ function mayChangePackedFrom(event: Event, itemId?: string): boolean {
 function retryPackedStorage(event: MouseEvent): void {
     if (!mayChangePackedFrom(event)) return;
 
+    // Deliberate recovery may obtain a complete alias inventory after an earlier storage failure.
+    packedKeySnapshot = capturePackedKeys(storage(), listId.value);
+
     // A pending DOM update may have removed a row since the last checklist watch.
     // Prune through current admitted data before any failed preference is retried.
     loadPacked();
@@ -272,7 +296,7 @@ function retryPackedStorage(event: MouseEvent): void {
     // Each failed change retains its current selected value. Do not save untouched
     // rows or invent an automatic retry policy for ordinary background list reads.
     for (const itemId of pendingPackedWrites) {
-        if (writePacked(currentStorage, listId.value, itemId, packed.value[itemId] ?? false)) {
+        if (writePacked(currentStorage, listId.value, itemId, packed.value[itemId] ?? false, packedKeySnapshot)) {
             pendingPackedWrites.delete(itemId);
         }
     }
@@ -343,7 +367,9 @@ function togglePacked(itemId: string, event: Event): void {
     // Shared assignments never change here. The local choice remains usable even
     // when a quota/security failure prevents updating its established browser key.
     packed.value[itemId] = selected;
-    if (writePacked(storage(), listId.value, itemId, selected)) pendingPackedWrites.delete(itemId);
+    const currentStorage = storage();
+    packedKeySnapshot ??= capturePackedKeys(currentStorage, listId.value);
+    if (writePacked(currentStorage, listId.value, itemId, selected, packedKeySnapshot)) pendingPackedWrites.delete(itemId);
     else pendingPackedWrites.add(itemId);
 }
 

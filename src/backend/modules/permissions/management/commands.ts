@@ -20,7 +20,7 @@ import type {
 } from '../../../../types/server/PermissionTypes';
 
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/identity/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {requireFieldComparison} from '../../api/transport';
 import * as admin from '../../database/services/EntityAdminService';
 import * as storage from '../../database/services/PermissionStorageService';

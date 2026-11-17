@@ -678,13 +678,43 @@ function checklistItem(id = '33333333-3333-4333-8333-333333333333', position = 0
 }
 
 describe('mounted Packing checklist persistence', () => {
+
+    /**
+     * A historical browser tab can add a cased alias after the new page has already captured keys.
+     * Its real storage event invalidates that inventory; explicit uncheck removes both spellings.
+     */
+    it('invalidates Packed aliases added by another tab before an explicit uncheck', async () => {
+        const item = checklistItem('a1234567-b89c-4def-a123-456789abcdef');
+        const canonical = `packed_${listId}_${item.id}`;
+        const alias = `packed_${listId}_${item.id.toUpperCase()}`;
+        localStorage.setItem(canonical, '1');
+        const mounted = await mountPackingView({...list, items: [item]});
+        try {
+            const checkbox = mounted.wrapper.get<HTMLInputElement>(`[data-item-id="${item.id}"] input[type="checkbox"]`);
+            expect(checkbox.element.checked).toBe(true);
+
+            // Storage events carry evidence only; the page must wait for the deliberate edit to mutate keys.
+            localStorage.setItem(alias, '1');
+            window.dispatchEvent(new StorageEvent('storage', {key: alias, newValue: '1'}));
+            expect(localStorage.getItem(alias)).toBe('1');
+            await checkbox.setValue(false);
+            expect(localStorage.getItem(canonical)).toBeNull();
+            expect(localStorage.getItem(alias)).toBeNull();
+            expect(mounted.wrapper.find('[data-packed-storage-warning]').exists()).toBe(false);
+        } finally {
+            localStorage.removeItem(canonical);
+            localStorage.removeItem(alias);
+            await mounted.dispose();
+        }
+    });
+
     it.each([
         {failure: 'getter', locale: 'en'},
     ] as const)('retains temporary Packed checks after a $failure failure and list refresh in $locale',
         async function unavailableChecklist({failure, locale}) {
             const item = checklistItem();
             let current = {...list, items: [item]};
-            const storage = {getItem: vi.fn(function rejectStoredCheck(): never { throw new Error('Fixture storage blocked'); }),
+            const storage = {length: 0, key: vi.fn(() => null), getItem: vi.fn(function rejectStoredCheck(): never { throw new Error('Fixture storage blocked'); }),
                 setItem: vi.fn(), removeItem: vi.fn()};
             const getter = vi.spyOn(window, 'localStorage', 'get');
             getter.mockImplementation(function rejectStorageAccess(): never { throw new Error('Fixture getter blocked'); });
@@ -729,7 +759,12 @@ describe('mounted Packing checklist persistence', () => {
             const packedKey = `packed_${listId}_${item.id}`;
             const values = new Map<string, string>();
             if (initial !== null) values.set(packedKey, initial);
-            const storage = {getItem: vi.fn((key: string) => values.get(key) ?? null),
+            const storage = {
+
+                /** Expose the fixture's current key extent to the production alias snapshot. */
+                get length() { return values.size; },
+                key: vi.fn((index: number) => [...values.keys()][index] ?? null),
+                getItem: vi.fn((key: string) => values.get(key) ?? null),
                 setItem: vi.fn(function saveChecklist(key: string, value: string) { values.set(key, value); }),
                 removeItem: vi.fn(function clearChecklist(key: string) { values.delete(key); })};
             storage[operation].mockImplementation(function rejectChecklistWrite(): never { throw new Error('Fixture persistence blocked'); });
@@ -789,7 +824,12 @@ describe('mounted Packing checklist persistence', () => {
         const other = checklistItem('44444444-4444-4444-8444-444444444444');
         const key = `packed_${listId}_${item.id}`;
         const values = new Map([[key, '1']]);
-        const storage = {getItem: vi.fn((storageKey: string) => values.get(storageKey) ?? null), setItem: vi.fn(), removeItem: vi.fn()};
+        const storage = {
+
+                /** Expose the fixture's current key extent to the production alias snapshot. */
+                get length() { return values.size; },
+                key: vi.fn((index: number) => [...values.keys()][index] ?? null),
+                getItem: vi.fn((storageKey: string) => values.get(storageKey) ?? null), setItem: vi.fn(), removeItem: vi.fn()};
         vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);
         let current = {...list, items: [item]};
         const mounted = await mountPackingView(current, async function readChecklist() { return json(current); });
@@ -823,7 +863,7 @@ describe('mounted Packing checklist persistence', () => {
     it('retires failed Packed writes when their row disappears and ignores its detached controls', async function removedChecklistRow() {
         const item = checklistItem();
         const other = checklistItem('44444444-4444-4444-8444-444444444444');
-        const storage = {getItem: vi.fn(() => null),
+        const storage = {length: 0, key: vi.fn(() => null), getItem: vi.fn(() => null),
             setItem: vi.fn(function rejectRemovedRowWrite(): never { throw new Error('Fixture persistence blocked'); }),
             removeItem: vi.fn()};
         vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);
@@ -862,7 +902,12 @@ describe('mounted Packing checklist persistence', () => {
         const item = checklistItem();
         const otherListId = '55555555-5555-4555-8555-555555555555';
         const values = new Map<string, string>();
-        const storage = {getItem: vi.fn((key: string) => values.get(key) ?? null),
+        const storage = {
+
+                /** Expose the fixture's current key extent to the production alias snapshot. */
+                get length() { return values.size; },
+                key: vi.fn((index: number) => [...values.keys()][index] ?? null),
+                getItem: vi.fn((key: string) => values.get(key) ?? null),
             setItem: vi.fn(function rejectForeignChecklistWrite(_key: string, _value: string): void { throw new Error('Fixture foreign write rejected'); }),
             removeItem: vi.fn()};
         const storageGetter = vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);
@@ -948,7 +993,7 @@ describe('mounted Packing checklist persistence', () => {
 
     it('ignores old Packed checkbox and Retry events after the captured actor retires', async function retiredChecklistActor() {
         const item = checklistItem();
-        const storage = {getItem: vi.fn(() => null),
+        const storage = {length: 0, key: vi.fn(() => null), getItem: vi.fn(() => null),
             setItem: vi.fn(function rejectRetiredChecklistWrite(): never { throw new Error('Fixture persistence blocked'); }),
             removeItem: vi.fn()};
         const storageGetter = vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);
@@ -989,7 +1034,12 @@ describe('mounted Packing checklist persistence', () => {
         const item = checklistItem();
         const key = `packed_${listId}_${item.id}`;
         const values = new Map<string, string>();
-        const storage = {getItem: vi.fn((storageKey: string) => values.get(storageKey) ?? null),
+        const storage = {
+
+                /** Expose the fixture's current key extent to the production alias snapshot. */
+                get length() { return values.size; },
+                key: vi.fn((index: number) => [...values.keys()][index] ?? null),
+                getItem: vi.fn((storageKey: string) => values.get(storageKey) ?? null),
             setItem: vi.fn(function saveRetainedChecklist(storageKey: string, value: string) { values.set(storageKey, value); }),
             removeItem: vi.fn()};
         vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);

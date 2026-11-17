@@ -179,3 +179,18 @@ export type TestSqlQueryMatcher = (query: string, parameters: readonly unknown[]
  * The callback does not create another fixture, authorize installed-data mutation or widen the framework timeout.
  */
 export type TestMigrationRollback = () => Promise<void>;
+
+/** Schema-only conversion manifest read by a fixture's explicit manual recovery instructions, never by production replay code. */
+export interface TestUuidRecoveryManifest {
+    kind: string;
+    database: string;
+    tables: TestUuidRecoveryTable[];
+    foreignKeys: import('../server/MigrationTypes').UuidMigrationForeignKey[];
+}
+
+/** Original native definition and row digest retained before a disposable interrupted-DDL rehearsal. */
+export interface TestUuidRecoveryTable {
+    name: string;
+    create: string;
+    evidence: import('../server/MigrationTypes').UuidMigrationEvidence;
+}

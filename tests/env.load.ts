@@ -11,6 +11,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import dotenv from 'dotenv';
+import {expect} from 'vitest';
+import {configureTestDatabaseEnvironment} from './support/databaseEnvironment';
 
 const rootEnv = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(rootEnv)) dotenv.config({path: rootEnv});
@@ -28,11 +30,21 @@ process.env.TEST_DB_PASSWORD ??= 'password';
 process.env.TEST_DB_NAME ??= 'surveyor_test';
 process.env.TEST_DB_LOGGING ??= 'false';
 
-// Production services read the normal DB_* variables. Map the dedicated test
-// settings before application modules are imported so integration tests use
-// the same DataSource configuration path as the running application.
-process.env.DB_HOST = process.env.TEST_DB_HOST;
-process.env.DB_PORT = process.env.TEST_DB_PORT;
-process.env.DB_USER = process.env.TEST_DB_USER;
-process.env.DB_PASSWORD = process.env.TEST_DB_PASSWORD;
-process.env.DB_NAME = process.env.TEST_DB_NAME;
+// Only the run owner supplies this private file after checking its disposable container and schema.
+// Ordinary runs retain the existing environment mapping without a manifest.
+const ddlManifestFile = process.env.SURVEYOR_TEST_DDL_MANIFEST;
+let ddlManifest: unknown;
+if (ddlManifestFile !== undefined) {
+    if (ddlManifestFile.length === 0 || !path.isAbsolute(ddlManifestFile)) {
+        throw new Error('Test DDL manifest must use an absolute file path');
+    }
+    try {
+        ddlManifest = JSON.parse(fs.readFileSync(ddlManifestFile, 'utf8'));
+    } catch {
+
+        // Native JSON errors may include input excerpts. Keep private manifest content and paths out of diagnostics.
+        throw new Error('Unable to read the test DDL manifest');
+    }
+}
+configureTestDatabaseEnvironment(process.env, process.cwd(),
+    ddlManifestFile === undefined ? undefined : expect.getState().testPath, ddlManifest);

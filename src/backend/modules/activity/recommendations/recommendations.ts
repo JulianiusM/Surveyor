@@ -40,7 +40,7 @@ import Joi from 'joi';
 import {activityRecommendationOperations, activityRecommendationStatuses} from '../../../../common/generated/domainChoices';
 import {ENTITIES} from '../../../../common/lib/entityIdentity';
 import {projectEventParticipants} from '../../lib/util';
-import {uuidKey, sameUuid, indexByUuid} from '../../lib/identity/uuid';
+import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import type {ParticipantAttendance} from '../../../../types/shared/ActivityRequirementTypes';
 import {
     toParticipantName, toParticipantKey,

@@ -13,6 +13,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {
     EventCreateInputContract,
     EventCreatedContract,
@@ -45,7 +46,7 @@ const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
 const route = useRoute();
-const sourceId = computed(() => typeof route.params.eventId === 'string' ? route.params.eventId.toLowerCase() : null);
+const sourceId = computed(() => typeof route.params.eventId === 'string' ? uuidKey(route.params.eventId) : null);
 const initial = context.initialDocumentFor(route.fullPath);
 const fields = reactive<EntityMetadataValues>({});
 const defaults = ref<PermissionDefaultsContract>({participant: 0, guest: 0, authenticated: 0, public: 0});

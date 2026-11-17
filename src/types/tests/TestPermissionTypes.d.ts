@@ -250,3 +250,6 @@ export type RetainedOutputAuthorizationErrorStatusCode = {
 export type RetainedOutputAuthorizationSid = {
     sid: string;
 };
+
+/** The two fixture-owned polymorphic resource columns whose original native clauses may be restored. */
+export type TestPermissionResourceColumn = 'resource_type' | 'resource_id';

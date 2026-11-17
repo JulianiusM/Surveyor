@@ -9,7 +9,9 @@
  * prepared native reads and generated response validation; active route adoption remains a separate responsibility.
  */
 
+import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {randomUUID} from 'node:crypto';
+import {canonicalUuid} from '../../src/common/lib/uuid';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import type {PermissionStoredDecision, PermissionResourceReference, SessionLike} from '../../src/types/server/PermissionTypes';
 
@@ -69,15 +71,15 @@ function navigation(overrides: Partial<OverviewQuery> = {}): OverviewQuery {
 
 /**
  * Persist a genuine root using the supplied owner/title, resource type and optional actual Event association.
- * Use the explicit UUID when provided or the existing random default, plus the shared concealed description and fixed June dates.
+ * Canonicalize the explicit UUID when provided or the existing random default, plus the shared concealed description and fixed June dates.
  * Return the saved physical reference from the lifecycle repository; production creation admission/default selection is outside this direct fixture helper.
  */
 async function root(owner: Profile, title: string, type: PermissionResourceReference['resourceType'] = 'packing', eventId?: string,
     id: string = randomUUID()): Promise<PermissionResourceReference> {
 
     // Persist source-owned metadata with a concealed description so later search assertions can distinguish title visibility from independently allowed description content.
-    const entity = await getRootRepository(AppDataSource.manager, type).save({id, title, description: 'concealed-needle',
-        owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03', ...(eventId ? {event: {id: eventId}} : {})});
+    const entity = await getRootRepository(AppDataSource.manager, type).save({id: canonicalUuid(id), title, description: 'concealed-needle',
+        owner: {id: canonicalUuid(owner.id)}, startDate: '2027-06-01', endDate: '2027-06-03', ...(eventId ? {event: {id: canonicalUuid(eventId)}} : {})});
     return {resourceType: type, resourceId: entity.id} satisfies PermissionResourceReference;
 }
 
@@ -102,7 +104,7 @@ async function personal(resource: PermissionResourceReference, profile: Profile,
  * Empty cells deliberately retain eligibility without ordinary Read; effective permission and final discovery projection remain production read responsibilities.
  */
 async function group(resource: PermissionResourceReference, profile: Profile, cells: readonly PermissionStoredDecision[]) {
-    const policy = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Discovery group',
+    const policy = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), ...resource, name: 'Discovery group',
         policyData: inlinePolicyData(resource.resourceType, cells)});
 
     // Persist real direct membership independently from the Group policy cells, including an intentionally empty policy.
@@ -286,11 +288,12 @@ describe('staged normalized overview discovery',
             const requestedEventId = randomUUID().toUpperCase();
             const suppliedEvent = await root(owner, 'Private Event title', 'event', undefined, requestedEventId);
 
-            // Native MariaDB UUIDs canonicalize; retained MySQL text IDs keep the inserted uppercase spelling.
-            // Observe the physical key independently and require selected navigation to propagate that exact key.
+            // Direct fixture writes use the shared canonical admission. Observe the physical key independently
+            // while retaining the original uppercase navigation input for the actual page read below.
             const storedEvent = await getRootRepository(AppDataSource.manager, 'event').createQueryBuilder('storedEvent')
                 .select('storedEvent.id', 'id').where({id: suppliedEvent.resourceId}).getRawOne<TestIdentifierRow>();
             if (!storedEvent) throw new Error('Actual uppercase Event fixture missing');
+            expect(storedEvent.id).toBe(canonicalUuid(requestedEventId));
             const event = {...suppliedEvent, resourceId: storedEvent.id};
 
             // Give each child its own Read while explicitly denying the actual Event parent, retaining their independent disclosure boundary.
@@ -343,7 +346,7 @@ describe('staged normalized overview discovery',
             expect(children.query.eventId).toBe(storedEvent.id);
             expect(children.items.every(item => item.eventContext?.title === 'Private Event title')).toBe(true);
             expect(children.items.every(item => !Object.hasOwn(item, 'description'))).toBe(true);
-        }));
+        }), 10_000);
 
         /**
          * Register the actual reader for an Event and persist that Profile's HIDDEN preference before any participant Read exists.

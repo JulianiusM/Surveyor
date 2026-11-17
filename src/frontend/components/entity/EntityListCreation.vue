@@ -13,6 +13,7 @@
 
 
 
+import {uuidKey} from '../../../common/lib/uuid';
 import type {
     EntityCreationContextContract,
     EntityCreationEntryContract,
@@ -54,9 +55,9 @@ const {messages} = context;
 const route = useRoute();
 const sourceId = computed(() =>
     typeof route.params[props.resourceParam ?? 'listId'] === 'string'
-        ? String(route.params[props.resourceParam ?? 'listId']).toLowerCase() : null,
+        ? uuidKey(String(route.params[props.resourceParam ?? 'listId'])) : null,
 );
-const initialEventId = computed(() => typeof route.query.eventId === 'string' ? route.query.eventId : undefined);
+const initialEventId = computed(() => typeof route.query.eventId === 'string' ? uuidKey(route.query.eventId) : undefined);
 const bootstrapError = computed(() => isInitialForm() ? props.source.initialError : undefined);
 
 /**

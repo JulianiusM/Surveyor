@@ -12,7 +12,7 @@
  */
 
 import type {ArchiveReference, PersonalVisibility} from '../../../types/server/ArchiveTypes';
-import {uuidKey} from '../lib/identity/uuid';
+import {uuidKey} from '../../../common/lib/uuid';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

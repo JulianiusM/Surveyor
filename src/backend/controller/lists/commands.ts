@@ -16,7 +16,7 @@ import type {
     ListItemSet,
     ListItemCommandOperations,
 } from '../../../types/server/ListTypes';
-import {sameUuid, resolveCompleteUuidOrder} from '../../modules/lib/identity/uuid';
+import {sameUuid, resolveCompleteUuidOrder} from '../../../common/lib/uuid';
 import {requireComparisonToken, requireFieldComparison} from '../../modules/api/transport';
 import {getLockedListAssignment} from '../../modules/database/services/ListService';
 import {ApiProblem} from '../../modules/api/errors';

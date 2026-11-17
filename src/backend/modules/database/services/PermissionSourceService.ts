@@ -8,7 +8,7 @@
 import type {EntityManager} from 'typeorm';
 import type {PermissionResourceReference, PermissionCompiledSourceStorage} from '../../../../types/server/PermissionTypes';
 
-import {uuidKey} from '../../lib/identity/uuid';
+import {uuidKey} from '../../../../common/lib/uuid';
 import {assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager} from './EntityAdminService';
 import {normalizePermissionResource} from './PermissionStorageService';
 import {PermissionStorageScopeError} from '../errors';
