@@ -23,8 +23,11 @@
 
 
 import type {
+    ActivityCreateInputContract,
     ActivityMetadataContract,
     ActivityMetadataPatchContract,
+    ActivityRequirementsContract,
+    ActivityRequirementsInputContract,
     ActivityRecommendationApplyResultContract,
     ActivityRecommendationInputContract,
     ActivityRecommendationOperationContract,
@@ -36,21 +39,29 @@ import type {
     ActivityWarningContract,
     ActivityWarningDetailContract,
     ActivityWarningPreviewContract,
+    NormalizedActivityTextPatchContract,
 } from '../shared/ApiSchemas';
+
+/** Both admitted creation adapters share the original civil-date/slot decoder without copying legacy permission masks. */
+export type ActivityCreationFormInput = Pick<ActivityCreateInputContract,
+    'title' | 'description' | 'startDate' | 'endDate' | 'slots'>;
 import type {ItemAssignmentCount} from '../shared/UtilityTypes';
 import type {ApiCommandPreparation} from '../shared/ApiTypes';
 import type {ActivitySlot} from '../../backend/modules/database/entities/activity/ActivitySlot';
+import type {ActivityPlanTextField} from '../../backend/modules/database/entities/activity/ActivityPlanTextField';
+import type {ActivityAssignment} from '../../backend/modules/database/entities/activity/ActivityAssignment';
 import type {
     ParticipantAttendance,
     ParticipantRequirementResult,
     RequirementPlanInput,
+    RequirementPageSection,
     ActivityAssignmentMode,
     RoleRequirementInput,
     StayRequirementInput,
     RequirementOverrideInput
 } from '../shared/ActivityRequirementTypes';
 
-import type {PermissionActivityContent, SessionLike} from './PermissionTypes';
+import type {PermissionActivityContent, PermissionReadContext, SessionLike} from './PermissionTypes';
 import type {ActivityPlan} from '../../backend/modules/database/entities/activity/ActivityPlan';
 import type {ActivityPlanRequirement} from '../../backend/modules/database/entities/activity/ActivityPlanRequirement';
 import type {ActivityPlanRequirementOverride} from '../../backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
@@ -116,6 +127,14 @@ export interface ActivityViewActions {
     slots: ReadonlyMap<string, ActivitySlotViewActions>;
     textFields: ReadonlyMap<string, ActivityTextViewActions>;
 }
+
+/**
+ * Carry only independently implemented slot editor/removal controls and an optional admitted order comparison.
+ * The shared presenter keeps root, self-assignment and shared-text controls absent for this finite prepared
+ * context. Slot coordination stays absent until its own workflow is implemented; full live contexts retain
+ * their existing complete controls and use the same presenter.
+ */
+export type ActivitySlotActionContext = Pick<ActivityViewActions, 'slots'> & Partial<Pick<ActivityViewActions, 'orderToken'>>;
 
 /**
  * Pair the permission-filtered Activity information projection with its private complete source cohort.
@@ -307,7 +326,49 @@ export type FairAssignmentMetric = [
 export interface RecommendationJobRecord extends RecommendationJobView {
     createdAtMs: number;
     updatedAtMs: number;
+    /** First enqueue owns these private callbacks until terminal settlement; coalescing never replaces them. */
+    executionScope?: RecommendationJobExecutionScope;
 }
+
+/** Current normalized workflows include actual Event registrations and committed local assignees. */
+export type ActivityRecommendationPopulation = 'registered-and-committed';
+
+/** Immutable invocation callbacks recheck original Session/current authority at both reads and actual persistence. */
+export type RecommendationJobExecutionScope = Readonly<Pick<RecommendationJobCoordinatorOptions, 'loadContext' | 'persist'>>;
+
+/** Observe the initiating Activity transaction's actual completion before queued work rechecks current admission. */
+export type ActivityRecommendationEntryCompletion = () => Promise<boolean>;
+
+/** Same-manager canonical preparation defers process publication and uses actual registrants plus committed assignees; no viewer authority is inferred. */
+export interface ActivityRecommendationWorkspacePreparation {
+    manager: EntityManager;
+    /** Project complete warning facts on this same snapshot; the legacy presenter is never the normalized fallback. */
+    presentWarnings: (warnings: RecommendationWarningResult[]) => Promise<RecommendationWarningResult[]>;
+}
+
+/** Invocation-local protected-information projection, consumed only while its original Activity snapshot remains held. */
+export interface PermissionActivityRecommendationVisibility {
+    /** General output limitation only; it carries no hidden identity, count or fallback value. */
+    informationLimited: () => boolean;
+    /** Qualify the actual person in this exact slot context, or an independently visible candidate when no slot is supplied. */
+    mayDisplay: (profileId: string | null | undefined, slotId?: string | null) => boolean;
+    /** Event attendance is independent of participant names and ordinary Event-page entry. */
+    mayDisplayAttendance: (profileId: string | null | undefined) => boolean;
+    /** Project complete warning results after their canonical overlap digest has already been calculated. */
+    projectWarnings: (warnings: RecommendationWarningResult[]) => Promise<RecommendationWarningResult[]>;
+}
+
+/** Existing Apply's normalized caller supplies current source projection and actual predeclared FK containment, never a legacy grant bundle. */
+export interface ActivityRecommendationApplicationPreparation {
+    presentWarnings: (warnings: RecommendationWarningResult[]) => Promise<RecommendationWarningResult[]>;
+    requireProfileReferences: (profileIds: readonly string[]) => void;
+}
+
+/** Read-only review shares the same actual normalized warning projector without any FK-write callback. */
+export type ActivityRecommendationWarningPreparation = Pick<ActivityRecommendationWorkspacePreparation, 'presentWarnings'>;
+
+/** Exact persisted cohorts potentially reinserted by full review, or used by assignment-addition writes without replacement. */
+export type ActivityRecommendationProfileWriteScope = 'retained-history' | 'assignment-additions';
 
 /**
  * Retain a computed recommendation array and absolute expiry for one context-fingerprint cache entry.
@@ -983,6 +1044,25 @@ export interface ActivityRequirementUpdate extends Omit<PlanRequirementSettings,
     overrides: RequirementOverrideInput[];
 }
 
+/** Select the existing two nonpersonal requirement sections; private override rows are a separate operation. */
+export type ActivityNonpersonalRequirementSection = Exclude<RequirementPageSection, 'overrides'>;
+
+/** Reuse existing input fields for the prepared five-field nonpersonal workload editor. */
+export type ActivityNonpersonalRequirementInput = Pick<ActivityRequirementsInputContract,
+    'assignmentMode' | 'generalRequiredShifts' | 'roundingMode' | 'roleRequirements' | 'stayRequirements'>;
+
+/** Pass the normalized numeric row identities to the existing requirement validation and persistence. */
+export type ActivityNonpersonalRequirementUpdate = Pick<ActivityRequirementUpdate, keyof ActivityNonpersonalRequirementInput>;
+
+/** Expose only nonpersonal saved values and necessary role titles, with comparison available for a complete editable view. */
+export interface ActivityPermissionRequirementsBaseline {
+    values: ActivityNonpersonalRequirementInput;
+    plan: Pick<ActivityRequirementsContract['plan'], 'id' | 'startDate' | 'endDate'>;
+    roles: Pick<ActivityRequirementsContract['allRoles'][number], 'id' | 'title'>[];
+    paging?: NonNullable<ActivityRequirementsContract['paging']> & {section: ActivityNonpersonalRequirementSection};
+    editToken?: string;
+}
+
 /**
  * Retain the selected stored plan settings and its loaded role, personal-override and current-duration collections.
  * The DBAL reader checks role scope, selects only its established plan fields and bounds stay rows to the current plan length when requested.
@@ -1086,3 +1166,51 @@ export interface ActivityPropertyTransportContext {
  * The hook adds no new manager, retry, actor adoption or permission engine and cannot authorize a slot outside the owning plan.
  */
 export type ActivitySlotAdmission = (manager: EntityManager, plan: ActivityPlan, slot: ActivitySlot) => Promise<void>;
+
+/** Captured current actor and actual plan evidence inside the Activity Session/identity/Event/graph transaction. */
+export interface PermissionActivityContext {
+    session: SessionLike;
+    read: PermissionReadContext;
+    plan: ActivityPlan;
+}
+
+/** Finite root editor values omit unrelated parent/archive and participant context. */
+export type PermissionActivityMetadataBaseline = Pick<ActivityMetadataContract, 'values'> & {readonly editToken: string};
+
+/** Consume the existing Activity manager after current Session, actor control and ordinary Read under its graph locks. */
+export type PermissionActivityAction<Result> = (manager: EntityManager, context: PermissionActivityContext) => Promise<Result>;
+
+/** Add one actual scoped slot and its selected role IDs to the held Activity action context. */
+export interface PermissionActivitySlotContext extends PermissionActivityContext {
+    slot: ActivitySlot;
+    roleIds: readonly number[];
+}
+
+/** Consume the existing Activity manager after current Session, actor control, ordinary Read and exact slot containment. */
+export type PermissionActivitySlotAction<Result> = (manager: EntityManager, context: PermissionActivitySlotContext) => Promise<Result>;
+
+/** Carry the existing Quick Add's validated slot projection and selected existing plan roles before its caller chooses persistence stages. */
+export interface ActivitySlotDraft {
+    slot: Partial<ActivitySlot>;
+    roleIds: number[];
+}
+
+/** Current editable shared-text fields and their actor-bound comparison, without other plan or participant context. */
+export interface PermissionActivityTextBaseline {
+    values: NormalizedActivityTextPatchContract;
+    editableFields: (keyof NormalizedActivityTextPatchContract)[];
+    editToken: string;
+}
+
+/** Reuse the actual locked text row and manager with explicit current title authority; omission preserves physical saved text. */
+export interface ActivityTextWriteContext {
+    manager: EntityManager;
+    field: ActivityPlanTextField;
+    allowTitle: boolean;
+}
+
+/** Minimal requested-plan assignment/item reference for prepared removal; no target Profile or participant content is selected. */
+export interface ActivityAssignmentSourceReference extends Pick<ActivityAssignment, 'id' | 'entityId' | 'itemId'> {
+    joinedItemId: string;
+    itemEntityId: string;
+}

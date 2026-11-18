@@ -36,7 +36,10 @@ import {AddInvoiceSettlementSnapshots1789430400000} from '../../src/backend/migr
 import {AddInvoiceShareRounding1789516800000} from '../../src/backend/migrations/1789516800000-AddInvoiceShareRounding';
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
+import {AddPermissionLinkConfirmation1794960000000} from '../../src/backend/migrations/1794960000000-AddPermissionLinkConfirmation';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import {readStoredSession} from '../../src/backend/modules/lib/identity/session';
 import {migrationIndexMatches} from '../../src/backend/modules/database/utils/migrations/metadata';
 import {
     closeIntegrationDatabase, connectIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -136,6 +139,43 @@ async function prepareOrganizerPredecessor(definition: string, value: (typeof pr
  * historical callers.
  */
 describe('uniform SQL migration writes retain their physical schema contracts', () => {
+    /** Prove the ordinary store works before upgrade and leaves private confirmation state intact afterwards. */
+    it('[mysql] adds private confirmation storage without changing ordinary Session saves', withIntegrationDatabaseFixture(async () => {
+        await runner.query('CREATE TABLE session (id varchar(255) PRIMARY KEY, expiredAt bigint NOT NULL, json text NOT NULL, destroyedAt datetime(6) NULL)');
+        const store = createSessionStore(runner.manager);
+        const id = 'permission-link-migration-session';
+
+        /** Use the ordinary adapter update or insertion on the same guarded predecessor. */
+        function save(frontendContext: string): Promise<void> {
+            return new Promise((resolve, reject) => {
+                store.set(id, {cookie: {originalMaxAge: null}, frontendContext}, error => error ? reject(error) : resolve());
+            });
+        }
+
+        await save('before');
+        expect((await readStoredSession(store, id))?.frontendContext).toBe('before');
+        const migration = new AddPermissionLinkConfirmation1794960000000();
+        await migration.up(runner);
+        await migration.up(runner);
+        expect(await physicalColumn('session', 'permission_link_confirmation')).toMatchObject({
+            type: 'varchar(64)', charset: 'utf8mb4', collation: 'utf8mb4_bin', nullable: 'YES',
+        });
+        const [original] = await runner.query('SELECT permission_link_confirmation AS value FROM session WHERE id = ?', [id]);
+        expect(original.value).toBeNull();
+
+        // Rollback refuses to discard live confirmation state, even after an ordinary renewal save.
+        const confirmation = '0123456789abcdef'.repeat(4);
+        await runner.query('UPDATE session SET permission_link_confirmation = ? WHERE id = ?', [confirmation, id]);
+        await save('after');
+        expect((await readStoredSession(store, id))?.frontendContext).toBe('after');
+        const [retained] = await runner.query('SELECT permission_link_confirmation AS value FROM session WHERE id = ?', [id]);
+        expect(retained.value).toBe(confirmation);
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('UPDATE session SET permission_link_confirmation = NULL WHERE id = ?', [id]);
+        await migration.down(runner);
+        expect(await runner.hasColumn('session', 'permission_link_confirmation')).toBe(false);
+        expect((await readStoredSession(store, id))?.frontendContext).toBe('after');
+    }));
 
     // Activity's historical UUID renderer is separate from the general physical
     // column renderer below, so its native/text/binary branch basis remains here.

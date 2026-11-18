@@ -6,6 +6,9 @@
  * feature operations and active legacy mask authorization are defined by their separate owners.
  */
 
+import type {PermissionCatalogueResponsibility, PermissionResponsibility} from '../../../../types/server/PermissionTypes';
+import {permissionAudiences, permissionLocalValues, permissionResponsibilities} from '../../../../common/generated/domainChoices';
+
 // Scalar storage and semantic vocabulary have one dependency-light runtime owner.
 // Capability definitions, settings and database metadata must not be imported here.
 // Each independent responsibility declares the authority required to change its cells.
@@ -15,9 +18,24 @@ export const PERMISSION_RESPONSIBILITY_DEFINITIONS = Object.freeze({
     share: Object.freeze({meaning: 'Change another subject\'s Use of this capability.', management: 'appoint' as const}),
     appoint: Object.freeze({meaning: 'Change another subject\'s Share of this capability.', management: 'pass' as const}),
     pass: Object.freeze({meaning: 'Change another subject\'s Appoint or Pass of this capability.', management: 'pass' as const}),
-});
-export const PERMISSION_RESPONSIBILITIES = Object.freeze(
-    Object.keys(PERMISSION_RESPONSIBILITY_DEFINITIONS) as (keyof typeof PERMISSION_RESPONSIBILITY_DEFINITIONS)[]);
-export const PERMISSION_AUDIENCES = Object.freeze(['everyone', 'profile', 'guest', 'fullAccount', 'participant'] as const);
-export const PERMISSION_LOCAL_VALUES = Object.freeze(['inherit', 'allow', 'deny'] as const);
+} satisfies Record<PermissionResponsibility, Omit<PermissionCatalogueResponsibility<PermissionResponsibility>, 'id'>>);
+export const PERMISSION_RESPONSIBILITIES = permissionResponsibilities;
+
+// Management qualification follows the declared cell-change relationships. A future independent
+// responsibility does not become management merely because it is different from Use.
+const managementResponsibilities: ReadonlySet<PermissionResponsibility> = new Set(
+    Object.values(PERMISSION_RESPONSIBILITY_DEFINITIONS).map(definition => definition.management));
+
+/**
+ * Identify a responsibility explicitly used by the catalogue to manage another cell's value.
+ * Inspection, maintenance and feature Settings entry share this semantic classification instead of
+ * assuming that every non-Use responsibility grants management. This predicate selects vocabulary
+ * only; a caller must still require the actual capability's current effective Allow.
+ */
+export function isPermissionManagementResponsibility(responsibility: PermissionResponsibility): boolean {
+    return managementResponsibilities.has(responsibility);
+}
+
+export const PERMISSION_AUDIENCES = permissionAudiences;
+export const PERMISSION_LOCAL_VALUES = permissionLocalValues;
 export const PERMISSION_EXPLICIT_VALUES = Object.freeze(PERMISSION_LOCAL_VALUES.filter(value => value !== 'inherit'));

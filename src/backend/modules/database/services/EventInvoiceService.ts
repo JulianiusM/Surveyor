@@ -20,7 +20,7 @@
  * standalone wrappers open their stated transaction or advisory-lock connection. Stored aggregate refresh
  * reuses the shared money helpers and does not apply a new participant calculation. */
 
-import type {ProofMaintenanceLockOperation, InvoicePoolLockAction, InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare, InvoiceProofOperation, InvoiceFilePathRow, InvoiceFileIdentityRow, InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow, InvoiceTakeoverRow, InvoicePendingTakeoverRow} from '../../../../types/server/InvoicePoolTypes';
+import type {ProofMaintenanceLockOperation, InvoicePoolLockAction, InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare, InvoiceProofOperation, InvoiceFilePathRow, InvoiceFileIdentityRow, InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow, InvoiceTakeoverRow, InvoicePendingTakeoverRow, InvoiceParticipantName} from '../../../../types/server/InvoicePoolTypes';
 
 import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
 import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial} from 'typeorm';
@@ -394,14 +394,18 @@ export async function lockEventPools(manager: EntityManager, eventId: string): P
     return lockedPools;
 }
 
+/** Describe the existing calculation invalidation on this pool without recalculating shares. */
+export function eventPoolInvalidation(pool: EventInvoicePool) {
+    return {calculationRevision: pool.calculationRevision + 1, needsRecalculation: pool.status === 'CLOSED'};
+}
+
 /** Invalidate cached calculation revisions after persisted registration or attendance inputs change. */
 export async function invalidateEventPools(manager: EntityManager, eventId: string): Promise<void> {
 
     // These materialized revisions and totals describe persisted inputs; no share is recalculated here.
     const pools = await lockEventPools(manager, eventId);
     for (const pool of pools) {
-        pool.calculationRevision++;
-        pool.needsRecalculation = pool.status === "CLOSED";
+        Object.assign(pool, eventPoolInvalidation(pool));
         await savePool(pool, manager);
         await refreshPoolTotals(manager, pool.id);
     }
@@ -436,6 +440,17 @@ export async function listPools(eventId: string, manager?: EntityManager) {
     // A containing finance read keeps every collection on its already held snapshot.
     // Standalone callers retain the same complete repeatable-read list lifetime.
     return manager ? readSnapshot(manager) : AppDataSource.transaction("REPEATABLE READ", readSnapshot);
+}
+
+/**
+ * Read only current registration identities and display names for a held finance projection.
+ * The feature selects actual payer/beneficiary counterparts; no contact, dietary or account relation
+ * is loaded. A missing Profile remains null for source validation rather than a fabricated person.
+ */
+export async function getFinanceParticipantNames(eventId: string, manager: EntityManager): Promise<InvoiceParticipantName[]> {
+    return manager.getRepository(EventRegistration).createQueryBuilder('registration')
+        .leftJoin('registration.profile', 'profile').select('registration.id', 'id').addSelect('profile.name', 'name')
+        .where({event: {id: canonicalUuid(eventId)}}).orderBy('registration.id', 'ASC').getRawMany<InvoiceParticipantName>();
 }
 
 /** Persist validated pool settings and optional explicit assignments as one creation transaction. */
@@ -598,15 +613,24 @@ export async function getShareWithRegistration(poolId: string, shareId: number, 
     });
 }
 
-/**
- * Create an EventPoolAssignment for each EventInvoicePool with isDefault = true
- * for the given eventId.
- */
+/** Select exactly the missing default-pool assignments for a registration save.
+ * Before creation there is no registration key or existing assignment; callers retain the held pool snapshot. */
+export async function getRegistrationDefaultPools(manager: EntityManager, eventId: string, registrationId?: number): Promise<EventInvoicePool[]> {
+    const defaultPools = await manager.getRepository(EventInvoicePool).find({where: {isDefault: true, event: {id: eventId}}});
+    if (!defaultPools.length || registrationId === undefined) return defaultPools;
+
+    // A saved explicit assignment retains its existing factor and exemption. Only absent defaults are inserted.
+    const assignments = await manager.getRepository(EventPoolAssignment).find({where: {registration: {id: registrationId}}});
+    const existingPoolIds = new Set(assignments.map(assignment => assignment.poolId));
+    return defaultPools.filter(pool => !existingPoolIds.has(pool.id));
+}
+
+/** Insert missing default enrollment in a single batch on the registration's existing write transaction.
+ * Resolve the actual Event when the supplied registration carries only its numeric identity. */
 export async function registerForDefaultPools(
     manager: EntityManager,
     reg: EventRegistration
 ): Promise<EventPoolAssignment[]> {
-    const poolRepo = manager.getRepository(EventInvoicePool);
     const assignmentRepo = manager.getRepository(EventPoolAssignment);
 
     // Get eventId - load event relation only if needed
@@ -629,28 +653,9 @@ export async function registerForDefaultPools(
         eventId = regWithEvent.event.id;
     }
 
-    // 1. Load all default pools
-    const defaultPools = await poolRepo.find({
-        where: {isDefault: true, event: {id: eventId}},
-    });
-
-    if (defaultPools.length === 0) {
-        return [];
-    }
-
-    const existing = await assignmentRepo.find({where: {registration: {id: reg.id}}});
-    const existingPoolIds = new Set(existing.map((assignment) => assignment.poolId));
-
-    // 2. Create assignments in memory
-    const assignments = defaultPools
-        .filter(pool => !existingPoolIds.has(pool.id))
-        .map(pool =>
-            assignmentRepo.create({
-                registration: reg,
-                pool,
-            }),
-        );
-
-    // 3. Save in one batch
-    return assignmentRepo.save(assignments);
+    // This read is also the registration preview's default enrollment owner. The database supplies
+    // the ordinary default factor/exemption when the writer creates each missing assignment.
+    const defaultPools = await getRegistrationDefaultPools(manager, eventId, reg.id);
+    if (!defaultPools.length) return [];
+    return assignmentRepo.save(defaultPools.map(pool => assignmentRepo.create({registration: reg, pool})));
 }

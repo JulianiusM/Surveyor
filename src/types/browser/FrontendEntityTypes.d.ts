@@ -31,6 +31,7 @@ import type {FrontendRequestScope, FrontendMetadataSnapshot, FrontendEventPicker
 import type {useCommand} from '../../frontend/composables/commands/command';
 import type {FrontendListCreationSource, FrontendListCreationCopy} from './FrontendListTypes';
 import type {Component} from 'vue';
+import type {PermissionAccessEditorProps} from './FrontendPermissionTypes';
 
 
 /**
@@ -269,6 +270,8 @@ export interface EntityAutomationLabels extends EntityAutomationMessages {
  * local departure/command coordination; query keys and visible actions do not become substitutes for server authorization.
  */
 export interface EntitySettingsDialogProps {
+    /** An explicitly prepared normalized caller supplies real source adapters; default legacy callers retain their existing panel. */
+    normalizedAccess?: Omit<PermissionAccessEditorProps, 'command' | 'blocked'>;
     resourceId: string;
     resourceTitle?: string;
     metadataAvailable?: boolean;
@@ -611,9 +614,9 @@ export type BasicEntityMetadataFieldsEmits = FrontendEditorEmits;
  * Pair the actual admitted metadata snapshot with its opaque comparison token inside local draft review.
  * The generic values/snapshot types stay aligned; the token is captured evidence, never a mutable permission or revision mirror.
  */
-export type MetadataDraftDataEtag<TValues extends object, TMetadata extends FrontendMetadataSnapshot<TValues>> = {
+export type MetadataDraftDataEtag<TValues extends object, TMetadata extends FrontendMetadataSnapshot<TValues>, TToken extends string | undefined = string> = {
     data: TMetadata;
-    etag: string;
+    etag: TToken;
 };
 
 

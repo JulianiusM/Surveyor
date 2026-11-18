@@ -7,7 +7,9 @@
 
 import type {IdentityResultContract, RegistrationResultContract, SessionViewContract} from '../../../types/shared/ApiSchemas';
 import type {IdentityReplyOperation, GuestIdentityReplyOperation, PreparedApiJsonResponse, ContextEvidence} from '../../../types/shared/ApiTypes';
-import type {ApiActor} from '../../../types/server/ApiServerTypes';
+import type {ApiActor, ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
+import type {EntityManager} from 'typeorm';
+import type {SessionData} from 'express-session';
 import type {Request, Response} from 'express';
 import {timingSafeEqual} from 'node:crypto';
 import {version} from '../../../../package.json';
@@ -18,7 +20,7 @@ import type {RegistrationEmailDelivery} from '../../../types/server/IdentityType
 
 import {prepareValidatedJson, prepareValidatedJsonVariants} from './transport';
 import * as userService from '../database/services/UserService';
-import {readFrontendSessionMetadata, sameFrontendSessionIdentity} from '../lib/identity/frontendSession';
+import {captureFrontendSessionIdentity, readFrontendSessionMetadata, sameFrontendSessionIdentity} from '../lib/identity/frontendSession';
 import {readStoredSession} from '../lib/identity/session';
 import {ApiProblem} from './errors';
 import {requestLocale} from '../lib/transport/http';
@@ -40,18 +42,50 @@ function sameToken(left: string | undefined, right: string | null | undefined): 
 }
 
 /**
- * Check current stored generation without changing Express's request Session.
- * A delayed request must reject changed authority rather than install a newer
- * snapshot that Express would subsequently write back at response completion.
+ * Capture original server identity/generation and recognition evidence before any asynchronous wait.
+ * Detached nested scalar values preserve exact Session spelling without retaining mutable ORM graphs;
+ * current stored admission remains a later operation rather than an authority claim by this snapshot.
  */
-async function checkStoredAdmission(req: Request): Promise<void> {
+export function captureApiSessionAdmission(req: Request): ApiSessionAdmissionEvidence {
     const session = req.session;
     const recognized = Boolean(session.auth || session.profile || session.tokens || session.oidc
         || session.frontendContext || session.frontendCsrfToken);
+    return Object.freeze({sessionId: req.sessionID, identity: captureFrontendSessionIdentity(session),
+        recognized, cookiePresent: Boolean(req.headers?.cookie)});
+}
+
+/** Apply the shared missing/current-generation verdict without adopting decoded storage into Express. */
+function assertStoredAdmission(evidence: ApiSessionAdmissionEvidence, stored: SessionData | undefined): void {
+    if (!stored) {
+        if (evidence.recognized) throw new ApiProblem('AUTH_REQUIRED');
+        return;
+    }
+    if (!sameFrontendSessionIdentity(evidence.identity, stored)) throw new ApiProblem('SESSION_CONTEXT_CHANGED');
+}
+
+/** Revalidate the captured server Session first on the caller's transaction; expiry/decode remain configured-store owned. */
+export async function requireCurrentApiSession(manager: EntityManager, evidence: ApiSessionAdmissionEvidence): Promise<void> {
+
+    // Uninitialized cookie-free candidates retain ordinary anonymous admission.
+    // Recognized token/OIDC-only Sessions still require their stored generation.
+    if (!evidence.recognized && !evidence.cookiePresent) return;
+    await userService.lockIdentitySession(manager, evidence.sessionId);
+    await requireLockedApiSessionGeneration(manager, evidence);
+}
+
+/** Check the configured store on the manager whose Session row is already held by the caller's identity entry. */
+export async function requireLockedApiSessionGeneration(manager: EntityManager, evidence: ApiSessionAdmissionEvidence): Promise<void> {
+    const stored = await readStoredSession(userService.createSessionStore(manager), evidence.sessionId);
+    assertStoredAdmission(evidence, stored);
+}
+
+/** Check ordinary request admission while retaining its existing stored-row observation and read-only Session lifecycle. */
+async function checkStoredAdmission(req: Request): Promise<void> {
+    const evidence = captureApiSessionAdmission(req);
 
     // Cookie-free, empty middleware sessions are already uninitialized server
     // candidates. Ordinary anonymous visits need neither another read nor a row.
-    if (!recognized && !req.headers?.cookie) {
+    if (!evidence.recognized && !evidence.cookiePresent) {
         req.apiSessionStored = false;
         return;
     }
@@ -60,11 +94,7 @@ async function checkStoredAdmission(req: Request): Promise<void> {
     // identity/context cannot become a new anonymous candidate after expiry.
     const stored = await readStoredSession(req.sessionStore, req.sessionID);
     req.apiSessionStored = Boolean(stored);
-    if (!stored) {
-        if (recognized) throw new ApiProblem('AUTH_REQUIRED');
-        return;
-    }
-    if (!sameFrontendSessionIdentity(session, stored)) throw new ApiProblem('SESSION_CONTEXT_CHANGED');
+    assertStoredAdmission(evidence, stored);
 }
 
 /** Hydrate audience relations explicitly, never infer identity from an optional serialized ORM relation. */

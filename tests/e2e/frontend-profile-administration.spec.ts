@@ -185,7 +185,7 @@ test('profile creation, switching and editing share the built application and na
             await expect(form.getByRole('link', {name: translator.t('profile.backHome'), exact: true})).toHaveAttribute('href', '/');
             await expect(form.getByRole('link', {name: translator.t('profile.showMigrationToken'), exact: true}))
                 .toHaveAttribute('href', '/users/profile/migrate/request');
-            await expect(form.getByRole('link', {name: translator.t('profile.deleteProfile'), exact: true}))
+            await expect(form.getByRole('link', {name: translator.t('profile.deactivateTitle'), exact: true}))
                 .toHaveAttribute('href', '/users/profile/delete');
             expect(frontend.form.controls.length).toBeGreaterThan(3);
             await expectUsableFrontendLayout(page.locator('form:has(#name)'));

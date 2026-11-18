@@ -24,6 +24,7 @@ import {requireRequirementConfiguration} from '../participation/requirements';
 import {toParticipantKey} from '../../../../common/activity/requirements';
 import {presentActivityView} from './presentation';
 import {prepareActivityReadView} from './viewReading';
+import {preparePermissionActivitySlotActions} from '../management/actions';
 
 /** Read shared text on the existing admitted snapshot, without ever fetching denied field metadata. */
 async function activityText(manager: EntityManager, context: PermissionReadContext): Promise<PermissionActivityTextProjection> {
@@ -42,7 +43,7 @@ export function readPermissionActivityText(id: string, session: SessionLike): Pr
 /** Build a current Activity schedule using complete slot occupancy and source-owned Event information.
  * Local Read covers committed assignees only. Slot ownership reveals that slot's counterparts, not peer
  * slots or Event-only registrants, and Event attendance never creates a new visible person. */
-async function activityContent(manager: EntityManager, context: PermissionReadContext): Promise<ActivityContentPresentation> {
+export async function preparePermissionActivityContent(manager: EntityManager, context: PermissionReadContext): Promise<ActivityContentPresentation> {
     const plan = await getActivityPlanById(context.resource.resourceId, manager);
     if (!plan) throw new APIError('Activity not found', {}, 404);
     const slots = await getActivitySlotsFlat(plan.id, manager);
@@ -128,7 +129,7 @@ async function activityContent(manager: EntityManager, context: PermissionReadCo
 /** Read actual Activity schedule content after ordinary Read, with independently protected participant/text output. */
 export function readPermissionActivityContent(id: string, session: SessionLike): Promise<PermissionActivityContent> {
     return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session},
-        async (manager, context) => (await activityContent(manager, context)).content);
+        async (manager, context) => (await preparePermissionActivityContent(manager, context)).content);
 }
 
 /** Prepare the actual Activity wire view inside ordinary admission, with absent action/Access context preserved. */
@@ -139,8 +140,28 @@ export function readPermissionActivityView(id: string, session: SessionLike,
     return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session}, async (manager, context) => {
 
         // The same callback owns actor admission, complete source facts and final wire preparation through commit.
-        const source = await activityContent(manager, context);
+        const source = await preparePermissionActivityContent(manager, context);
         return presentActivityView(await prepareActivityReadView(manager, context, source, windowStart));
+    });
+}
+
+/**
+ * Prepare only implemented slot editor/removal controls alongside the existing ordinary Activity view.
+ * Admission, complete information calculation, role structure and finite actions share the same held
+ * snapshot. The existing presenter adds explicit slot controls and an independently allowed order
+ * comparison, while root, self, text and assignment-coordination controls remain absent until adopted.
+ */
+export function readPermissionActivitySlotActionView(id: string, session: SessionLike,
+    requestedStart?: string): Promise<ActivityViewContract> {
+    if (requestedStart !== undefined && typeof requestedStart !== 'string') throw new APIError('Invalid Activity calendar window', {}, 400);
+    const windowStart = requestedStart;
+    return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session},
+
+    /** Reuse one source cohort and the existing presenter for this finite current slot surface. */
+    async function readSlotActions(manager, context) {
+        const source = await preparePermissionActivityContent(manager, context);
+        const view = await prepareActivityReadView(manager, context, source, windowStart);
+        return presentActivityView(view, preparePermissionActivitySlotActions(context, source, view));
     });
 }
 
@@ -152,6 +173,6 @@ export function readPermissionActivityExport(id: string, session: SessionLike): 
         if (!permissionReadAllows(context, {capability: 'resource.export', responsibility: 'use'})) {
             throw new APIError('Activity export not allowed', {}, 403);
         }
-        return (await activityContent(manager, context)).content;
+        return (await preparePermissionActivityContent(manager, context)).content;
     });
 }

@@ -12,6 +12,10 @@ import type {EntityType} from '../shared/UtilityTypes';
 import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from './TestMigrationTypes';
 import type {TestNamedRow} from './TestTypes';
 import type {EntityPermissionDefaultsBaselineContract} from '../shared/ApiSchemas';
+import type {ApiSessionAdmissionEvidence} from '../server/ApiServerTypes';
+
+/** Deliberately mutable caller-owned evidence exercises synchronous command detachment before database checkout. */
+export type TestMutableApiSessionAdmission = {-readonly [Key in keyof ApiSessionAdmissionEvidence]: ApiSessionAdmissionEvidence[Key]};
 
 import type {EntityManager, Table, TableColumn, TableForeignKey} from 'typeorm';
 

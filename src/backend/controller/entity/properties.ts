@@ -16,6 +16,7 @@ import type {
     EntityPropertyPresentation,
 } from '../../../types/server/EntityTypes';
 import Joi from 'joi';
+import {basicEntityPropertyRules} from '../../modules/entityProperties';
 import type {EntityBase} from '../../../types/server/UserTypes';
 import {projectCurrentEntityEvent} from '../../modules/event/linkage';
 import type {EntityManager} from 'typeorm';
@@ -91,18 +92,6 @@ export function deadlineInputValue(value: unknown, timezone: unknown): string | 
          */
         part => [part.type, part.value]));
     return `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}T${parts.get('hour')}:${parts.get('minute')}:${parts.get('second')}`;
-}
-
-/**
- * Build fresh shared Joi field rules for resource title and description validation. Titles trim and require 1..255
- * characters when supplied; descriptions permit empty/null and are bounded at 16000 characters. Return only the
- * scalar rules so each feature can compose its own required keys, unknown-key policy and dated fields. This helper
- * validates no object and makes no permission or persistence decision.
- */
-export function basicEntityPropertyRules() {
-
-    // Create fresh scalar schemas so feature-specific whole-object composition remains independent.
-    return {title: Joi.string().trim().min(1).max(255), description: Joi.string().max(16000).allow('', null)};
 }
 
 /**

@@ -12,6 +12,7 @@ import {initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../
 import type {TestDriversListItemResult, TestPackingListItemResult, TestSurveyCombinationsResult} from '../../src/types/tests/TestDomainTypes';
 import type {SurveyAnswer} from '../../src/types/shared/SurveyTypes';
 import {Request} from 'express';
+import type {SessionData} from 'express-session';
 import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
 import {assignActivityAssignmentRole} from '../../src/backend/modules/activity/participation/slots';
@@ -31,6 +32,7 @@ import * as eventService from '../../src/backend/modules/database/services/Event
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {WithRequired} from '../../src/types/shared/UtilityTypes';
 import {
     createActivitySlotEntity, createDriversItemEntity, createPackingItemEntity, createProfileEntity,
@@ -53,6 +55,22 @@ export async function persistIntegrationProfile(overrides: Partial<User> = {}): 
     profile.userId = user.id;
     await AppDataSource.getRepository(Profile).createQueryBuilder().insert().values(profile).useTransaction(true).execute();
     return profile;
+}
+
+/** Persist a genuine configured-store Session for the saved fixture actor, retaining uppercase serialized Profile evidence.
+ * The real library Session/cookie owns serialization and expiry. This supplies no HTTP authentication or current
+ * permission authority; command consumers still capture and revalidate through the production admission helper. */
+export async function persistIntegrationPermissionSession(profile: Profile): Promise<Request> {
+    const store = userService.createSessionStore(AppDataSource.manager);
+    const request = {sessionID: randomUUID(), sessionStore: store, headers: {cookie: 'fixture-present'}} as unknown as Request;
+    store.createSession(request, {cookie: {expires: new Date(Date.now() + 86_400_000), originalMaxAge: 86_400_000,
+        httpOnly: true, secure: false, path: '/', sameSite: 'lax'}} as SessionData);
+    request.session.auth = {user: profile.user!};
+    request.session.profile = {...profile, id: profile.id.toUpperCase()};
+    request.session.frontendContext = randomUUID();
+    request.session.frontendCsrfToken = randomUUID();
+    await persistSession(request.session);
+    return request;
 }
 
 /**

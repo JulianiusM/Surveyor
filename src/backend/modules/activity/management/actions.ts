@@ -1,0 +1,99 @@
+/**
+ * Projects the finite normalized Activity slot editor from complete current permission pairs and saved attribution.
+ * Ordinary field Uses and actual own-item authoring remain independent alternatives. The consuming baseline
+ * and atomic patch share these exact six values, while collection order, plan roles and assignment coordination
+ * retain their separate owners. This projection resolves no permission source and activates no route.
+ */
+
+import type {ActivitySlotPatchContract} from '../../../../types/shared/ApiSchemas';
+import type {ActivityContentPresentation, ActivitySlotActionContext, ActivitySlotViewActions, ActivityViewContent} from '../../../../types/server/ActivityTypes';
+import type {PermissionReadContext, SessionLike} from '../../../../types/server/PermissionTypes';
+import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
+
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {comparisonToken} from '../../api/transport';
+import {APIError} from '../../lib/errors';
+import {permissionOperationAllowed} from '../../permissions/reading/reading';
+
+/**
+ * Verify actual slot/root scope and compare its saved attribution with the admitted Profile.
+ * Reject malformed source identity instead of treating it as ownerless. The returned relationship fact
+ * grants no permission; finite field and whole-removal callers still require the catalogue's ordinary
+ * or own-item Use, while collection order and coordination retain their separate actions.
+ */
+export function permissionActivitySlotOwned(context: PermissionReadContext, slot: ActivitySlot): boolean {
+    if (context.resource.resourceType !== 'activity' || !isUuidIdentity(slot.id)
+        || !sameUuid(slot.entityId, context.resource.resourceId)
+        || slot.profileId != null && !isUuidIdentity(slot.profileId)) throw new APIError('Activity action source unavailable', {}, 503);
+    return Boolean(context.recipient.profileId && sameUuid(slot.profileId, context.recipient.profileId));
+}
+
+/**
+ * Select only currently editable saved slot values for the existing editor's field comparisons.
+ * Actual saved attribution and each catalogue field Use supply independent alternatives; no selected
+ * value creates collection, plan-role or other-person coordination authority. The consuming baseline
+ * and atomic patch retain the same nullable scalar values and existing offered-role identities.
+ */
+export function permissionActivitySlotEditValues(context: PermissionReadContext, slot: ActivitySlot,
+    roleIds: readonly number[]): ActivitySlotPatchContract {
+    const ownItem = permissionOperationAllowed(context, 'items.own.manage', permissionActivitySlotOwned(context, slot));
+
+    // Each independent ordinary route keeps its catalogue Reads, including ordinary resource entry.
+    const title = permissionOperationAllowed(context, 'items.title.edit') || ownItem;
+    const description = permissionOperationAllowed(context, 'items.description.edit') || ownItem;
+    const times = permissionOperationAllowed(context, 'activity.slots.times.edit') || ownItem;
+    const capacity = permissionOperationAllowed(context, 'activity.slots.capacity') || ownItem;
+    const roles = permissionOperationAllowed(context, 'activity.slots.roles.configure') || ownItem;
+    return {...(title ? {title: slot.title} : {}), ...(description ? {description: slot.description ?? null} : {}),
+        ...(times ? {startTime: slot.startTime ?? null, endTime: slot.endTime ?? null} : {}),
+        ...(capacity ? {maxAssignees: slot.maxAssignees ?? null} : {}), ...(roles ? {roles: [...roleIds].sort((left, right) => left - right).map(String)} : {})};
+}
+
+/**
+ * Prepare the implemented finite slot surface from one admitted content/source/view snapshot.
+ * Reconnect every displayed slot to its actual saved row before deriving ownership and editable values.
+ * Offered-role IDs come from this same prepared view's scoped role structure; no permission is inferred
+ * from ordinary content. The existing comparison domains match guarded baselines/commands. Pending root,
+ * self, text and assignment-coordination controls stay absent, including for otherwise authorized actors.
+ */
+export function preparePermissionActivitySlotActions(context: PermissionReadContext, prepared: ActivityContentPresentation,
+    view: ActivityViewContent): ActivitySlotActionContext {
+    const {plan, slots} = prepared.source;
+    if (context.resource.resourceType !== 'activity' || !sameUuid(context.resource.resourceId, plan.id)
+        || !sameUuid(prepared.content.resource.resourceId, plan.id) || !sameUuid(view.id, plan.id)
+        || slots.some(slot => !isUuidIdentity(slot.id) || !sameUuid(slot.entityId, plan.id))) {
+        throw new APIError('Activity action source unavailable', {}, 503);
+    }
+    const saved = new Map(slots.map(slot => [uuidKey(slot.id), slot]));
+    if (saved.size !== slots.length || new Set(view.slots.map(slot => uuidKey(slot.id))).size !== view.slots.length) {
+        throw new APIError('Activity action source unavailable', {}, 503);
+    }
+    const session: SessionLike = context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {};
+    const actions = new Map<string, ActivitySlotViewActions>();
+    for (const slot of view.slots) {
+        const source = saved.get(uuidKey(slot.id));
+        const roles = slot.roles.map(role => Number(role.id));
+        if (!source || roles.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+            throw new APIError('Activity action source unavailable', {}, 503);
+        }
+        const values = permissionActivitySlotEditValues(context, source, roles);
+        const editTitle = Object.hasOwn(values, 'title');
+        const editCapacity = Object.hasOwn(values, 'maxAssignees');
+
+        // Only current finite Uses supply controls; no legacy metadata wrapper or pending coordination is fabricated.
+        actions.set(slot.id, {capabilities: {editTitle, editCapacity,
+            editDescription: Object.hasOwn(values, 'description'), editMeta: Object.hasOwn(values, 'startTime'),
+            inlineMetadataAdmission: editTitle || editCapacity, editRoles: Object.hasOwn(values, 'roles'),
+            remove: permissionOperationAllowed(context, 'items.remove')
+                || permissionOperationAllowed(context, 'items.own.manage', permissionActivitySlotOwned(context, source))},
+        editToken: comparisonToken('activity-slot', uuidKey(source.id), session, values)});
+    }
+
+    // The existing order owner scopes only oversized plans to the window. Historical out-of-range rows
+    // still belong to a normal plan's complete order, even when ordinary calendar rendering omits them.
+    const order = slots.filter(slot => !view.window?.oversized
+        || slot.day >= view.window.startDate && slot.day <= view.window.endDate)
+        .map(slot => ({slotId: slot.id, position: slot.pos}));
+    return {slots: actions, ...(permissionOperationAllowed(context, 'activity.slots.order')
+        ? {orderToken: comparisonToken('activity-order', uuidKey(plan.id), session, {order})} : {})};
+}

@@ -173,11 +173,14 @@ export async function inspectPermissionAccess(request: PermissionInspectionReque
  * branch from minimal owner facts. A missing header is 404; inconsistent subject evidence is 503.
  * Return its minimal identity and attribution-limited explanation, with no global guest discovery.
  */
-export async function inspectPermissionRecipient(request: PermissionInspectionRequest, profileId: string): Promise<PermissionRecipientInspection> {
+export async function inspectPermissionRecipient(request: PermissionInspectionRequest, profileId: string,
+    heldManager?: EntityManager): Promise<PermissionRecipientInspection> {
     const captured = captureInspection(request);
     if (!isUuidIdentity(profileId)) throw new TypeError('A complete selected Profile identity is required');
     const selectedId = uuidKey(profileId);
-    return withPermissionReadSnapshot(async manager => {
+
+    /** Resolve the exact existing header on the caller's current snapshot without borrowing its subject's authority. */
+    async function readSelected(manager: EntityManager): Promise<PermissionRecipientInspection> {
 
         // Qualify the actual actor before resolving a selected subject or disclosing header existence.
         requireInspection(await loadPermissionAuthority(manager, captured.resource, captured.recipient));
@@ -196,7 +199,8 @@ export async function inspectPermissionRecipient(request: PermissionInspectionRe
 
         // Evaluating this selected subject never changes which actor qualified to inspect the header.
         return {...names.get(selectedId)!, effective: authority.map(result => explainPermissionResult(result))};
-    }).catch(inspectionFailure);
+    }
+    return (heldManager ? readSelected(heldManager) : withPermissionReadSnapshot(readSelected)).catch(inspectionFailure);
 }
 
 /**

@@ -1,0 +1,762 @@
+// @vitest-environment happy-dom
+
+/** Exercise sparse normalized Access draft behavior through the production MetadataDraft composition.
+ * Literal server projections supply control hints only. These client tests verify lossless local review,
+ * explicit Inherit, partial editability and saved-but-not-yet-authoritative state, not server authorization. */
+import {describe, expect, it} from 'vitest';
+import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionCellSaveContract, SessionViewContract,
+    NormalizedPermissionAccessSaveContract, NormalizedPermissionGroupEditorContract,
+    NormalizedPermissionAccessSaveResultContract, NormalizedPermissionChangeReviewContract,
+    NormalizedPermissionReviewAcknowledgementContract, NormalizedPermissionReviewContributionContract,
+    NormalizedPermissionReviewContributionContentContract, NormalizedPermissionReviewPoolContract} from '../../src/types/shared/ApiSchemas';
+import type {PermissionAccessEditorLabels, PermissionAccessMaintenanceOperations, PermissionAccessEditorProps,
+    PermissionConsequencePresentation, PermissionItemRemedyOperations} from '../../src/types/browser/FrontendPermissionTypes';
+import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
+import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
+import {defineComponent, h, ref} from 'vue';
+import {mount} from '@vue/test-utils';
+import {createMemoryHistory, createRouter} from 'vue-router';
+import {VueQueryPlugin} from '@tanstack/vue-query';
+import I18NextVue from 'i18next-vue';
+import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
+import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
+import {useCommand} from '../../src/frontend/composables/commands/command';
+import PermissionAccessEditor from '../../src/frontend/components/entity/PermissionAccessEditor.vue';
+import PermissionOwnContributions from '../../src/frontend/components/permissions/PermissionOwnContributions.vue';
+import {flushFrontendPromises} from '../support/frontendAsync';
+import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
+import {PermissionAccessDrafts} from '../../src/frontend/composables/entity/permissionAccessDraft';
+import {permissionAccessTargetKey} from '../../src/frontend/composables/entity/permissionAccessDraft';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
+
+const readKey = permissionPairKey('resource.read', 'use');
+const shareKey = permissionPairKey('resource.read', 'share');
+
+/** Use explicit admitted labels and destinations rather than rendering wire identities. */
+const consequences: PermissionConsequencePresentation = {capabilityLabel: () => 'Read resource', openUrl: () => '/actual-resource'};
+
+/** Supply a complete literal server outcome for tests concentrating on the existing saved-state recovery. */
+async function emptyAssessment(): Promise<NormalizedPermissionChangeReviewContract> {
+    return {reviewToken: 'reviewed-access', prospectiveGroupIds: [], status: 'no-affected-contributions', disclosure: 'complete',
+        accessChanges: [], contributions: [], warnings: []};
+}
+
+/** Build the seven admitted source variants without using stored IDs or raw proof paths as human labels. */
+function reviewedContributions(): NormalizedPermissionReviewContributionContract[] {
+    const pool: NormalizedPermissionReviewPoolContract = {id: '55555555-5555-4555-8555-555555555555', name: 'Travel pool',
+        description: null, status: 'ORGANIZER_ONLY', needsRecalculation: true};
+    const contents: NormalizedPermissionReviewContributionContentContract[] = [
+        {kind: 'packing-assignment', item: {itemTitle: 'First aid kit', itemDescription: 'Collect from the front desk.'}},
+        {kind: 'drivers-offer', item: {itemTitle: 'Station pickup', itemDescription: null}, capacity: 3, passengers: ['Admitted passenger']},
+        {kind: 'drivers-passenger', item: {itemTitle: 'Return ride', itemDescription: null}, driver: 'Admitted driver'},
+        {kind: 'activity-assignment', item: {itemTitle: 'Morning shift', itemDescription: 'Slot instructions'}, day: '2027-07-01',
+            startTime: '08:00', endTime: '11:00', roles: [{title: 'Check-in', description: 'Role instructions'}],
+            sharedText: [{title: 'Desk notes', text: 'Admitted shared instructions'}]},
+        {kind: 'event-registration', startDate: '2027-07-01', endDate: '2027-07-03', location: 'Admitted event location',
+            arrivalDate: '2027-07-01', departureDate: '2027-07-02', dietary: [{choice: 'VEGAN', additionalInfo: 'Admitted dietary note'}]},
+        {kind: 'own-invoice', pool, invoice: {id: '37', poolId: pool.id, poolName: pool.name, revision: 2, status: 'APPROVED', amount: '9.00',
+            description: 'Submitted ticket', correctedAmount: '8.00', correctedDescription: 'Corrected ticket', rejectionReason: null,
+            createdAt: '2027-07-01T09:00:00.000Z', organizerRecorded: true, recordedByName: null, participantName: 'Visible subject',
+            proofOriginalName: null, hasProof: true}},
+        {kind: 'financial-participation', pool, membership: {basis: 'saved', factor: null, isExempt: null},
+            allocation: {amount: '9.00', factor: 1, isExempt: false}, adjustments: [{amount: '1.00', note: 'Retained adjustment', subtractFromPool: true}],
+            coverageKnown: false, settledShareNotice: {label: 'Saved terminology', description: 'Saved settlement note'}, coveredBy: null, payer: null},
+        {kind: 'financial-participation', pool, membership: null, allocation: null, adjustments: [], coverageKnown: true,
+            settledShareNotice: null, coveredBy: null, payer: {share: {id: '38', poolId: pool.id, poolName: pool.name, payerName: 'Visible subject',
+                notes: ['Payer note'], needsRecalculation: true, amount: '9.00', status: 'due', statusLabel: 'Payment due', isPaid: false,
+                caption: 'Saved payer share', settledShareNotice: null, coveredNames: ['Visible covered person'], coverageKnown: true},
+                components: [{key: 'baseShareAmount', label: 'Saved base share', amount: 9}]}},
+    ];
+
+    // Grant ordinary Open for only the Packing row. All other facts have independent current admission.
+    return contents.map((content, index) => ({content,
+        context: {title: 'Admitted contribution resource', ownerName: 'Visible owner', mayOpen: index === 0,
+            ...(index === 0 ? {resource: {resourceType: 'packing' as const, resourceId: '66666666-6666-4666-8666-666666666666'}} : {})},
+        subjectName: 'Visible subject', pairs: [], warnings: [], remedies: []}));
+}
+
+/** Supply an editable Use and independently visible uneditable Share without deriving either from the client draft. */
+function snapshot(): NormalizedPermissionAccessEditorContract {
+    return {resource: {resourceType: 'survey', resourceId: '11111111-1111-4111-8111-111111111111'},
+        pairs: [
+            {capability: 'resource.read', responsibility: 'use', label: 'Read', help: 'Open the resource.', editable: true},
+            {capability: 'resource.read', responsibility: 'share', label: 'Read', help: 'Share Read.', editable: false},
+        ], policies: [{baseline: {target: {kind: 'audience', audience: 'profile'}, exists: true,
+            cells: [{capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.read', responsibility: 'share', value: 'deny'}], editToken: 'original'},
+            name: null, memberCount: null}], effective: [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'resource.read', responsibility: 'share', value: 'unavailable'},
+        ]};
+}
+
+/** Mount the actual complete Access child with one real retained command and caller-controlled qualified operations. */
+async function mountMaintenance(initial: NormalizedPermissionAccessEditorContract, maintenance: PermissionAccessMaintenanceOperations,
+    read: PermissionAccessEditorProps['read'] = async () => initial, remedies?: PermissionItemRemedyOperations) {
+    const session: SessionViewContract & TestSessionProof = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility},
+        context: 'adverse-maintenance', csrfToken: 'adverse-csrf', locale: 'en',
+        activeProfile: {id: '22222222-2222-4222-8222-222222222222', name: 'Editor'},
+        profiles: [{id: '22222222-2222-4222-8222-222222222222', name: 'Editor'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
+        shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
+    const labels: PermissionAccessEditorLabels = {policies: 'Policies', local: 'Local', yourEffective: 'Your result', sourceLimited: 'Limited',
+        review: 'Review', save: 'Save', removed: 'Removed', discard: 'Discard', refresh: 'Refresh',
+        values: {inherit: 'Inherit', allow: 'Allow', deny: 'Deny'}, audiences: {everyone: 'Everyone', profile: 'Profiles', guest: 'Guests', fullAccount: 'Accounts', participant: 'Participants'},
+        responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'}, effective: {allow: 'Allowed', unavailable: 'Unavailable'}, memberCount: String};
+    const context = createFrontendContext({session}, true);
+    context.hydrated.value = true;
+    const editor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
+    const projection = ref(initial);
+    let command!: ReturnType<typeof useCommand>;
+    const Host = defineComponent({setup() {
+        command = useCommand(async () => {}, false, {dirty: () => !!editor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
+        return () => h(PermissionAccessEditor, {ref: editor, snapshot: projection.value, command, labels, blocked: false, read, maintenance, consequences, remedies,
+            review: async () => { throw new Error('Complete maintenance must use the actual full review'); },
+            save: async () => { throw new Error('Complete maintenance must use the actual full adapter'); },
+            maintenanceLabels: {addPerson: 'Add person', removePerson: 'Remove person', search: 'Search', selectPerson: 'Select person',
+                group: 'Group', createGroup: 'Create Group', editGroup: 'Edit Group', deleteGroup: 'Delete Group', name: 'Name', members: 'Members',
+                addMember: 'Add member', removeMember: 'Remove member', cancel: 'Cancel', selectedEffective: 'Selected result', acknowledge: 'Acknowledge'}});
+    }});
+    const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: Host}]});
+    await router.push('/');
+    await router.isReady();
+    const wrapper = mount(Host, {attachTo: document.body, global: {plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
+        provide: {[frontendContextKey as symbol]: context}}});
+    await flushFrontendPromises();
+    return {wrapper, editor, projection, context, command: () => command};
+}
+
+describe('prepared normalized Access drafts', () => {
+    /** Exercise separate action confirmation, unknown source inspection and preservation of the actual initiating draft. */
+    it.each(['confirmed', 'unknown'] as const)('preserves the initiating draft during a %s independent source action', async delivery => {
+        const initial = snapshot();
+        const savedSource = reviewedContributions()[0]!;
+        const sourceAction = {operation: 'packing-unassign', resource: savedSource.context.resource!,
+            itemId: '77777777-7777-4777-8777-777777777777'} as const;
+        savedSource.remedies.push(sourceAction);
+        let present = true;
+        let policyWrites = 0;
+        let sourceWrites = 0;
+        let reviews = 0;
+        let inspections = 0;
+        const harness = await mountMaintenance(initial, {readPolicy: async () => { throw new Error('Unexpected policy read'); },
+            readGroup: async () => { throw new Error('Unexpected Group read'); }, readRecipient: async () => { throw new Error('Unexpected recipient read'); },
+            candidates: async () => [],
+            review: async () => {
+                reviews++;
+                const baseline = await emptyAssessment();
+                return present ? {...baseline, status: 'review', contributions: [savedSource], warnings: ['remaining-contributions']} : baseline;
+            },
+            save: async () => { policyWrites++; return {createdGroupIds: []}; }}, undefined, {
+            apply: async input => {
+                expect(input).toEqual(sourceAction);
+                sourceWrites++;
+                present = false;
+                if (delivery === 'unknown') throw new Error('Source delivery unknown');
+                return {changed: true};
+            },
+            inspect: async input => {
+                expect(input).toEqual(sourceAction);
+                inspections++;
+                if (inspections === 1) throw new ApiFailure(503, null, null, 'Current source unavailable', true);
+                return present;
+            },
+        });
+        try {
+            await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+
+            // Opening and cancelling the separate remedy confirmation performs neither source nor policy write.
+            await harness.wrapper.get('[data-permission-remedy]').trigger('click');
+            expect(harness.wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
+            await harness.wrapper.get('[data-permission-remedy-cancel]').trigger('click');
+            expect(sourceWrites).toBe(0);
+            expect(policyWrites).toBe(0);
+            await harness.wrapper.get('[data-permission-remedy]').trigger('click');
+            await harness.wrapper.get('[data-permission-remedy-confirm]').trigger('click');
+            await flushFrontendPromises();
+
+            if (delivery === 'unknown') {
+                expect(harness.command().uncertain.value).toBe(true);
+                expect(harness.wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
+                expect(harness.wrapper.get('[data-permission-acknowledge]').attributes('disabled')).toBeDefined();
+
+                // A failed actual source read never becomes absence or an available acknowledgement.
+                await harness.wrapper.get('[data-permission-inspect]').trigger('click');
+                await flushFrontendPromises();
+                expect(harness.wrapper.get('[data-permission-acknowledge]').attributes('disabled')).toBeDefined();
+                expect(harness.wrapper.text()).not.toContain('absent from the current records');
+                await harness.wrapper.get('[data-permission-inspect]').trigger('click');
+                await flushFrontendPromises();
+                expect(harness.wrapper.text()).toContain('Your contribution is absent from the current records.');
+                await harness.wrapper.get('[data-permission-acknowledge]').trigger('click');
+                expect(harness.command().uncertain.value).toBe(false);
+                expect(harness.wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
+                await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+                await flushFrontendPromises();
+            }
+
+            // The initiating review is now current and can be abandoned without repeating the committed source action.
+            expect(reviews).toBe(2);
+            expect(harness.wrapper.find('[data-permission-remedy]').exists()).toBe(false);
+            await harness.wrapper.get('[data-permission-review-cancel]').trigger('click');
+            expect(harness.editor.value!.dirty).toBe(true);
+            expect(harness.wrapper.findAll('select.form-select')[1]!.element).toHaveProperty('value', 'deny');
+            expect(present).toBe(false);
+            expect(sourceWrites).toBe(1);
+            expect(policyWrites).toBe(0);
+        } finally {
+            harness.wrapper.unmount();
+            harness.context.queryClient.clear();
+        }
+    });
+
+    it('withholds retired locale failures from refresh and selected Profile inspection while reporting current failures', async () => {
+        const initial = snapshot();
+        const profileId = '33333333-3333-4333-8333-333333333333';
+        const target = {kind: 'personal' as const, profileId};
+        initial.policies.push({baseline: {target, exists: true, cells: [], editToken: 'personal'}, name: 'Reviewed Profile', memberCount: null});
+
+        // Hold each actual adapter call so failure occurs after the mounted editor changes its locale.
+        let rejectRead: TestValueConsumer<Error> | undefined;
+        let resolveRefresh: TestValueConsumer<NormalizedPermissionAccessEditorContract> | undefined;
+        const harness = await mountMaintenance(initial, {
+            readPolicy: async () => { throw new Error('Unexpected policy request'); },
+            readGroup: async () => { throw new Error('Unexpected Group request'); },
+            readRecipient: () => new Promise((_resolve, reject) => { rejectRead = reject; }),
+            candidates: async () => [],
+            review: emptyAssessment,
+            save: async () => { throw new Error('Inspection must not write'); },
+        }, () => new Promise((resolve, reject) => {
+            resolveRefresh = resolve;
+            rejectRead = reject;
+        }));
+        const failure = new ApiFailure(503, null, null, 'Source temporarily unavailable', true);
+        try {
+            const command = harness.command();
+            const refresh = harness.editor.value!.refresh();
+            expect(rejectRead).toBeTypeOf('function');
+            harness.context.locale.value = 'de';
+            rejectRead!(failure);
+            await refresh;
+            expect(command.feedback.errorReadError.value).toBeNull();
+
+            // The same failure belongs to the current editor when its actual captured locale survives.
+            const retry = harness.editor.value!.refresh();
+            rejectRead!(failure);
+            await retry;
+            expect(command.feedback.errorReadError.value).toBe(failure);
+
+            const recovered = harness.editor.value!.refresh();
+            expect(resolveRefresh).toBeTypeOf('function');
+            resolveRefresh!(initial);
+            await recovered;
+            expect(command.feedback.errorReadError.value).toBeNull();
+
+            await harness.wrapper.find('select.form-select').setValue(permissionAccessTargetKey(target));
+            const inspect = harness.wrapper.findAll('button').find(button => button.text() === 'Selected result')!;
+            rejectRead = undefined;
+            await inspect.trigger('click');
+            expect(rejectRead).toBeTypeOf('function');
+            harness.context.locale.value = 'en';
+            rejectRead!(failure);
+            await flushFrontendPromises();
+            expect(command.feedback.errorReadError.value).toBeNull();
+            expect(harness.editor.value!.dirty).toBe(false);
+        } finally {
+            harness.wrapper.unmount();
+            harness.context.queryClient.clear();
+        }
+    });
+
+    it('permanently retires unborn drafts and callbacks on a same-actor resource transition', async () => {
+        const initial = snapshot();
+        initial.maintenance = {personalEntries: true, createGroup: true};
+        let operations = 0;
+        const harness = await mountMaintenance(initial, {readPolicy: async () => { throw new Error('Unexpected read'); },
+            readGroup: async () => { throw new Error('Unexpected read'); }, readRecipient: async () => { throw new Error('Unexpected read'); },
+            candidates: async () => { operations++; return []; }, review: emptyAssessment,
+            save: async () => { operations++; return {createdGroupIds: []}; }},
+        async () => { operations++; return initial; });
+        try {
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Create Group')!.trigger('click');
+            await harness.wrapper.find('[data-permission-group] input').setValue('Must remain at original resource');
+            harness.projection.value = {...initial, resource: {...initial.resource, resourceId: '55555555-5555-4555-8555-555555555555'}};
+            await flushFrontendPromises();
+            expect(harness.wrapper.find('section').exists()).toBe(false);
+            await harness.editor.value!.refresh();
+            harness.projection.value = initial;
+            await flushFrontendPromises();
+            expect(harness.wrapper.find('section').exists()).toBe(false);
+            expect(operations).toBe(0);
+        } finally { harness.wrapper.unmount(); harness.context.queryClient.clear(); }
+    });
+
+    it('requires deliberate actual Access inspection before releasing an uncertain Group creation without replay', async () => {
+        const initial = snapshot();
+        initial.maintenance = {personalEntries: true, createGroup: true};
+        let writes = 0;
+        let reads = 0;
+        const harness = await mountMaintenance(initial, {readPolicy: async () => { throw new Error('Unexpected read'); },
+            readGroup: async () => { throw new Error('Unexpected read'); }, readRecipient: async () => { throw new Error('Unexpected read'); }, candidates: async () => [],
+            review: async () => ({...await emptyAssessment(), prospectiveGroupIds: ['44444444-4444-4444-8444-444444444444']}),
+            save: async () => { writes++; throw new Error('Delivery did not confirm creation'); }}, async () => { reads++; return initial; });
+        try {
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Create Group')!.trigger('click');
+            await harness.wrapper.find('[data-permission-group] input').setValue('Uncertain birth');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            await harness.wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushFrontendPromises();
+            expect(harness.command().uncertain.value).toBe(true);
+            expect(reads).toBe(0);
+            expect(harness.wrapper.findAll('button').find(button => button.text() === 'Acknowledge')!.attributes('disabled')).toBeDefined();
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Review')!.trigger('click');
+            await flushFrontendPromises();
+            expect(reads).toBe(1);
+            expect(harness.command().uncertain.value).toBe(true);
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Acknowledge')!.trigger('click');
+            await flushFrontendPromises();
+            expect(harness.command().uncertain.value).toBe(false);
+            expect(harness.wrapper.find('[data-permission-group]').exists()).toBe(false);
+            expect(harness.editor.value!.dirty).toBe(false);
+            expect(writes).toBe(1);
+        } finally { harness.wrapper.unmount(); harness.context.queryClient.clear(); }
+    });
+
+    it('renews a confirmed policy Save when a previously qualified Group becomes count-only', async () => {
+        const initial = snapshot();
+        initial.maintenance = {personalEntries: true, createGroup: true};
+        const groupId = '44444444-4444-4444-8444-444444444444';
+        const target = {kind: 'group' as const, groupId};
+        initial.policies.push({baseline: {target, exists: true, cells: [], editToken: 'group-policy'}, name: 'Count-only after Save', memberCount: 1});
+        const group: NormalizedPermissionGroupEditorContract = {groupId, name: 'Count-only after Save', members: [{id: '33333333-3333-4333-8333-333333333333', name: 'Protected roster name'}],
+            cells: [], editToken: 'qualified-group', policyEditToken: 'group-policy'};
+        let saved = false;
+        let groupReads = 0;
+        const after = {...initial, pairs: initial.pairs.map(pair => ({...pair, editable: false})), policies: initial.policies.map(entry => ({...entry,
+            baseline: {...entry.baseline, editToken: 'after-' + entry.baseline.editToken,
+                cells: entry.baseline.target.kind === 'audience' ? [{capability: 'resource.read', responsibility: 'use', value: 'deny'} as const] : []}}))};
+        const harness = await mountMaintenance(initial, {readPolicy: async () => { throw new Error('Unexpected read'); },
+            readRecipient: async () => { throw new Error('Unexpected read'); }, candidates: async () => [],
+            readGroup: async () => { groupReads++; if (saved) throw new ApiFailure(403, null, null, 'Forbidden', true); return group; },
+            review: emptyAssessment, save: async () => { saved = true; return {createdGroupIds: []}; }}, async () => after);
+        try {
+            const policies = harness.wrapper.find('select.form-select');
+            await policies.setValue(permissionAccessTargetKey(target));
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Edit Group')!.trigger('click');
+            await flushFrontendPromises();
+            expect(harness.wrapper.text()).toContain('Protected roster name');
+            await policies.setValue(permissionAccessTargetKey({kind: 'audience', audience: 'profile'}));
+            await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            await harness.wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushFrontendPromises();
+            expect(saved).toBe(true);
+            expect(groupReads).toBe(2);
+            expect(harness.editor.value!.awaitingAuthority).toBe(false);
+            expect(harness.editor.value!.dirty).toBe(false);
+            expect(harness.wrapper.find('[data-permission-group]').exists()).toBe(false);
+            expect(harness.wrapper.text()).not.toContain('Protected roster name');
+            expect(harness.wrapper.text()).toContain('Count-only after Save');
+        } finally { harness.wrapper.unmount(); harness.context.queryClient.clear(); }
+    });
+
+    it('keeps a new Group draft and stable candidate identity in one mounted atomic Save with postconfirmation recovery', async () => {
+        const session: SessionViewContract & TestSessionProof = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility},
+            context: 'maintenance-context', csrfToken: 'maintenance-csrf', locale: 'en',
+            activeProfile: {id: '22222222-2222-4222-8222-222222222222', name: 'Editor'},
+            profiles: [{id: '22222222-2222-4222-8222-222222222222', name: 'Editor'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
+            shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
+        const labels: PermissionAccessEditorLabels = {policies: 'Policies', local: 'Local', yourEffective: 'Your result', sourceLimited: 'Limited source details',
+            review: 'Review', save: 'Save', removed: 'Removed', discard: 'Discard', refresh: 'Refresh',
+            values: {inherit: 'Inherit', allow: 'Allow', deny: 'Deny'}, audiences: {everyone: 'Everyone', profile: 'Profiles', guest: 'Guests', fullAccount: 'Accounts', participant: 'Participants'},
+            responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'}, effective: {allow: 'Allowed', unavailable: 'Unavailable'}, memberCount: String};
+        const context = createFrontendContext({session}, true);
+        context.hydrated.value = true;
+        const editor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
+        const person = {profileId: '33333333-3333-4333-8333-333333333333', name: 'Selected person', username: 'selected', isGuest: false};
+        const groupId = '44444444-4444-4444-8444-444444444444';
+        const writes: NormalizedPermissionAccessSaveContract[] = [];
+        const reviews: NormalizedPermissionAccessSaveContract[] = [];
+        const acknowledgements: NormalizedPermissionReviewAcknowledgementContract[] = [];
+        let finishSave!: TestValueConsumer<NormalizedPermissionAccessSaveResultContract>;
+        let failRead = true;
+        const baseline: NormalizedPermissionGroupEditorContract = {groupId, name: 'Retained Group', members: [{id: person.profileId, name: person.name}],
+            cells: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}], editToken: 'group-after', policyEditToken: 'policy-after'};
+        const Host = defineComponent({setup() {
+            const command = useCommand(async () => {}, false, {dirty: () => !!editor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
+            const initial = snapshot();
+            initial.maintenance = {personalEntries: true, createGroup: true};
+            return () => h(PermissionAccessEditor, {ref: editor, snapshot: initial, command, labels, blocked: false, consequences,
+                review: async () => { throw new Error('Cell-only review must not receive complete maintenance'); },
+                save: async () => { throw new Error('Cell-only adapter must not receive complete maintenance'); },
+                read: async () => {
+                    if (failRead) throw new Error('Fresh read failed');
+                    return {...initial, policies: [...initial.policies, {baseline: {target: {kind: 'group' as const, groupId}, exists: true,
+                        cells: baseline.cells, editToken: baseline.policyEditToken}, name: baseline.name, memberCount: 1}]};
+                },
+                maintenanceLabels: {addPerson: 'Add person', removePerson: 'Remove person', search: 'Search', selectPerson: 'Select person',
+                    group: 'Group', createGroup: 'Create Group', editGroup: 'Edit Group', deleteGroup: 'Delete Group', name: 'Name',
+                    members: 'Members', addMember: 'Add member', removeMember: 'Remove member', cancel: 'Cancel', selectedEffective: 'Selected result', acknowledge: 'Acknowledge'},
+                maintenance: {readPolicy: async () => { throw new Error('No personal Add in this case'); }, readGroup: async () => baseline,
+                    readRecipient: async () => { throw new Error('No selected recipient in this case'); }, candidates: async () => [person],
+                    review: async input => { reviews.push(input); return {...await emptyAssessment(), prospectiveGroupIds: [groupId]}; },
+                    save: (input, acknowledgement) => {
+                        writes.push(input);
+                        acknowledgements.push(acknowledgement);
+                        return new Promise(resolve => { finishSave = resolve; });
+                    }}});
+        }});
+        const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: Host}]});
+        await router.push('/');
+        await router.isReady();
+        const wrapper = mount(Host, {attachTo: document.body, global: {plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
+            provide: {[frontendContextKey as symbol]: context}}});
+        try {
+            await flushFrontendPromises();
+            await wrapper.findAll('button').find(button => button.text() === 'Create Group')!.trigger('click');
+            await wrapper.find('[data-permission-group] input').setValue('Retained Group');
+            await wrapper.find('[data-permission-search]').setValue('Selected');
+            await new Promise(resolve => setTimeout(resolve, 350));
+            await flushFrontendPromises();
+            await wrapper.find('[data-permission-candidate]').setValue(person.profileId);
+            await wrapper.find('[data-permission-search]').setValue('Changed text');
+            await flushFrontendPromises();
+            expect((wrapper.find('[data-permission-candidate]').element as HTMLSelectElement).value).toBe('');
+            expect(wrapper.findAll('button').find(button => button.text() === 'Add member')!.attributes('disabled')).toBeDefined();
+            await wrapper.find('[data-permission-search]').setValue('Selected');
+            await new Promise(resolve => setTimeout(resolve, 350));
+            await flushFrontendPromises();
+            await wrapper.find('[data-permission-candidate]').setValue(person.profileId);
+            await wrapper.findAll('button').find(button => button.text() === 'Add member')!.trigger('click');
+            await wrapper.find('[data-permission-group] select').setValue('deny');
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            expect(writes).toEqual([]);
+            expect(wrapper.text()).toContain('No contributions are affected by these changes.');
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+            expect(writes).toEqual([{policies: [], groups: [{operation: 'create', name: 'Retained Group', members: [person.profileId],
+                changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]}]}]);
+            expect(reviews).toEqual(writes);
+            expect(acknowledgements).toEqual([{reviewToken: 'reviewed-access', prospectiveGroupIds: [groupId]}]);
+            finishSave({createdGroupIds: [groupId]});
+            await flushFrontendPromises();
+            expect(editor.value!.awaitingAuthority).toBe(true);
+            expect((wrapper.find('[data-permission-group] input').element as HTMLInputElement).value).toBe('Retained Group');
+            expect(wrapper.text()).toContain(person.name);
+            expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
+            failRead = false;
+            await editor.value!.refresh();
+            await flushFrontendPromises();
+            expect(editor.value!.awaitingAuthority).toBe(false);
+            expect(editor.value!.dirty).toBe(false);
+            expect(writes).toHaveLength(1);
+        } finally { wrapper.unmount(); context.queryClient.clear(); }
+    });
+
+    it('keeps policy-only Group edits available without a roster and compares complete membership as a logical set', () => {
+        const initial = snapshot();
+        initial.maintenance = {personalEntries: true, createGroup: true};
+        const groupId = '44444444-4444-4444-8444-444444444444';
+        const memberId = 'ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF';
+        initial.policies[0]!.baseline.target = {kind: 'group', groupId};
+        initial.policies[0]!.name = 'Policy only';
+        initial.policies[0]!.memberCount = 7;
+        const state = new PermissionAccessDrafts(initial);
+        const key = Object.keys(state.rows)[0]!;
+        state.rows[key]!.draft.values[readKey] = 'deny';
+        expect(state.maintenanceSubmission()).toEqual({policies: [{target: {kind: 'group', groupId},
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}], editToken: 'original'}], groups: []});
+        expect(state.groups[key]).toBeUndefined();
+        state.receiveGroup({groupId, name: 'Policy only', members: [{id: memberId, name: 'Actual member'}],
+            cells: initial.policies[0]!.baseline.cells, editToken: 'whole-group', policyEditToken: 'same-policy'});
+        state.setMember(key, {id: memberId.toLowerCase(), name: 'Actual member'}, true);
+        expect(state.groups[key]!.draft.dirty).toBe(false);
+        state.groups[key]!.draft.values.name = 'Renamed';
+        expect(state.maintenanceSubmission()).toEqual({policies: [], groups: [{operation: 'update', groupId,
+            editToken: 'whole-group', name: 'Renamed', changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]}]});
+    });
+
+    /** The same presenter renders retained facts without a root reference and offers only the guarded proof action. */
+    it('opens retained proof independently of ordinary resource navigation', async () => {
+        const session: SessionViewContract = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility},
+            context: null, csrfToken: null, locale: 'en', activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
+            shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true,
+                oidcEnabled: false, oidcName: 'Provider'}};
+        const context = createFrontendContext({session}, true);
+
+        // Use the literal admitted sources from the review fixture, with proof available after loss of ordinary Read.
+        const records = reviewedContributions().map(({context, content}) => ({context, content}));
+        const wrapper = mount(PermissionOwnContributions, {props: {contributions: {scope: 'own-current-sources', records},
+            openUrl: () => '/allowed-open', proofUrl: ({poolId, invoiceId}) => `/private-proof/${poolId}/${invoiceId}`},
+        global: {plugins: [[I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
+        try {
+            await flushFrontendPromises();
+            const proof = wrapper.get('a[href^="/private-proof/"]');
+            expect(proof.attributes('href')).toBe('/private-proof/55555555-5555-4555-8555-555555555555/37');
+            const invoice = proof.element.closest('article');
+            expect(invoice?.textContent).toContain('Corrected ticket');
+            expect(invoice?.querySelector('a[href="/allowed-open"]')).toBeNull();
+            expect(wrapper.find('a[href="/allowed-open"]').exists()).toBe(true);
+        } finally { wrapper.unmount(); }
+    });
+
+    it('does not revive precommit observer authority after a confirmed Save and failed postconfirmation read', async () => {
+        const session: SessionViewContract & TestSessionProof = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility},
+            context: 'prepared-access-context', csrfToken: 'prepared-access-csrf', locale: 'en',
+            activeProfile: {id: '22222222-2222-4222-8222-222222222222', name: 'Editor'},
+            profiles: [{id: '22222222-2222-4222-8222-222222222222', name: 'Editor'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
+            shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
+        const labels: PermissionAccessEditorLabels = {policies: 'Policies', local: 'Local setting', yourEffective: 'Your current result',
+            sourceLimited: 'Source details are limited.', review: 'Review', save: 'Save', removed: 'Entry removed', discard: 'Discard', refresh: 'Refresh',
+            values: {inherit: 'Inherit', allow: 'Allow', deny: 'Deny'},
+            audiences: {everyone: 'Everyone', profile: 'Profiles', guest: 'Guests', fullAccount: 'Accounts', participant: 'Participants'},
+            responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'},
+            effective: {allow: 'Allowed', unavailable: 'Unavailable'}, memberCount: count => String(count)};
+        const context = createFrontendContext({session}, true);
+        context.hydrated.value = true;
+        const editor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
+        const writes: NormalizedPermissionCellSaveContract[] = [];
+        const acknowledgements: NormalizedPermissionReviewAcknowledgementContract[] = [];
+        const reviews: NormalizedPermissionCellSaveContract[] = [];
+        let completeReview!: TestValueConsumer<NormalizedPermissionChangeReviewContract>;
+        let finishSave!: TestValueConsumer<NormalizedPermissionAccessSaveResultContract>;
+        let failRead = true;
+        let reads = 0;
+        const visible = ref(true);
+        const actual = snapshot();
+        actual.policies[0]!.baseline.cells[0]!.value = 'deny';
+        actual.policies[0]!.baseline.editToken = 'post-confirmation';
+        const Host = defineComponent({setup() {
+            const command = useCommand(async () => {}, false, {dirty: () => !!editor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
+            return () => visible.value ? h(PermissionAccessEditor, {ref: editor, snapshot: snapshot(), command, labels, blocked: false, consequences,
+                review: input => { reviews.push(input); return new Promise(resolve => { completeReview = resolve; }); },
+                save: (input, acknowledgement) => {
+                    writes.push(input);
+                    acknowledgements.push(acknowledgement);
+                    return new Promise(resolve => { finishSave = resolve; });
+                },
+                read: async () => { reads++; if (failRead) throw new Error('Fresh read failed'); return actual; }}) : h('p', 'Closed');
+        }});
+        const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: Host}]});
+        await router.push('/');
+        await router.isReady();
+        const wrapper = mount(Host, {attachTo: document.body, global: {
+            plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
+            provide: {[frontendContextKey as symbol]: context},
+        }});
+        try {
+            await flushFrontendPromises();
+            await wrapper.findAll('select')[1]!.setValue('deny');
+
+            // A retired locale review cannot confirm or replace the preserved sparse draft.
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            context.locale.value = 'de';
+            completeReview(await emptyAssessment());
+            await flushFrontendPromises();
+            expect(wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
+            expect(writes).toEqual([]);
+            context.locale.value = 'en';
+
+            // Show actual admitted values and warnings without granting a link or rendering comparison material.
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            const report = await emptyAssessment();
+            completeReview({...report, status: 'limited', disclosure: 'limited', warnings: ['disclosure-limited'],
+                accessChanges: [{context: {title: 'Reviewed resource', ownerName: null, mayOpen: false},
+                    subjectName: 'Visible subject', pairs: [{pair: {capability: 'resource.read', responsibility: 'use'},
+                        before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'}}]}],
+                contributions: reviewedContributions()});
+            await flushFrontendPromises();
+            const reviewPanel = wrapper.get('[data-permission-consequence-review]');
+            expect(reviewPanel.text()).toContain('Visible subject');
+            expect(reviewPanel.text()).toContain('After saving Unavailable');
+            for (const visible of ['Collect from the front desk.', 'Admitted passenger', 'Admitted driver', 'Role instructions',
+                'Admitted shared instructions', 'Admitted dietary note', 'Corrected ticket', 'Proof attached',
+                'Exempt from payment Unknown', 'Exempt from payment No', 'Retained adjustment', 'Saved settlement note',
+                '9.00 · Payment due', 'Saved payer share', 'Saved base share 9.00', 'Visible covered person', 'Payer note']) {
+                expect(reviewPanel.text()).toContain(visible);
+            }
+            expect(reviewPanel.text()).not.toContain(report.reviewToken);
+            expect(reviewPanel.text()).not.toContain('55555555-5555-4555-8555-555555555555');
+            expect(reviewPanel.findAll('a').map(link => link.attributes('href'))).toEqual(['/actual-resource']);
+            expect(writes).toEqual([]);
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+            expect(reviews).toEqual([writes[0], writes[0]]);
+            expect(acknowledgements).toEqual([{reviewToken: report.reviewToken, prospectiveGroupIds: []}]);
+
+            // This actual observer completion predates confirmation and must never become its later comparison baseline.
+            const precommit = snapshot();
+            precommit.policies[0]!.baseline.editToken = 'precommit-observer';
+            editor.value!.receive(precommit);
+            finishSave({createdGroupIds: []});
+            await flushFrontendPromises();
+            expect(reads).toBe(1);
+            expect(writes[0]!.policies[0]!.editToken).toBe('original');
+            expect(editor.value!.awaitingAuthority).toBe(true);
+            expect(wrapper.findAll('select')[1]!.element).toHaveProperty('value', 'deny');
+            editor.value!.receive(precommit);
+            expect(editor.value!.awaitingAuthority).toBe(true);
+
+            // Only the deliberate new postconfirmation read can restore editing after a failed refresh.
+            failRead = false;
+            await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
+            await flushFrontendPromises();
+            expect(reads).toBe(2);
+            expect(editor.value!.awaitingAuthority).toBe(false);
+            expect(editor.value!.dirty).toBe(false);
+            expect(writes).toHaveLength(1);
+
+            // Save a personal policy while another policy is selected, then observe its actual removal in the causal read.
+            const withPersonal = snapshot();
+            withPersonal.policies[0]!.baseline.cells[0]!.value = 'deny';
+            withPersonal.policies[0]!.baseline.editToken = 'post-confirmation';
+            withPersonal.policies.push({baseline: {target: {kind: 'personal', profileId: session.activeProfile!.id},
+                exists: true, cells: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}], editToken: 'personal-before-save'},
+                name: 'Pat', memberCount: null});
+            editor.value!.receive(withPersonal, context.capture());
+            await flushFrontendPromises();
+            const personalValue = wrapper.findAll('option').find(option => option.text() === 'Pat')!.attributes('value')!;
+            const audienceValue = wrapper.findAll('option').find(option => option.text() === 'Profiles')!.attributes('value')!;
+            await wrapper.findAll('select')[0]!.setValue(personalValue);
+            await wrapper.findAll('select')[1]!.setValue('deny');
+            await wrapper.findAll('select')[0]!.setValue(audienceValue);
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            completeReview(await emptyAssessment());
+            await flushFrontendPromises();
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+            finishSave({createdGroupIds: []});
+            await flushFrontendPromises();
+            expect(reads).toBe(3);
+            expect(editor.value!.awaitingAuthority).toBe(true);
+            expect(writes).toHaveLength(2);
+
+            // Withheld comparisons cannot trap a removed row behind disabled selection or prevent local discard.
+            expect(wrapper.findAll('select')[0]!.attributes('disabled')).toBeUndefined();
+            await wrapper.findAll('select')[0]!.setValue(personalValue);
+            expect(wrapper.text()).toContain('Entry removed');
+            const discard = wrapper.findAll('button').find(button => button.text() === 'Discard')!;
+            expect(discard.attributes('disabled')).toBeUndefined();
+            await discard.trigger('click');
+            expect(editor.value!.awaitingAuthority).toBe(false);
+            expect(editor.value!.dirty).toBe(false);
+            expect(wrapper.findAll('option').some(option => option.text() === 'Pat')).toBe(false);
+            expect(reads).toBe(3);
+            expect(writes).toHaveLength(2);
+
+            // A language change retains machine input; an old-language observer cannot replace its reviewed comparison.
+            await wrapper.findAll('select')[1]!.setValue('inherit');
+            const oldLocale = context.capture();
+            context.locale.value = 'de';
+            await flushFrontendPromises();
+            expect(wrapper.find('section').exists()).toBe(true);
+            expect(editor.value!.dirty).toBe(true);
+            editor.value!.receive(precommit, oldLocale);
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            completeReview(await emptyAssessment());
+            await flushFrontendPromises();
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+            expect(writes[2]!.policies[0]!.editToken).toBe('post-confirmation');
+
+            // Closing only the child leaves its enclosing real command mounted but forbids a retired panel's new private read.
+            visible.value = false;
+            await flushFrontendPromises();
+            finishSave({createdGroupIds: []});
+            await flushFrontendPromises();
+            expect(reads).toBe(3);
+        } finally {
+            wrapper.unmount();
+            await context.queryClient.cancelQueries();
+            context.queryClient.clear();
+        }
+    });
+
+    it('submits explicit Inherit once while preserving visible uneditable Deny and omitted tuples', () => {
+        const original = snapshot();
+        const state = new PermissionAccessDrafts(original);
+        const row = Object.values(state.rows)[0]!;
+        row.draft.values[readKey] = 'inherit';
+        row.draft.values[shareKey] = 'allow';
+
+        // Even direct local mutation cannot make a disabled tuple part of the sparse authorized patch.
+        expect(state.submission()).toEqual({policies: [{target: {kind: 'audience', audience: 'profile'},
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'inherit'}], editToken: 'original'}]});
+        expect(row.draft.baseline.values[shareKey]).toBe('deny');
+        expect(original.policies[0]!.baseline.cells[0]!.value).toBe('allow');
+    });
+
+    it('retains conflicting local values until deliberate Mine/Current review uses the new responsibility baseline', () => {
+        const state = new PermissionAccessDrafts(snapshot());
+        const row = Object.values(state.rows)[0]!;
+        row.draft.values[readKey] = 'inherit';
+        const current = snapshot();
+        current.policies[0]!.baseline.cells[0]!.value = 'deny';
+        current.policies[0]!.baseline.editToken = 'current';
+        state.receive(current);
+
+        // Background data cannot replace the old token while the same tuple changed differently.
+        expect(row.draft.values[readKey]).toBe('inherit');
+        expect(row.draft.etag).toBe('original');
+        expect(() => state.submission()).toThrow('review');
+        expect(row.draft.review()).toBe(false);
+        row.draft.choices[readKey] = 'mine';
+        expect(row.draft.review()).toBe(true);
+        expect(state.submission().policies[0]!.editToken).toBe('current');
+        expect(state.submission().policies[0]!.changes[0]!.value).toBe('inherit');
+    });
+
+    it('keeps removed dirty headers without implicit recreation and never transfers drafts to another resource', () => {
+        const state = new PermissionAccessDrafts(snapshot());
+        const row = Object.values(state.rows)[0]!;
+        row.draft.values[readKey] = 'deny';
+        const removed = snapshot();
+        removed.policies = [];
+        state.receive(removed);
+        expect(row.present).toBe(false);
+        expect(row.draft.values[readKey]).toBe('deny');
+        expect(() => state.submission()).toThrow('review');
+
+        const unrelated = snapshot();
+        unrelated.resource.resourceId = '22222222-2222-4222-8222-222222222222';
+        expect(state.receive(unrelated)).toBe(false);
+        expect(row.present).toBe(false);
+    });
+
+    it('keeps confirmed values awaiting actual authority without silently issuing another changed patch', () => {
+        const state = new PermissionAccessDrafts(snapshot());
+        const row = Object.values(state.rows)[0]!;
+        row.draft.values[readKey] = 'deny';
+        state.confirm(state.capture());
+        expect(row.draft.awaitingAuthority).toBe(true);
+        expect(state.submission()).toEqual({policies: []});
+        expect(row.draft.etag).toBe('original');
+        const actual = snapshot();
+        actual.policies[0]!.baseline.cells[0]!.value = 'deny';
+        actual.policies[0]!.baseline.editToken = 'after-save';
+        state.receive(actual);
+        expect(row.draft.awaitingAuthority).toBe(false);
+        expect(row.draft.etag).toBe('after-save');
+        expect(row.draft.dirty).toBe(false);
+    });
+
+    it('withholds a confirmed removed header comparison while retaining its saved values for deliberate local discard', () => {
+        const original = snapshot();
+        original.policies[0]!.baseline.target = {kind: 'personal', profileId: '22222222-2222-4222-8222-222222222222'};
+        original.policies[0]!.name = 'Pat';
+        const state = new PermissionAccessDrafts(original);
+        const row = Object.values(state.rows)[0]!;
+        row.draft.values[readKey] = 'deny';
+        state.confirm(state.capture());
+
+        // A complete postconfirmation read proves absence, not a current comparison or implicit regrant.
+        const removed = snapshot();
+        removed.policies = [];
+        state.receive(removed);
+        expect(row.present).toBe(false);
+        expect(row.draft.awaitingAuthority).toBe(true);
+        expect(row.draft.values[readKey]).toBe('deny');
+        expect(row.draft.etag).toBe('original');
+        expect(state.submission()).toEqual({policies: []});
+    });
+});

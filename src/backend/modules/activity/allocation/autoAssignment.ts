@@ -21,7 +21,9 @@ import type {
     ActivityRecommendationPersistenceContext, ActivityLinkedPlanContext, AutoAssignmentContext,
     AutoAssignmentSlot, RecommendationInput, ActivityRecommendationContext,
     ActivityRecommendationOperationInput, ActivityRoleAssignmentReference,
+    ActivityRecommendationPopulation, RecommendationJobExecutionScope, RecommendationJobReceipt,
 } from '../../../../types/server/ActivityTypes';
+import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 
 import type {EntityManager} from 'typeorm';
 import {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
@@ -210,6 +212,7 @@ export function normalizeRecommendationForPersistence(input: RecommendationInput
 /** Review commands recheck their original event/date context after acquiring the root lock. */
 export async function saveReviewedRecommendations(
     planId: string, recommendations: RecommendationInput[], expected: ActivityRecommendationPersistenceContext,
+    manager?: EntityManager,
 ): Promise<void> {
     const normalized = recommendations.map(normalizeRecommendationForPersistence);
 
@@ -222,7 +225,8 @@ export async function saveReviewedRecommendations(
         // Persist through the held physical Root key; review evidence keeps its logical scope.
         await recommendationService.replaceRecommendations(plan.id, normalized, manager);
     }
-    await activityService.withActivityTransaction(saveReviewed);
+    if (manager) await saveReviewed(manager);
+    else await activityService.withActivityTransaction(saveReviewed);
 }
 
 /**
@@ -234,6 +238,8 @@ export async function saveGeneratedRecommendations(
     planId: string,
     recommendations: RecommendationInput[],
     expected?: ActivityRecommendationPersistenceContext,
+    manager?: EntityManager,
+    population?: ActivityRecommendationPopulation,
 ): Promise<void> {
 
     /** Reconcile generated candidates only after the locked context and optional input fingerprint still match. */
@@ -245,7 +251,7 @@ export async function saveGeneratedRecommendations(
         // Every FK query/write below uses that current physical plan, while the
         // submitted job identity and fingerprint comparison remain unchanged.
         if (expected?.inputFingerprint) {
-            const current = await buildPlanRecommendationContext(plan.id, undefined, manager);
+            const current = await buildPlanRecommendationContext(plan.id, undefined, manager, population);
             if (fingerprintRecommendationContext(current) !== expected.inputFingerprint) {
                 throw new APIError('Activity plan inputs changed; generate recommendations again', {reason: 'activity-context-changed'}, 409, {cause: 'ACTIVITY_CONTEXT_CHANGED'});
             }
@@ -283,7 +289,8 @@ export async function saveGeneratedRecommendations(
         }
         await recommendationService.saveRecommendations(plan.id, rows, manager);
     }
-    await activityService.withActivityTransaction(saveGenerated);
+    if (manager) await saveGenerated(manager);
+    else await activityService.withActivityTransaction(saveGenerated);
 }
 
 /** The final persistence check needs the relationship and dates that this read actually used. */
@@ -300,12 +307,13 @@ export async function buildPlanRecommendationContext(
     planId: string,
     existingRecommendations?: ActivityAssignmentRecommendation[],
     manager?: EntityManager,
+    population?: ActivityRecommendationPopulation,
 ): Promise<AutoAssignmentContext> {
     if (!manager) {
 
         /** Assemble all sources on the supplied snapshot manager without opening another nested read boundary. */
         async function readContext(snapshot: EntityManager): Promise<AutoAssignmentContext> {
-            return buildPlanRecommendationContext(planId, existingRecommendations, snapshot);
+            return buildPlanRecommendationContext(planId, existingRecommendations, snapshot, population);
         }
         return activityService.withActivityReadSnapshot(readContext);
     }
@@ -335,7 +343,8 @@ export async function buildPlanRecommendationContext(
         // Existing external assignees remain eligible only under the plan's established
         // external policy (or for a standalone plan). Retained overrides are requirements,
         // never an independent source of participants after a relationship changes.
-        !plan.event || plan.allowExternalAssignees ? participantsFromAssignments(existingAssignments) : [],
+        population === 'registered-and-committed' || !plan.event || plan.allowExternalAssignees
+            ? participantsFromAssignments(existingAssignments) : [],
     );
     const participantByKey = new Map(participants.map((participant) => [toParticipantKey(participant), participant]));
     for (const participantRole of participantRoles) {
@@ -393,6 +402,7 @@ export async function applyActivityRecommendationOperations(
     operations: ActivityRecommendationOperationInput[],
     expected?: ActivityRecommendationContext,
     manager?: EntityManager,
+    population?: ActivityRecommendationPopulation,
 ): Promise<void> {
     if (operations.length === 0) return;
 
@@ -431,7 +441,7 @@ export async function applyActivityRecommendationOperations(
         // the now-locked relationship; saved overrides alone never authorize an assignment.
         if (plan.eventId) {
             const allowedProfiles = new Set(registered.map(uuidKey));
-            if (plan.allowExternalAssignees) {
+            if (population === 'registered-and-committed' || plan.allowExternalAssignees) {
                 for (const assignment of assignments) allowedProfiles.add(uuidKey(assignment.profile.id));
             }
             for (const operation of operations) {
@@ -548,21 +558,22 @@ export function invalidateEventContext(planId: string): void {
 }
 
 /** Refresh recommendations after application; jobs use the same persistence guard. */
-export async function generateAndSaveRecommendations(planId: string, existing: ActivityAssignmentRecommendation[]): Promise<RecommendationInput[]> {
+export async function generateAndSaveRecommendations(planId: string, existing: ActivityAssignmentRecommendation[],
+    scope?: RecommendationJobExecutionScope): Promise<RecommendationInput[]> {
 
     // Capture the saved input identity before computing recommendations outside the write transaction.
-    const context = await buildPlanRecommendationContext(planId, existing);
+    const context = scope ? await scope.loadContext(planId) : await buildPlanRecommendationContext(planId, existing);
     const fingerprint = fingerprintRecommendationContext(context);
     const recommendations = generateFairRecommendations(context);
 
     // Reject stale computation before entering persistence, which repeats this guard under its own locks.
-    const freshContext = await buildPlanRecommendationContext(planId);
+    const freshContext = scope ? await scope.loadContext(planId) : await buildPlanRecommendationContext(planId);
     if (fingerprintRecommendationContext(freshContext) !== fingerprint) {
         throw new APIError('Plan inputs changed while recommendations were being calculated', {}, 409, {cause: 'ACTIVITY_CONTEXT_CHANGED'});
     }
 
     // Persist against the exact event/date context and input fingerprint used by this calculation.
-    await saveGeneratedRecommendations(planId, recommendations, {
+    await (scope?.persist ?? saveGeneratedRecommendations)(planId, recommendations, {
         eventId: context.plan.eventId ?? null,
         startDate: context.plan.startDate,
         endDate: context.plan.endDate,
@@ -572,16 +583,17 @@ export async function generateAndSaveRecommendations(planId: string, existing: A
 }
 
 /** Admit explicit generation against saved requirements before enqueueing any work. */
-export async function queueAutoGenerateRecommendations(planId: string) {
+export async function queueAutoGenerateRecommendations(planId: string, manager?: EntityManager,
+    scope?: RecommendationJobExecutionScope, prepare?: ApiCommandPreparation<RecommendationJobReceipt>) {
 
     // Free assignment and incomplete stay requirements cannot start a useful job.
-    const plan = await activityService.getActivityPlanById(planId);
+    const plan = await activityService.getActivityPlanById(planId, manager);
     if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
     requireActivityRequirementWork(plan);
     if (plan.assignmentMode === "FREE") {
         throw new APIError('Automatic recommendations are disabled in free assignment mode', {planId}, 409, {cause: 'ACTIVITY_RECOMMENDATIONS_DISABLED'});
     }
-    const requirementConfig = await requireRequirementConfiguration(plan.id);
+    const requirementConfig = await requireRequirementConfiguration(plan.id, manager);
     const planDays = countInclusiveDays(plan.startDate, plan.endDate);
     if (!hasCompleteStayRequirements(planDays, requirementConfig.stayRequirements)) {
         throw new APIError(
@@ -595,7 +607,7 @@ export async function queueAutoGenerateRecommendations(planId: string) {
     // The coordinator retains coalescing and queue capacity. Its trusted queue
     // failure carries the existing bounded retry advice rather than private text.
     try {
-        const queued = recommendationJobCoordinator.enqueue(uuidKey(plan.id));
+        const queued = recommendationJobCoordinator.enqueue(uuidKey(plan.id), scope, prepare);
         return {
             message: queued.coalesced ? 'Recommendation job already queued' : 'Recommendation job queued',
             job: queued.job,

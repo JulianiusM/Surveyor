@@ -14,6 +14,7 @@ import type {
     EventPickerOptionsContract,
     EventRegistrationContract,
     EventViewContract,
+    NormalizedEventDuplicateContract,
 } from '../../../../types/shared/ApiSchemas';
 import type {EventOrdinaryFacts, EventViewContent, EventViewAppearance, EventViewActions, EventParticipantsViewSource} from '../../../../types/server/EventTypes';
 
@@ -72,6 +73,17 @@ export function projectEventOrdinaryFacts(event: Event): EventOrdinaryFacts {
         allowRegDietUpdateAfterDeadline: Boolean(event.allowRegDietUpdateAfterDeadline)};
 }
 
+/** Copy the bounded Event creation values from an admitted source; the caller owns description disclosure. */
+export function projectEventDuplicateFields(event: Event): NormalizedEventDuplicateContract['values'] {
+
+    // Keep the existing empty copied deadline instead of reusing the source's live registration restriction.
+    return {title: event.title, startDate: event.startDate, endDate: event.endDate, location: event.location ?? '',
+        bindingDeadline: '', deadlineTz: event.timezone || 'UTC', maxParticipants: event.maxParticipants || null,
+        requireDietaryInfo: Boolean(event.requireDietaryInfo), allowDietComment: Boolean(event.allowDietComment),
+        allowRegDateUpdatesAfterDeadline: Boolean(event.allowRegDateUpdatesAfterDeadline),
+        allowRegCancelationAfterDeadline: Boolean(event.allowRegCancelationAfterDeadline),
+        allowRegDietUpdateAfterDeadline: Boolean(event.allowRegDietUpdateAfterDeadline)};
+}
 
 /**
  * Project the supplied already selected own registration, or return null when absent.

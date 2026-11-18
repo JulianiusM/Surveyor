@@ -37,6 +37,9 @@ export type DatabaseManagerAction<T> = (manager: EntityManager) => Promise<T>;
 /** Deferred work preserves the caller's established transaction or lock entry. */
 export type DeferredDatabaseAction<T> = () => Promise<T>;
 
+/** Enter caller-owned identity/reference coordination before the enclosing owner's deferred root locks. */
+export type DatabaseTransactionEntry<T> = (manager: EntityManager, acquireRootLocks: DeferredDatabaseAction<T>) => Promise<T>;
+
 /**
  * Resolve one matched ORM parameter key to its caller-selected replacement name, or undefined to keep the token.
  * The shared SQL rewriter calls this synchronously for every match in source order, including repeats.

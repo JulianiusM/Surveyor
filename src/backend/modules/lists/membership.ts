@@ -16,6 +16,16 @@ import {APIError} from '../lib/errors';
 import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 
 /**
+ * Admit the existing raw numeric assignment handle before any lookup, lock or membership command.
+ * Preserve the decimal grammar, safe-integer bound and validation Problem shared by old versioned
+ * and prepared normalized callers. This parser grants no root scope or membership authority and
+ * performs no numeric rewriting of the supplied handle.
+ */
+export function requireListAssignmentHandle(assignmentId: string): void {
+    if (!/^[1-9][0-9]*(?![\s\S])/.test(assignmentId) || !Number.isSafeInteger(Number(assignmentId))) throw new ApiProblem('VALIDATION_FAILED');
+}
+
+/**
  * Select this Profile's item identities from an already loaded list-assignment collection.
  * Compare Profile references by UUID value and return UUID-keyed item IDs in a fresh Set, folding
  * duplicate rows without mutating their physical keys. Callers reuse it for selfAssigned presentation;

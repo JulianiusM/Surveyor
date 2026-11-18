@@ -8,152 +8,42 @@
  */
 
 import type {EntityManager} from 'typeorm';
-import type {
-    PermissionAdministrationAction,
-    PermissionAdministrationSave,
-    PermissionAdministrationSaveResult,
-    PermissionGroupMutation,
-    PermissionPolicyMutation,
-    PermissionCell,
-    PermissionPolicyTarget,
-    PermissionHistoricalDecision
-} from '../../../../types/server/PermissionTypes';
-
-import {APIError} from '../../lib/errors';
-import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
-import {requireFieldComparison} from '../../api/transport';
+import type {PermissionAdministrationSave, PermissionAdministrationSaveResult} from '../../../../types/server/PermissionTypes';
+import type {PermissionPreparedLocalSave, PermissionPreparedPolicyEffect, PermissionPreparedLocalSaveAction} from '../../../../types/server/PermissionReviewTypes';
+import {canonicalUuid, isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
+import {generateUniqueId} from '../../lib/identity/generation';
 import * as admin from '../../database/services/EntityAdminService';
 import * as storage from '../../database/services/PermissionStorageService';
-import {getPermissionPairs} from '../catalogue/catalogue';
-import {compilePermissionPolicy, PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
-import {assertPermissionPairs, samePermissionPair, samePermissionPolicyTarget} from '../evaluation/resolution';
-import {mergePermissionPolicy, readCurrentPermissionDecisions, writePermissionPolicy} from './policies';
-import {
-    capturePermissionAdministrationSession,
-    capturePolicyTarget,
-    permissionGroupComparison,
-    permissionPolicyComparison,
-    positiveMaintenanceBasis,
-    qualifiesPermissionInspection,
-    qualifiesPermissionMaintenance,
-    requirePermissionCellAuthority,
-    withPermissionAdministration,
-} from './administration';
-import {applyPermissionAssociation, capturePermissionAssociationChange} from '../../event/linkage';
+import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
+import {assertPermissionPairs} from '../evaluation/resolution';
+import {assertPermissionGroupName} from './policies';
+import {capturePermissionAdministrationSession, capturePolicyTarget, withPermissionAdministration} from './administration';
+import {preparePermissionLocalSave} from './planning';
+import {preparePermissionAssociation, applyPreparedPermissionAssociation, capturePermissionAssociationChange} from '../../event/linkage';
 
-/**
- * Select only submitted cells whose explicit effect differs from the current retained policy.
- * Match exact capability/responsibility pairs through the common feature comparator and treat absence
- * as Inherit. Return the original changed-cell objects for later authorization, without mutating inputs,
- * merging omitted values or allowing a proposed grant to contribute current authority.
- */
-function changedPolicyCells(current: readonly PermissionHistoricalDecision[], changes: readonly PermissionCell[]): readonly PermissionCell[] {
-    return changes.filter(change => (current.find(cell => samePermissionPair(cell, change))?.value ?? 'inherit') !== change.value);
-}
-
-/**
- * Validate, compare and apply one local policy/header mutation against the locked pre-change context.
- * Resolve the exact target, compare touched responsibility blocks (all for removal), and separately
- * qualify personal header Add/Remove. Removal authorizes every active carried decision; cell edits
- * authorize actual changed pairs before the shared final compile/write. Missing targets, stale tokens
- * or denied effects reject the surrounding transaction rather than silently dropping part of the draft.
- */
-async function applyPolicyMutation(manager: EntityManager, context: Parameters<PermissionAdministrationAction<void>>[1],
-    mutation: PermissionPolicyMutation): Promise<void> {
-
-    // Resolve the submitted namespace against the already held local policy snapshot; missing headers are not empty groups.
-    const {resource, session, access, authority} = context;
-    const target = mutation.target;
-    if (mutation.entry && target.kind !== 'personal') throw new TypeError('Only personal entries support Add/Remove');
-    const selected = target.kind === 'group' ? access.groups.find(group => sameUuid(group.id, target.groupId))
-        : [...access.personal, ...access.audiences].find(policy => samePermissionPolicyTarget(policy.target, target));
-    if (!selected && (target.kind === 'group' || target.kind === 'personal' && mutation.entry !== 'add')) {
-        throw new APIError('Permission entry not found', {}, 404);
+/** Persist the exact already qualified/compiled local effects on the current admitted manager. */
+export async function applyPreparedPermissionLocalSave(manager: EntityManager, plan: PermissionPreparedLocalSave): Promise<PermissionAdministrationSaveResult> {
+    async function policy(effect: PermissionPreparedPolicyEffect): Promise<void> {
+        if (effect.operation === 'remove') return admin.removePermissionPolicy(manager, plan.resource, effect.target);
+        if (effect.parent) return storage.writePreparedPermissionPolicy(manager, effect.parent, effect.prepared);
+        if (effect.target.kind === 'group') throw new TypeError('An existing Group parent is required');
+        await admin.ensurePermissionPolicy(manager, plan.resource, effect.target, effect.prepared, effect.createdBy);
     }
-
-    // Compare only the touched responsibilities, while whole-header removal compares every current responsibility.
-    const current = selected?.decisions ?? [];
-    const fields = mutation.entry === 'remove' ? [...new Set(getPermissionPairs(resource.resourceType).map(pair => pair.responsibility))]
-        : [...new Set(mutation.changes.map(cell => cell.responsibility))];
-    requireFieldComparison(mutation.editToken, permissionPolicyComparison(resource, session, target, current, !!selected), ['exists', ...fields]);
-
-    // Header existence is separately managed; removal must authorize every stored active decision, including Deny.
-    if (mutation.entry && !positiveMaintenanceBasis(authority)) throw new APIError('Personal entry change not allowed', {}, 403);
-    if (mutation.entry === 'remove') {
-        if (target.kind !== 'personal') throw new TypeError('Only personal entries support Remove');
-        if (mutation.changes.length) throw new TypeError('Remove cannot also edit the entry');
-        requirePermissionCellAuthority(authority, readCurrentPermissionDecisions(resource.resourceType, current));
-        await admin.removePermissionPolicy(manager, resource, target);
-        return;
-    }
-
-    // Authorize actual cell effects once, then compile only the final merged value through the shared policy writer.
-    const changed = changedPolicyCells(current, mutation.changes);
-    requirePermissionCellAuthority(authority, changed);
-    if (!selected && target.kind === 'personal') {
-        const merged = mergePermissionPolicy(resource.resourceType, {version: 1, cells: []}, mutation.changes);
-        await admin.ensurePermissionPolicy(manager, resource, target, compilePermissionPolicy(resource.resourceType, merged.cells), session.auth?.user?.id);
-    } else if (changed.length) {
-        await writePermissionPolicy(manager, resource, target, mutation.changes);
-    }
-}
-
-/**
- * Apply one Group creation, maintenance or policy-only edit using pre-change authority and baselines.
- * Creation qualifies the proposed carried policy before storing name/members. Existing maintenance
- * qualifies both current and proposed decisions, compares requested whole-Group fields, and keeps
- * deletion exclusive with edits. Policy-only changes use responsibility comparisons; name/membership
- * persistence follows authorized policy effects on the same manager, preserving atomic rollback.
- */
-async function applyGroupMutation(manager: EntityManager, context: Parameters<PermissionAdministrationAction<void>>[1],
-    mutation: PermissionGroupMutation): Promise<string | undefined> {
-    const {resource, session, authority, access} = context;
-
-    // A new group needs the same positive maintenance basis and carried-decision authority as an existing group.
-    if (mutation.operation === 'create') {
-        const proposed = mergePermissionPolicy(resource.resourceType, {version: 1, cells: []}, mutation.changes);
-        if (!qualifiesPermissionMaintenance(authority, readCurrentPermissionDecisions(resource.resourceType, proposed.cells))) {
-            throw new APIError('Group maintenance not allowed', {}, 403);
+    for (const effect of plan.policies) await policy(effect);
+    const createdGroupIds: string[] = [];
+    for (const effect of plan.groups) {
+        if (effect.operation === 'delete') await storage.deletePermissionGroup(manager, plan.resource, effect.group.id);
+        else if (effect.operation === 'create') {
+            const group = await storage.createPermissionGroup(manager, plan.resource, effect.group.name, effect.prepared, effect.group.id);
+            await storage.replacePermissionGroupMembers(manager, plan.resource, group.id, effect.group.memberProfileIds);
+            createdGroupIds.push(group.id);
+        } else {
+            if (effect.policy) await policy(effect.policy);
+            if (effect.name !== undefined) await storage.renamePermissionGroup(manager, plan.resource, effect.group.id, effect.name);
+            if (effect.members !== undefined) await storage.replacePermissionGroupMembers(manager, plan.resource, effect.group.id, effect.members);
         }
-        const group = await storage.createPermissionGroup(manager, resource, mutation.name, compilePermissionPolicy(resource.resourceType, proposed.cells));
-        await storage.replacePermissionGroupMembers(manager, resource, group.id, mutation.members);
-        return group.id;
     }
-
-    // Hold the existing group and compare the maintenance fields as a unit; omitted name and membership stay untouched.
-    const group = access.groups.find(candidate => sameUuid(candidate.id, mutation.groupId));
-    if (!group) throw new APIError('Group not found', {}, 404);
-    const fields = mutation.operation === 'delete' ? ['groupId', 'name', 'members', 'policy']
-        : ['groupId', ...(mutation.name !== undefined ? ['name'] : []), ...(mutation.members !== undefined ? ['members'] : [])];
-    if (mutation.operation === 'delete' || mutation.name !== undefined || mutation.members !== undefined) {
-
-        // Check both current and proposed decisions so a draft cannot erase the authority needed for its own maintenance.
-        const proposed = mergePermissionPolicy(resource.resourceType, {version: 1, cells: group.decisions}, mutation.changes ?? []);
-        const carried = [...readCurrentPermissionDecisions(resource.resourceType, group.decisions),
-            ...readCurrentPermissionDecisions(resource.resourceType, proposed.cells)];
-        if (!qualifiesPermissionMaintenance(authority, carried)) throw new APIError('Group maintenance not allowed', {}, 403);
-        requireFieldComparison(mutation.editToken, permissionGroupComparison(resource, session, group), fields);
-    }
-
-    // Whole-group deletion is exclusive with edits and remains in this transaction's atomic rollback boundary.
-    if (mutation.operation === 'delete') {
-        if (mutation.name !== undefined || mutation.members !== undefined || mutation.changes?.length) throw new TypeError('Delete cannot also update a group');
-        await storage.deletePermissionGroup(manager, resource, group.id);
-        return;
-    }
-
-    // Policy-only group edits use their responsibility token, not a privileged roster token.
-    if (mutation.changes?.length) {
-        if (mutation.name !== undefined || mutation.members !== undefined) {
-            requireFieldComparison(mutation.editToken, permissionGroupComparison(resource, session, group), ['policy']);
-            requirePermissionCellAuthority(authority, changedPolicyCells(group.decisions, mutation.changes));
-            await writePermissionPolicy(manager, resource, {kind: 'group', groupId: group.id}, mutation.changes);
-        } else await applyPolicyMutation(manager, context, {target: {kind: 'group', groupId: group.id}, changes: mutation.changes, editToken: mutation.editToken});
-    }
-
-    // Name and direct membership persistence follow the already authorized policy effects on the same manager.
-    if (mutation.name !== undefined && mutation.name !== group.name) await storage.renamePermissionGroup(manager, resource, group.id, mutation.name);
-    if (mutation.members !== undefined) await storage.replacePermissionGroupMembers(manager, resource, group.id, mutation.members);
+    return {createdGroupIds};
 }
 
 /**
@@ -163,14 +53,16 @@ async function applyGroupMutation(manager: EntityManager, context: Parameters<Pe
  * authority snapshot: association consent runs before local writes, then guarded policy/Group mutations
  * return created Group IDs. Any validation, conflict or persistence failure rejects the complete Save.
  */
-export async function savePermissionAdministration(input: PermissionAdministrationSave): Promise<PermissionAdministrationSaveResult> {
+export function capturePermissionAdministrationSave(input: PermissionAdministrationSave): PermissionAdministrationSave {
 
     // Detach every mutable draft identity and cell before discovery can yield to another request/session mutation.
     const resource = storage.normalizePermissionResource(input.resource);
+    const prepare = input.prepare;
     const session = capturePermissionAdministrationSession(input.session);
     const association = input.association ? capturePermissionAssociationChange(resource, input.association) : undefined;
     const policies = input.policies.map(mutation => ({...mutation, target: capturePolicyTarget(mutation.target), changes: mutation.changes.map(cell => ({...cell}))}));
     const groups = input.groups.map(mutation => ({...mutation,
+        ...(mutation.operation === 'create' ? {groupId: mutation.groupId === undefined ? generateUniqueId() : canonicalUuid(mutation.groupId)} : {}),
         ...(mutation.members ? {members: mutation.members.map(id => {
             if (!isUuidIdentity(id)) throw new TypeError('Invalid member identity');
             return uuidKey(id);
@@ -189,7 +81,7 @@ export async function savePermissionAdministration(input: PermissionAdministrati
     for (const group of groups) {
         if (!['create', 'update', 'delete'].includes(group.operation)) throw new TypeError('Invalid group operation');
         if (group.operation === 'create' && (group.name === undefined || !Array.isArray(group.members))) throw new TypeError('Complete group creation is required');
-        if (group.name !== undefined && (typeof group.name !== 'string' || !group.name.trim() || group.name.length > 255)) throw new TypeError('Invalid group name');
+        if (group.name !== undefined) assertPermissionGroupName(group.name);
         assertPermissionPairs(resource.resourceType, group.changes ?? []);
         if (group.operation !== 'create') {
             if (!isUuidIdentity(group.groupId)) throw new TypeError('Invalid Group UUID');
@@ -198,34 +90,46 @@ export async function savePermissionAdministration(input: PermissionAdministrati
             groupIds.add(id);
         }
     }
+    return {resource, session, policies, groups, ...(association ? {association} : {}), ...(prepare ? {prepare} : {})};
+}
+
+/** Discover only actual FK references needed by local writes before entering the existing root coordinator. */
+export async function discoverPermissionSaveProfileReferences(input: PermissionAdministrationSave): Promise<readonly string[]> {
+    const {resource, policies, groups} = input;
+    const groupIds = new Set(groups.flatMap(group => group.operation === 'create' ? [] : [uuidKey(group.groupId)]));
 
     // Discover the actual old roster before acquiring the shared identity-owner locks. A concurrent new member is rejected by
     // storage's existing unplanned-reference check instead of acquiring identity locks after the root.
     const [discovered] = groups.some(group => group.operation !== 'create')
         ? await admin.readPermissionAccess([resource], PERMISSION_MAX_COMPILED_BYTES) : [];
-    const profileIds = [...policies.flatMap(policy => policy.target.kind === 'personal' ? [policy.target.profileId] : []),
+    return [...policies.flatMap(policy => policy.target.kind === 'personal' ? [policy.target.profileId] : []),
         ...groups.flatMap(group => group.members ?? []),
         ...(discovered?.groups.filter(group => groupIds.has(uuidKey(group.id))).flatMap(group => group.memberProfileIds) ?? [])];
+}
+
+/** Admit a detached command once, then share its qualified exact plan with preview or persistence. */
+export async function withPreparedPermissionLocalSave<Result>(input: PermissionAdministrationSave,
+    action: PermissionPreparedLocalSaveAction<Result>): Promise<Result> {
+    const captured = capturePermissionAdministrationSave(input);
+    const {resource, session, policies, groups, association} = captured;
+    const profileIds = await discoverPermissionSaveProfileReferences(captured);
     return withPermissionAdministration(resource, session, profileIds, async (manager, context) => {
-        const createdGroupIds: string[] = [];
-
-        // Every policy/header/group mutator necessarily has management authority. Refuse earlier than target
-        // existence or comparison diagnostics so an unqualified Profile cannot probe private local settings.
-        if ((policies.length || groups.length) && !qualifiesPermissionInspection(context.authority)) {
-            throw new APIError('Permission administration not allowed', {}, 403);
-        }
-
-        // All components consume the same pre-change authority and current baselines. Any rejection rolls
-        // back earlier writes; nothing is silently dropped and compilation remains with the shared writer.
-        // Association admission must precede local writes: its independent consent read must never see
-        // grants/membership created by this Save. Later component rejection rolls back its consequences too.
-        if (association) await applyPermissionAssociation(manager, context, association);
-        for (const policy of policies) await applyPolicyMutation(manager, context, policy);
-        for (const group of groups) {
-            const id = await applyGroupMutation(manager, context, group);
-            if (id) createdGroupIds.push(id);
-        }
-        return {createdGroupIds};
+        const local = preparePermissionLocalSave(context, {policies, groups});
+        const plan = association ? Object.freeze({...local,
+            association: await preparePermissionAssociation(manager, context, association)}) : local;
+        return action(manager, context, plan, captured);
     }, association ? {additionalEventIds: [association.expectedEventId, association.eventId].filter((id): id is string => id !== null)} : undefined);
+}
+
+/** Commit the captured draft using one qualified plan and precommit result preparation. */
+export function savePermissionAdministration(input: PermissionAdministrationSave): Promise<PermissionAdministrationSaveResult> {
+    return withPreparedPermissionLocalSave(input, async (manager, context, plan, captured) => {
+
+        // Association consent sees the unchanged graph. Local effects consume the exact qualified plan.
+        if (plan.association) await applyPreparedPermissionAssociation(manager, context, plan.association);
+        const result = await applyPreparedPermissionLocalSave(manager, plan);
+        captured.prepare?.(result);
+        return result;
+    });
 }
 

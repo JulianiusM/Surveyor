@@ -1,0 +1,579 @@
+<script setup lang="ts">
+/** Prepared normalized Access presentation, composed with the existing draft and command owners.
+ * Server snapshots determine visible policies and editable tuples. Selection keeps each unsaved local draft;
+ * exact local values and the actor's effective result remain separate. The prepared caller supplies actual
+ * read/save adapters and locale wording; this component mounts no active legacy route or replacement engine. */
+import type {PermissionAccessEditorProps, PermissionAccessMaintenanceConfirmation, PermissionAccessCandidatePurposeKind,
+    PermissionAccessMaintenanceSubmitted, PermissionConsequenceReview} from '../../../types/browser/FrontendPermissionTypes';
+import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionPolicyEntryContract,
+    EntityAdministratorProfileOptionsContract, NormalizedPermissionCandidatePurposeContract,
+    NormalizedPermissionRecipientEditorContract, NormalizedPermissionPolicyBaselineContract,
+    NormalizedPermissionReviewItemRemedyContract} from '../../../types/shared/ApiSchemas';
+import type {FrontendRecoveryRead, FrontendRequestScope, FrontendValueGetter} from '../../../types/browser/FrontendUiTypes';
+import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
+import {useRoute} from 'vue-router';
+import {permissionLocalValues} from '../../../common/generated/domainChoices';
+import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
+import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
+import {useFrontend} from '../../app/context';
+import {PermissionAccessDrafts} from '../../composables/entity/permissionAccessDraft';
+import {useDraftProtection, useCommandReview} from '../../composables/commands/command';
+import {ApiFailure, ObsoleteRequestError} from '../../app/transport/errors';
+import {sameUuid, uuidKey} from '../../../common/lib/uuid';
+import ActionButton from '../feedback/ActionButton.vue';
+import PermissionChangeReview from '../permissions/PermissionChangeReview.vue';
+
+const props = defineProps<PermissionAccessEditorProps>();
+const context = useFrontend();
+const route = useRoute();
+const ownerScope = context.capture();
+const resource = {...props.snapshot.resource};
+const state = reactive(new PermissionAccessDrafts(props.snapshot));
+const selected = ref(Object.keys(state.rows)[0] ?? '');
+const command = props.command;
+const active = ref(true);
+const groupKey = ref('');
+const group = computed(() => state.groups[groupKey.value]);
+const candidateQuery = ref('');
+const candidates = ref<EntityAdministratorProfileOptionsContract>([]);
+const candidateId = ref('');
+const purpose = ref<PermissionAccessCandidatePurposeKind>('personalAdd');
+const selectedEffective = shallowRef<NormalizedPermissionRecipientEditorContract | null>(null);
+const confirmation = shallowRef<PermissionAccessMaintenanceConfirmation | null>(null);
+const uncertainSubmission = shallowRef<PermissionAccessMaintenanceSubmitted | null>(null);
+const consequence = shallowRef<PermissionConsequenceReview | null>(null);
+const selectedRemedy = shallowRef<NormalizedPermissionReviewItemRemedyContract | null>(null);
+const uncertainRemedy = shallowRef<NormalizedPermissionReviewItemRemedyContract | null>(null);
+const currentRemedyPresence = ref<boolean | null>(null);
+const remedyLabels = {
+    'packing-unassign': 'permissions.changeReview.leavePacking',
+    'drivers-leave': 'permissions.changeReview.leaveRide',
+    'drivers-remove-offer': 'permissions.changeReview.removeOffer',
+} as const;
+let candidateGeneration = 0;
+let reviewGeneration = 0;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let searchPending = false;
+onBeforeUnmount(retire);
+
+// Machine drafts survive locale changes; localized read publication separately checks that read's own locale scope.
+const current = computed(() => active.value && context.isCurrent(ownerScope)
+    && props.snapshot.resource.resourceType === resource.resourceType && sameUuid(props.snapshot.resource.resourceId, resource.resourceId));
+watch(() => [props.snapshot.resource.resourceType, props.snapshot.resource.resourceId], () => {
+    if (!current.value) retire();
+}, {flush: 'sync'});
+
+/** Permanently retire captured callbacks and pending candidate publication on unmount or a resource transition. */
+function retire(): void { active.value = false; clearTimeout(searchTimer); candidateGeneration++; }
+const row = computed(() => state.rows[selected.value]);
+const dirty = computed(() => Object.values(state.rows).some(row => row.draft.dirty) || Object.keys(state.entries).length > 0
+    || Object.values(state.groups).some(group => !group.baseline || group.remove || group.draft.dirty));
+const awaitingAuthority = computed(() => !!confirmation.value || Object.values(state.rows).some(row => row.draft.awaitingAuthority)
+    || Object.values(state.groups).some(group => group.draft.awaitingAuthority));
+const conflict = computed(() => Object.values(state.rows).some(row => row.draft.dirty && (!row.present || row.draft.overlappingChanges))
+    || Object.values(state.groups).some(group => group.draft.overlappingChanges || group.policy?.overlappingChanges
+        || !group.qualified && (group.draft.dirty || group.remove))
+    || (Object.keys(state.entries).length > 0 && !state.snapshot.maintenance?.personalEntries)
+    || (Object.values(state.groups).some(group => !group.baseline) && !state.snapshot.maintenance?.createGroup));
+const invalid = computed(() => Object.values(state.groups).some(group => !group.remove
+    && (!group.draft.values.name.trim() || group.draft.values.name.length > 255)));
+
+// Local selection and deliberate discard change no authority. Awaiting comparisons still block edits and Save.
+const localActionsBlocked = computed(() => !current.value || command.pending.value || command.recovering.value || command.uncertain.value);
+const blocked = computed(() => !current.value || props.blocked || command.pending.value || command.recovering.value
+    || command.uncertain.value || awaitingAuthority.value);
+const canReview = computed(() => current.value && !props.blocked && !command.pending.value && !command.uncertain.value
+    && !awaitingAuthority.value && !conflict.value && !invalid.value && dirty.value);
+const reviewInput = computed(() => canReview.value ? JSON.stringify(props.maintenance ? state.maintenanceSubmission() : state.submission()) : null);
+const currentConsequence = computed(() => consequence.value && consequence.value.input === reviewInput.value
+    && context.isCurrent(consequence.value.scope, true) ? consequence.value : null);
+const responsibilities = computed(() => [...new Set(state.snapshot.pairs.map(pair => pair.responsibility))]);
+
+// A distinct draft or localized scope needs its own review. Returning to the previous inputs does not revive it.
+watch([reviewInput, () => context.locale.value, () => state.snapshot, () => frontendDocumentUrl(route.fullPath)], () => {
+    reviewGeneration++;
+    consequence.value = null;
+    selectedRemedy.value = null;
+}, {flush: 'sync'});
+useDraftProtection({dirty: () => dirty.value, busy: () => command.pending.value,
+    uncertain: () => command.uncertain.value, unknownMessage: 'draft.leaveUnknown'});
+const unknownReview = useCommandReview(command, readForReview, {eligible: () => current.value, blocked: () => !current.value,
+
+    /** Release only the exact inspected operation so a source remedy cannot discard an unrelated Access draft. */
+    release() {
+        if (uncertainRemedy.value) {
+            uncertainRemedy.value = null;
+            currentRemedyPresence.value = null;
+        } else if (uncertainSubmission.value) {
+            state.releaseUncertain(uncertainSubmission.value);
+            uncertainSubmission.value = null;
+        }
+    }});
+
+/** Use only admitted human names and caller-localized audience labels; policy IDs never become display names. */
+function label(entry: NormalizedPermissionPolicyEntryContract): string {
+    return entry.baseline.target.kind === 'audience' ? props.labels.audiences[entry.baseline.target.audience] : entry.name ?? '';
+}
+
+/** Reconcile ordinary current snapshots only while idle; preconfirmation observers cannot renew a saved comparison. */
+function receive(snapshot: NormalizedPermissionAccessEditorContract, scope: FrontendRequestScope = ownerScope): void {
+    if (!current.value || !context.isCurrent(scope, true)) return;
+    if (command.pending.value || command.recovering.value || command.uncertain.value || awaitingAuthority.value) return;
+    state.receive(snapshot);
+    if (!state.rows[selected.value]) selected.value = Object.keys(state.rows)[0] ?? '';
+}
+
+/** Read actual authority through the existing recovery owner after confirmation or deliberate retry.
+ * This callback starts a new read after the Save result, unlike a background observer that may predate commit.
+ * Failed/obsolete reads leave confirmed presentation awaiting authority and never make the write repeatable. */
+async function refresh(): Promise<void> {
+    if (!current.value || command.pending.value || command.recovering.value) return;
+    await recoverAccess(readCurrent, () => current.value, true);
+}
+
+/** Publish read feedback only within the actual command lifetime, localized scope and selected purpose. */
+async function recoverAccess(read: FrontendRecoveryRead, ownsSelection: FrontendValueGetter<boolean>, refreshNotice = false): Promise<void> {
+    let ownsRead: FrontendValueGetter<boolean> = () => false;
+    const previousNotice = command.noticeRenewal.value;
+    const previousError = command.errorRenewal.value;
+    try {
+        const refreshed = await command.recover(async (scope, isCurrentRead) => {
+
+            // A retired locale, child, document or selection loses both result and error publication.
+            ownsRead = () => isCurrentRead() && current.value && context.isCurrent(scope, true) && ownsSelection();
+            await read(scope, ownsRead);
+        }, false);
+
+        // An actual refresh can clear only the unchanged feedback about this read.
+        if (refreshNotice && refreshed && ownsRead()) {
+            if (command.errorRenewal.value === previousError) command.clearRecoveredError('state.loadFailed');
+            if (command.noticeRenewal.value === previousNotice && command.notice.value === 'state.savedRefreshFailed') command.notice.value = null;
+        }
+    } catch (failure) {
+        if (failure instanceof ObsoleteRequestError || !ownsRead()) return;
+        if (refreshNotice && awaitingAuthority.value) {
+            if (command.noticeRenewal.value === previousNotice) command.setReadNotice('state.savedRefreshFailed', failure);
+        } else if (command.errorRenewal.value === previousError) command.setReadError('state.loadFailed', failure);
+    }
+}
+
+/** Read independent AD inventory and qualified detail without letting one actual Group denial poison other saved comparisons. */
+async function readCurrent(scope: FrontendRequestScope, isCurrentRead: FrontendValueGetter<boolean>): Promise<void> {
+    const read = props.read;
+    const maintenance = props.maintenance;
+    const snapshot = await read(scope);
+    if (!isCurrentRead() || !current.value || !context.isCurrent(scope, true)
+        || snapshot.resource.resourceType !== resource.resourceType || !sameUuid(snapshot.resource.resourceId, resource.resourceId)) throw new ObsoleteRequestError();
+    const expected = new Set(snapshot.policies.flatMap(entry => entry.baseline.target.kind === 'group' ? [uuidKey(entry.baseline.target.groupId)] : []));
+    const groupIds = [...new Set([...Object.values(state.groups).flatMap(group => group.baseline ? [group.baseline.groupId] : []),
+        ...(confirmation.value?.result.createdGroupIds ?? [])])].map(uuidKey).filter(id => expected.has(id));
+    const results = maintenance ? await Promise.allSettled(groupIds.map(id => maintenance.readGroup(id, scope))) : [];
+
+    // Only an actual authenticated forbidden response withdraws detail. Source failures never become an empty/absent roster.
+    for (const result of results) if (result.status === 'rejected'
+        && !(result.reason instanceof ApiFailure && result.reason.status === 403 && result.reason.confirmedRejection)) throw result.reason;
+    if (!isCurrentRead() || !current.value || !context.isCurrent(scope, true)) throw new ObsoleteRequestError();
+    state.receive(snapshot);
+    for (let index = 0; index < results.length; index++) {
+        const result = results[index]!;
+        if (result.status === 'fulfilled') state.receiveGroup(result.value);
+        else state.withdrawGroup(groupIds[index]!);
+    }
+    if (confirmation.value) {
+        state.completeMaintenanceRead(confirmation.value.submitted, confirmation.value.result);
+        confirmation.value = null;
+    }
+}
+
+/** Inspect the exact saved source owned by this unknown action before deliberate release. */
+async function readForReview(scope = context.capture(), isCurrentRead: FrontendValueGetter<boolean> = () => current.value): Promise<void> {
+    const remedy = uncertainRemedy.value;
+    const operations = props.remedies;
+    const previousError = command.errorRenewal.value;
+    const stillCurrent = () => isCurrentRead() && current.value && context.isCurrent(scope, true)
+        && (!remedy || uncertainRemedy.value === remedy && props.remedies === operations);
+    try {
+        if (remedy) {
+
+            // The current own relationship is a saved fact. It cannot identify the result of an earlier request.
+            if (!operations) throw new ObsoleteRequestError();
+            const present = await operations.inspect(remedy, scope);
+            if (!stillCurrent()) throw new ObsoleteRequestError();
+            currentRemedyPresence.value = present;
+            if (command.errorRenewal.value === previousError) command.clearRecoveredError('state.loadFailed');
+            return;
+        }
+
+        // The actual Access inventory can identify current policy and Group records.
+        await readCurrent(scope, stillCurrent);
+    } catch (failure) {
+
+        // Unknown-outcome inspection must stay closed on retired reads and genuine failures alike.
+        if (!stillCurrent()) throw new ObsoleteRequestError();
+        if (remedy && !(failure instanceof ObsoleteRequestError) && command.errorRenewal.value === previousError) {
+            command.setReadError('state.loadFailed', failure);
+        }
+        throw failure;
+    }
+}
+
+/** Each deliberate unknown-outcome inspection needs its own successful current read. */
+async function inspectUnknownCommand(): Promise<void> {
+    currentRemedyPresence.value = null;
+    unknownReview.inspected.value = false;
+    await unknownReview.inspect();
+}
+
+/** Review the selected current policy without writing or granting a removed header; conflict choices remain explicit. */
+function review(): void {
+    if (blocked.value || !row.value?.present) return;
+    row.value.draft.review();
+}
+
+/** Discard only the deliberately selected removed draft while no command owns its uncertain or pending outcome. */
+function discardRemoved(): void {
+    if (localActionsBlocked.value || !row.value || row.value.present) return;
+    delete state.rows[selected.value];
+    selected.value = Object.keys(state.rows)[0] ?? '';
+}
+
+/** Review the exact current draft through the same scoped read and feedback owner as other Access reads. */
+async function reviewConsequences(): Promise<void> {
+    const inputKey = reviewInput.value;
+    if (!inputKey || blocked.value) return;
+    const maintenance = props.maintenance;
+    const generation = reviewGeneration;
+
+    // Detach the complete submitted values before admission and fence publication to this exact draft generation.
+    const submission = maintenance ? {kind: 'maintenance' as const, input: state.maintenanceSubmission(), operations: maintenance}
+        : {kind: 'cells' as const, input: state.submission(), review: props.review};
+    const ownsDraft = () => reviewGeneration === generation;
+    await recoverAccess(async (scope, ownsRead) => {
+        const report = submission.kind === 'maintenance' ? await submission.operations.review(submission.input, scope)
+            : await submission.review(submission.input, scope);
+
+        if (!ownsRead()) return;
+
+        // A mixed draft distinguishes the people explicitly selected from the general Access changes.
+        const policies = submission.input.policies;
+        const personal = policies.some(policy => !('target' in policy) || policy.target.kind === 'personal');
+        const general = policies.some(policy => 'target' in policy && policy.target.kind !== 'personal')
+            || submission.kind === 'maintenance' && submission.input.groups.length > 0;
+        consequence.value = {report, input: inputKey, scope, mixedPersonal: personal && general,
+            informational: policies.some(policy => 'target' in policy && policy.target.kind === 'audience')};
+    }, ownsDraft);
+}
+
+/** Submit a separately confirmed current review once. The server still compares actual material consequences. */
+async function save(): Promise<void> {
+    const reviewed = currentConsequence.value;
+    if (blocked.value || !reviewed) return;
+    const {reviewToken, prospectiveGroupIds} = reviewed.report;
+    const acknowledgement = {reviewToken, prospectiveGroupIds: [...prospectiveGroupIds]};
+    consequence.value = null;
+
+    // Both human Save forms send the same acknowledgement and preserve their established confirmation ownership.
+    const maintenance = props.maintenance;
+    if (maintenance) {
+        const input = state.maintenanceSubmission();
+        const submitted = state.captureMaintenance();
+        uncertainSubmission.value = submitted;
+        unknownReview.inspected.value = false;
+        const result = await command.run(scope => maintenance.save(input, acknowledgement, scope), false, true, {success: 'permissions.updated'});
+        if (result && current.value) {
+            uncertainSubmission.value = null;
+            state.confirmMaintenance(submitted);
+            confirmation.value = {submitted, result};
+            await refresh();
+        } else if (!command.uncertain.value) uncertainSubmission.value = null;
+        return;
+    }
+    const input = state.submission();
+    const submitted = state.capture();
+    const result = await command.run(scope => props.save(input, acknowledgement, scope), false, false, {success: 'permissions.updated'});
+
+    // Confirmed saved values survive a failed refresh. Only an actual later completed read can restore authority.
+    if (result && current.value) {
+        state.confirm(submitted);
+        await refresh();
+    }
+}
+
+/** Capture the chosen, currently presented operation and source for the separate confirmation. */
+function selectRemedy(option: NormalizedPermissionReviewItemRemedyContract): void {
+    if (blocked.value || !currentConsequence.value) return;
+    selectedRemedy.value = {...option, resource: {...option.resource}};
+}
+
+/** Confirm a currently presented remedy independently of the unsaved policy draft. */
+async function applyRemedy(): Promise<void> {
+    const reviewed = currentConsequence.value;
+    const remedy = selectedRemedy.value;
+    const operations = props.remedies;
+    if (blocked.value || !reviewed || !remedy || !operations
+        || !reviewed.report.contributions.some(entry => entry.remedies.some(option => 'itemId' in option && option.operation === remedy.operation
+            && option.resource.resourceType === remedy.resource.resourceType && sameUuid(option.resource.resourceId, remedy.resource.resourceId)
+            && sameUuid(option.itemId, remedy.itemId)))) return;
+    const document = frontendDocumentUrl(route.fullPath);
+
+    // Retire the comparison before committing the source action. Keep the initiating draft and its causal purpose.
+    selectedRemedy.value = null;
+    consequence.value = null;
+    uncertainRemedy.value = remedy;
+    currentRemedyPresence.value = null;
+    unknownReview.inspected.value = false;
+    const result = await command.run(scope => operations.apply(remedy, scope), false, true);
+
+    // A successful source action gets a new preview, while uncertain delivery requires actual source inspection first.
+    if (!command.uncertain.value) uncertainRemedy.value = null;
+    if (result && context.isCurrent(reviewed.scope, true) && frontendDocumentUrl(route.fullPath) === document) await reviewConsequences();
+}
+
+/** Keep search purpose bound to the actual reviewed Group and proposed cells; text edits clear any prior stable choice. */
+function candidatePurpose(): NormalizedPermissionCandidatePurposeContract {
+    if (purpose.value === 'personalAdd') return {kind: 'personalAdd'};
+    const selected = group.value;
+    if (!selected) throw new Error('Select a Group first');
+    const draft = selected.baseline ? state.rows[groupKey.value]?.draft : selected.policy;
+    return {kind: 'group', ...(selected.baseline ? {groupId: selected.baseline.groupId} : {}),
+        changes: state.snapshot.pairs.flatMap(pair => {
+            const value = draft?.patch[permissionPairKey(pair.capability, pair.responsibility)];
+            return value === undefined ? [] : [{capability: pair.capability, responsibility: pair.responsibility, value}];
+        })};
+}
+
+/** Debounced candidate publication is fenced by actor, mount, locale, exact query and actual maintenance purpose. */
+async function searchCandidates(): Promise<void> {
+    if (!searchPending || !props.maintenance || blocked.value) return;
+    searchPending = false;
+    const generation = candidateGeneration;
+    const query = candidateQuery.value;
+    if (!query.trim() || purpose.value === 'group' && !group.value?.qualified) return;
+    const captured = candidatePurpose();
+    const maintenance = props.maintenance;
+    await recoverAccess(async (scope, ownsRead) => {
+        const result = await maintenance.candidates(captured, query, scope);
+        if (ownsRead()) candidates.value = result;
+    }, () => generation === candidateGeneration);
+}
+
+/** Clear the stable selected identity before debouncing a different query, Group, purpose or proposed carried policy. */
+function invalidateCandidates(): void {
+    candidateGeneration++;
+    candidateId.value = '';
+    candidates.value = [];
+    clearTimeout(searchTimer);
+    searchPending = !!candidateQuery.value.trim();
+    searchTimer = setTimeout(() => { void searchCandidates(); }, 300);
+}
+watch([candidateQuery, purpose, groupKey, () => JSON.stringify(group.value?.policy?.patch ?? state.rows[groupKey.value]?.draft.patch ?? {})], invalidateCandidates);
+watch(() => command.recovering.value, recovering => { if (!recovering && searchPending) void searchCandidates(); });
+
+/** Fetch a real selected personal baseline before preparing Add; guest identities are never obtained through global search. */
+async function selectCandidate(): Promise<void> {
+    const selected = candidates.value.find(candidate => candidate.profileId === candidateId.value);
+    if (blocked.value || !props.maintenance || !selected) return;
+    if (purpose.value === 'group') {
+        if (!group.value?.qualified) return;
+        state.setMember(groupKey.value, {id: selected.profileId, name: selected.name}, true);
+        candidateQuery.value = '';
+        return;
+    }
+    const maintenance = props.maintenance;
+    const generation = candidateGeneration;
+    await recoverAccess(async (scope, ownsRead) => {
+
+        // Stage an Add only after the selected account's current editable baseline is available.
+        const baseline = await maintenance.readPolicy({kind: 'personal', profileId: selected.profileId}, scope);
+        if (ownsRead()) {
+            selectedEffective.value = null;
+            selectPersonalBaseline(baseline, selected.name);
+        }
+    }, () => generation === candidateGeneration && selected.profileId === candidateId.value);
+}
+
+/** Publish one actual selected baseline while retaining other independent unsaved policy drafts. */
+function selectPersonalBaseline(baseline: NormalizedPermissionPolicyBaselineContract, name: string): void {
+    selected.value = state.selectPersonal(baseline, name);
+    candidateQuery.value = '';
+}
+
+/** Complete rosters are loaded only by their qualified reader; a denied read leaves the existing count-only policy untouched. */
+async function editGroup(): Promise<void> {
+    const target = row.value?.entry.baseline.target;
+    if (blocked.value || !props.maintenance || target?.kind !== 'group') return;
+    const maintenance = props.maintenance;
+    await recoverAccess(async (scope, ownsRead) => {
+
+        // Open a roster draft only for the still-selected Group with a complete qualified response.
+        const baseline = await maintenance.readGroup(target.groupId, scope);
+        if (ownsRead()) {
+            groupKey.value = state.receiveGroup(baseline);
+            purpose.value = 'group';
+        }
+    }, () => row.value?.entry.baseline.target === target);
+}
+
+/** The backend derives the selected existing header's account branch; the actor never borrows that recipient's authority. */
+async function inspectSelected(): Promise<void> {
+    const target = row.value?.entry.baseline.target;
+    if (blocked.value || !props.maintenance || target?.kind !== 'personal' || !row.value?.entry.baseline.exists) return;
+    const maintenance = props.maintenance;
+    await recoverAccess(async (scope, ownsRead) => {
+        const result = await maintenance.readRecipient(target.profileId, scope);
+        if (ownsRead()) selectedEffective.value = result;
+    }, () => row.value?.entry.baseline.target === target);
+}
+watch(selected, () => { selectedEffective.value = null; });
+
+defineExpose({dirty, awaitingAuthority, receive, refresh});
+</script>
+
+<template>
+    <section v-if="current">
+        <template v-if="command.uncertain.value && (maintenanceLabels || uncertainRemedy)">
+            <ActionButton :disabled="command.pending.value || command.recovering.value" data-permission-inspect @click="inspectUnknownCommand">{{ labels.review }}</ActionButton>
+            <p v-if="currentRemedyPresence !== null" role="status">
+                {{ context.messages.value.t(currentRemedyPresence ? 'permissions.changeReview.remedyPresent' : 'permissions.changeReview.remedyAbsent') }}
+            </p>
+            <ActionButton :disabled="!unknownReview.inspected.value || command.recovering.value" data-permission-acknowledge @click="unknownReview.acknowledge">
+                {{ maintenanceLabels?.acknowledge ?? context.messages.value.t('permissions.changeReview.acknowledge') }}
+            </ActionButton>
+        </template>
+        <template v-if="maintenance && maintenanceLabels">
+            <ActionButton v-if="state.snapshot.maintenance?.personalEntries" :disabled="blocked" @click="purpose = 'personalAdd'">
+                {{ maintenanceLabels.addPerson }}
+            </ActionButton>
+            <ActionButton v-if="state.snapshot.maintenance?.createGroup" :disabled="blocked" @click="groupKey = state.createGroup(); purpose = 'group'">
+                {{ maintenanceLabels.createGroup }}
+            </ActionButton>
+            <div v-if="purpose === 'group' ? !!group : state.snapshot.maintenance?.personalEntries">
+                <label>{{ maintenanceLabels.search }}<input v-model="candidateQuery" :disabled="blocked" data-permission-search></label>
+                <label>{{ maintenanceLabels.selectPerson }}
+                    <select v-model="candidateId" :disabled="blocked" data-permission-candidate>
+                        <option value=""></option>
+                        <option v-for="candidate in candidates" :key="candidate.profileId" :value="candidate.profileId">
+                            {{ candidate.name }} ({{ candidate.username }})
+                        </option>
+                    </select>
+                </label>
+                <ActionButton :disabled="blocked || !candidateId" @click="selectCandidate">
+                    {{ purpose === 'group' ? maintenanceLabels.addMember : maintenanceLabels.addPerson }}
+                </ActionButton>
+            </div>
+            <fieldset v-if="group" :disabled="blocked || !group.qualified" data-permission-group>
+                <legend>{{ maintenanceLabels.group }}</legend>
+                <label>{{ maintenanceLabels.name }}<input v-model="group.draft.values.name" maxlength="255" required></label>
+                <ul>
+                    <li v-for="member in group.members.filter(member => JSON.parse(group!.draft.values.members).includes(member.id.toLowerCase()))" :key="member.id">
+                        {{ member.name }}
+                        <ActionButton @click="state.setMember(groupKey, member, false)">{{ maintenanceLabels.removeMember }}</ActionButton>
+                    </li>
+                </ul>
+                <template v-if="group.policy">
+                    <label v-for="pair in state.snapshot.pairs" :key="permissionPairKey(pair.capability, pair.responsibility)">
+                        {{ pair.label }} — {{ labels.responsibilities[pair.responsibility] }}
+                        <select v-model="group.policy.values[permissionPairKey(pair.capability, pair.responsibility)]" :disabled="!pair.editable">
+                            <option v-for="value in permissionLocalValues" :key="value" :value="value">{{ labels.values[value] }}</option>
+                        </select>
+                    </label>
+                </template>
+                <div v-for="field in group.draft.conflicts" :key="field">
+                    <label>{{ field === 'name' ? maintenanceLabels.name : maintenanceLabels.members }}
+                        <select v-model="group.draft.choices[field]">
+                            <option value="mine">{{ context.messages.value.t('draft.mine') }}</option>
+                            <option value="current">{{ context.messages.value.t('draft.current') }}</option>
+                        </select>
+                    </label>
+                </div>
+                <ActionButton v-if="group.draft.overlappingChanges" @click="group.draft.review()">{{ labels.review }}</ActionButton>
+                <ActionButton v-if="group.baseline" :disabled="state.rows[groupKey]?.draft.dirty || group.draft.dirty"
+                    @click="group.remove = !group.remove">{{ group.remove ? maintenanceLabels.cancel : maintenanceLabels.deleteGroup }}</ActionButton>
+            </fieldset>
+            <ActionButton v-if="group && (!group.baseline || !group.qualified)" :disabled="localActionsBlocked" @click="delete state.groups[groupKey]; groupKey = ''">
+                {{ labels.discard }}
+            </ActionButton>
+        </template>
+        <label class="form-label">
+            {{ labels.policies }}
+            <select v-model="selected" class="form-select" :disabled="localActionsBlocked">
+                <option v-for="(entry, key) in state.rows" :key="key" :value="key">{{ label(entry.entry) }}</option>
+            </select>
+        </label>
+        <template v-if="row">
+            <template v-if="maintenance && maintenanceLabels">
+                <ActionButton v-if="row.entry.baseline.target.kind === 'group'" :disabled="blocked" @click="editGroup">{{ maintenanceLabels.editGroup }}</ActionButton>
+                <ActionButton v-if="row.entry.baseline.target.kind === 'personal' && state.snapshot.maintenance?.personalEntries"
+                    :disabled="blocked || row.draft.dirty" @click="state.entries[selected] === 'remove' ? delete state.entries[selected] : state.removePersonal(selected)">
+                    {{ state.entries[selected] === 'remove' ? maintenanceLabels.cancel : maintenanceLabels.removePerson }}
+                </ActionButton>
+                <ActionButton v-if="row.entry.baseline.target.kind === 'personal' && row.entry.baseline.exists" :disabled="blocked" @click="inspectSelected">
+                    {{ maintenanceLabels.selectedEffective }}
+                </ActionButton>
+                <ul v-if="selectedEffective">
+                    <li v-for="pair in selectedEffective.effective" :key="permissionPairKey(pair.capability, pair.responsibility)">
+                        {{ state.snapshot.pairs.find(candidate => candidate.capability === pair.capability && candidate.responsibility === pair.responsibility)?.label }}
+                        — {{ labels.responsibilities[pair.responsibility] }}: {{ labels.effective[pair.value] }}
+                    </li>
+                </ul>
+            </template>
+            <p v-if="row.entry.memberCount !== null">{{ labels.memberCount(row.entry.memberCount) }}</p>
+            <p v-if="!row.present" role="status">{{ labels.removed }}</p>
+            <p>{{ labels.sourceLimited }}</p>
+            <details v-for="responsibility in responsibilities" :key="responsibility" :open="responsibility === 'use'">
+                <summary>{{ labels.responsibilities[responsibility] }}</summary>
+                <div v-for="pair in state.snapshot.pairs.filter(pair => pair.responsibility === responsibility)"
+                    :key="permissionPairKey(pair.capability, pair.responsibility)" class="mb-3">
+                    <label class="form-label">
+                        {{ pair.label }} — {{ labels.local }}
+                        <select v-model="row.draft.values[permissionPairKey(pair.capability, pair.responsibility)]"
+                            class="form-select" :disabled="blocked || !row.present || !pair.editable">
+                            <option v-for="value in permissionLocalValues" :key="value" :value="value">{{ labels.values[value] }}</option>
+                        </select>
+                    </label>
+                    <p class="small">{{ pair.help }}</p>
+                    <p class="small">{{ labels.yourEffective }}:
+                        {{ labels.effective[state.snapshot.effective.find(value => value.capability === pair.capability
+                            && value.responsibility === pair.responsibility)?.value ?? 'unavailable'] }}
+                    </p>
+                    <label v-if="row.draft.conflicts.includes(permissionPairKey(pair.capability, pair.responsibility))">
+                        {{ pair.label }}
+                        <select v-model="row.draft.choices[permissionPairKey(pair.capability, pair.responsibility)]" :disabled="blocked">
+                            <option value="mine">{{ context.messages.value.t('draft.mine') }}</option>
+                            <option value="current">{{ context.messages.value.t('draft.current') }}</option>
+                        </select>
+                    </label>
+                </div>
+            </details>
+            <ActionButton v-if="row.draft.overlappingChanges" :disabled="blocked" @click="review">{{ labels.review }}</ActionButton>
+            <ActionButton v-if="!row.present" :disabled="localActionsBlocked" @click="discardRemoved">{{ labels.discard }}</ActionButton>
+            <ActionButton v-if="awaitingAuthority" :disabled="!current || command.pending.value || command.recovering.value"
+                @click="refresh">{{ labels.refresh }}</ActionButton>
+        </template>
+        <PermissionChangeReview v-if="currentConsequence" :report="currentConsequence.report" :presentation="consequences"
+            :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" :informational="currentConsequence.informational"
+            :mixed-personal="currentConsequence.mixedPersonal">
+            <template v-if="remedies" #remedies="{options}">
+                <template v-for="option in options" :key="option.operation">
+                    <ActionButton v-if="'itemId' in option" :disabled="blocked || !!selectedRemedy" data-permission-remedy
+                        @click="selectRemedy(option)">{{ context.messages.value.t(remedyLabels[option.operation]) }}</ActionButton>
+                </template>
+            </template>
+        </PermissionChangeReview>
+        <template v-if="currentConsequence">
+            <div v-if="selectedRemedy" role="group" class="my-2">
+                <p>{{ context.messages.value.t('permissions.changeReview.confirmRemedy') }}</p>
+                <ActionButton :disabled="blocked" data-permission-remedy-confirm @click="applyRemedy">
+                    {{ context.messages.value.t(remedyLabels[selectedRemedy.operation]) }}
+                </ActionButton>
+                <ActionButton :disabled="blocked" data-permission-remedy-cancel @click="selectedRemedy = null">{{ context.messages.value.t('common.cancel') }}</ActionButton>
+            </div>
+            <template v-else>
+                <ActionButton :disabled="blocked" data-permission-review-cancel @click="consequence = null">{{ context.messages.value.t('common.cancel') }}</ActionButton>
+                <ActionButton :disabled="blocked" :pending="command.pending.value" data-permission-review-confirm @click="save">{{ labels.save }}</ActionButton>
+            </template>
+        </template>
+        <ActionButton v-else-if="!command.uncertain.value" :disabled="blocked || !canReview" :pending="command.recovering.value"
+            data-permission-review-request @click="reviewConsequences">{{ labels.review }}</ActionButton>
+    </section>
+</template>

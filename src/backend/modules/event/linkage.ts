@@ -29,17 +29,20 @@ import settings from '../settings';
 import type {EntityManager} from 'typeorm';
 import type {Event} from '../database/entities/event/Event';
 
-import type {EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome, PermissionAdministrationContext, PermissionPair, PermissionPairResult, PermissionResourceReference, PermissionStoredPair} from '../../../types/server/PermissionTypes';
+import type {EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome, PermissionAssociationContext, PermissionAssociationAction, PermissionAuthorityContext, PermissionWriteOptions, PermissionPair, PermissionPairResult, PermissionResourceReference, PermissionStoredPair} from '../../../types/server/PermissionTypes';
 import type {EntityEventChangeResult, EntityMutationCompletion, EntityPropertyPresentation} from '../../../types/server/EntityTypes';
 import type {EntityBase, EntityViewAdmission} from '../../../types/server/UserTypes';
 import type {EntityType} from '../../../types/shared/UtilityTypes';
 import type {LockedArchiveContext} from '../../../types/server/ArchiveTypes';
+import type {PermissionPreparedAssociationAction, PermissionPreparedAssociationEffect} from '../../../types/server/PermissionReviewTypes';
 import {eventMethodCandidatePermission, eventMethodPermission, mayPerformEventMethod, entityMethodPermission} from '../permissions/legacy/declarations';
 import {entityPermissionKey, can, evaluateEntities, evaluateSubject, getEntityPermissionQueryScope} from '../permissions/legacy/evaluation';
 import {rewriteISOToZone, validateCalendarDate} from '../lib/calendar';
 import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {requireSessionProfileId} from '../lib/identity/session';
 import {APIError} from '../lib/errors';
+import {basicEntityPropertyRules} from '../entityProperties';
+import type {EventPropertyPreparation} from '../../../types/server/EventTypes';
 import * as eventService from '../database/services/EventService';
 import * as lifecycleService from '../database/services/EntityLifecycleService';
 import {clearPermissionAcceptedPairs} from '../database/services/PermissionStorageService';
@@ -50,14 +53,78 @@ import {getArchivePresentations, requireLockedArchiveRoot} from '../entityArchiv
 import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {
     capturePermissionAdministrationSession, loadPermissionAuthority, permissionAuthorityAllows,
-    qualifiesPermissionInspection, requirePermissionCellAuthority, withPermissionAdministration,
+    qualifiesPermissionInspection, requirePermissionCellAuthority, withPermissionAuthority,
 } from '../permissions/management/administration';
 import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/evaluation/resolution';
 import {readStoredPermissionPairs} from '../permissions/catalogue/catalogue';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {isUuidIdentity} from '../../../common/lib/uuid';
 import {readPermissionConnection} from '../database/services/EntityAdminService';
-import {replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
+import {readCurrentPermissionAcceptedPairs, replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
+
+/** Retain the direct Event form's date aliases before its existing field-authority check. */
+export function normalizeEventPropertyAliases(body: any): Record<string, unknown> {
+    const normalized = {...body};
+    if (normalized.startDate === undefined && normalized.start !== undefined) normalized.startDate = normalized.start;
+    if (normalized.endDate === undefined && normalized.end !== undefined) normalized.endDate = normalized.end;
+    delete normalized.start;
+    delete normalized.end;
+    return normalized;
+}
+
+/** Identify the same finite Event-property rejection without exposing submitted values through API diagnostics. */
+function eventPropertyRejectionCause(error: Joi.ValidationError): string | undefined {
+    const detail = error.details[0];
+    switch (detail?.path[0]) {
+        case 'title': return 'EVENT_TITLE_INVALID';
+        case 'startDate':
+        case 'endDate': return 'EVENT_CALENDAR_DATE_INVALID';
+        case 'maxParticipants': return 'EVENT_PARTICIPANT_LIMIT_INVALID';
+        case 'description': return detail.type === 'string.max' ? 'EVENT_DESCRIPTION_TOO_LONG' : undefined;
+        case 'location': return detail.type === 'string.max' ? 'EVENT_LOCATION_TOO_LONG' : undefined;
+        case 'deadlineTz': return 'EVENT_TIMEZONE_INVALID';
+        default: return undefined;
+    }
+}
+
+/**
+ * Prepare the existing sparse Event property grammar for both admitted legacy and normalized callers.
+ * Keep checkbox/date coercion, nullable clearing, positive capacity, timezone validation and diagnostic
+ * priority together. Permission checks and the selected supported field set remain caller-owned; this
+ * pure preparation does not read current dates, write state or decide deadline authority.
+ */
+export function prepareEventProperties(body: unknown): EventPropertyPreparation {
+    const checkbox = Joi.boolean().truthy('on').falsy('off', '');
+    const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom(validateCalendarDate);
+    const schema = Joi.object({
+        ...basicEntityPropertyRules(),
+        startDate: date, endDate: date,
+        location: Joi.string().max(255).allow('', null),
+        bindingDeadline: Joi.string().allow('', null),
+        allowRegDateUpdatesAfterDeadline: checkbox,
+        allowRegCancelationAfterDeadline: checkbox,
+        requireDietaryInfo: checkbox,
+        allowDietComment: checkbox,
+        allowRegDietUpdateAfterDeadline: checkbox,
+        maxParticipants: Joi.number().integer().positive().allow('', null),
+        deadlineTz: Joi.string().max(255).allow(''),
+    }).min(1).unknown(false);
+    const {error, value} = schema.validate(body, {abortEarly: false});
+    if (error) throw new APIError(error.message, {}, 400, {cause: eventPropertyRejectionCause(error)});
+    const patch: Partial<Event> = {};
+    for (const field of ['title', 'description', 'startDate', 'endDate', 'location',
+        'allowRegDateUpdatesAfterDeadline', 'allowRegCancelationAfterDeadline',
+        'requireDietaryInfo', 'allowDietComment', 'allowRegDietUpdateAfterDeadline'] as const) {
+        if (value[field] !== undefined) Object.assign(patch, {[field]: value[field] === '' ? null : value[field]});
+    }
+    if (value.maxParticipants !== undefined) patch.maxParticipants = value.maxParticipants || null;
+    if (value.deadlineTz !== undefined) {
+        try { new Intl.DateTimeFormat('en', {timeZone: value.deadlineTz || 'UTC'}); }
+        catch { throw new APIError('Invalid time zone.', {}, 400, {cause: 'EVENT_TIMEZONE_INVALID'}); }
+        patch.timezone = value.deadlineTz || null;
+    }
+    return {patch, dates: {bindingDeadline: value.bindingDeadline, deadlineTz: value.deadlineTz}};
+}
 
 /** Save admitted Event properties against current dates and timezone under the existing root lock. */
 export async function saveEventProperties(eventId: string, patch: Partial<Event>, dates: EventPropertyDateInput,
@@ -448,7 +515,7 @@ function comparePermissionStoredPairs(left: PermissionStoredPair, right: Permiss
 }
 
 /** Bind private values before the existing field-hash wrapper; neither reader can guess the other's fields. */
-function privatePermissionAssociationValue(context: PermissionAdministrationContext, field: string, value: unknown): string {
+function privatePermissionAssociationValue(context: PermissionAuthorityContext, field: string, value: unknown): string {
 
     // Qualified policy managers can inspect optional choices without connection identity; connection Read can inspect identity without
     // policy choices. Blinding both values prevents dictionary probes in either protected baseline.
@@ -460,7 +527,7 @@ function privatePermissionAssociationValue(context: PermissionAdministrationCont
 }
 
 /** Association and whole-set selection comparisons reuse the existing current-value owner. */
-function permissionAssociationToken(context: PermissionAdministrationContext): string {
+function permissionAssociationToken(context: PermissionAssociationContext): string {
 
     // Stable configured-key reuse preserves changed-then-restored current values and ordinary restarts.
     const association = context.write.root?.eventId ? uuidKey(context.write.root.eventId) : null;
@@ -500,11 +567,34 @@ function changedOptionalPermissionPairs(current: readonly PermissionPair[], prop
         ...proposed.filter(pair => !before.has(permissionPairKey(pair.capability, pair.responsibility)))];
 }
 
+/**
+ * Compose standalone connection/selection work with only its actual held acceptance evidence.
+ * The shared authority owner retains identity, Event/root locks and applicable compiled validation;
+ * this feature validates both catalogue sides of the accepted tuples without inspecting unrelated
+ * canonical policies or Group membership. Genuine joint Save supplies its full Access context directly.
+ */
+function withPermissionAssociation<Result>(resource: PermissionResourceReference, session: SessionLike,
+    action: PermissionAssociationAction<Result>, options?: PermissionWriteOptions): Promise<Result> {
+    return withPermissionAuthority(resource, session, [], async (manager, context) => {
+
+        // Both tuple sides are required evidence for this source operation, independently from unrelated Access policies.
+        let acceptedPairs: readonly PermissionStoredPair[];
+        try {
+            acceptedPairs = await readCurrentPermissionAcceptedPairs(manager, context.resource);
+            readStoredPermissionPairs(context.resource.resourceType, acceptedPairs);
+            readStoredPermissionPairs('event', acceptedPairs);
+        } catch (error) {
+            throw new APIError('Permission source incomplete', {}, 503, {cause: error});
+        }
+        return action(manager, {...context, access: {acceptedPairs}});
+    }, options);
+}
+
 /** Read only connection identifiers after current actor/source admission, independently of ordinary Read.
  * This dormant guarded baseline does not replace live legacy endpoints before assessment/cutover adoption. */
 export async function readPermissionAssociation(resource: PermissionResourceReference,
-    session: SessionLike): Promise<PermissionAssociationBaseline> {
-    return withPermissionAdministration(resource, session, [], async (manager, context) => {
+    session: SessionLike, sessionEntry?: PermissionWriteOptions['session']): Promise<PermissionAssociationBaseline> {
+    return withPermissionAssociation(resource, session, async (manager, context) => {
         requirePermissionAssociationSupport(manager, context.resource);
         if (!permissionAuthorityAllows(context.authority, permissionConnectionUses[0]!)) {
             throw new APIError('Not allowed to inspect this Event connection.', {}, 403);
@@ -515,14 +605,14 @@ export async function readPermissionAssociation(resource: PermissionResourceRefe
         const connection = await readPermissionConnection(manager, context.resource);
         return {connection: {resource: context.resource, title: connection.title, ownerName: connection.ownerName,
             event: connection.eventId ? {id: connection.eventId, title: connection.eventTitle!} : null},
-        editToken: permissionAssociationToken(context)};
-    });
+            editToken: permissionAssociationToken(context)};
+    }, sessionEntry ? {session: sessionEntry} : undefined);
 }
 
 /** Policy source choices retain separate owner/management inspection qualification. */
 export async function readPermissionInheritance(resource: PermissionResourceReference,
-    session: SessionLike): Promise<PermissionInheritanceBaseline> {
-    return withPermissionAdministration(resource, session, [], async (_manager, context) => {
+    session: SessionLike, sessionEntry?: PermissionWriteOptions['session']): Promise<PermissionInheritanceBaseline> {
+    return withPermissionAssociation(resource, session, async (_manager, context) => {
         if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Not allowed to inspect permission settings.', {}, 403);
 
         // Retired stored pairs remain part of the comparison baseline but do not
@@ -530,20 +620,19 @@ export async function readPermissionInheritance(resource: PermissionResourceRefe
         const optionalPairs = readStoredPermissionPairs(context.resource.resourceType, context.access.acceptedPairs)
             .filter(pair => !isMandatoryPermissionPair(pair));
         return {optionalPairs, editToken: permissionAssociationToken(context)};
-    });
+    }, sessionEntry ? {session: sessionEntry} : undefined);
 }
 
-/** Compose independently authorized relationship changes inside the caller's already admitted ordinary Save.
- * All authority comes from the pre-change context; a new Event or selection cannot authorize itself. */
-export async function applyPermissionAssociation(manager: EntityManager, context: PermissionAdministrationContext,
-    input: PermissionAssociationChange): Promise<PermissionAssociationOutcome> {
-    return applyPermissionAssociationOperation(manager, context, input, true);
+/** Qualify an actual relationship/selection request without writing, for both coherent assessment and its eventual persistence. */
+export function preparePermissionAssociation(manager: EntityManager, context: PermissionAssociationContext,
+    input: PermissionAssociationChange): Promise<PermissionPreparedAssociationEffect> {
+    return preparePermissionAssociationOperation(manager, context, input, true);
 }
 
 /** Keep source actions and separately authorized optional edits on one persistence owner.
  * The private operation selector comes only from these two feature entries, never submitted request data. */
-async function applyPermissionAssociationOperation(manager: EntityManager, context: PermissionAdministrationContext,
-    input: PermissionAssociationChange, associationAction: boolean): Promise<PermissionAssociationOutcome> {
+async function preparePermissionAssociationOperation(manager: EntityManager, context: PermissionAssociationContext,
+    input: PermissionAssociationChange, associationAction: boolean): Promise<PermissionPreparedAssociationEffect> {
     const captured = capturePermissionAssociationChange(context.resource, input);
     const root = requireLockedArchiveRoot(context.write);
     requirePermissionAssociationSupport(manager, context.resource);
@@ -596,15 +685,8 @@ async function applyPermissionAssociationOperation(manager: EntityManager, conte
             throw new APIError('The Event connection changed. Reload and try again.', {}, 409);
         }
     }
-    if (changed) {
-
-        // The existing linkage owner owns both relationship persistence and its
-        // optional-pair/recommendation consequences on this exact transaction.
-        await lifecycleService.updateEventAssociation(manager,
-            {type: context.resource.resourceType, id: root.id}, eventId);
-        await clearPermissionAcceptedPairs(manager, context.resource);
-        if (context.resource.resourceType === 'activity') await invalidateGeneratedRecommendations(manager, root.id);
-    }
+    let acceptedPairs: readonly PermissionStoredPair[] = changed ? [] : context.access.acceptedPairs;
+    const acceptanceChanged = desired !== undefined && (changed || optionalChanges.length > 0);
     if (desired && (changed || optionalChanges.length)) {
         if (!eventId) throw new APIError('Optional inheritance requires a linked Event.', {}, 400);
 
@@ -612,9 +694,30 @@ async function applyPermissionAssociationOperation(manager: EntityManager, conte
         // evidence outside the editor. A replaced association retains none of it.
         const active = new Set(currentOptional.map(pair => permissionPairKey(pair.capability, pair.responsibility)));
         const retained = changed ? [] : context.access.acceptedPairs.filter(pair => !active.has(permissionPairKey(pair.capability, pair.responsibility)));
-        await replacePermissionAcceptedPairs(manager, context.resource, [...desired, ...retained]);
+        acceptedPairs = [...desired, ...retained];
     }
-    return {changed: changed || optionalChanges.length > 0, eventId};
+    return Object.freeze({resource: Object.freeze({...context.resource}), previousEventId: currentEventId,
+        eventId, relationshipChanged: changed, acceptanceChanged,
+        acceptedPairs: Object.freeze(acceptedPairs.map(pair => Object.freeze({...pair})))});
+}
+
+/** Persist the exact source-qualified effect on its original held context, retaining native relationship and Activity consequences. */
+export async function applyPreparedPermissionAssociation(manager: EntityManager, context: PermissionAuthorityContext,
+    effect: PermissionPreparedAssociationEffect): Promise<PermissionAssociationOutcome> {
+    const root = requireLockedArchiveRoot(context.write);
+    if (effect.resource.resourceType !== context.resource.resourceType || !sameUuid(effect.resource.resourceId, root.id)
+        || (root.eventId ?? null) !== effect.previousEventId && !sameUuid(root.eventId, effect.previousEventId)) {
+        throw new APIError('Prepared Event connection context changed.', {}, 409);
+    }
+    if (effect.relationshipChanged) {
+
+        // Relationship replacement always clears old optional evidence, then performs the same source-owned invalidation.
+        await lifecycleService.updateEventAssociation(manager, {type: context.resource.resourceType, id: root.id}, effect.eventId);
+        await clearPermissionAcceptedPairs(manager, context.resource);
+        if (context.resource.resourceType === 'activity') await invalidateGeneratedRecommendations(manager, root.id);
+    }
+    if (effect.acceptanceChanged) await replacePermissionAcceptedPairs(manager, context.resource, effect.acceptedPairs);
+    return {changed: effect.relationshipChanged || effect.acceptanceChanged, eventId: effect.eventId};
 }
 
 /** Validate actual relation/selection identities and copy only the admitted command scalars. */
@@ -630,30 +733,49 @@ export function capturePermissionAssociationChange(resource: PermissionResourceR
         ...(input.optionalPairs !== undefined ? {optionalPairs: captureOptionalPermissionPairs(resource, input.optionalPairs)} : {})};
 }
 
-/** Capture one complete relationship request, then enter the shared identity, parent and root transaction. */
-export async function changePermissionAssociation(resource: PermissionResourceReference, input: PermissionAssociationChange,
-    session: SessionLike): Promise<PermissionAssociationOutcome> {
+/** Qualify a standalone relationship draft on the existing identity, reviewed/proposed parent and child locks. */
+export function withPreparedPermissionAssociation<Result>(resource: PermissionResourceReference, input: PermissionAssociationChange,
+    session: SessionLike, action: PermissionPreparedAssociationAction<Result>,
+    sessionEntry?: PermissionWriteOptions['session']): Promise<Result> {
     const captured = capturePermissionAssociationChange(resource, input);
     const actor = capturePermissionAdministrationSession(session);
 
     // Both proposed and reviewed parents are declared before root coordination.
     // The common entry also refuses discovery/current-parent movement before reads.
     const eventIds = [captured.eventId, captured.expectedEventId].filter((id): id is string => id !== null);
-    return withPermissionAdministration(resource, actor, [],
-        (manager, context) => applyPermissionAssociation(manager, context, captured), {additionalEventIds: eventIds});
+    return withPermissionAssociation(resource, actor, async (manager, context) => {
+        const effect = await preparePermissionAssociation(manager, context, captured);
+        return action(manager, context, effect, captured);
+    }, {additionalEventIds: eventIds, ...(sessionEntry ? {session: sessionEntry} : {})});
 }
 
-/** Replace active optional choices against their complete current-set comparison and pre-change authority. */
-export async function replacePermissionInheritance(resource: PermissionResourceReference, input: PermissionInheritanceChange,
-    session: SessionLike): Promise<PermissionInheritanceOutcome> {
+/** Apply the known relationship effect using the low-level source operation. Workflow callers use reviewed Save. */
+export async function changePermissionAssociation(resource: PermissionResourceReference, input: PermissionAssociationChange,
+    session: SessionLike): Promise<PermissionAssociationOutcome> {
+    return withPreparedPermissionAssociation(resource, input, session, applyPreparedPermissionAssociation);
+}
+
+/** Qualify optional choices on the actual current association without acquiring connection-inspection rights. */
+export function withPreparedPermissionInheritance<Result>(resource: PermissionResourceReference, input: PermissionInheritanceChange,
+    session: SessionLike, action: PermissionPreparedAssociationAction<Result>,
+    sessionEntry?: PermissionWriteOptions['session']): Promise<Result> {
     const optionalPairs = captureOptionalPermissionPairs(resource, input.optionalPairs);
     const editToken = input.editToken;
-    return withPermissionAdministration(resource, session, [], async (manager, context) => {
+    return withPermissionAssociation(resource, session, async (manager, context) => {
         if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Not allowed to inspect permission settings.', {}, 403);
         const eventId = context.write.root!.eventId ?? null;
         if (!eventId) throw new APIError('Optional inheritance requires a linked Event.', {}, 400);
-        const result = await applyPermissionAssociationOperation(manager, context,
-            {eventId, expectedEventId: eventId, optionalPairs, editToken}, false);
+        const captured = {eventId, expectedEventId: eventId, optionalPairs, editToken};
+        const effect = await preparePermissionAssociationOperation(manager, context, captured, false);
+        return action(manager, context, effect, captured);
+    }, sessionEntry ? {session: sessionEntry} : undefined);
+}
+
+/** Apply already-qualified optional choices through the low-level source operation, exposing only the change flag. */
+export async function replacePermissionInheritance(resource: PermissionResourceReference, input: PermissionInheritanceChange,
+    session: SessionLike): Promise<PermissionInheritanceOutcome> {
+    return withPreparedPermissionInheritance(resource, input, session, async (manager, context, effect) => {
+        const result = await applyPreparedPermissionAssociation(manager, context, effect);
 
         // Editing local source choices never grants connection Read or reveals the protected Event UUID.
         return {changed: result.changed};

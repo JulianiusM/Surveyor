@@ -1,7 +1,8 @@
 /**
  * Owns feature-neutral sparse metadata drafts and explicit comparison/review semantics for mounted metadata editors.
  * A draft copies the feature's baseline values/editable-field set and reviewed token, applies only
- * caller-supplied normalization, and separates local values from offered remote snapshots. Unrelated
+ * caller-supplied normalization, and separates local values from offered remote snapshots. New-resource
+ * local drafts can carry an absent comparison token without fabricating an existing-root version. Unrelated
  * remote changes may merge safely, while overlapping edits or permission loss retain the original
  * baseline until deliberate review. Confirmed saved values are presentation only until a fresh
  * authoritative read restores write permission/token. A small component-handle adapter delegates
@@ -42,11 +43,11 @@ function copyMetadata<TValues extends object, TMetadata extends FrontendMetadata
  * remain separate until explicit review. No method submits HTTP, calculates grants or acknowledges
  * unknown command delivery; callers fence authoritative reads and decide when adoption is permitted.
  */
-export class MetadataDraft<TValues extends object, TMetadata extends FrontendMetadataSnapshot<TValues>> {
+export class MetadataDraft<TValues extends object, TMetadata extends FrontendMetadataSnapshot<TValues>, TToken extends string | undefined = string> {
     baseline: TMetadata;
     values: TValues;
-    etag: string;
-    remote: MetadataDraftDataEtag<TValues, TMetadata> | null = null;
+    etag: TToken;
+    remote: MetadataDraftDataEtag<TValues, TMetadata, TToken> | null = null;
     choices: Partial<Record<FrontendMetadataField<TValues>, FrontendMetadataChoice>> = {};
     awaitingAuthority = false;
 
@@ -54,9 +55,10 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
      * Initialize an independent baseline/value draft from the supplied authoritative metadata and reviewed token.
      * Copy known containers and retain only the caller's per-field normalization policy, defaulting
      * to exact scalar comparison. Construction does not prove read freshness or permission itself;
-     * the feature must supply an admitted snapshot and keep the token scoped to that resource/actor.
+     * the feature must supply an admitted snapshot and keep an existing-root token scoped to its resource/actor.
+     * An unborn local draft supplies undefined because it has no server comparison identity.
      */
-    constructor(data: TMetadata, etag: string, private readonly policy: FrontendMetadataFieldPolicy<TValues> = {}) {
+    constructor(data: TMetadata, etag: TToken, private readonly policy: FrontendMetadataFieldPolicy<TValues> = {}) {
         this.baseline = copyMetadata<TValues, TMetadata>(data);
         this.values = {...data.values};
         this.etag = etag;
@@ -165,7 +167,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
      * restore existing explicit local values. An unchanged token leaves a dirty draft alone; the
      * caller remains responsible for proving this read is current authoritative input.
      */
-    receive(data: TMetadata, etag: string): void {
+    receive(data: TMetadata, etag: TToken): void {
         if (!this.dirty) this.accept(data, etag);
         else if (etag !== this.etag) {
             const changed = Object.keys(this.patch) as FrontendMetadataField<TValues>[];
@@ -192,7 +194,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
      * fields reconcile does the method accept the new projection/token and restore the sparse draft.
      * It performs no submit, permission calculation or uncertainty acknowledgement.
      */
-    receiveIndependent(data: TMetadata, etag: string): void {
+    receiveIndependent(data: TMetadata, etag: TToken): void {
         if (!this.dirty) {
             this.accept(data, etag);
             return;
@@ -249,7 +251,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
      * the same snapshot. Even an unchanged authoritative token may need deliberate unknown-write
      * review; storing this offer sends no mutation and does not advance the active baseline.
      */
-    offerReview(data: TMetadata, etag: string): void {
+    offerReview(data: TMetadata, etag: TToken): void {
 
         // Repeated reads of the same snapshot must not erase choices made in the open review.
         if (this.remote?.etag !== etag) this.choices = {};
@@ -293,7 +295,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
      * Call only for an eligible authoritative clean/confirmed read or explicit review; command
      * confirmation uses confirm instead and must not advance write authority through this method.
      */
-    accept(data: TMetadata, etag: string): void {
+    accept(data: TMetadata, etag: TToken): void {
         this.baseline = copyMetadata<TValues, TMetadata>(data);
         this.values = {...data.values};
         this.etag = etag;

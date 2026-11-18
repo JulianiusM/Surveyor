@@ -15,7 +15,10 @@ import type {UtilityIdentityRow, EntityType} from '../../../../types/shared/Util
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {ArchiveTargetAction, ArchiveTransactionEntry, ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext, LockedEventChildOperation, LockedRootOperation, RootLifecycleDescriptor, RootEventReference, LockedRootReference, RootEndDateRow} from '../../../../types/server/ArchiveTypes';
+import type {ArchiveTargetAction, ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext, EventChildReferenceAction, LockedEventChildOperation, LockedRootOperation, RootLifecycleDescriptor, RootEventReference, LockedRootReference, RootEndDateRow} from '../../../../types/server/ArchiveTypes';
+import type {DatabaseTransactionEntry} from '../../../../types/server/UtilTypes';
+import type {PermissionResourceReference} from '../../../../types/server/PermissionTypes';
+import type {PermissionReviewRootHeader, PermissionReviewRootRow} from '../../../../types/server/PermissionReviewTypes';
 import {
     EntityManager, EntityTarget, Equal, In, IsNull, LessThanOrEqual, MoreThan, Repository,
     type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder,
@@ -55,6 +58,26 @@ function getRootDescriptor(type: EntityType) {
 /** Share repository selection with the existing profile-overview membership queries. */
 export function getRootRepository(manager: EntityManager, type: EntityType): Repository<BaseEntity> {
     return manager.getRepository(getRootDescriptor(type).entity);
+}
+
+/** Read exact identifying contribution/review context on the caller's held snapshot, with no viewer admission. */
+export async function getPermissionReviewRootHeaders(manager: EntityManager,
+    references: readonly PermissionResourceReference[]): Promise<readonly PermissionReviewRootHeader[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Review context requires an active snapshot');
+    const result: PermissionReviewRootHeader[] = [];
+    for (const reference of references) {
+        const row = await getRootRepository(manager, reference.resourceType).createQueryBuilder('root')
+            .leftJoin('root.owner', 'owner').select('root.id', 'id').addSelect('root.title', 'title')
+            .addSelect('root.description', 'description').addSelect('root.owner_id', 'ownerProfileId')
+            .addSelect('owner.id', 'actualOwnerId').addSelect('owner.name', 'ownerName')
+            .where({id: Equal(canonicalUuid(reference.resourceId))}).getRawOne<PermissionReviewRootRow>();
+        if (!row || !sameUuid(row.id, reference.resourceId) || typeof row.title !== 'string'
+            || row.ownerProfileId !== null && (!isUuidIdentity(row.ownerProfileId)
+                || !sameUuid(row.ownerProfileId, row.actualOwnerId) || typeof row.ownerName !== 'string')) throw new RootIdentityScopeError();
+        result.push({resource: {...reference, resourceId: row.id}, title: row.title, description: row.description ?? null,
+            ownerProfileId: row.ownerProfileId, ownerName: row.ownerName});
+    }
+    return result;
 }
 
 /** Read only the header value for an already admitted, physically prepared source root. */
@@ -267,7 +290,7 @@ export async function withLockedArchiveTarget<T>(
     ref: ArchiveReference,
     action: ArchiveTargetAction<T>,
     additionalEventIds: string[] = [],
-    enterTransaction?: ArchiveTransactionEntry<T>,
+    enterTransaction?: DatabaseTransactionEntry<T>,
 ): Promise<T> {
 
     /** Discover parents, lock them deterministically, then pass the locked root to policy. */
@@ -325,12 +348,10 @@ export async function updateEventAssociation(manager: EntityManager, ref: Archiv
         .of(canonicalUuid(ref.id)).set(eventId === null ? null : canonicalUuid(eventId));
 }
 
-/** Visit child discovery and current locked facts while the caller retains the Event lock. */
-export async function forEachLockedEventChild(manager: EntityManager, eventId: string, operation: LockedEventChildOperation): Promise<void> {
-    if (!manager.queryRunner?.isTransactionActive) throw new Error('Child locking requires an active transaction');
+/** Enumerate current physical child keys in bounded pages using the source-owned Event relationship. */
+async function forEachEventChildReference(manager: EntityManager, eventId: string, operation: EventChildReferenceAction): Promise<void> {
 
-    // The existing root owner and real relationship metadata determine physical
-    // child tables. Features interpret the current facts after each primary-row lock.
+    // The root owner and real relationship metadata determine which physical tables can link to Events.
     for (const type of (Object.keys(roots) as EntityType[]).sort()) {
         const repository = getRootRepository(manager, type);
         const eventColumn = getRootEventColumn(manager, type);
@@ -344,16 +365,60 @@ export async function forEachLockedEventChild(manager: EntityManager, eventId: s
             const children = await query.getRawMany<UtilityIdentityRow>();
             if (!children.length) break;
 
-            // Retain each primary-row lock through the caller's transaction. Discovery
-            // alone does not establish that the child still has the same parent.
-            for (const child of children) {
-                const reference = {type, id: child.id};
-                const current = await lockTarget(manager, reference);
-                await operation(manager, reference, current);
-            }
+            for (const child of children) await operation({type, id: child.id});
             previous = children.at(-1)!.id;
         }
     }
+}
+
+/** Visit child discovery and current locked facts while the caller retains the Event lock. */
+export async function forEachLockedEventChild(manager: EntityManager, eventId: string, operation: LockedEventChildOperation): Promise<void> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Child locking requires an active transaction');
+    await forEachEventChildReference(manager, eventId, async reference => {
+
+        // Discovery alone does not establish that this child still has the same parent.
+        const current = await lockTarget(manager, reference);
+        await operation(manager, reference, current);
+    });
+}
+
+/**
+ * Expand selected review roots to the actual children of selected Events in this committed view.
+ * Active Profile transfer already holds exclusive identity rows. Plain reads avoid taking a root
+ * lock behind a source writer that may still need the Profile's FK lock.
+ */
+export async function readPermissionReviewRootScope(manager: EntityManager,
+    references: readonly PermissionResourceReference[]): Promise<readonly PermissionResourceReference[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Review scope requires an active snapshot');
+    const byType = new Map<EntityType, string[]>();
+    for (const reference of references) {
+        const ids = byType.get(reference.resourceType) ?? [];
+        ids.push(reference.resourceId);
+        byType.set(reference.resourceType, ids);
+    }
+    const scope = new Map<string, PermissionResourceReference>();
+
+    /** Preserve actual physical identity while refusing ambiguous rows for the same logical root. */
+    function add(type: EntityType, id: string): void {
+        const key = archiveKey({type, id});
+        const previous = scope.get(key);
+        if (previous && previous.resourceId !== id) throw new RootIdentityScopeError();
+        scope.set(key, {resourceType: type, resourceId: id});
+    }
+    for (const [type, ids] of byType) {
+        const physicalIds = await resolveRootIdentityIds(manager, type, ids);
+        if (physicalIds.length !== ids.length) throw new RootIdentityScopeError();
+        for (const id of physicalIds) add(type, id);
+    }
+
+    // A selected Event supplies its children. A child candidate is not authority
+    // to enumerate siblings from its parent. Source evaluation reads its actual parent later.
+    for (const event of [...scope.values()].filter(reference => reference.resourceType === 'event')) {
+        await forEachEventChildReference(manager, event.resourceId, async child => {
+            add(child.type, child.id);
+        });
+    }
+    return [...scope.keys()].sort().map(key => scope.get(key)!);
 }
 
 /** Retain a current root or its exact-PK absence on one short repeatable-read transaction. */

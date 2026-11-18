@@ -58,6 +58,59 @@ async function waitForTerminalJob(
  */
 describe('activity recommendation job coordination', () => {
 
+    /** A failed reply cannot publish a job, and another coalesced actor cannot replace the first entry's callback scope. */
+    it('prepares before queue publication and retains the first immutable execution callbacks when work coalesces', async () => {
+        const context = createJobContext();
+        const legacyRead = vi.fn(async () => context);
+        const legacyWrite = vi.fn(async () => {});
+        const firstRead = vi.fn(async () => context);
+        const firstWrite = vi.fn(async () => {});
+        const laterRead = vi.fn(async () => context);
+        const laterWrite = vi.fn(async () => {});
+        const coordinator = new RecommendationJobCoordinator({loadContext: legacyRead, persist: legacyWrite, execute: async () => []});
+        vi.useFakeTimers({toFake: ['setImmediate']});
+        try {
+            expect(() => coordinator.enqueue('plan', {loadContext: firstRead, persist: firstWrite},
+                () => { throw new Error('Reply rejected'); })).toThrow('Reply rejected');
+            const first = coordinator.enqueue('plan', {loadContext: firstRead, persist: firstWrite});
+            expect(first.coalesced).toBe(false);
+            expect(() => coordinator.enqueue('plan', {loadContext: laterRead, persist: laterWrite},
+                () => { throw new Error('Coalesced reply rejected'); })).toThrow('Coalesced reply rejected');
+            const later = coordinator.enqueue('plan', {loadContext: laterRead, persist: laterWrite});
+            expect(later).toMatchObject({coalesced: true, job: {id: first.job.id}});
+            expect(firstRead).not.toHaveBeenCalled();
+            await vi.runAllTimersAsync();
+            expect(coordinator.get(first.job.id)).toMatchObject({status: 'COMPLETE', recommendationCount: 0});
+            expect(firstRead).toHaveBeenCalledTimes(2);
+            expect(firstWrite).toHaveBeenCalledTimes(1);
+            expect(laterRead).not.toHaveBeenCalled();
+            expect(laterWrite).not.toHaveBeenCalled();
+            expect(legacyRead).not.toHaveBeenCalled();
+            expect(legacyWrite).not.toHaveBeenCalled();
+            expect(coordinator.get(first.job.id)).not.toHaveProperty('executionScope');
+        } finally { vi.useRealTimers(); }
+    });
+
+    /** A current callback refusal after calculation is still decisive even when a later caller supplied a permissive scope. */
+    it('refuses asynchronous persistence when the first execution scope no longer admits its current read', async () => {
+        const context = createJobContext();
+        let reads = 0;
+        const persist = vi.fn(async () => {});
+        const coordinator = new RecommendationJobCoordinator({loadContext: async () => context, persist, execute: async () => []});
+        vi.useFakeTimers({toFake: ['setImmediate']});
+        try {
+            const queued = coordinator.enqueue('plan', {loadContext: async () => {
+                if (++reads === 2) throw new APIError('Current authority refused', {}, 403);
+                return context;
+            }, persist});
+            coordinator.enqueue('plan', {loadContext: async () => context, persist});
+            await vi.runAllTimersAsync();
+            expect(coordinator.get(queued.job.id)).toMatchObject({status: 'FAILED'});
+            expect(reads).toBe(2);
+            expect(persist).not.toHaveBeenCalled();
+        } finally { vi.useRealTimers(); }
+    });
+
     /**
      * Hold scheduled draining while real business entry coalesces UUID aliases, confines job lookup to its plan
      * and marks invalidated work stale.

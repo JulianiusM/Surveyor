@@ -245,7 +245,7 @@ Diese Aktionen sind endgültig. Bisherige Teilnahmen können in gemeinsamen Eint
 
 1. Aktiviere das Profil.
 2. Öffne **Profileinstellungen**.
-3. Wähle **Profil löschen**.
+3. Wähle **Profil deaktivieren**.
 4. Gib den im Bestätigungsformular verlangten **Profilname** exakt ein.
 5. Wähle **Profil dauerhaft deaktivieren**.
 

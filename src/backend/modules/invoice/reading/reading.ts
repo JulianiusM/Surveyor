@@ -4,6 +4,7 @@
 
 import type {FinanceParticipantContract, FinanceViewContract} from '../../../../types/shared/ApiSchemas';
 import type {EntityManager} from 'typeorm';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {PermissionOwnInvoiceContent, PermissionOwnInvoiceSource, PermissionRecipient, SessionLike} from '../../../../types/server/PermissionTypes';
 
 
@@ -47,11 +48,13 @@ export function readPermissionEventFinance(eventId: string, session: SessionLike
 }
 
 /** Prove current financial ownership from the saved invoice, pool, Event and registration graph.
- * Recorder attribution grants no own-invoice right; ordinary Event Read is not a retained-own prerequisite. */
-async function ownInvoiceSource(manager: EntityManager, recipient: PermissionRecipient, eventId: string,
+ * When the retained-own host supplies no Event identity, the saved pool determines it. Recorder attribution
+ * and ordinary Event Read are distinct from the actual registration that owns this invoice. */
+async function ownInvoiceSource(manager: EntityManager, recipient: PermissionRecipient, eventId: string | undefined,
     poolId: string, invoiceId: number): Promise<PermissionOwnInvoiceSource> {
     if (!recipient.profileId) throw new APIError('An actual Profile is required', {}, 401);
-    if (!isUuidIdentity(eventId) || !isUuidIdentity(poolId) || !Number.isSafeInteger(invoiceId) || invoiceId < 1) {
+    if ((eventId !== undefined && !isUuidIdentity(eventId)) || !isUuidIdentity(poolId)
+        || !Number.isSafeInteger(invoiceId) || invoiceId < 1) {
         throw new APIError('Invalid invoice reference', {}, 400);
     }
 
@@ -59,9 +62,10 @@ async function ownInvoiceSource(manager: EntityManager, recipient: PermissionRec
     let event: Event | null;
     let pools: readonly Pick<EventInvoicePool, 'id' | 'eventId'>[];
     try {
-        const eventIds = await resolveRootIdentityIds(manager, 'event', [eventId]);
-        event = eventIds[0] ? await getEventById(eventIds[0], manager) : null;
         pools = await getPoolInformationReferences(poolId, manager);
+        const parentId = eventId ?? pools[0]?.eventId;
+        const eventIds = parentId ? await resolveRootIdentityIds(manager, 'event', [parentId]) : [];
+        event = eventIds[0] ? await getEventById(eventIds[0], manager) : null;
     } catch (error) {
         throw new APIError('Invoice source identity unavailable', {}, 503, {cause: error});
     }
@@ -73,7 +77,12 @@ async function ownInvoiceSource(manager: EntityManager, recipient: PermissionRec
     if (!invoice || !registration || invoice.registrationId !== registration.id
         || !sameUuid(invoice.poolId, pool.id) || !sameUuid(registration.eventId, event.id)
         || !sameUuid(registration.profile?.id, registration.profileId)) throw new APIError('Invoice not found', {}, 404);
-    if (!sameUuid(registration.profileId, recipient.profileId)) throw new APIError('Own invoice access not allowed', {}, 403);
+
+    // Without independently named Event context, a foreign invoice and an absent reference are indistinguishable.
+    if (!sameUuid(registration.profileId, recipient.profileId)) {
+        if (eventId === undefined) throw new APIError('Invoice not found', {}, 404);
+        throw new APIError('Own invoice access not allowed', {}, 403);
+    }
     return {event, invoice, registration};
 }
 
@@ -98,10 +107,17 @@ export function readPermissionOwnInvoice(eventId: string, poolId: string, invoic
     });
 }
 
-/** Resolve a retained own proof through the existing finance-owned ownership and filesystem boundary.
- * The returned path is internal input to the file transport, never a JSON field or an unguarded URL. */
+/** Resolve the retained proof at a named Event using the existing finance ownership and file boundary. */
 export function readPermissionOwnInvoiceProof(eventId: string, poolId: string, invoiceId: number,
-    session: SessionLike): Promise<string> {
+    session: SessionLike): Promise<string>;
+
+/** Resolve the retained proof from the pool and invoice references on a current stored Session. */
+export function readPermissionOwnInvoiceProof(eventId: undefined, poolId: string, invoiceId: number,
+    session: ApiSessionAdmissionEvidence): Promise<string>;
+
+/** The shared guard supplies a private path to binary transport only after current ownership and containment checks. */
+export function readPermissionOwnInvoiceProof(eventId: string | undefined, poolId: string, invoiceId: number,
+    session: SessionLike | ApiSessionAdmissionEvidence): Promise<string> {
     return withPermissionActorRead(session, async (manager, recipient) => {
         const source = await ownInvoiceSource(manager, recipient, eventId, poolId, invoiceId);
 

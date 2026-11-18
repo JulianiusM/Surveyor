@@ -10,10 +10,15 @@
  * Pure archive policy owns inheritance/cutoffs; the DBAL owns coherent snapshots, lock order and writes.
  * This feature checks current root/parent authority and prepares requested receipts before commit,
  * keeping private placement, automatic scheduling and permanent deletion as distinct operations.
+ * Prepared normalized entries recheck original Session and finite archival authority, while native
+ * callers retain their existing owner/legacy admission and default postcommit lifecycle presentation.
  */
 
 import Joi from 'joi';
 import type {EntityManager} from 'typeorm';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
+import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
+import type {MutationResultContract} from '../../types/shared/ApiSchemas';
 import {archiveKey, automaticArchiveCutoff, isEffectivelyArchived, validateArchiveAfterDays} from './archive/policy';
 import {ApiProblem} from './api/errors';
 import {declaredApiProblem} from './api/problem';
@@ -24,11 +29,15 @@ import {sameUuid, uuidKey} from '../../common/lib/uuid';
 import {createHourlyJob} from './lib/jobs';
 import * as lifecycleService from './database/services/EntityLifecycleService';
 import * as userService from './database/services/UserService';
-import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, ArchiveState, ArchiveTarget, LockedArchiveContext, PersonalVisibility, ArchiveAutomationPatch} from '../../types/server/ArchiveTypes';
-import type {EntityDescriptor, PermView, SessionLike} from '../../types/server/PermissionTypes';
-import type {EntityMutationCompletion} from '../../types/server/EntityTypes';
+import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, ArchiveState, ArchiveTarget, LockedArchiveContext, PersonalVisibility, ArchiveAutomationPatch, PermissionArchiveReference} from '../../types/server/ArchiveTypes';
+import type {EntityDescriptor, PermView, SessionLike, PermissionAuthorityAction} from '../../types/server/PermissionTypes';
+import type {EntityMutationCompletion, EntityMutationOutcome} from '../../types/server/EntityTypes';
 import type {Entity} from '../../types/server/UserTypes';
 import settings from './settings';
+import {requireLockedApiSessionGeneration} from './api/session';
+import {captureFrontendSessionIdentity} from './lib/identity/frontendSession';
+import {permissionAuthorityReadContext, withPermissionAuthority} from './permissions/management/administration';
+import {permissionOperationAllowed} from './permissions/reading/reading';
 
 // These guards are local to this application process. Database eligibility checks
 // remain necessary because another process may run the same sweep concurrently.
@@ -277,6 +286,32 @@ function hasIndependentSchedule(reference: ArchiveReference, root: ArchiveTarget
     return (reference.type === 'event' || reference.type === 'activity') && root.eventId === null;
 }
 
+/** Persist a direct marker once while retaining the original first timestamp and actual changed outcome. */
+async function archiveRoot(manager: EntityManager, reference: ArchiveReference, root: ArchiveTarget, now: Date): Promise<EntityMutationOutcome> {
+    const changed = !root.archivedAt;
+    if (changed) await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {archivedAt: now});
+    return {changed, root: changed ? {...root, archivedAt: now} : root};
+}
+
+/** Restore only direct state; inherited archival refuses, and an independent schedule is paused by the same write. */
+async function restoreRoot(manager: EntityManager, reference: ArchiveReference, context: LockedArchiveContext): Promise<EntityMutationOutcome> {
+    const root = requireLockedArchiveRoot(context);
+    const parent = root.eventId ? context.parents.get(uuidKey(root.eventId)) : null;
+    if (parent?.archivedAt) throw new APIError('Restore the linked event before restoring this entity.', {eventId: parent.id}, 409);
+
+    // Preserve the source operation's unconditional write/changed acknowledgement, even when direct archival was already clear.
+    const patch = hasIndependentSchedule(reference, root) ? {archivedAt: null, autoArchivePaused: true} : {archivedAt: null};
+    await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, patch);
+    return {changed: true, root: {...root, ...patch}};
+}
+
+/** Persist the supported schedule pause without changing the archive timestamp or inventing linked-root schedules. */
+async function pauseRoot(manager: EntityManager, reference: ArchiveReference, root: ArchiveTarget, paused: boolean): Promise<EntityMutationOutcome> {
+    if (!hasIndependentSchedule(reference, root)) throw new APIError('Automatic archival is controlled by an event or a standalone activity plan.', {}, 409, {cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
+    await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {autoArchivePaused: paused});
+    return {changed: root.autoArchivePaused !== paused, root: {...root, autoArchivePaused: paused}};
+}
+
 /** Set only direct archival; retries preserve the first timestamp and never copy it to children. */
 export function archiveEntity(reference: ArchiveReference, body: unknown, session: SessionLike,
     now?: Date): Promise<ArchivePresentation | undefined>;
@@ -300,9 +335,7 @@ export async function archiveEntity<Result>(reference: ArchiveReference, body: u
         await requireArchiveManagement(reference, root, session, manager);
 
         // Repeated archive commands retain the first timestamp and perform no additional write.
-        const changed = !root.archivedAt;
-        if (changed) await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {archivedAt: now});
-        const outcome = {changed, root: changed ? {...root, archivedAt: now} : root};
+        const outcome = await archiveRoot(manager, reference, root, now);
         return completion ? completion.prepare(manager, outcome) : undefined;
     }
     const prepared = await lifecycleService.withLockedArchiveTarget(reference, archiveLocked);
@@ -335,14 +368,10 @@ export async function restoreEntity<Result>(reference: ArchiveReference, body: u
     async function restoreLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
         const root = requireLockedArchiveRoot(context);
         await requireArchiveManagement(reference, root, session, manager);
-        const parent = root.eventId ? context.parents.get(uuidKey(root.eventId)) : null;
-        if (parent?.archivedAt) throw new APIError('Restore the linked event before restoring this entity.', {eventId: parent.id}, 409);
 
-        // Preserve the existing restoration write, including an independent schedule's pause.
-        // Receipt preparation uses the resulting root before this transaction can commit.
-        const patch = hasIndependentSchedule(reference, root) ? {archivedAt: null, autoArchivePaused: true} : {archivedAt: null};
-        await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, patch);
-        return completion ? completion.prepare(manager, {changed: true, root: {...root, ...patch}}) : undefined;
+        // The same held restoration implementation supplies both direct and prepared operation outcomes.
+        const outcome = await restoreRoot(manager, reference, context);
+        return completion ? completion.prepare(manager, outcome) : undefined;
     }
     const prepared = await lifecycleService.withLockedArchiveTarget(reference, restoreLocked);
 
@@ -371,17 +400,107 @@ export async function setAutomaticArchival<Result>(reference: ArchiveReference, 
     async function setPauseLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
         const root = requireLockedArchiveRoot(context);
         await requireArchiveManagement(reference, root, session, manager);
-        if (!hasIndependentSchedule(reference, root)) throw new APIError('Automatic archival is controlled by an event or a standalone activity plan.', {}, 409, {cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
-        await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {autoArchivePaused: value.paused});
+        const outcome = await pauseRoot(manager, reference, root, value.paused);
 
         // The feature can recheck its captured parent scope and serialize a reply
         // before commit; direct callers keep their original presentation below.
-        return completion ? completion.prepare(manager, {changed: root.autoArchivePaused !== value.paused,
-            root: {...root, autoArchivePaused: value.paused}}) : undefined;
+        return completion ? completion.prepare(manager, outcome) : undefined;
     }
     const prepared = await lifecycleService.withLockedArchiveTarget(reference, setPauseLocked);
     if (completion) return prepared as Result;
     return (await getArchivePresentations([reference], session)).get(archiveKey(reference));
+}
+
+/**
+ * Qualify only the adopted archival operation on its existing Session/actor/Event/root transaction.
+ * Capture source and exact original Session evidence before waiting, then reuse the configured-store
+ * generation validator in the coordinator's first lock stage. Current applicable authority and ordinary
+ * Read precede lifecycle decisions; neither connection access nor a former editor supplies this Use.
+ */
+function withArchiveAuthority<Result>(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
+    action: PermissionAuthorityAction<Result>): Promise<Result> {
+    const resource = {resourceType: reference.type, resourceId: reference.id};
+    const evidence = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
+    return withPermissionAuthority(resource, evidence.identity, [], async (manager, context) => {
+        if (!permissionOperationAllowed(permissionAuthorityReadContext(context), 'resource.archive.manage')) throw new ApiProblem('FORBIDDEN');
+        return action(manager, context);
+    }, {session: {id: evidence.sessionId, validate: validateSession}});
+
+    /** Reuse actual configured Session decoding/verdict after the shared coordinator holds its existing Session row. */
+    function validateSession(_stored: unknown, manager: EntityManager): Promise<void> {
+        return requireLockedApiSessionGeneration(manager, evidence);
+    }
+}
+
+/**
+ * Archive one adopted root through the same direct-marker implementation as the native lifecycle entry.
+ * Detach the new entry's clock before locks can wait. Retry retains the first timestamp and false changed
+ * outcome, and fallible receipt preparation stays before commit. No records, files, policies or ordinary
+ * actions are removed, and private parent identity is absent from the generated mutation result.
+ */
+export async function archivePermissionEntity(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
+    prepare?: ApiCommandPreparation<MutationResultContract>, now: Date = new Date()): Promise<MutationResultContract> {
+    const at = new Date(now.getTime());
+    if (!Number.isFinite(at.getTime())) throw new APIError('Invalid archival time.', {}, 400);
+    try {
+        return await withArchiveAuthority(reference, input, async (manager, context) => {
+
+            // The held physical root and original writer determine both the saved timestamp and this transaction's receipt.
+            const outcome = await archiveRoot(manager, {type: context.resource.resourceType, id: context.resource.resourceId},
+                requireLockedArchiveRoot(context.write), at);
+            const result = {changed: outcome.changed};
+            prepare?.(result);
+            return result;
+        });
+    } catch (error) {
+        throw classifyArchiveCommandError(error, true);
+    }
+}
+
+/**
+ * Restore direct state under current archival authority while retaining inherited-parent and schedule rules.
+ * The shared writer keeps the native unconditional changed acknowledgement and pauses only an existing
+ * independent Event/Activity schedule. Translate the original inherited conflict through its established
+ * safe classifier, without turning it into parent Read/connection authority or revealing a parent link.
+ */
+export async function restorePermissionEntity(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    try {
+        return await withArchiveAuthority(reference, input, async (manager, context) => {
+
+            // The original restore core refuses inherited archival before its exact current metadata write.
+            const outcome = await restoreRoot(manager, {type: context.resource.resourceType, id: context.resource.resourceId}, context.write);
+            const result = {changed: outcome.changed};
+            prepare?.(result);
+            return result;
+        });
+    } catch (error) {
+        throw classifyArchiveCommandError(error, false);
+    }
+}
+
+/**
+ * Pause/resume an actual independent schedule through the native held writer and narrow boolean grammar.
+ * Linked Activity and undated Packing/Drivers retain the existing unavailable-schedule refusal. The
+ * current archive timestamp and business sources survive; preparation can roll back this same write,
+ * and the reply supplies no postcommit legacy permission projection or protected Event context.
+ */
+export async function setPermissionAutomaticArchival(reference: PermissionArchiveReference, body: unknown,
+    input: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    const paused = validateArchiveBody(Joi.object<ArchiveAutomationPatch>({paused: Joi.boolean().required()}).unknown(false), body).paused;
+    try {
+        return await withArchiveAuthority(reference, input, async (manager, context) => {
+
+            // Schedule support comes from the current saved root, never the caller's selected host or stale presentation.
+            const outcome = await pauseRoot(manager, {type: context.resource.resourceType, id: context.resource.resourceId},
+                requireLockedArchiveRoot(context.write), paused);
+            const result = {changed: outcome.changed};
+            prepare?.(result);
+            return result;
+        });
+    } catch (error) {
+        throw classifyArchiveCommandError(error, true);
+    }
 }
 
 /** Keep inherited restoration distinct from a changed root/parent relationship. */

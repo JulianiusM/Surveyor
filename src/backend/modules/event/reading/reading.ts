@@ -106,7 +106,7 @@ export async function loadPermissionEventInformationSource(manager: EntityManage
  * then select full authorized aggregate families and actual visible identities/hidden count separately.
  * Return source title/identity and optional description without ORM/private tracking or a saved-state write.
  */
-function projectEventInformation(source: PermissionEventInformationSource): PermissionEventInformation {
+export function projectEventInformation(source: PermissionEventInformationSource): PermissionEventInformation {
     const participants = projectEventParticipants(source.registrations);
     const rows: PermissionParticipantSource<PermissionEventParticipant>[] = participants.map(
 

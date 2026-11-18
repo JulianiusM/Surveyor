@@ -1,0 +1,536 @@
+// @vitest-environment happy-dom
+
+/** Mounted generic-link controls use the real command and metadata draft; only the external delivery seam is controlled. */
+import type {NormalizedPermissionLinkPageContract, NormalizedPermissionLinkViewContract,
+    NormalizedPermissionLinkCreateContract, NormalizedPermissionLinkPatchContract,
+    NormalizedPermissionLinkClaimConfirmationContract} from '../../src/types/shared/ApiSchemas';
+import type {PermissionLinkClaimProps, PermissionLinkClaimSource, PermissionLinksLabels,
+    PermissionLinksSource} from '../../src/types/browser/FrontendPermissionLinkTypes';
+import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
+import {describe, expect, it} from 'vitest';
+import {defineComponent, h, ref} from 'vue';
+import {mount} from '@vue/test-utils';
+import {createMemoryHistory, createRouter} from 'vue-router';
+import {VueQueryPlugin} from '@tanstack/vue-query';
+import I18NextVue from 'i18next-vue';
+import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
+import {UnconfirmedResponseError} from '../../src/frontend/app/transport/errors';
+import {usePermissionLinks} from '../../src/frontend/composables/entity/permissionLinks';
+import PermissionLinksEditor from '../../src/frontend/components/entity/PermissionLinksEditor.vue';
+import PermissionLinkClaim from '../../src/frontend/components/permissions/PermissionLinkClaim.vue';
+import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
+import {createFrontendEventSession} from '../factories/frontendEventFactory';
+import {frontendEventButton, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises} from '../support/frontendAsync';
+
+const linkId = '11111111-1111-4111-8111-111111111111';
+const readKey = permissionPairKey('resource.read', 'use');
+const labels: PermissionLinksLabels = {title: 'Permission links', create: 'Create', remaining: 'Remaining uses',
+    responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'},
+    unlimited: 'Unlimited', invalidBudget: 'Enter a supported remaining use count.', expiry: 'Expires', expiryHint: 'Your local time; blank means no expiry.', save: 'Save', copy: 'Copy',
+    discontinue: 'Discontinue', confirmDiscontinue: 'Discontinue this offer?', revoked: 'Discontinued', review: 'Review',
+    mine: 'Mine', current: 'Current', refresh: 'Refresh', acknowledge: 'Finish review and close creation',
+    unavailable: 'This row is not available in the current page.', discard: 'Discard local draft', previous: 'Previous', next: 'Next',
+    manageable: count => String(count), insufficient: count => `${count} other links`};
+
+/** Supply one actual token-free manageable fixed offer, independently of current grant-choice labels. */
+function view(token = 'original', remainingUses: number | null = 4): NormalizedPermissionLinkViewContract {
+    return {id: linkId, pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses,
+        expiresAt: null, revoked: false, editToken: token};
+}
+
+/** Keep the only approved hidden aggregate separate from manageable row metadata. */
+function page(row = view()): NormalizedPermissionLinkPageContract {
+    return {links: [row], manageableCount: 1, insufficientAccessCount: 2};
+}
+
+/** Mount the actual panel and single composition owner under its real Router/Session/feedback providers. */
+async function fixture() {
+    const context = createFrontendContext({session: createFrontendEventSession()}, true);
+    context.hydrated.value = true;
+    const creates: NormalizedPermissionLinkCreateContract[] = [];
+    const edits: NormalizedPermissionLinkPatchContract[] = [];
+    let copies = 0;
+    const source: PermissionLinksSource = {resource: {resourceType: 'survey', resourceId: '22222222-2222-4222-8222-222222222222'},
+        page: page(), pairs: [{capability: 'resource.read', responsibility: 'use', label: 'Read', help: 'Read', editable: true}],
+        read: async () => page(view('fresh')),
+        create: async input => { creates.push(input); return view('created', input.remainingUses ?? null); },
+        edit: async (_id, input) => { edits.push(input); return {...view('returned'), expiresAt: input.expiresAt ?? null}; },
+        discontinue: async () => ({...view('discontinued'), revoked: true}),
+        copy: async () => { copies++; }};
+    let links!: ReturnType<typeof usePermissionLinks>;
+    const visible = ref(true);
+    const Host = defineComponent({setup() {
+        links = usePermissionLinks(source);
+        return () => visible.value ? h(PermissionLinksEditor, {links, labels}) : h('p', 'Closed panel');
+    }});
+    const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: Host}]});
+    await router.push('/');
+    await router.isReady();
+    const wrapper = mount(Host, {global: {plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}],
+        [I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
+    await flushFrontendPromises();
+    return {context, source, links, wrapper, visible, creates, edits, copies: () => copies};
+}
+
+describe('prepared generic permission-link presentation', () => {
+    it('requires a fresh receiver review after unknown claim delivery without replaying confirmation', async () => {
+        const receiver = createFrontendEventSession().activeProfile!;
+        const granted = {capability: 'resource.read', responsibility: 'use'} as const;
+        const protectedDenial = {capability: 'description.read', responsibility: 'use'} as const;
+        const confirmations: NormalizedPermissionLinkClaimConfirmationContract[] = [];
+        const reviewTokens: string[] = [];
+        const source: PermissionLinkClaimSource = {
+
+            /** Supply distinct authoritative previews without pretending to serve a live claim route. */
+            async preview() {
+                const reviewToken = `"edit-${String(reviewTokens.length).repeat(43)}"`;
+                reviewTokens.push(reviewToken);
+                return {receivingProfile: receiver, reviewToken,
+                    selectedSettings: [{...granted, value: 'inherit'}, {...protectedDenial, value: 'deny'}],
+                    consequences: {status: 'no-affected-contributions', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []}};
+            },
+
+            /** Lose the first delivery, then acknowledge only the next explicitly submitted confirmation. */
+            async confirm(input) {
+                confirmations.push(input);
+                if (confirmations.length === 1) throw new UnconfirmedResponseError();
+                return {applied: [granted], protectedDenials: [protectedDenial]};
+            },
+        };
+        const f = await mountFrontendEvent(PermissionLinkClaim, async () => { throw new Error('Unexpected HTTP request'); }, {
+            source, presentation: {capabilityLabel: pair => pair.capability, openUrl: () => '/packing'},
+            effectiveLabels: {allow: 'Allowed', unavailable: 'Unavailable'}, responsibilityLabels: labels.responsibilities,
+        } satisfies PermissionLinkClaimProps);
+        try {
+
+            // Only the actual preview names the receiving Profile and describes the selected personal denial.
+            const review = () => frontendEventButton(f.wrapper, f.context.messages.value.t('permissions.linkClaim.review'));
+            await review().trigger('click');
+            await flushFrontendPromises();
+            expect(f.wrapper.get('form').text()).toContain(receiver.name);
+            expect(f.wrapper.get('form').text()).toContain('Ask a coordinator');
+            await f.wrapper.get('form').trigger('submit');
+            await flushFrontendPromises();
+            expect(confirmations).toEqual([{reviewToken: reviewTokens[0]}]);
+            expect(f.wrapper.find('form').exists()).toBe(false);
+
+            // Read the outcome deliberately, then discard the inspection baseline on acknowledgement.
+            const acknowledge = () => frontendEventButton(f.wrapper, f.context.messages.value.t('permissions.linkClaim.acknowledge'));
+            expect(acknowledge().attributes('disabled')).toBeDefined();
+            await frontendEventButton(f.wrapper, f.context.messages.value.t('permissions.linkClaim.inspect')).trigger('click');
+            await flushFrontendPromises();
+            expect(reviewTokens).toHaveLength(2);
+            expect(f.wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined();
+            await acknowledge().trigger('click');
+            await flushFrontendPromises();
+            expect(f.wrapper.find('form').exists()).toBe(false);
+            expect(confirmations).toHaveLength(1);
+
+            // Retire an open review when its locale changes, and require a newly displayed preview before submitting again.
+            await review().trigger('click');
+            await flushFrontendPromises();
+            expect(f.wrapper.find('form').exists()).toBe(true);
+            f.context.locale.value = 'de';
+            await flushFrontendPromises();
+            expect(f.wrapper.find('form').exists()).toBe(false);
+            await review().trigger('click');
+            await flushFrontendPromises();
+            expect(reviewTokens).toHaveLength(4);
+            await f.wrapper.get('form').trigger('submit');
+            await flushFrontendPromises();
+            expect(confirmations).toEqual([{reviewToken: reviewTokens[0]}, {reviewToken: reviewTokens[3]}]);
+            expect(f.wrapper.get('[role="status"]').text()).toBe(f.context.messages.value.t('permissions.linkClaim.applied'));
+        } finally { await f.dispose(); }
+    });
+
+    it('preserves sparse expiry intent and confirmed values until an actual later read, with fresh secret delivery on each Copy', async () => {
+        const f = await fixture();
+        let failRead = true;
+        f.source.read = async () => { if (failRead) throw new Error('Unavailable'); return page({...view('authoritative', 9), expiresAt: f.edits[0]!.expiresAt ?? null}); };
+        try {
+            await f.wrapper.find('[data-link-row] input[name="expiresAt"]').setValue('2030-06-07T12:34:56.123');
+            await f.wrapper.find('[data-link-row] form').trigger('submit');
+            await flushFrontendPromises();
+            expect(f.edits).toHaveLength(1);
+            expect(f.edits[0]).toEqual({editToken: 'original', expiresAt: new Date('2030-06-07T12:34:56.123').toISOString()});
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            expect(f.links.awaiting.value).toBe(true);
+            expect(f.links.rows[linkId]!.draft.values.expiresAt).toContain('12:34:56.123');
+
+            // A delayed old observer is not the command's post-confirmation read.
+            f.links.receive(page(view('precommit', 2)), undefined, f.context.capture());
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            failRead = false;
+            await f.links.refresh();
+            expect(f.links.rows[linkId]!.draft.etag).toBe('authoritative');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('9');
+            expect(f.links.awaiting.value).toBe(false);
+            expect(f.links.dirty.value).toBe(false);
+            await f.links.copy(linkId);
+            await f.links.copy(linkId);
+            expect(f.copies()).toBe(2);
+            expect(f.wrapper.html()).not.toContain('secret');
+            expect(f.links.rows[linkId]!.view).not.toHaveProperty('token');
+            expect(f.wrapper.text()).toContain('2 other links');
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('requires a new finite budget after Unlimited and withholds removed or unqualified choices without losing local input', async () => {
+        const f = await fixture();
+        try {
+            const checkbox = f.wrapper.find('[data-link-create] input[type="checkbox"]');
+            await checkbox.setValue(true);
+            const unlimited = f.wrapper.findAll('[data-link-create] input[type="checkbox"]')[1]!;
+            await unlimited.setValue(true);
+            expect(f.links.creation.values.remainingUses).toBe('');
+            await unlimited.setValue(false);
+            expect(f.links.creation.values.remainingUses).toBe('');
+            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await flushFrontendPromises();
+            expect(f.creates).toEqual([]);
+            await f.wrapper.find('[data-link-create] input[name="remainingUses"]').setValue('0');
+            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await flushFrontendPromises();
+            expect(f.creates).toEqual([{pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses: 0, expiresAt: null}]);
+
+            // Select the actual current choice before the next read removes it and the saved link row.
+            await f.wrapper.find('[data-link-create] input[type="checkbox"]').setValue(true);
+            f.links.rows[linkId]!.draft.values.remainingUses = '12';
+            f.links.receive({links: [], manageableCount: 0, insufficientAccessCount: 3}, [], f.context.capture());
+            expect(f.links.rows[linkId]!.present).toBe(false);
+            await f.links.save(linkId);
+            await f.links.copy(linkId);
+            expect(f.edits).toEqual([]);
+            expect(f.copies()).toBe(0);
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('12');
+            f.links.discard(linkId);
+            expect(f.links.rows[linkId]).toBeUndefined();
+
+            // A revoked creation choice can be deliberately cleared, but cannot be submitted using the old hint.
+            expect(f.links.pairs.value.find(pair => pair.capability === 'resource.read')?.editable).toBe(false);
+            await expect(f.links.create()).rejects.toBeInstanceOf(Error);
+            expect(f.creates).toHaveLength(1);
+            f.links.selection.values[readKey] = false;
+            expect(f.links.dirty.value).toBe(false);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('retains unknown creation for actual saved-state inspection and explicit acknowledgement without replay', async () => {
+        const f = await fixture();
+        let attempts = 0;
+        f.source.create = async () => { attempts++; throw new UnconfirmedResponseError(); };
+        try {
+            f.links.selection.values[readKey] = true;
+            f.links.creation.values.remainingUses = '7';
+            await f.links.create();
+            expect(f.links.command.uncertain.value).toBe(true);
+            expect(f.links.creation.values.remainingUses).toBe('7');
+            f.links.reviewUnknown.acknowledge();
+            expect(f.links.command.uncertain.value).toBe(true);
+            await f.links.reviewUnknown.inspect();
+            expect(f.links.reviewUnknown.inspected.value).toBe(true);
+            expect(f.links.command.uncertain.value).toBe(true);
+            expect(attempts).toBe(1);
+            f.links.reviewUnknown.acknowledge();
+            expect(f.links.command.uncertain.value).toBe(false);
+            expect(f.links.selection.values[readKey]).toBe(false);
+            expect(attempts).toBe(1);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('uses the generated native budget boundary before any outbound request while accepting its exact maximum', async () => {
+        const f = await fixture();
+        try {
+            f.links.selection.values[readKey] = true;
+            const budget = f.wrapper.find('[data-link-create] input[name="remainingUses"]');
+            await budget.setValue('4294967296');
+            expect((budget.element as HTMLInputElement).checkValidity()).toBe(false);
+            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await flushFrontendPromises();
+            expect(f.creates).toEqual([]);
+            await budget.setValue('4294967295');
+            expect((budget.element as HTMLInputElement).checkValidity()).toBe(true);
+            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await flushFrontendPromises();
+            expect(f.creates).toEqual([{pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses: 4_294_967_295, expiresAt: null}]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('discontinues only the saved offer while retaining unsubmitted metadata and unrelated creation through a failed refresh', async () => {
+        const f = await fixture();
+        f.source.read = async () => { throw new Error('Fresh read unavailable'); };
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            f.links.rows[linkId]!.draft.values.expiresAt = '2030-06-07T12:34:56';
+            f.links.creation.values.remainingUses = '7';
+            f.links.selection.values[readKey] = true;
+            await f.links.discontinue(linkId);
+            expect(f.links.rows[linkId]!.view.revoked).toBe(true);
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            expect(f.links.rows[linkId]!.draft.values).toEqual({remainingUses: '11', unlimited: false, expiresAt: '2030-06-07T12:34:56'});
+            expect(f.links.creation.values.remainingUses).toBe('7');
+            expect(f.links.selection.values[readKey]).toBe(true);
+            expect(f.edits).toEqual([]);
+            f.source.read = async () => page({...view('current-after-discontinue'), revoked: true});
+            await f.links.refresh();
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+            expect(f.links.rows[linkId]!.draft.values.expiresAt).toBe('2030-06-07T12:34:56');
+            expect(f.links.rows[linkId]!.draft.dirty).toBe(true);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it.each(['save', 'discontinue'] as const)('never discards unrelated creation when an unknown row %s is inspected and acknowledged', async operation => {
+        const f = await fixture();
+        let attempts = 0;
+        f.source.edit = f.source.discontinue = async () => { attempts++; throw new UnconfirmedResponseError(); };
+        try {
+            f.links.creation.values.remainingUses = '7';
+            f.links.creation.values.expiresAt = '2030-06-07T12:34:56';
+            f.links.selection.values[readKey] = true;
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            if (operation === 'save') await f.links.save(linkId);
+            else await f.links.discontinue(linkId);
+            expect(f.links.command.uncertain.value).toBe(true);
+            await f.links.reviewUnknown.inspect();
+            f.links.reviewUnknown.acknowledge();
+            expect(f.links.command.uncertain.value).toBe(false);
+            expect(f.links.creation.values).toEqual({remainingUses: '7', unlimited: false, expiresAt: '2030-06-07T12:34:56'});
+            expect(f.links.selection.values[readKey]).toBe(true);
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+            expect(attempts).toBe(1);
+            expect(f.creates).toEqual([]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it.each(['actor', 'resource', 'unmount'] as const)('retires a pending authority read with the %s and never publishes its comparisons', async retirement => {
+        const f = await fixture();
+        let finish!: TestValueConsumer<NormalizedPermissionLinkPageContract>;
+        f.source.read = () => new Promise(resolve => { finish = resolve; });
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            const reading = f.links.refresh();
+            await flushFrontendPromises();
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+            if (retirement === 'actor') f.context.epoch.value++;
+            else if (retirement === 'resource') f.source.resource.resourceId = '33333333-3333-4333-8333-333333333333';
+            else { f.visible.value = false; await flushFrontendPromises(); }
+            finish(page(view('obsolete')));
+            await reading;
+            expect(f.links.current.value).toBe(false);
+            expect(f.links.blocked.value).toBe(true);
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            await f.links.copy(linkId);
+            expect(f.copies()).toBe(0);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it.each(['actor', 'resource', 'unmount'] as const)('fences external Copy delivery after %s retirement while its qualified read settles', async retirement => {
+        const f = await fixture();
+        let finish!: TestValueConsumer<string>;
+        const delivered: string[] = [];
+        f.source.copy = async (_id, _scope, isCurrentDelivery) => {
+            const secret = await new Promise<string>(resolve => { finish = resolve; });
+            if (isCurrentDelivery()) delivered.push(secret);
+        };
+        try {
+            const copying = f.links.copy(linkId);
+            await flushFrontendPromises();
+            if (retirement === 'actor') f.context.epoch.value++;
+            else if (retirement === 'resource') f.source.resource.resourceId = '33333333-3333-4333-8333-333333333333';
+            else { f.visible.value = false; await flushFrontendPromises(); }
+            finish('freshly-qualified-secret');
+            await copying;
+            expect(delivered).toEqual([]);
+            expect(f.links.rows[linkId]!.view).not.toHaveProperty('token');
+            expect(f.links.command.uncertain.value).toBe(false);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('keeps machine values on locale change while withholding an older localized authority read', async () => {
+        const f = await fixture();
+        let finish!: TestValueConsumer<NormalizedPermissionLinkPageContract>;
+        f.source.read = () => new Promise(resolve => { finish = resolve; });
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            const reading = f.links.refresh();
+            await flushFrontendPromises();
+            f.context.locale.value = 'de';
+            finish(page(view('old-locale')));
+            await reading;
+            expect(f.links.current.value).toBe(true);
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+            f.source.read = async () => page(view('current-locale'));
+            await f.links.refresh();
+            expect(f.links.rows[linkId]!.draft.etag).toBe('current-locale');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it.each([
+        ['refresh', 'locale'], ['refresh', 'actor'], ['refresh', 'resource'], ['refresh', 'unmount'],
+        ['copy', 'locale'], ['copy', 'actor'], ['copy', 'resource'], ['copy', 'unmount'],
+    ] as const)('withholds rejected %s feedback after %s retirement', async (operation, retirement) => {
+        const f = await fixture();
+        let rejectRead!: TestValueConsumer<unknown>;
+        f.source.read = () => new Promise((_, reject) => { rejectRead = reject; });
+        f.source.copy = () => new Promise((_, reject) => { rejectRead = reject; });
+        const previousFailure = new Error('Prior current read');
+        f.links.command.setReadError('state.loadFailed', previousFailure);
+        const previousError = f.links.command.errorRenewal.value;
+        const previousNotice = f.links.command.noticeRenewal.value;
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            const reading = operation === 'refresh' ? f.links.refresh() : f.links.copy(linkId);
+            await flushFrontendPromises();
+            if (retirement === 'locale') f.context.locale.value = 'de';
+            else if (retirement === 'actor') f.context.epoch.value++;
+            else if (retirement === 'resource') f.source.resource.resourceId = '33333333-3333-4333-8333-333333333333';
+            else { f.visible.value = false; await flushFrontendPromises(); }
+            rejectRead(new Error('Obsolete localized failure'));
+            await reading;
+            expect(f.links.command.errorRenewal.value).toBe(previousError);
+            expect(f.links.command.feedback.errorReadError.value).toBe(previousFailure);
+            expect(f.links.command.noticeRenewal.value).toBe(previousNotice);
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            expect(f.links.command.uncertain.value).toBe(false);
+            expect(f.creates).toEqual([]);
+            expect(f.edits).toEqual([]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it.each(['refresh', 'copy'] as const)('presents a current %s rejection and keeps recovery with the existing read owner', async operation => {
+        const f = await fixture();
+        const failure = new Error('Current read failed');
+        f.source.read = async () => { throw failure; };
+        f.source.copy = async () => { throw failure; };
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            if (operation === 'refresh') await f.links.refresh();
+            else await f.links.copy(linkId);
+            expect(f.links.command.error.value).toBe(f.context.messages.value.t('state.loadFailed'));
+            expect(f.links.command.feedback.errorReadError.value).toBe(failure);
+            expect(f.links.command.uncertain.value).toBe(false);
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            f.source.copy = async () => {};
+            await f.links.copy(linkId);
+            expect(f.links.command.feedback.errorReadError.value).toBe(failure);
+            f.source.read = async () => page(view('current-retry'));
+            await f.links.refresh();
+            expect(f.links.command.feedback.errorReadError.value).toBeNull();
+            expect(f.links.rows[linkId]!.draft.etag).toBe('current-retry');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it.each(['refresh', 'copy'] as const)('retains newer feedback when an older current %s rejects', async operation => {
+        const f = await fixture();
+        let rejectRead!: TestValueConsumer<unknown>;
+        f.source.read = () => new Promise((_, reject) => { rejectRead = reject; });
+        f.source.copy = () => new Promise((_, reject) => { rejectRead = reject; });
+        try {
+            const reading = operation === 'refresh' ? f.links.refresh() : f.links.copy(linkId);
+            await flushFrontendPromises();
+            const newerError = new Error('Newer current error');
+            const newerNotice = new Error('Newer current notice');
+            f.links.command.setReadError('state.loadFailed', newerError);
+            f.links.command.setReadNotice('state.savedRefreshFailed', newerNotice);
+            const errorRenewal = f.links.command.errorRenewal.value;
+            const noticeRenewal = f.links.command.noticeRenewal.value;
+            rejectRead(new Error('Older current failure'));
+            await reading;
+            expect(f.links.command.errorRenewal.value).toBe(errorRenewal);
+            expect(f.links.command.noticeRenewal.value).toBe(noticeRenewal);
+            expect(f.links.command.feedback.errorReadError.value).toBe(newerError);
+            expect(f.links.command.feedback.noticeReadError.value).toBe(newerNotice);
+            expect(f.links.command.uncertain.value).toBe(false);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('accepts current page authority without clearing feedback renewed during that read', async () => {
+        const f = await fixture();
+        let finish!: TestValueConsumer<NormalizedPermissionLinkPageContract>;
+        f.source.read = () => new Promise(resolve => { finish = resolve; });
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '11';
+            const reading = f.links.refresh();
+            await flushFrontendPromises();
+            const error = new Error('Newer current error');
+            const notice = new Error('Newer current notice');
+            f.links.command.setReadError('state.loadFailed', error);
+            f.links.command.setReadNotice('state.savedRefreshFailed', notice);
+            const errorRenewal = f.links.command.errorRenewal.value;
+            const noticeRenewal = f.links.command.noticeRenewal.value;
+            finish(page(view('fresh-with-new-feedback')));
+            await reading;
+            expect(f.links.rows[linkId]!.draft.etag).toBe('fresh-with-new-feedback');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('11');
+            expect(f.links.command.errorRenewal.value).toBe(errorRenewal);
+            expect(f.links.command.noticeRenewal.value).toBe(noticeRenewal);
+            expect(f.links.command.feedback.errorReadError.value).toBe(error);
+            expect(f.links.command.feedback.noticeReadError.value).toBe(notice);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('retains confirmed saved values when a postconfirmation read rejects after a locale change', async () => {
+        const f = await fixture();
+        let rejectRead!: TestValueConsumer<unknown>;
+        f.source.read = () => new Promise((_, reject) => { rejectRead = reject; });
+        try {
+            f.links.rows[linkId]!.draft.values.expiresAt = '2030-06-07T12:34:56.123';
+            const saving = f.links.save(linkId);
+            await flushFrontendPromises();
+            expect(f.edits).toHaveLength(1);
+            expect(f.links.awaiting.value).toBe(true);
+            const notice = f.links.command.noticeRenewal.value;
+            const error = f.links.command.errorRenewal.value;
+            f.context.locale.value = 'de';
+            rejectRead(new Error('Old-locale saved refresh failed'));
+            await saving;
+            expect(f.links.command.noticeRenewal.value).toBe(notice);
+            expect(f.links.command.errorRenewal.value).toBe(error);
+            expect(f.links.awaiting.value).toBe(true);
+            expect(f.links.rows[linkId]!.draft.values.expiresAt).toContain('12:34:56.123');
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            expect(f.links.command.uncertain.value).toBe(false);
+            f.source.read = async () => page({...view('later-authority'), expiresAt: f.edits[0]!.expiresAt ?? null});
+            await f.links.refresh();
+            expect(f.links.awaiting.value).toBe(false);
+            expect(f.links.rows[linkId]!.draft.etag).toBe('later-authority');
+            expect(f.edits).toHaveLength(1);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('leaves unknown inspection closed when its actual saved-state read rejects after locale retirement', async () => {
+        const f = await fixture();
+        let attempts = 0;
+        let rejectRead!: TestValueConsumer<unknown>;
+        f.source.create = async () => { attempts++; throw new UnconfirmedResponseError(); };
+        try {
+            f.links.selection.values[readKey] = true;
+            f.links.creation.values.remainingUses = '7';
+            await f.links.create();
+            expect(f.links.command.uncertain.value).toBe(true);
+            f.source.read = () => new Promise((_, reject) => { rejectRead = reject; });
+            const notice = f.links.command.noticeRenewal.value;
+            const inspecting = f.links.reviewUnknown.inspect();
+            await flushFrontendPromises();
+            f.context.locale.value = 'de';
+            rejectRead(new Error('Old-locale inspection failed'));
+            await inspecting;
+            expect(f.links.reviewUnknown.inspected.value).toBe(false);
+            expect(f.links.command.noticeRenewal.value).toBe(notice);
+            f.links.reviewUnknown.acknowledge();
+            expect(f.links.command.uncertain.value).toBe(true);
+            expect(f.links.selection.values[readKey]).toBe(true);
+            expect(f.links.creation.values.remainingUses).toBe('7');
+            f.source.read = async () => page(view('actual-inspection'));
+            await f.links.reviewUnknown.inspect();
+            expect(f.links.reviewUnknown.inspected.value).toBe(true);
+            expect(f.links.command.uncertain.value).toBe(true);
+            expect(attempts).toBe(1);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+});

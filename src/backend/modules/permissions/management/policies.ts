@@ -108,6 +108,11 @@ export async function ensurePermissionPolicy(manager: EntityManager, reference: 
     return admin.ensurePermissionPolicy(manager, ref, target, initial, createdBy);
 }
 
+/** Admit the existing Group name rule without changing a nonblank submitted spelling. */
+export function assertPermissionGroupName(name: unknown): asserts name is string {
+    if (typeof name !== 'string' || !name.trim() || name.length > 255) throw new TypeError('Invalid group name');
+}
+
 /**
  * Persist one final merged personal/audience policy through the supplied admitted transaction.
  * Read the exact current canonical record, apply sparse changes, and return for an unchanged valid frame.

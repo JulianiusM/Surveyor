@@ -175,42 +175,62 @@ schemas:
       - endDate
       - defaultPermissions
     properties:
-      title:
+      title: &eventCreateTitle
         type: string
         minLength: 1
-      description:
+      description: &eventCreateDescription
         type: string
         maxLength: 16000
-      startDate:
+      startDate: &eventCreateStartDate
         type: string
         pattern: ^\d{4}-\d{2}-\d{2}$
-      endDate:
+      endDate: &eventCreateEndDate
         type: string
         pattern: ^\d{4}-\d{2}-\d{2}$
-      location:
+      location: &eventCreateLocation
         type: string
         maxLength: 255
-      bindingDeadline:
+      bindingDeadline: &eventCreateBindingDeadline
         type: string
-      deadlineTz:
+      deadlineTz: &eventCreateDeadlineTz
         type: string
-      maxParticipants:
+      maxParticipants: &eventCreateMaxParticipants
         anyOf:
           - type: number
           - type: string
           - type: "null"
-      requireDietaryInfo:
+      requireDietaryInfo: &eventCreateRequireDietaryInfo
         type: boolean
-      allowDietComment:
+      allowDietComment: &eventCreateAllowDietComment
         type: boolean
-      allowRegDateUpdatesAfterDeadline:
+      allowRegDateUpdatesAfterDeadline: &eventCreateAllowRegDateUpdatesAfterDeadline
         type: boolean
-      allowRegCancelationAfterDeadline:
+      allowRegCancelationAfterDeadline: &eventCreateAllowRegCancelationAfterDeadline
         type: boolean
-      allowRegDietUpdateAfterDeadline:
+      allowRegDietUpdateAfterDeadline: &eventCreateAllowRegDietUpdateAfterDeadline
         type: boolean
       defaultPermissions:
         $ref: ./common.yaml#/schemas/PermissionDefaults
+  NormalizedEventCreateInput:
+    description: Prepared Event creation fields with the current provisional normalized permission starter.
+    type: object
+    additionalProperties: false
+    required: [title, startDate, endDate, permissions]
+    properties:
+      title: *eventCreateTitle
+      description: *eventCreateDescription
+      startDate: *eventCreateStartDate
+      endDate: *eventCreateEndDate
+      location: *eventCreateLocation
+      bindingDeadline: *eventCreateBindingDeadline
+      deadlineTz: *eventCreateDeadlineTz
+      maxParticipants: *eventCreateMaxParticipants
+      requireDietaryInfo: *eventCreateRequireDietaryInfo
+      allowDietComment: *eventCreateAllowDietComment
+      allowRegDateUpdatesAfterDeadline: *eventCreateAllowRegDateUpdatesAfterDeadline
+      allowRegCancelationAfterDeadline: *eventCreateAllowRegCancelationAfterDeadline
+      allowRegDietUpdateAfterDeadline: *eventCreateAllowRegDietUpdateAfterDeadline
+      permissions: {$ref: './common.yaml#/schemas/NormalizedPermissionCreationSettings'}
   EventDuplicate:
     type: object
     additionalProperties: false
@@ -222,6 +242,31 @@ schemas:
         $ref: "#/schemas/EventCreateInput"
       formContext:
         $ref: "#/schemas/EventCreateContext"
+  NormalizedEventDuplicate:
+    description: Prepared readable Event form fields and fresh destination permission defaults.
+    type: object
+    additionalProperties: false
+    required: [values, formContext]
+    properties:
+      values:
+        type: object
+        additionalProperties: false
+        required: [title, startDate, endDate]
+        properties:
+          title: *eventCreateTitle
+          description: *eventCreateDescription
+          startDate: *eventCreateStartDate
+          endDate: *eventCreateEndDate
+          location: *eventCreateLocation
+          bindingDeadline: *eventCreateBindingDeadline
+          deadlineTz: *eventCreateDeadlineTz
+          maxParticipants: *eventCreateMaxParticipants
+          requireDietaryInfo: *eventCreateRequireDietaryInfo
+          allowDietComment: *eventCreateAllowDietComment
+          allowRegDateUpdatesAfterDeadline: *eventCreateAllowRegDateUpdatesAfterDeadline
+          allowRegCancelationAfterDeadline: *eventCreateAllowRegCancelationAfterDeadline
+          allowRegDietUpdateAfterDeadline: *eventCreateAllowRegDietUpdateAfterDeadline
+      formContext: {$ref: './common.yaml#/schemas/NormalizedPermissionCreationContext'}
   EventMetadataValues:
     description: Only the fields permitted by the independently granted Event metadata method.
     type: object

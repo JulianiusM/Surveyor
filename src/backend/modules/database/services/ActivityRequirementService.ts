@@ -91,17 +91,19 @@ export async function getRequirementPage(planId: string, section: RequirementPag
 
 /** Load the selected plan settings and their stored requirement collections.
  * Reuse the caller's manager, preserve nullable absence and sort the copied stay
- * rows by duration without interpreting their required-shift policy.
+ * rows by duration without interpreting their required-shift policy. A nonpersonal
+ * configuration read omits the override joins and returns no private rows.
  * The caller supplies the actual physical plan key; this operation does not resolve a request spelling. */
 export async function getRequirementConfiguration(
     planId: string,
     manager: EntityManager = AppDataSource.manager,
     includeStayRequirements = true,
+    includeOverrides = true,
 ): Promise<RequirementConfiguration | null> {
 
-    // Hydrate only the established settings projection and related requirement data.
+    // Hydrate the existing settings and role rows. Only the callers that consume private overrides join them.
     const planRepo = manager.getRepository(ActivityPlan);
-    const plan = await planRepo.createQueryBuilder('plan').setFindOptions({
+    const query = planRepo.createQueryBuilder('plan').setFindOptions({
         where: {id: preparedRootReference(planId)},
         select: {
             id: true,
@@ -123,19 +125,18 @@ export async function getRequirementConfiguration(
         // requirements/overrides without requiring either collection or changing the settings projection.
         .leftJoinAndSelect('plan.activityPlanRequirements', 'requirements',
             'requirements.entity_id = plan.id')
-        .leftJoinAndSelect('requirements.role', 'requirementRole')
-        .leftJoinAndSelect('plan.activityPlanRequirementOverrides', 'overrides',
+        .leftJoinAndSelect('requirements.role', 'requirementRole');
+    if (includeOverrides) query.leftJoinAndSelect('plan.activityPlanRequirementOverrides', 'overrides',
             'overrides.entity_id = plan.id')
         .leftJoinAndSelect('overrides.role', 'overrideRole')
-        .leftJoinAndSelect('overrides.profile', 'profile')
-        .getOne();
+        .leftJoinAndSelect('overrides.profile', 'profile');
+    const plan = await query.getOne();
 
     // Absence remains a nullable DBAL result; the caller chooses its outcome.
     if (!plan) return null;
     for (const row of plan.activityPlanRequirements) assertRequirementRole(row);
-    for (const row of plan.activityPlanRequirementOverrides) {
-        assertRequirementRole(row);
-    }
+    const overrides = includeOverrides ? plan.activityPlanRequirementOverrides : [];
+    for (const row of overrides) assertRequirementRole(row);
 
     // Saved values outside a shortened range are retained historical inputs,
     // not part of its current configuration. Bound SQL before hydrating rows.
@@ -148,7 +149,7 @@ export async function getRequirementConfiguration(
     return {
         plan,
         roleRequirements: plan.activityPlanRequirements,
-        overrides: plan.activityPlanRequirementOverrides,
+        overrides,
         stayRequirements,
     };
 }
@@ -217,11 +218,12 @@ export async function replaceRequirementOverrides(planId: string, overrides: Req
 }
 
 /** Replace the feature-selected active configuration on its manager or the existing
- * standalone transaction, retaining omitted settings and out-of-range stay history. */
+ * standalone transaction, retaining omitted settings and out-of-range stay history.
+ * Undefined overrides leave that collection untouched. An empty array clears it. */
 export async function replaceRequirements(
     planId: string,
     roleRequirements: RoleRequirementInput[],
-    overrides: RequirementOverrideInput[],
+    overrides: RequirementOverrideInput[] | undefined,
     planSettings?: PlanRequirementSettings,
     stayRequirements: StayRequirementInput[] = [],
     manager?: EntityManager,
@@ -231,7 +233,7 @@ export async function replaceRequirements(
     // Admit the entire finite UUID scope before any collection is cleared. Numeric
     // role/override IDs and saved settings retain their existing representation.
     planId = canonicalUuid(planId);
-    overrides = overrides.map(override => ({...override, profileId: canonicalUuid(override.profileId)}));
+    overrides = overrides?.map(override => ({...override, profileId: canonicalUuid(override.profileId)}));
 
     // The calling feature supplies validated, reconciled rows under its plan lock. This callback
     // only maps those rows to persistence and participates in that same transaction.
@@ -277,7 +279,7 @@ export async function replaceRequirements(
         // duration boundary retains values outside a shortened saved plan; the
         // feature supplied that boundary while holding its operation lock.
         await roleRepo.delete({entity: {id: planId}});
-        await overrideRepo.delete({entity: {id: planId}});
+        if (overrides !== undefined) await overrideRepo.delete({entity: {id: planId}});
         await stayRepo.delete({entity: {id: planId},
             ...(stayReplacementThrough === undefined ? {} : {stayDays: LessThanOrEqual(stayReplacementThrough)})});
 
@@ -298,7 +300,7 @@ export async function replaceRequirements(
             await roleRepo.save(roleRows);
         }
 
-        if (overrides.length) {
+        if (overrides?.length) {
             const overrideRows = overrides.map((override) =>
                 overrideRepo.create({
                     id: override.id,

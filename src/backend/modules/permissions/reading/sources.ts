@@ -19,7 +19,8 @@ import type {
     PermissionSourceFacts,
     PermissionSourceLoad,
     PermissionFactsInput,
-    PermissionCompiledInputStorage
+    PermissionCompiledInputStorage,
+    PermissionCompiledSourceStorage
 } from '../../../../types/server/PermissionTypes';
 import type {EntityManager} from 'typeorm';
 
@@ -137,6 +138,51 @@ function sourceFacts(input: PermissionFactsInput, participant: boolean, recipien
         decisions: Object.freeze(decisions), ...(localPolicies ? {localPolicies} : {}), eventSource: null});
 }
 
+/** Validate a complete physical frame, then project requested facts through the ordinary source owner. */
+export function materializeCompiledPermissionInput(input: PermissionCompiledInputStorage, participant: boolean,
+    recipient: PermissionRecipient, selected: readonly PermissionPair[], includeInspection = false): PermissionSourceFacts {
+    validateCompiledPermissionInput(input, recipient, participant);
+    const policies = input.policies.map(policy => {
+
+        // Full-frame validation precedes this bounded requested-cell provenance projection.
+        const decisions = selected.flatMap(pair => {
+            const index = permissionPairIndex(pair);
+            const word = Math.floor(index / 32);
+            const bit = 1 << (index % 32);
+            const allow = ((policy.compiled.allow[word] ?? 0) & bit) !== 0;
+            const deny = ((policy.compiled.deny[word] ?? 0) & bit) !== 0;
+            return allow || deny ? [{...pair, value: allow ? 'allow' as const : 'deny' as const}] : [];
+        });
+        return {target: policy.target, decisions};
+    });
+
+    // No numeric parent ID is synthesized: sourceFacts consumes logical policy identity only.
+    const projected: PermissionFactsInput = {resource: input.resource, exists: input.exists,
+        ownerProfileId: input.ownerProfileId, eventId: input.eventId,
+        acceptedPairs: readStoredPermissionPairs(input.resource.resourceType, input.acceptedPairs),
+        personal: policies.find(policy => policy.target.kind === 'personal') as PermissionFactsInput['personal'] ?? null,
+        audiences: policies.filter(policy => policy.target.kind === 'audience') as PermissionFactsInput['audiences'],
+        groups: policies.flatMap(policy => policy.target.kind === 'group'
+            ? [{id: policy.target.groupId, decisions: policy.decisions}] : [])};
+    return sourceFacts(projected, participant, recipient, includeInspection);
+}
+
+/** Materialize an invocation-owned current/proposed package without reading, recompiling or persisting it. */
+export function materializeCompiledPermissionPackage(source: PermissionCompiledSourceStorage, recipient: PermissionRecipient,
+    pairs: readonly PermissionPair[]): PermissionSourceFacts {
+    if (!source.input.exists || source.input.eventId !== null && !source.eventSource?.input.exists) {
+        throw new Error('Incomplete permission source package');
+    }
+    const local = materializeCompiledPermissionInput(source.input, source.participant, recipient, pairs);
+    if (!source.eventSource) return local;
+    const event = materializeCompiledPermissionInput(source.eventSource.input, source.eventSource.participant, recipient, pairs);
+    if (event.resource.resourceType !== 'event' || !sameUuid(event.resource.resourceId, source.input.eventId)) {
+        throw new Error('Unrelated actual Event source');
+    }
+    return Object.freeze({...local, eventSource: Object.freeze({event: event as PermissionEventSourceFacts['event'],
+        acceptedPairs: readStoredPermissionPairs(source.input.resource.resourceType, source.input.acceptedPairs)})});
+}
+
 /**
  * Load compiled sources for the ordered requests and one captured recipient on the supplied manager.
  * Let the DBAL deduplicate physical roots, union requested pairs across shared inputs, and validate each
@@ -191,31 +237,8 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
         const previous = factsByInput.get(input);
         if (previous) return previous;
         try {
-            validateCompiledPermissionInput(input, admitted, participant);
-            const selected = [...(selections.get(input)?.values() ?? [])];
-            const policies = input.policies.map(policy => {
-
-                // Full-frame validation precedes this bounded requested-cell provenance projection.
-                const decisions = selected.flatMap(pair => {
-                    const index = permissionPairIndex(pair);
-                    const word = Math.floor(index / 32);
-                    const bit = 1 << (index % 32);
-                    const allow = ((policy.compiled.allow[word] ?? 0) & bit) !== 0;
-                    const deny = ((policy.compiled.deny[word] ?? 0) & bit) !== 0;
-                    return allow || deny ? [{...pair, value: allow ? 'allow' as const : 'deny' as const}] : [];
-                });
-                return {target: policy.target, decisions};
-            });
-
-            // No numeric parent ID is synthesized: sourceFacts consumes logical policy identity only.
-            const projected: PermissionFactsInput = {resource: input.resource, exists: input.exists,
-                ownerProfileId: input.ownerProfileId, eventId: input.eventId,
-                acceptedPairs: readStoredPermissionPairs(input.resource.resourceType, input.acceptedPairs),
-                personal: policies.find(policy => policy.target.kind === 'personal') as PermissionFactsInput['personal'] ?? null,
-                audiences: policies.filter(policy => policy.target.kind === 'audience') as PermissionFactsInput['audiences'],
-                groups: policies.flatMap(policy => policy.target.kind === 'group'
-                    ? [{id: policy.target.groupId, decisions: policy.decisions}] : [])};
-            const facts = sourceFacts(projected, participant, admitted, includeInspection);
+            const facts = materializeCompiledPermissionInput(input, participant, admitted,
+                [...(selections.get(input)?.values() ?? [])], includeInspection);
             factsByInput.set(input, facts);
             return facts;
         } catch (error) {

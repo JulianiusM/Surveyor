@@ -1,13 +1,14 @@
 
 /**
  * Owns private identity-workflow, Overview-query and entity-card preparation contracts for server callers.
- * Wire card/region fields reuse canonical API definitions; raw ORM/query rows and retained document cards remain
+ * Wire card/region fields reuse canonical API definitions; actual retained-own relationship graphs,
+ * raw ORM/query rows and retained document cards remain
  * separate from delivered projections. Identity callbacks carry staged Session or locked Profile evidence on the
  * existing transaction, while response/mail preparation and current-actor decisions stay with their feature owners.
  * These declarations add neither authority, a second Session store nor a public account/ORM representation.
  */
 
-import type {EntityCardContract, OverviewRegionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
+import type {EntityCardContract, EntityAdministratorProfileOptionContract, OverviewRegionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
 import type {UtilityIdentityRow, EntityType} from '../shared/UtilityTypes';
 
 /*
@@ -41,6 +42,21 @@ import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {Guest} from '../../backend/modules/database/entities/user/Guest';
 import type {Session} from '../../backend/modules/database/entities/session/Session';
 import type {Profile} from '../../backend/modules/database/entities/user/Profile';
+import type {PackingAssignment} from '../../backend/modules/database/entities/packing/PackingAssignment';
+import type {DriversItem} from '../../backend/modules/database/entities/drivers/DriversItem';
+import type {ActivityAssignment} from '../../backend/modules/database/entities/activity/ActivityAssignment';
+import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
+
+/** Minimal account-only prefix result; no address, credential or loaded account object crosses this DBAL projection. */
+export type PermissionProfileCandidateSource = Pick<EntityAdministratorProfileOptionContract, 'profileId' | 'name' | 'username'>;
+
+/** Private actual relationship graphs for the nonfinancial retained-own component; no permission or disclosure inferred. */
+export interface ProfileContributionSources {
+    readonly packing: readonly PackingAssignment[];
+    readonly drivers: readonly DriversItem[];
+    readonly activity: readonly ActivityAssignment[];
+    readonly registrations: readonly EventRegistration[];
+}
 
 /** Card appearance cannot infer private parent archival or lifecycle authority. */
 export type EntityCardAppearance = Partial<Pick<EntityCardContract, 'archived' | 'inheritedArchived' | 'automation'>>;
@@ -368,6 +384,12 @@ export type ProfileReferenceScopeFailure = 'missing-profile' | 'unplanned-owner'
  * from an Express staged Session. Fulfillment/rejection remains part of the enclosing transaction.
  */
 export type IdentitySessionAction<Result> = (manager: EntityManager, session: Session | null) => Promise<Result>;
+
+/** A reviewed transfer retains this Session first and anchors its snapshot with the store read after identity locks. */
+export interface IdentitySessionTransactionEntry {
+    readonly id: string;
+    readonly validate: IdentitySessionAction<void>;
+}
 
 /** Feature operation under the existing migration-Profile transaction; the nullable locked row still needs current ownership/token admission. */
 export type MigrationProfileAction<Result> = (manager: EntityManager, profile: Profile | null) => Promise<Result>;

@@ -8,6 +8,14 @@
 
 import type {ListType, ListViewActions, ListViewAppearance, ListViewFor, ListViewWithActions} from '../../../types/server/ListTypes';
 import type {PermissionListContent} from '../../../types/server/PermissionTypes';
+import type {PackingDuplicateContract} from '../../../types/shared/ApiSchemas';
+import type {PackingItem} from '../database/entities/packing/PackingItem';
+
+/** Copy the actual supported Packing form surface while retaining historical blank/nullable values for later creation validation. */
+export function presentPackingDuplicateItems(items: readonly PackingItem[]): PackingDuplicateContract['items'] {
+    return items.map(item => ({title: item.title, description: item.description ?? null,
+        maxAssignees: item.maxAssignees ?? null, requiredByAll: Boolean(item.requiredByAll)}));
+}
 
 /**
  * Type the admitted list presentation when a complete action context is explicitly supplied.

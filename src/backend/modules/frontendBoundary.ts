@@ -16,7 +16,7 @@ export const frontendBrowserDependencies = ['vue', 'vue-router', '@tanstack/vue-
     'i18next', 'i18next-vue', 'openapi-fetch', 'reka-ui'];
 
 const sharedFiles = new Set(['src/common/lib/frontendIdentity.ts', 'src/common/lib/helpNavigation.ts',
-    'src/common/lib/fileMedia.ts', 'src/common/lib/utf8.ts', 'src/common/lib/uuid.ts',
+    'src/common/lib/fileMedia.ts', 'src/common/lib/utf8.ts', 'src/common/lib/uuid.ts', 'src/common/lib/permissionIdentifiers.ts',
     'src/common/lib/civilDate.ts', 'src/common/lib/listCapacity.ts', 'src/common/activity/requirements.ts',
     'src/common/generated/domainChoices.ts', 'src/common/generated/passwordPolicy.ts',
     'src/common/localization/translator.ts', 'src/common/localization/inputValidation.ts',

@@ -282,12 +282,14 @@ schemas:
       eventId:
         $ref: ./common.yaml#/schemas/ListCreationInput/properties/eventId
       items:
-        type: array
-        items:
-          $ref: "#/schemas/PackingNewItem"
-        minItems: 1
+        $ref: '#/schemas/PackingCreationItems'
       defaultPermissions:
         $ref: ./common.yaml#/schemas/ListCreationInput/properties/defaultPermissions
+  PackingCreationItems:
+    type: array
+    items:
+      $ref: '#/schemas/PackingNewItem'
+    minItems: 1
   PackingCreated:
     $ref: ./common.yaml#/schemas/EntityCreationResult
   MutationResult:

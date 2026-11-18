@@ -1,84 +1,224 @@
 # Permission rework authorization and provenance
+
 <!--
 documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-17
+last-verified: 2026-11-18
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: exact UUID and permission improvement decisions; conditional boundaries retained, with no later-phase authority inferred
+verification-scope: exact permission and UUID decisions, including issuance-only link authority and provisional Event defaults
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
 next-review: authority-change-or-independent-reconciliation
 -->
 
-This record identifies actual maintainer decisions and their current scope. Dates and request identifiers refer
-to their original conversation, not another answer with the same identifier. An agent's interpretation, source
-change or passing check supplies no approval. Superseded instructions, implementation findings and execution
-evidence are consolidated in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+This record identifies actual maintainer decisions and their current scope. Dates and request identifiers refer to their
+original conversation, not another answer with the same identifier. An agent's interpretation, source change or passing
+check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
+in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+
+## Operative amendment: directed effects, organizer removal and review coverage — 2026-11-18
+
+The maintainer approved I1 for a mixed Access Save that includes a Personal edit. Keep broader consequences
+informational and compare material visible effects on the explicitly edited Profile. The actual Event, edited fields,
+submitted membership sets, whole-Group removal and atomic writer retain their existing checks.
+
+I2 keeps organizer removal available for the already-confirmed registration when only an inaccessible finance dependency
+changes. An independently presented general warning explains the existing dependent deletion. Complete assessment,
+qualified visible effects, the actual target and the original cascade and transaction still apply. Self-cancellation
+retains its own rules.
+
+I3 makes the shared report's disclosure coverage depend on the operation's possible scope and the viewer's authority
+rather than the existence of hidden effects. Complete assessment still runs. A qualified complete scope can return an
+exact no-effect result. A limited scope with no visible rows reports that limited empty result.
+
+## Recorded decision: confirmation follows the impact of the change — 2026-11-18
+
+In response to R11–R18, the maintainer distinguished changes to material facts of an operation from ordinary attendance
+and contribution changes. The actual linked Event is a material fact and a changed Event requires fresh confirmation
+even if the permitted consequence report looks the same. Incidental changes do not require confirmation merely because
+the review captured them. A change affecting the specific Profile in a personal permission edit can be material. The
+earlier requests are not approved as a group. Existing authority, source privacy and the original mutation checks
+continue to apply.
+
+## Operative amendment: qualified consequence review and in-app notices — 2026-11-18
+
+The maintainer approved R9 for Profile-transfer confirmation through one fresh, uncached view on the existing identity
+transaction. Current receiving Session, capability, authority and the permitted consequence report govern confirmation.
+An already committed change to the qualified report requires a fresh review and explicit confirmation. An independent
+permission change after the view opens can affect access through ordinary evaluation. Audience and transfer reviews show
+information the reviewer may receive at the time of review. Existing frontend reconciliation retains drafts and handles
+stale or uncertain outcomes. Existing identity coordination applies without new permission locks. The original
+same-Profile writer, cleanup and required email delivery remain authoritative.
+
+The maintainer approved R10 for a default-off deployment setting scoped to in-app access-change notices. Enabled
+processing requires the actual deployment's RF01 assessment and justified finite retention. While off, the setting
+disables notice-specific discovery, creation and display, with expiry, deletion and rights handling still applying to
+any stored notices. Required notifications through the email module follow their existing rules. This decision supplies
+no RF01 facts and authorizes no installation, cutover or premature processing.
+
+## Recorded decisions: transfer design and permission locking — 2026-11-18
+
+The maintainer clarified that the Profile identity question requested an explanation of the existing concept and
+rejected R8, the proposal to preserve the Guest or Full-account audience independently of the current controller. The
+approved same-Profile transfer and audience rules continue to govern.
+
+The maintainer also rejected the earlier R6 proposal to lock known assessment subjects across permission changes to
+coordinate transfer. The approved eventual-consistency and cache boundaries apply. Existing identity admission and
+operation-specific write coordination retain their established scope.
+
+## Operative amendment: overlapping foreground Session refresh — 2026-11-18
+
+The maintainer approved R7, retaining one foreground refresh request when focus, reconnect or return to visibility
+occurs during an earlier refresh. The existing browser context runs that request after the earlier refresh settles if
+the document is still visible and active. The existing Session admission, deadlines, identity handling and active-read
+coordination apply. The approval changes browser read scheduling only and adds no broad test allowance.
+
+## Operative amendment: repaired-source verification and continuation — 2026-11-18
+
+The maintainer approved R5 for one frozen verification of the corrected receiving-Session confirmation. The approved
+batch runs the complete native MariaDB application selection, then tagged MySQL and the same sixteen complete MySQL
+integration files once the native build and contracts pass. The 60-minute relative allowance starts at the first actual
+command. The batch preserves existing test budgets, zero automatic retries and its disposable fixture scope. Its actual
+outcome remains recorded in history.
+
+The maintainer authorized three additional verification batches after R5 and directed implementation to continue up to
+cutover preparation. The approved designs and previously defined ownership boundaries still govern each change. Material
+production changes leading to cutover, installed conversion and activation need separate review and approval. This
+response added no performance opportunity or approval of a design deviation.
+
+## Operative amendment: one-use claim confirmation and renewed passes — 2026-11-18
+
+The maintainer explicitly approved R4, the single private current Permission Link confirmation field on the receiving
+Session row. Successful confirmation replaces it on the same transaction as any personal grants and use decrement. A
+successful no-op also replaces it and spends no link use. Preview, ordinary Session saves and unrelated editor
+comparisons do not rotate it. Rollback does not consume it. No claimant history is retained. This authorizes the
+prepared implementation and matching migration source. Material production changes leading to cutover, installed
+migration execution and route activation still require separate review and approval.
+
+The maintainer also granted three new verification and three new performance opportunities and expired the previous
+ledgers as admission allowances. Preserve the earlier actual outcomes as history. Use renewed counters, relative
+admission, the exact disposable scopes and independent review before exercising the new opportunities.
+
+## Operative amendment: link issuance and provisional Event creation — 2026-11-18
+
+The maintainer directed continued implementation of the presented reconciliation plan. Cutover and material production
+changes leading to cutover require separate review and approval. The instruction adds no verification or performance
+opportunity and retains the requirement for explicit decisions on other design deviations.
+
+For R2, the maintainer rejected the premise of Profile deletion. The user-facing action detaches authorization from the
+existing Profile. A Permission Link checks the issuer's authority at creation only. A subsequent change in the issuer's
+authority or control neither changes the link nor enters claim admission. The fixed offer, recipient confirmation and
+personal settings, validity and use accounting, and separately authorized manager operations keep their own rules. This
+supersedes the historical application-time issuer check and selects no replacement issuer.
+
+For R3, the maintainer directed a provisional mapping of the existing Event creation defaults while the Event rework
+defines its catalogue and final defaults. Use that same destination mapping for Duplicate, mark it as temporary in the
+starter owner, and track replacement in the existing backlog. The proposed private starter was not approved. This does
+not select new Event capabilities or authorize installed conversion or live Event activation.
+
+## Operative amendment: fourth verification of the repaired source — 2026-11-18
+
+The maintainer explicitly approved R1 from the realignment closeout. This adds one verification batch for the repaired
+source under the retained relative admission and focused-attempt history. Run the complete native application suite on
+disposable MariaDB, then the tagged MySQL suite and the same fourteen complete permission integration files on
+disposable MySQL. The native build and test contracts must pass before either MySQL phase. Retain existing test-case
+limits, zero automatic retries, exact fixture ownership, and all prior verdicts.
+
+R1 grants only this verification scope. The maintainer also directed review of the supplied audited handover and
+requires self-contained individual decision requests for any unresolved design changes. No such design change was
+approved by this response.
+
+## Operative amendment: resume after realignment — 2026-11-17
+
+The maintainer directed implementation of the reconciliation and resumption of the existing scope. The maintainer
+rejected the previous decision presentation and expressly withheld acceptance of all deviations. Restore approved
+comparison ownership, disclosure and operation boundaries, and correct the associated source, contract and verification
+findings. The prior implementation amendment continues within its exact scope. No product choice, retrospective
+acceptance, installed conversion or additional run was granted.
+
+## Operative amendment: implement the P0–P5 reconciliation plan — 2026-11-17
+
+After the current P0–P5 review, the maintainer explicitly directed full implementation of the presented plan, required
+narrow interpretation of every approval and explicit decisions for concept deviations, and granted three prospective
+verification and three prospective performance opportunities. Questions, decisions and other important information must
+be presented in the final answer, not hidden in repository records.
+
+This authorizes the concrete P6 action, P7 Access/atomic creation, P8 link and P9 contribution/assessment steps through
+the approved existing owners, plus P10 conversion-code preparation and applicable P11 verification/guidance. Retain
+their stated dependencies. It does not authorize installed conversion/cutover, premature normalized activation,
+unselected Event defaults, missing-issuer claim behavior, notice processing before RF01 prerequisites, concept
+deviations, a storage/query architecture redesign or profile retirement. Trace unresolved inputs and present each actual
+needed decision separately before dependent implementation; continue independent authorized work.
+
+The six new opportunities are count-limited prospective execution, not automatic retries or resets of earlier failures,
+focused attempts, framework budgets or retained execution evidence. Root investigates, independently reviews, freezes
+and admits exact command scopes before actual execution and lets declared children finish. The preceding review ran no
+application tests or database operations. Preserve earlier ledgers separately.
 
 ## Operative amendment: permission performance improvement implementation — 2026-11-17
 
 After the UUID/permission reassessment, the maintainer explicitly instructed: implement the preceding plan fully,
-interpret approval narrowly, and use at most three verification runs and three performance runs. This approves
-the eight presented steps through existing owners: baseline-oracle/runtime correction, one-statement compiled
-source simplification, snapshot-local Overview integrity reuse, manager-bound attachment batching and complete
-masks, small UUID cleanup, disposable migration/footprint assessment, and reviewed verification.
+interpret approval narrowly, and use at most three verification runs and three performance runs. This approves the eight
+presented steps through existing owners: baseline-oracle/runtime correction, one-statement compiled source
+simplification, snapshot-local Overview integrity reuse, manager-bound attachment batching and complete masks, small
+UUID cleanup, disposable migration/footprint assessment, and reviewed verification.
 
-Each of the three prospective opportunities in each category is root-owned and admitted before execution;
-retain actual execution and earlier failed evidence without resetting focused attempts. Counts are limits, not
-requirements to repeat passing work. All admitted children finish naturally, with framework budgets unchanged.
+Each of the three prospective opportunities in each category is root-owned and admitted before execution; retain actual
+execution and earlier failed evidence without resetting focused attempts. Counts are limits, not requirements to repeat
+passing work. All admitted children finish naturally, with framework budgets unchanged.
 
-The approval preserves the plan's qualifications: it does not choose the separately proposed multi-query
-source-family alternative, approve an orphan-join/identity/storage redesign, authorize optional validation/folding
-changes without profiling evidence, or permit installed-data operations, normalized activation or later phases.
-The implementation keeps one statement per existing compiled-read chunk. Disposable diagnostics may compare
-alternatives without making them application authority. P6/P7/P9/P10 and all unaffected decisions remain in force.
+The approval preserves the plan's qualifications: it does not choose the separately proposed multi-query source-family
+alternative, approve an orphan-join/identity/storage redesign, authorize optional validation/folding changes without
+profiling evidence, or permit installed-data operations, normalized activation or later phases. The implementation keeps
+one statement per existing compiled-read chunk. Disposable diagnostics may compare alternatives without making them
+application authority. P6/P7/P9/P10 and all unaffected decisions remain in force.
 
 ## Operative amendment: UUID local limits and count-based completion — 2026-11-17
 
 The maintainer explicitly replied **R21: approved**, **R22: approved** and **R23: approved**, then clarified:
-do not use times when a test allowance exists; test runtime must not consume working runtime. These are the
-three separately explained requests from the immediately preceding answer, with only their presented scopes:
+do not use times when a test allowance exists; test runtime must not consume working runtime. These are the three
+separately explained requests from the immediately preceding answer, with only their presented scopes:
 
-- R21 gives only the existing historical permission-cleanup byte-cursor case ten seconds, retaining all four
-  storage variants, schema/snapshot/progress/refusal/cleanup assertions, other cases and hooks.
-- R22 gives only the historical owner-preservation suite's initial preparation hook sixty seconds, retaining
-  its full guarded synchronization, native snapshots and FK closure; body limits and other hooks remain unchanged.
+- R21 gives only the existing historical permission-cleanup byte-cursor case ten seconds, retaining all four storage
+  variants, schema/snapshot/progress/refusal/cleanup assertions, other cases and hooks.
+- R22 gives only the historical owner-preservation suite's initial preparation hook sixty seconds, retaining its full
+  guarded synchronization, native snapshots and FK closure; body limits and other hooks remain unchanged.
 - R23 approves the next complete native `npm run test:all` then `npm run test:mysql -- --prepared` on fresh targets
-  after independent review and source freeze. Native build and test-contract success gate the MySQL phase;
-  ordinary assertion failures do not suppress it. The earlier presented arithmetic is 150 minutes total,
-  retaining 7,467,182 ms consumed and 1,532,818 ms remaining before that next start.
+  after independent review and source freeze. Native build and test-contract success gate the MySQL phase; ordinary
+  assertion failures do not suppress it. The earlier presented arithmetic is 150 minutes total, retaining 7,467,182 ms
+  consumed and 1,532,818 ms remaining before that next start.
 
-The explicit qualification makes the remaining test-run allowance govern this UUID continuation. Elapsed test
-runtime is historical evidence, separate from ordinary working runtime; it must not become a start/stop barrier
-or prompt another time-extension request while a granted opportunity remains. This prospectively supersedes the
-previous relative-start gate only within the remaining two of three additional opportunities. The next batch is
-second additional/cumulative final run five. Retain prior consumption and failures without manufacturing resets.
-No automatic retry, focused-attempt reset, other deadline change, new benchmark/optimization, installed-data
-operation, library patch, polymorphic redesign or permission activation is approved. Active admitted work finishes
-naturally. Every remaining invocation still needs actual investigation, independent/root review and guarded admission.
+The explicit qualification makes the remaining test-run allowance govern this UUID continuation. Elapsed test runtime is
+historical evidence, separate from ordinary working runtime; it must not become a start/stop barrier or prompt another
+time-extension request while a granted opportunity remains. This prospectively supersedes the previous relative-start
+gate only within the remaining two of three additional opportunities. The next batch is second additional/cumulative
+final run five. Retain prior consumption and failures without manufacturing resets. No automatic retry, focused-attempt
+reset, other deadline change, new benchmark/optimization, installed-data operation, library patch, polymorphic redesign
+or permission activation is approved. Active admitted work finishes naturally. Every remaining invocation still needs
+actual investigation, independent/root review and guarded admission.
 
 ## Operative amendment: renewed UUID completion — 2026-11-17
 
-After the incomplete closeout, the maintainer explicitly directed continuing until the UUID implementation is
-fully implemented and verified, and granted **an additional three verification runs**. This prospectively lifts
-the earlier final-run count stop; it does not erase the failed runs or widen framework budgets, focused limits,
-design authority or performance scope. Root and independent review reconcile the first new opportunity as
-cumulative final run four, with at most three new opportunities and no automatic retry.
+After the incomplete closeout, the maintainer explicitly directed continuing until the UUID implementation is fully
+implemented and verified, and granted **an additional three verification runs**. This prospectively lifts the earlier
+final-run count stop; it does not erase the failed runs or widen framework budgets, focused limits, design authority or
+performance scope. Root and independent review reconcile the first new opportunity as cumulative final run four, with at
+most three new opportunities and no automatic retry.
 
-Retain the 105 actual focused invocations and 5,080,544 ms consumed within the existing 6,300,000 ms allowance.
-Its positive 1,219,456 ms remainder permits one reviewed native `npm run test:all` followed by prerequisite-gated
-`npm run test:mysql -- --prepared`. As the policy requires, an admitted batch finishes naturally beyond its
-estimate or remaining allowance. The continuation adds no relative minutes; another start after exhaustion needs
-its actual time decision even if an opportunity remains. Reuse earlier scoped proof, freeze current source and
-verify fresh disposable targets. Full UUID functional acceptance needs clean current aggregate evidence; the
-separate thousand-context permission-latency objective remains outside this UUID continuation.
+Retain the 105 actual focused invocations and 5,080,544 ms consumed within the existing 6,300,000 ms allowance. Its
+positive 1,219,456 ms remainder permits one reviewed native `npm run test:all` followed by prerequisite-gated
+`npm run test:mysql -- --prepared`. As the policy requires, an admitted batch finishes naturally beyond its estimate or
+remaining allowance. The continuation adds no relative minutes; another start after exhaustion needs its actual time
+decision even if an opportunity remains. Reuse earlier scoped proof, freeze current source and verify fresh disposable
+targets. Full UUID functional acceptance needs clean current aggregate evidence; the separate thousand-context
+permission-latency objective remains outside this UUID continuation.
 
 ## Operative amendment: UUID case deadlines and bounded completion — 2026-11-17
 
 The maintainer explicitly replied **R12-R20: approved** to the immediately preceding nine individually explained
-requests, followed by a direction to finish implementation and local verification with at most three verification
-runs. Each approval has only its presented scope:
+requests, followed by a direction to finish implementation and local verification with at most three verification runs.
+Each approval has only its presented scope:
 
 - R12 gives the five historical source-selection charset variants a thirty-second case deadline.
 - R13 gives the single accented Group-membership conversion case a thirty-second deadline.
@@ -89,24 +229,25 @@ runs. Each approval has only its presented scope:
 - R18 gives the single actor-alias cache/registration conversion workflow a 120-second deadline.
 - R19 gives the single private-parent discovery workflow a ten-second case deadline.
 - R20 adds forty-five minutes to R9's relative allowance, making 105 minutes total while retaining 2,538,447 ms
-  consumed: 3,761,553 ms (62m41.553s) remains. It authorizes one additional complete native `npm run test:all`,
-  followed by `npm run test:mysql -- --prepared` only after successful native build and test-contract preparation,
-  including when ordinary assertions fail. Review and freeze source and verify fresh disposable targets first.
+  consumed: 3,761,553 ms (62m41.553s) remains. It authorizes one additional complete native `npm run test:all`, followed
+  by `npm run test:mysql -- --prepared` only after successful native build and test-contract preparation, including when
+  ordinary assertions fail. Review and freeze source and verify fresh disposable targets first.
 
 These are case-local deadlines, not changed shared defaults, hooks, assertions or runtime performance requirements.
-Retain all 87 focused invocations, aliases, prior run consumption and failed outcomes; exhausted cases receive no
-new focused attempts. The additional three-run cap supplies no reset or automatic repetition beyond R20's one
-expressly approved opportunity. Expected full work is thirty-five to fifty-five minutes plus cleanup; admitted
-commands finish naturally. No installed-data operation, library/upstream patch, permission activation, polymorphic
-redesign or separate thousand-context latency acceptance is authorized.
+Retain all 87 focused invocations, aliases, prior run consumption and failed outcomes; exhausted cases receive no new
+focused attempts. The additional three-run cap supplies no reset or automatic repetition beyond R20's one expressly
+approved opportunity. Expected full work is thirty-five to fifty-five minutes plus cleanup; admitted commands finish
+naturally. No installed-data operation, library/upstream patch, permission activation, polymorphic redesign or separate
+thousand-context latency acceptance is authorized.
 
 ## Operative amendment: additional final UUID verification opportunity — 2026-11-16
 
-The maintainer explicitly replied **R11: approved** to the immediately preceding individually explained request.
-This authorizes one additional complete batch on reviewed, frozen source and fresh verified disposable targets:
+The maintainer explicitly replied **R11: approved** to the immediately preceding individually explained request. This
+authorizes one additional complete batch on reviewed, frozen source and fresh verified disposable targets:
 native `npm run test:all`, then `npm run test:mysql -- --prepared` only after that native build and test-contract
 preparation succeed. Ordinary assertion failures do not suppress the independently planned MySQL phase when those
-prerequisites succeeded. Expected work is thirty-five to fifty-five minutes plus cleanup; admitted work finishes naturally.
+prerequisites succeeded. Expected work is thirty-five to fifty-five minutes plus cleanup; admitted work finishes
+naturally.
 
 Retain R9's sixty-minute allowance and 156,890 ms consumed: 3,443,110 ms remains. R11 adds no minutes, automatic
 retries, framework-budget changes or attempt resets. Preserve all 73 focused invocations, aliases and earlier failed
@@ -115,239 +256,239 @@ objective. No installed-data operation, library patch, polymorphic redesign or p
 
 ## Operative amendment: clean UUID storage proof — 2026-11-16
 
-The maintainer explicitly replied **R10: approved** to the immediately preceding individually explained request.
-This permits one clean batch of complete `permission-storage.spec.ts` and `permission-storage-migration.spec.ts`
-on MySQL and MariaDB, once per file/engine, after independent/root review and source freeze on fresh disposable
-targets. Reuse the unaffected ordinary ORM/conversion passes; no repetition of those two owners is authorized.
+The maintainer explicitly replied **R10: approved** to the immediately preceding individually explained request. This
+permits one clean batch of complete `permission-storage.spec.ts` and `permission-storage-migration.spec.ts`
+on MySQL and MariaDB, once per file/engine, after independent/root review and source freeze on fresh disposable targets.
+Reuse the unaffected ordinary ORM/conversion passes; no repetition of those two owners is authorized.
 
-R10 adds ten minutes to the R8 allowance: twenty-five minutes total, retaining its 697,347 ms consumed and all
-earlier broad/focused history. Expected work is eight to twelve minutes plus cleanup. Preserve the existing
-DDL-fixture account boundary, assertions and framework budgets; admitted work finishes naturally. This is one
-additional two-file/two-engine opportunity, not permission for another loop or an installed-data operation.
-R3 remains gated on reconciled prerequisite proof; R9 stays separately approved, unused and conditional on R3.
+R10 adds ten minutes to the R8 allowance: twenty-five minutes total, retaining its 697,347 ms consumed and all earlier
+broad/focused history. Expected work is eight to twelve minutes plus cleanup. Preserve the existing DDL-fixture account
+boundary, assertions and framework budgets; admitted work finishes naturally. This is one additional two-file/two-engine
+opportunity, not permission for another loop or an installed-data operation. R3 remains gated on reconciled prerequisite
+proof; R9 stays separately approved, unused and conditional on R3.
 
 ## Operative amendment: UUID creation and verification continuation — 2026-11-16
 
-The maintainer explicitly replied **R6: approved**, **R7: approved**, **R8: approved** and **R9: approved** to
-the immediately preceding four individually explained continuation requests. These decisions have only these scopes:
+The maintainer explicitly replied **R6: approved**, **R7: approved**, **R8: approved** and **R9: approved** to the
+immediately preceding four individually explained continuation requests. These decisions have only these scopes:
 
-- R6 supersedes R2's public ORM UUID-generation choice with ordinary string primary keys and explicit allocation
-  through the sole shared `generateUniqueId` at actual creation owners/factories. Newly allocated records use
-  create-only INSERT and native primary-key rejection, without vacancy scans, collision retries, hooks or metadata
-  patches. Deliberate existing-record updates remain separate; mixed operations retain transaction atomicity.
-- R7 explicitly authorizes the previously automatic-review-rejected legacy target normalization: known root UUIDs
-  and Activity/Packing/Drivers item UUIDs in existing personal ACL/default writers use the shared canonical utility.
+- R6 supersedes R2's public ORM UUID-generation choice with ordinary string primary keys and explicit allocation through
+  the sole shared `generateUniqueId` at actual creation owners/factories. Newly allocated records use create-only INSERT
+  and native primary-key rejection, without vacancy scans, collision retries, hooks or metadata patches. Deliberate
+  existing-record updates remain separate; mixed operations retain transaction atomicity.
+- R7 explicitly authorizes the previously automatic-review-rejected legacy target normalization: known root UUIDs and
+  Activity/Packing/Drivers item UUIDs in existing personal ACL/default writers use the shared canonical utility.
   Preserve numeric EventRegistration/Survey item identifiers and unknown kinds exactly; retain the polymorphic schema.
 - R8 authorizes one prerequisite batch containing the complete UUID-workflows, permission-storage,
-  permission-storage-migration and UUID-canonicalization-migration integration files on both MySQL and MariaDB.
-  Its prospective relative phase is fifteen minutes, beginning at actual broad execution after preparation,
-  independent review, source freeze and admission. Expected work is five to twelve minutes plus owned cleanup.
-  The admitted batch finishes naturally; it grants no repetition, assertion weakening or attempt reset.
+  permission-storage-migration and UUID-canonicalization-migration integration files on both MySQL and MariaDB. Its
+  prospective relative phase is fifteen minutes, beginning at actual broad execution after preparation, independent
+  review, source freeze and admission. Expected work is five to twelve minutes plus owned cleanup. The admitted batch
+  finishes naturally; it grants no repetition, assertion weakening or attempt reset.
 - R9 separately authorizes one final complete batch after R8 proof and the R3 simplification/review/freeze:
   native `npm run test:all`, then `npm run test:mysql -- --prepared` only after successful native build and
-  test-contract preparation. Its prospective relative phase is sixty minutes; expected work is thirty-five to
-  fifty-five minutes plus cleanup, with admitted work finishing naturally. It grants no broad repetition or
-  framework-budget change and does not establish the separate thousand-context permission latency objective.
+  test-contract preparation. Its prospective relative phase is sixty minutes; expected work is thirty-five to fifty-five
+  minutes plus cleanup, with admitted work finishing naturally. It grants no broad repetition or framework-budget change
+  and does not establish the separate thousand-context permission latency objective.
 
 The prior exhausted phase, failed outcomes and every focused attempt remain recorded. These are separately approved
-prospective phases, not a reset of earlier consumption. R3 runtime removal remains dependent on successful R8 proof
-and independent/root reconciliation. No installed-data operation, permission activation or other design change follows.
+prospective phases, not a reset of earlier consumption. R3 runtime removal remains dependent on successful R8 proof and
+independent/root reconciliation. No installed-data operation, permission activation or other design change follows.
 
 ## Operative amendment: shared UUID persistence implementation — 2026-11-16
 
-The maintainer explicitly directs implementing the preceding UUID investigation plan fully and approves its
-five individually explained decisions. These identifiers refer only to that UUID-plan answer:
+The maintainer explicitly directs implementing the preceding UUID investigation plan fully and approves its five
+individually explained decisions. These identifiers refer only to that UUID-plan answer:
 
-- R1 requires canonical lowercase values in classified live UUID key/reference columns and at application-owned
-  ORM admission. This prospectively supersedes physical spelling preservation for those UUID values only.
-  Preserve the same 128-bit identities, original recoverable source evidence, operation-specific admission,
-  Session JSON/HMAC context, credentials, frozen documents and unclassified/malformed evidence.
-- R2 selects one shared ordinary-string `varchar(36)` ASCII / `ascii_general_ci` mapping on MySQL and MariaDB,
-  with public TypeORM UUID generation. No UUID transformer, library/upstream patch, interceptor, custom generator
-  lifecycle or new engine support floor is authorized.
-- R3 permits retiring runtime storage-compensation predicates only after complete canonical-writer, ORM and
-  migration verification. Preserve authorization, exact resource kinds/keys, lock order, conflict checks,
-  snapshots and freshness; normalized permission activation remains dependent on its existing phases.
-- R4 selects stopped-writer lossless forward conversion with complete preflight, retained backup/schema evidence
-  and explicit recovery. Do not introduce automatic DDL replay or another journal/shadow-column subsystem.
-  The additional direction is to remove or collapse previous non-production migrations. The profile identifies
+- R1 requires canonical lowercase values in classified live UUID key/reference columns and at application-owned ORM
+  admission. This prospectively supersedes physical spelling preservation for those UUID values only. Preserve the same
+  128-bit identities, original recoverable source evidence, operation-specific admission, Session JSON/HMAC context,
+  credentials, frozen documents and unclassified/malformed evidence.
+- R2 selects one shared ordinary-string `varchar(36)` ASCII / `ascii_general_ci` mapping on MySQL and MariaDB, with
+  public TypeORM UUID generation. No UUID transformer, library/upstream patch, interceptor, custom generator lifecycle
+  or new engine support floor is authorized.
+- R3 permits retiring runtime storage-compensation predicates only after complete canonical-writer, ORM and migration
+  verification. Preserve authorization, exact resource kinds/keys, lock order, conflict checks, snapshots and freshness;
+  normalized permission activation remains dependent on its existing phases.
+- R4 selects stopped-writer lossless forward conversion with complete preflight, retained backup/schema evidence and
+  explicit recovery. Do not introduce automatic DDL replay or another journal/shadow-column subsystem. The additional
+  direction is to remove or collapse previous non-production migrations. The profile identifies
   `AddPermissionStorage1793923200000` as unpublished; consolidation may change that migration's formerly frozen
   definitions. Older migrations with unknown or applied production status retain their identities and definitions.
-- R5 permits compatibility for browser-local Packed preferences across UUID spelling changes through the shared
-  UUID utility, expressly without duplicated UUID code. Preserve local choices, manual retry/error behavior and
-  unrelated storage; no server preference store or background repair loop is authorized.
+- R5 permits compatibility for browser-local Packed preferences across UUID spelling changes through the shared UUID
+  utility, expressly without duplicated UUID code. Preserve local choices, manual retry/error behavior and unrelated
+  storage; no server preference store or background repair loop is authorized.
 
-The maintainer also requests finding polymorphic IDs that could become ordinary IDs and presenting individual
-decisions. This authorizes investigation and decision preparation, not a polymorphic schema redesign. Independent
-reviewers must keep critically challenging implementation. Approval does not reset broad execution consumption,
-focused attempts or earlier failed outcomes, and grants no installed-data mutation or permission cutover.
+The maintainer also requests finding polymorphic IDs that could become ordinary IDs and presenting individual decisions.
+This authorizes investigation and decision preparation, not a polymorphic schema redesign. Independent reviewers must
+keep critically challenging implementation. Approval does not reset broad execution consumption, focused attempts or
+earlier failed outcomes, and grants no installed-data mutation or permission cutover.
 
-Within R4, implementation uses one replacement identity, `CanonicalUuidPermissionStorage1794787200000`, rather
-than changing the recorded predecessor in place. Existing non-production databases may already contain the old
-unpublished execution record; it must remain untouched while the new consolidated migration runs normally.
-Only the known unpublished source is retired; the 25 older published/unknown identities remain unchanged.
+Within R4, implementation uses one replacement identity, `CanonicalUuidPermissionStorage1794787200000`, rather than
+changing the recorded predecessor in place. Existing non-production databases may already contain the old unpublished
+execution record; it must remain untouched while the new consolidated migration runs normally. Only the known
+unpublished source is retired; the 25 older published/unknown identities remain unchanged.
 
 ## Operative amendment: final verification and protected-file waiver — 2026-11-15
 
 The maintainer explicitly replied **R1: approved** and **R2: approved** to the final answer requesting these two
 separate decisions. R1 adds sixty minutes to the shared broad-verification allowance, making seventy minutes total,
-while retaining the establishment's 1,959,904 ms of consumption and every focused attempt. It authorizes admission
-of the original one final complete batch: native `test:all`, followed by prepared `test:mysql` only after successful
-native build and test-contract preparation. The admitted batch finishes naturally, including its declared children,
-even if its estimate or remaining allowance is exceeded. It grants no additional broad repetitions or test-budget changes.
+while retaining the establishment's 1,959,904 ms of consumption and every focused attempt. It authorizes admission of
+the original one final complete batch: native `test:all`, followed by prepared `test:mysql` only after successful native
+build and test-contract preparation. The admitted batch finishes naturally, including its declared children, even if its
+estimate or remaining allowance is exceeded. It grants no additional broad repetitions or test-budget changes.
 
 R2 waives only the required explanatory comments in the tracked, protected `.codex/config.toml`. Preserve its current
-bytes and filesystem protections; the four reviewed comments remain unapplied. This is an explicit one-file exception
-to the 9 November explanation requirement, not an exemption for other authored files or permission to change settings.
-The earlier filesystem-denied attempt and original rule remain preserved in history. Neither decision authorizes
-later permission activation, installed-data conversion or an independent design departure.
+bytes and filesystem protections; the four reviewed comments remain unapplied. This is an explicit one-file exception to
+the 9 November explanation requirement, not an exemption for other authored files or permission to change settings. The
+earlier filesystem-denied attempt and original rule remain preserved in history. Neither decision authorizes later
+permission activation, installed-data conversion or an independent design departure.
 
 **Additional complete opportunity, later 15 November approval:** the maintainer subsequently replied **R1: approved**
 to the separate final answer titled "One additional complete verification opportunity". This extends the original
 establishment/final limit by exactly one further complete batch, with unchanged source and full selection. It retains
 the 4,200,000 ms shared allowance, 4,029,464 ms consumed and all nineteen focused invocations; no minutes or attempt
-resets were approved. After verifying fresh isolated fixtures, three ten-second CPU observations must each show at
-least 75% idle capacity before admission. A busy preflight starts no broad command and schedules no automatic retry.
+resets were approved. After verifying fresh isolated fixtures, three ten-second CPU observations must each show at least
+75% idle capacity before admission. A busy preflight starts no broad command and schedules no automatic retry.
 Successful admission covers native `test:all` followed by prerequisite-gated prepared `test:mysql`, with distinct
-reports, complete result collection and owned cleanup. The admitted batch finishes naturally even beyond the
-remaining admission allowance. Earlier failures, the one-file waiver and all later-phase boundaries remain intact.
+reports, complete result collection and owned cleanup. The admitted batch finishes naturally even beyond the remaining
+admission allowance. Earlier failures, the one-file waiver and all later-phase boundaries remain intact.
 
 **Normal workstation load correction, subsequent 15 November instruction:** the maintainer rejected the quiet-window
 premise, identified IDE and agent activity as normal base load, and instructed the agent to perform the work. This
 supersedes the 75%-idle entry condition and the request to wait for a quiet host. The already approved additional
 complete opportunity remains unused and authorized under the retained allowance and attempt history. Complete the
-bounded test-orchestration failure repair for ordinary workstation load, then review and admit that full batch.
-Preserve all selected cases, assertions, framework budgets, database isolation and natural child completion. This
-instruction grants no application redesign, installed-data operation, later-phase activation or allowance reset.
+bounded test-orchestration failure repair for ordinary workstation load, then review and admit that full batch. Preserve
+all selected cases, assertions, framework budgets, database isolation and natural child completion. This instruction
+grants no application redesign, installed-data operation, later-phase activation or allowance reset.
 
 **Single performance diagnostic, latest 15 November approval:** the maintainer replied **R1: approved.** to the final
 answer titled "One performance diagnostic". This authorizes exactly one execution of the existing staged-file checker
 Node test with Git's timing log, retaining its assertions, native budgets and first focused attempt. Record the native
-verdict and timings, then identify one evidence-based proposal or establish that no avoidable bottleneck was found.
-This grants no performance implementation, full-suite repetition, allowance increase or user/production Git
-configuration change. The functional repair evidence, actual failed native verdicts and all prior boundaries remain.
+verdict and timings, then identify one evidence-based proposal or establish that no avoidable bottleneck was found. This
+grants no performance implementation, full-suite repetition, allowance increase or user/production Git configuration
+change. The functional repair evidence, actual failed native verdicts and all prior boundaries remain.
 
 ## Operative amendment: repository-wide conformance repair — 2026-11-08
 
 **Explicit follow-up correction — 2026-11-09:** the maintainer states that the previous run failed and directs
-inspection of every repository file, a full saved plan, and independent critical review after each completed step.
-The correction permits mundane abstract/error classes in dedicated family owners, requires subdomains in large
-modules, one shared frontend/backend/API contract with meaningful generated aliases and separate test declarations,
-and substantive explanations of every file, class, method and logical implementation step. Amend the policy and
-correct the earlier over-separation. The 25 actual review responsibilities remain; labels alone are not reviews.
-The request prospectively authorizes one full establishment run after implementation and one final full-suite run,
-with no more than three bounded local repair attempts per failing case. Investigate and admit each exact batch
-under the relative-phase procedure, and let active admitted work finish. Earlier run evidence is retained; no
-installed-data operation, independent design departure or later permission activation is authorized.
+inspection of every repository file, a full saved plan, and independent critical review after each completed step. The
+correction permits mundane abstract/error classes in dedicated family owners, requires subdomains in large modules, one
+shared frontend/backend/API contract with meaningful generated aliases and separate test declarations, and substantive
+explanations of every file, class, method and logical implementation step. Amend the policy and correct the earlier
+over-separation. The 25 actual review responsibilities remain; labels alone are not reviews. The request prospectively
+authorizes one full establishment run after implementation and one final full-suite run, with no more than three bounded
+local repair attempts per failing case. Investigate and admit each exact batch under the relative-phase procedure, and
+let active admitted work finish. Earlier run evidence is retained; no installed-data operation, independent design
+departure or later permission activation is authorized.
 
-The maintainer explicitly directs finishing incomplete authorized implementation and correcting all listed
-violations throughout the repository, including pre-existing occurrences. Review every type/interface and
-duplicate or effectively duplicate implementation; consolidate declarations by actual feature ownership,
-separate executable implementations, and make module/method contracts and internal logical blocks understandable.
-Apply the general policies' formatting, comment-spacing and descriptive-explanation requirements.
+The maintainer explicitly directs finishing incomplete authorized implementation and correcting all listed violations
+throughout the repository, including pre-existing occurrences. Review every type/interface and duplicate or effectively
+duplicate implementation; consolidate declarations by actual feature ownership, separate executable implementations, and
+make module/method contracts and internal logical blocks understandable. Apply the general policies' formatting,
+comment-spacing and descriptive-explanation requirements.
 
-Profiles, plans and similar working documents may not become completed-work ledgers. Useful historical evidence
-belongs only in consolidated [HISTORY](history/HISTORY.md), preserving actual provenance, failures and withdrawn
-acceptance. The maintainer requires 25 review-then-correct passes and permits at most three full verification runs
-for this repair. Root coordinates actual independent reviews and the shared execution/attempt records.
-A run count does not grant additional relative time: the Development Policy's
+Profiles, plans and similar working documents may not become completed-work ledgers. Useful historical evidence belongs
+only in consolidated [HISTORY](history/HISTORY.md), preserving actual provenance, failures and withdrawn acceptance. The
+maintainer requires 25 review-then-correct passes and permits at most three full verification runs for this repair. Root
+coordinates actual independent reviews and the shared execution/attempt records. A run count does not grant additional
+relative time: the Development Policy's
 [broad allowance and focused-repair rules](../policies/DEVELOPMENT_POLICY.md#broad-verification-relative-allowances-and-focused-repair-2026-11-07)
-govern further admission. The explicit 9 November follow-up above supplies its two prospective run purposes;
-earlier consumed allowance remains historical evidence rather than a prohibition on those newly authorized runs.
+govern further admission. The explicit 9 November follow-up above supplies its two prospective run purposes; earlier
+consumed allowance remains historical evidence rather than a prohibition on those newly authorized runs.
 
-General repair wording grants no independent policy/design departure, installed-data mutation, performance
-optimization or later-phase activation. Preserve actual approval boundaries and resolve genuine conflicts directly.
+General repair wording grants no independent policy/design departure, installed-data mutation, performance optimization
+or later-phase activation. Preserve actual approval boundaries and resolve genuine conflicts directly.
 
 ## Operative amendment: critical review, corrections and P5 implementation — 2026-11-08
 
 The maintainer authorizes independent critical review, correction of discovered issues and planned P5 implementation
 through existing shared source owners. The deliberate connection exception remains: independently granted positive
-connection Read/Use and Manage/Use may provide their limited connection context to identified nonregistrants.
-This does not authorize ordinary content, private information or unrelated actions.
+connection Read/Use and Manage/Use may provide their limited connection context to identified nonregistrants. This does
+not authorize ordinary content, private information or unrelated actions.
 
 Complete authorized admission, discovery, information delivery and actual response/caller preparation. P6/P7
 action/Access integration, P9 assessment and P10 lossless conversion/coherent activation retain their actual
-dependencies. Do not switch active readers to unconverted storage, introduce dual authority or fallback grants,
-invent an activation flag, or claim prepared adapters establish complete live adoption.
+dependencies. Do not switch active readers to unconverted storage, introduce dual authority or fallback grants, invent
+an activation flag, or claim prepared adapters establish complete live adoption.
 
 ## Operative amendment: retain connection exception and implement P4 — 2026-11-08
 
-The maintainer rejects the preceding R1 registration restriction on the two connection Uses and authorizes planned
-P4 shared guarded operations and protected inspection under the existing comparison/identity coordination.
-Ordinary linked-content inheritance remains distinct from limited connection context. This phase approval alone
-grants no later route/UI cutover, P9 waiver, installed conversion or further broad-verification allowance.
+The maintainer rejects the preceding R1 registration restriction on the two connection Uses and authorizes planned P4
+shared guarded operations and protected inspection under the existing comparison/identity coordination. Ordinary
+linked-content inheritance remains distinct from limited connection context. This phase approval alone grants no later
+route/UI cutover, P9 waiver, installed conversion or further broad-verification allowance.
 
 ## Operative amendment: finish P3 and critically verify Event inheritance — 2026-11-08
 
 The maintainer authorizes completing and independently reviewing P3, specifically the distinction between registered
-Profiles inheriting Event Profile-audience Read, equally privileged nonregistrants who cannot, and nonregistrants
-with qualifying named Event Read who can. Preserve the concept's actual ordinary inheritance and deliberate
-connection exceptions. This approval alone changes no later phase, installed data or full-workload allowance.
+Profiles inheriting Event Profile-audience Read, equally privileged nonregistrants who cannot, and nonregistrants with
+qualifying named Event Read who can. Preserve the concept's actual ordinary inheritance and deliberate connection
+exceptions. This approval alone changes no later phase, installed data or full-workload allowance.
 
 ## Current test-workload and review authority
 
-The 7–8 November directions authorize implementing the reviewed outstanding repairs and critically consolidating
-the entire test workload across unit, frontend, integration, client/built/source browser, Node/tooling and advisory
-runners. No layer or security/migration category is exempt. Preserve distinct requirements and meaningful assertions;
-use actual fixture/import/teardown evidence before removing or consolidating cases.
+The 7–8 November directions authorize implementing the reviewed outstanding repairs and critically consolidating the
+entire test workload across unit, frontend, integration, client/built/source browser, Node/tooling and advisory runners.
+No layer or security/migration category is exempt. Preserve distinct requirements and meaningful assertions; use actual
+fixture/import/teardown evidence before removing or consolidating cases.
 
-The target is the complete CI workload below twenty minutes, including MySQL compatibility below five minutes.
-Moving unique coverage out of routine CI merely to reach that target is prohibited. Test-fixture/orchestration
-changes are authorized; application performance changes require their own actual decision. Hosted timing must
-be measured, not inferred from local estimates. Failing tests retain actual individual and related invocation
-history; the separate three-attempt focused limit and broad admission procedure remain applicable.
-A multi-case selection does not become a one-test repair by its label.
+The target is the complete CI workload below twenty minutes, including MySQL compatibility below five minutes. Moving
+unique coverage out of routine CI merely to reach that target is prohibited. Test-fixture/orchestration changes are
+authorized; application performance changes require their own actual decision. Hosted timing must be measured, not
+inferred from local estimates. Failing tests retain actual individual and related invocation history; the separate
+three-attempt focused limit and broad admission procedure remain applicable. A multi-case selection does not become a
+one-test repair by its label.
 
-The 30 October critical-review direction requires source-first nonauthor review, realistic maintenance assessment
-and individual decisions for deviations outside actual authority, including retaining an already implemented
-choice. Missed material deviations invalidate the affected acceptance; corrections need fresh nonauthor and root
-review. Neither the current repair nor a later approval retrospectively validates an earlier violation.
+The 30 October critical-review direction requires source-first nonauthor review, realistic maintenance assessment and
+individual decisions for deviations outside actual authority, including retaining an already implemented choice. Missed
+material deviations invalidate the affected acceptance; corrections need fresh nonauthor and root review. Neither the
+current repair nor a later approval retrospectively validates an earlier violation.
 
 ## Operative amendment: C-series repair approval — 2026-11-06
 
-The maintainer explicitly approves C1–C12, C9b and C10b from that immediately preceding final answer. These resolve
-the specific choices below, with MySQL mandatory and no database-specific workaround, engine/version setting
-control or newly selected support floor.
+The maintainer explicitly approves C1–C12, C9b and C10b from that immediately preceding final answer. These resolve the
+specific choices below, with MySQL mandatory and no database-specific workaround, engine/version setting control or
+newly selected support floor.
 
-| Request | Current approved scope |
-|---|---|
-| C1 | Exact acceptance/link capability and responsibility strings use variable binary UTF-8 keys, retaining logical strings and identifier limits through the shared codec/TypeORM mappings. MySQL JSON-metadata correctness is required independently. |
-| C2 | Admit actual UUID values at new permission and common Root lookup/lock/FK-preparation boundaries through one shared UUID comparison. Preserve physical FK keys and raw malformed/unknown-kind maintenance evidence without rewriting or deleting it. |
-| C3, C4 | Remove the collation-based candidate shortcut and empty recursive materialization branch. Retain the tagged source graph, numeric-ID transport, source witnesses and held snapshots. These removals supersede U9/U12 only at those exact scopes. |
-| C5, C7, C8 | Preserve the original Event roster/contact, local-participation and private Overview-choice behavior without the additional namespace/projection proofs; retain actual UUID comparison and independently approved operations. |
-| C6 | Create Events, lists, plans and Surveys through create-only INSERT and ordinary primary-key enforcement, without preliminary UUID namespace vacancy searches or a new retry protocol. |
-| C9, C10 | Retain genuine list/item shared-parent and Activity plan/slot/role/requirement containment checks, independently of Profile spelling/namespace qualification. |
-| C9b, C10b | Remove additional Packing/Drivers and Activity Profile qualification searches and mismatch/ambiguity failures. Preserve physical FK values needed for writes and existing transaction stages. |
-| C11 | Remove additional finance attribution proofs and retraction Profile lookup. Compare the two existing retraction Profile UUID values through the shared owner; retain ownership/state rules, amounts, nullable recorder fallback and U27. |
-| C12 | Preserve broader live domain CRUD Root read/lock/preparation behavior, R6/R7 cleanup/current-root/normalized-write coordination and U25/U27 deadline/registration preparation and queries. C2 separately governs the common helpers' accepted ID format. |
+| Request    | Current approved scope                                                                                                                                                                                                                                   |
+|------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| C1         | Exact acceptance/link capability and responsibility strings use variable binary UTF-8 keys, retaining logical strings and identifier limits through the shared codec/TypeORM mappings. MySQL JSON-metadata correctness is required independently.        |
+| C2         | Admit actual UUID values at new permission and common Root lookup/lock/FK-preparation boundaries through one shared UUID comparison. Preserve physical FK keys and raw malformed/unknown-kind maintenance evidence without rewriting or deleting it.     |
+| C3, C4     | Remove the collation-based candidate shortcut and empty recursive materialization branch. Retain the tagged source graph, numeric-ID transport, source witnesses and held snapshots. These removals supersede U9/U12 only at those exact scopes.         |
+| C5, C7, C8 | Preserve the original Event roster/contact, local-participation and private Overview-choice behavior without the additional namespace/projection proofs; retain actual UUID comparison and independently approved operations.                            |
+| C6         | Create Events, lists, plans and Surveys through create-only INSERT and ordinary primary-key enforcement, without preliminary UUID namespace vacancy searches or a new retry protocol.                                                                    |
+| C9, C10    | Retain genuine list/item shared-parent and Activity plan/slot/role/requirement containment checks, independently of Profile spelling/namespace qualification.                                                                                            |
+| C9b, C10b  | Remove additional Packing/Drivers and Activity Profile qualification searches and mismatch/ambiguity failures. Preserve physical FK values needed for writes and existing transaction stages.                                                            |
+| C11        | Remove additional finance attribution proofs and retraction Profile lookup. Compare the two existing retraction Profile UUID values through the shared owner; retain ownership/state rules, amounts, nullable recorder fallback and U27.                 |
+| C12        | Preserve broader live domain CRUD Root read/lock/preparation behavior, R6/R7 cleanup/current-root/normalized-write coordination and U25/U27 deadline/registration preparation and queries. C2 separately governs the common helpers' accepted ID format. |
 
 Genuinely required new policy fields are non-nullable: canonical JSON, layout, Allow and Deny on all three policy
-families, and the personal policy's Profile subject. Empty policy cells/vectors retain their row. Writers supply
-the complete policy atomically; personal-subject deletion cascades its policy. Keep optional attribution/owner
-links, nullable raw projections, defensive unavailability and controlled preservation/refusal of malformed legacy
-conversion evidence. This correction does not change shared legacy bases or authorize installed data operations.
+families, and the personal policy's Profile subject. Empty policy cells/vectors retain their row. Writers supply the
+complete policy atomically; personal-subject deletion cascades its policy. Keep optional attribution/owner links,
+nullable raw projections, defensive unavailability and controlled preservation/refusal of malformed legacy conversion
+evidence. This correction does not change shared legacy bases or authorize installed data operations.
 
 ## Operative amendment: individual replies, UUID values and legacy reference — 2026-11-06
 
 The U replies retain only their actual scope, as qualified by the later C decisions above.
 
-| Request | Actual decision and retained boundary |
-|---|---|
-| U1 | Approves the explained disabled-login built-server E2E fixture and documentation of its purpose; no general authentication/middleware replacement or broader E2E exception. |
-| U3, U4, U5 | Approve the described shared fold, numeric duplicate keys and SQL word decoder. |
-| U9, U11, U12 | Conditional approval retains MySQL support; C3/C4 expressly remove the two identified shortcuts. No new database-version restriction follows. |
-| U10 | Approves the SQL-syntax template cache and its settings-owned bound, without neighboring optimization authority. |
-| U25, U26, U27 | Approve their explained deadline-token, exact provider-text and registration-record scopes. |
-| U2 | Requires precompiled fast reads, slower actual writes and independent catalogue growth; additions/removals do not recompile unchanged policies. It does not independently select a key grammar or physical encoding. |
-| U14 | Requests no special work on the retiring legacy system; generated numeric IDs begin at one. This supplies no approval for a new zero-ID audience behavior. |
-| U15, U16 | The legacy permission system remains the comparison reference until retirement. Preserve its existing permission/admin/default/membership behavior with independently approved new-state cleanup and normalized-write coordination. |
-| U6, U7, U8, U13, U18 | UUID comparisons represent the same 128-bit value regardless of hexadecimal case through existing shared owners. Extra shortcuts or qualification rules need their actual decision; C2/C5/C9b/C10b/C11/C12 define the final corrected scopes. |
-| U17, U19, U20, U21, U22, U23, U24 | The original explanations supplied no approval. Only their subsequently explicit C decisions authorize the corresponding behavior. Existing User-to-many-Profiles does not itself authorize extra identity scans. |
+| Request                           | Actual decision and retained boundary                                                                                                                                                                                                         |
+|-----------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| U1                                | Approves the explained disabled-login built-server E2E fixture and documentation of its purpose; no general authentication/middleware replacement or broader E2E exception.                                                                   |
+| U3, U4, U5                        | Approve the described shared fold, numeric duplicate keys and SQL word decoder.                                                                                                                                                               |
+| U9, U11, U12                      | Conditional approval retains MySQL support; C3/C4 expressly remove the two identified shortcuts. No new database-version restriction follows.                                                                                                 |
+| U10                               | Approves the SQL-syntax template cache and its settings-owned bound, without neighboring optimization authority.                                                                                                                              |
+| U25, U26, U27                     | Approve their explained deadline-token, exact provider-text and registration-record scopes.                                                                                                                                                   |
+| U2                                | Requires precompiled fast reads, slower actual writes and independent catalogue growth; additions/removals do not recompile unchanged policies. It does not independently select a key grammar or physical encoding.                          |
+| U14                               | Requests no special work on the retiring legacy system; generated numeric IDs begin at one. This supplies no approval for a new zero-ID audience behavior.                                                                                    |
+| U15, U16                          | The legacy permission system remains the comparison reference until retirement. Preserve its existing permission/admin/default/membership behavior with independently approved new-state cleanup and normalized-write coordination.           |
+| U6, U7, U8, U13, U18              | UUID comparisons represent the same 128-bit value regardless of hexadecimal case through existing shared owners. Extra shortcuts or qualification rules need their actual decision; C2/C5/C9b/C10b/C11/C12 define the final corrected scopes. |
+| U17, U19, U20, U21, U22, U23, U24 | The original explanations supplied no approval. Only their subsequently explicit C decisions authorize the corresponding behavior. Existing User-to-many-Profiles does not itself authorize extra identity scans.                             |
 
-Keep token/provider evidence and symbolic permission identifiers exact. Canonical lowercase UUID text does not
-change its value; native and inherited text storage remain physical representations. Use actual physical stored
-keys for FK writes without bulk rewriting installed IDs. Required relations follow their real lifecycle invariant,
-not TypeScript definite-assignment punctuation; detached Profiles and optional historical attribution remain valid.
+Keep token/provider evidence and symbolic permission identifiers exact. Canonical lowercase UUID text does not change
+its value; native and inherited text storage remain physical representations. Use actual physical stored keys for FK
+writes without bulk rewriting installed IDs. Required relations follow their real lifecycle invariant, not TypeScript
+definite-assignment punctuation; detached Profiles and optional historical attribution remain valid.
 
 <a id="operative-amendment-authority-audit-and-explicit-operating-constraints--2026-11-06"></a>
 
@@ -360,49 +501,49 @@ earliest-member deadlines. Preserve service-owned coherent snapshots, per-key va
 caching after commit, classified invalid-evidence isolation without infrastructure retry and existing fresh paths.
 
 The explicit cache direction uses the existing getter, settings and job owners: complete user/entity masks,
-successful-return timestamps, per-hit TTL checks and periodic stale cleanup, without cache-owned SQL writes or
-writer invalidation. Missing catalogue fields inherit with final default Deny; retired fields are ignored.
-Compile/store only on actual writes. Detailed, batch, collection, command, credential and assessment evidence stays
-fresh. A1 and the bounded snapshot admission approval of 4 November authorize their exact permission-read scope,
-not global datasource admission, a new lock protocol, schema, installed identity normalization or target-driven
-performance work. Capture admitted inputs synchronously and retain transaction/connection ownership on every exit.
-Capacity failure is retryable unavailability, never Allow or ordinary Deny.
+successful-return timestamps, per-hit TTL checks and periodic stale cleanup, without cache-owned SQL writes or writer
+invalidation. Missing catalogue fields inherit with final default Deny; retired fields are ignored. Compile/store only
+on actual writes. Detailed, batch, collection, command, credential and assessment evidence stays fresh. A1 and the
+bounded snapshot admission approval of 4 November authorize their exact permission-read scope, not global datasource
+admission, a new lock protocol, schema, installed identity normalization or target-driven performance work. Capture
+admitted inputs synchronously and retain transaction/connection ownership on every exit. Capacity failure is retryable
+unavailability, never Allow or ordinary Deny.
 
 <a id="operative-amendment-reject-fixed-limits-and-repair-all-reviewed-findings--2026-11-05"></a>
 
 ## Catalogue and representation correction — 2026-11-05
 
-The maintainer rejects fixed catalogue limits, six physical SQL words, a capacity ceiling and full-catalogue hashes
-that require rewriting unchanged policies for additions. Common declarations, storage and helpers reuse universal
-application identities; current/future hosts must not require competing resource lists or resource-kind enum DDL.
-Genuine module operations, default recipes and presets retain their bounded owners. Survey is a generic-storage
-witness, not approval to invent Survey operations, relationships or defaults.
+The maintainer rejects fixed catalogue limits, six physical SQL words, a capacity ceiling and full-catalogue hashes that
+require rewriting unchanged policies for additions. Common declarations, storage and helpers reuse universal application
+identities; current/future hosts must not require competing resource lists or resource-kind enum DDL. Genuine module
+operations, default recipes and presets retain their bounded owners. Survey is a generic-storage witness, not approval
+to invent Survey operations, relationships or defaults.
 
-Keep compact self-contained canonical tuples, permanent pair identities, variable binary vectors and a static
-encoding format. The explicit correction removes verbose representation overhead without reversing D1's canonical
-JSON decision. Measurements and prototypes confer no independent schema or performance acceptance.
+Keep compact self-contained canonical tuples, permanent pair identities, variable binary vectors and a static encoding
+format. The explicit correction removes verbose representation overhead without reversing D1's canonical JSON decision.
+Measurements and prototypes confer no independent schema or performance acceptance.
 
 ## Operative amendment: D1/D2/G1 approval with row-only tracking — 2026-11-05
 
 The maintainer explicitly approves D1, D2 and G1 from the actual preceding final answer. D1 selects canonical JSON
-inline on real personal, audience and Group policy rows, with ordinary automatic TypeORM row creation/update
-timestamps and no per-cell tracking or additional payload/header split. D2 separately approves persisted
-writer-produced Allow/Deny vectors and layout. Preserve essential identities, subject uniqueness, FKs, attribution,
-Group home/name and empty-policy lifetimes; edits update the policy row's ordinary timestamp.
+inline on real personal, audience and Group policy rows, with ordinary automatic TypeORM row creation/update timestamps
+and no per-cell tracking or additional payload/header split. D2 separately approves persisted writer-produced Allow/Deny
+vectors and layout. Preserve essential identities, subject uniqueness, FKs, attribution, Group home/name and
+empty-policy lifetimes; edits update the policy row's ordinary timestamp.
 
 G1 authorizes ordered dormant P2/P3 foundation work after concept reconciliation. It does not authorize installed
 conversion/cutover, later route/UI activation, deployment or a warm-only performance claim. Preserve the original
-normalized-cell decision and the rejected fixed-width interpretation as historical choices, without presenting
-either as the current representation or erasing their actual scope.
+normalized-cell decision and the rejected fixed-width interpretation as historical choices, without presenting either as
+the current representation or erasing their actual scope.
 
 ## Approved comparison, identity coordination and lifecycle scope — 2026-10-30
 
-The approved R1 reuses existing server comparison helpers under existing locks and existing Access
-draft/command/review owners. Policy comparison groups by responsibility; membership/selections compare complete
-sets; link metadata compares submitted fields; claims compare only link-selected personal settings. A submitted
-conflict rejects ordinary Save with the approved claim exceptions. Current-value comparison permits a value changed
-and restored; conservative same-responsibility conflicts and deliberate resubmission remain accepted. No revision
-counter, writable mirror, second draft engine or changed token protocol follows.
+The approved R1 reuses existing server comparison helpers under existing locks and existing Access draft/command/review
+owners. Policy comparison groups by responsibility; membership/selections compare complete sets; link metadata compares
+submitted fields; claims compare only link-selected personal settings. A submitted conflict rejects ordinary Save with
+the approved claim exceptions. Current-value comparison permits a value changed and restored; conservative
+same-responsibility conflicts and deliberate resubmission remain accepted. No revision counter, writable mirror, second
+draft engine or changed token protocol follows.
 
 R2 approves dormant target policy storage with all-data preservation in both migration directions. Eventual cutover
 requires complete removal of additional/deprecated/legacy tables, only after P10 establishes a complete lossless
@@ -410,19 +551,18 @@ representation. Existing personal/audience header identities are not rekeyed. R3
 identities for genuinely new tuple rows with real FKs and shared tracking; D1 subsequently governs canonical policy
 storage and tracking.
 
-R4 approves direct resource-owned optional inheritance and real-writer atomic cleanup/reset, preserving unchanged
-Event associations and approved initialization/comparison behavior. No association UUID/header/Event mirror belongs
-to the target. Concrete permission persistence belongs in PermissionStorageService; EntityLifecycleService remains
-generic lifecycle DBAL, with feature-owned eligibility
-and composition. R6 approves permanent-resource cleanup plus independently scheduled cleanup of actual orphans.
-Archive/restore and valid resources are not deletion candidates. No new registry, retention model or lock sequence
-is inferred from equivalent shared-mechanics work.
+R4 approves direct resource-owned optional inheritance and real-writer atomic cleanup/reset, preserving unchanged Event
+associations and approved initialization/comparison behavior. No association UUID/header/Event mirror belongs to the
+target. Concrete permission persistence belongs in PermissionStorageService; EntityLifecycleService remains generic
+lifecycle DBAL, with feature-owned eligibility and composition. R6 approves permanent-resource cleanup plus
+independently scheduled cleanup of actual orphans. Archive/restore and valid resources are not deletion candidates. No
+new registry, retention model or lock sequence is inferred from equivalent shared-mechanics work.
 
-R5 explicitly rejects deleting or invalidating permission-link definitions/fixed operations because the creator
-Profile is erased. Preserve definition/issuer evidence and creator-independent lifetime. Application-time current
-underlying authority remains a distinct P8 responsibility; no replacement issuer, fallback evaluator, creator FK
-cascade or invented creator-existence gate is approved. Preserve genuinely unresolved implementation questions
-at their actual phase boundary rather than silently selecting an answer.
+R5 explicitly rejects deleting or invalidating permission-link definitions/fixed operations because the creator Profile
+is erased. Preserve definition/issuer evidence and creator-independent lifetime. Application-time current underlying
+authority remains a distinct P8 responsibility; no replacement issuer, fallback evaluator, creator FK cascade or
+invented creator-existence gate is approved. Preserve genuinely unresolved implementation questions at their actual
+phase boundary rather than silently selecting an answer.
 
 R7 explicitly approves complete admitted Profile-reference coordination through the existing normalized operation,
 identity/Session primitives and fresh transaction entry: applicable Session stage, numeric-ordered User owners,
@@ -434,54 +574,53 @@ automatic retry, persistent marker, writable mirror or permission-revision count
 ## Retained original directions and phase exclusions
 
 The original handover dispositions retain their scopes: common capabilities are not limited by current hosts;
-module-owned capabilities do not acquire Event proxies; responsibilities do not form an invented hierarchy.
-New permission records reuse the existing UuidBase/TrackedBase owners; domain roots acquire no permission-revision
-counters or replacement tracking hierarchy.
-The rejected notice/interaction design supplies no prior-read ledger, first-read store, automatic trigger,
-numeric retention period or processing authority. Apply the real privacy-assessment prerequisite and minimal
-notice scope. Removed-access notices apply after interaction even without a contribution. Known affected subjects
-and existing source relationships remain distinct from inventing interaction tracking.
+module-owned capabilities do not acquire Event proxies; responsibilities do not form an invented hierarchy. New
+permission records reuse the existing UuidBase/TrackedBase owners; domain roots acquire no permission-revision counters
+or replacement tracking hierarchy. The rejected notice/interaction design supplies no prior-read ledger, first-read
+store, automatic trigger, numeric retention period or processing authority. Apply the real privacy-assessment
+prerequisite and minimal notice scope. Removed-access notices apply after interaction even without a contribution. Known
+affected subjects and existing source relationships remain distinct from inventing interaction tracking.
 
 The original defaults D1, distinct from the later storage D1, selects typical enabled participant/own-action
 configuration and Event-coordinator inheritance. Defaults stay finite and host-owned. Original D2's current-behavior
-reference preserves legitimate ongoing behavior with the handover's explicit exceptions, not rejected owner,
-entry or flag shortcuts. Actual conversion maps and approved exceptions govern differences from legacy code.
+reference preserves legitimate ongoing behavior with the handover's explicit exceptions, not rejected owner, entry or
+flag shortcuts. Actual conversion maps and approved exceptions govern differences from legacy code.
 
-P0/P1 and P2/P3/P4/P5 implementation approvals retain their actual phase scope under the later amendments above.
-P6–P11 retain their real prerequisites and separate authority. P9 assessment precedes relevant access-changing
-activation; P10 preserves identities, policy evidence, business data and files before lossless coherent cutover.
-Normal guarded migrations and controlled refusal are permitted; installed/shared resets, applied-history replay,
-destructive restore over later writes, deployment, unrelated domain redesign and invented external contracts are not.
+P0/P1 and P2/P3/P4/P5 implementation approvals retain their actual phase scope under the later amendments above. P6–P11
+retain their real prerequisites and separate authority. P9 assessment precedes relevant access-changing activation; P10
+preserves identities, policy evidence, business data and files before lossless coherent cutover. Normal guarded
+migrations and controlled refusal are permitted; installed/shared resets, applied-history replay, destructive restore
+over later writes, deployment, unrelated domain redesign and invented external contracts are not.
 
 ## Baseline and input identities
 
 The supplied handover remains the target design, with its actual later dispositions, current synthesis and
-[reconciled handoff](CONCEPT_ADAPTATION_HANDOFF.md). Current source/tests establish integration facts, not authority
-to change approved decisions. The metadata verification baseline does not assert an older application release.
+[reconciled handoff](CONCEPT_ADAPTATION_HANDOFF.md). Current source/tests establish integration facts, not authority to
+change approved decisions. The metadata verification baseline does not assert an older application release.
 
 Attached source: `C:/Users/jmal/Downloads/Surveyor_Handover_Audited_2026_10_27.zip`, 49,103,069 bytes.
 
-| Input | SHA-256 |
-|---|---|
-| Attached ZIP | 7a2a8aa524d4e163d88473564b7f0b01ccb56f1d84d32530ce2c0e4cc580a5a4 |
-| Surveyor_Permission_Handover/SURVEYOR_PERMISSION_CONCEPT.md | 3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8 |
-| Surveyor_Permission_Handover/DECISIONS.json | c662297e07cc8b5f63792303d391995452257e0e1fab00e47dffee9ffa7db1f3 |
-| Surveyor_Permission_Handover/evidence/anchors/CURRENT_MODEL_R38.md | c26e0c9f8387922e7fffd33d1675b5ff9cffe45365a16a86b2ecee5b345f6432 |
+| Input                                                                     | SHA-256                                                          |
+|---------------------------------------------------------------------------|------------------------------------------------------------------|
+| Attached ZIP                                                              | 7a2a8aa524d4e163d88473564b7f0b01ccb56f1d84d32530ce2c0e4cc580a5a4 |
+| Surveyor_Permission_Handover/SURVEYOR_PERMISSION_CONCEPT.md               | 3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8 |
+| Surveyor_Permission_Handover/DECISIONS.json                               | c662297e07cc8b5f63792303d391995452257e0e1fab00e47dffee9ffa7db1f3 |
+| Surveyor_Permission_Handover/evidence/anchors/CURRENT_MODEL_R38.md        | c26e0c9f8387922e7fffd33d1675b5ff9cffe45365a16a86b2ecee5b345f6432 |
 | Surveyor_Permission_Handover/policy/CURRENT_CLUSTER_AND_HANDOVER_RULES.md | 7842745b0dbc064d48a5bf1beaadc3a4c1a9324734a6777371e54774164f8b2b |
 
-Qualified reconstructed details retain their attribution. Missing original packet bytes do not revoke recorded
-approvals or permit invented details. One member's hash does not authenticate the archive as a whole. No remote
-artifact of unknown version is overwritten or replacement handover ZIP authorized.
+Qualified reconstructed details retain their attribution. Missing original packet bytes do not revoke recorded approvals
+or permit invented details. One member's hash does not authenticate the archive as a whole. No remote artifact of
+unknown version is overwritten or replacement handover ZIP authorized.
 
 ## Continuation and presentation
 
-The selected [profile](PROFILE.md), actual caller-held authorization/owned paths and unresolved decisions travel
-with delegates. Refresh identities and read/reconcile changed governing sources before dependent work; selection
-or matching hashes alone establish neither approval nor actual reading.
+The selected [profile](PROFILE.md), actual caller-held authorization/owned paths and unresolved decisions travel with
+delegates. Refresh identities and read/reconcile changed governing sources before dependent work; selection or matching
+hashes alone establish neither approval nor actual reading.
 
-The maintainer's 30 October task-specific presentation direction remains: keep the full plan in its file and give
-only its summary, significant changes and decisions in conversation. This narrows whole-plan repetition for this
-task; every actual outstanding question still requires the complete final-answer explanation and independent/root
-wording review under both policies. The [handover audit](HANDOVER_AUDIT.md), current [phase contracts](FUTURE_PHASE_CONTRACTS.md)
+The maintainer's 30 October task-specific presentation direction remains: keep the full plan in its file and give only
+its summary, significant changes and decisions in conversation. This narrows whole-plan repetition for this task; every
+actual outstanding question still requires the complete final-answer explanation and independent/root wording review
+under both policies. The [handover audit](HANDOVER_AUDIT.md), current [phase contracts](FUTURE_PHASE_CONTRACTS.md)
 and [plan](IMPLEMENTATION_PLAN.md) route the remaining work. Historical review acceptance grants no resumption,
 unrecorded decision or whole-feature closure.

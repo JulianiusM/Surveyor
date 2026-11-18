@@ -241,7 +241,7 @@ These actions are permanent. Existing participation can remain visible in shared
 
 1. Make the profile active.
 2. Open **Profile settings**.
-3. Select **Delete profile**.
+3. Select **Deactivate Profile**.
 4. Enter the exact **Profile name** requested by the confirmation form.
 5. Select **Permanently deactivate profile**.
 

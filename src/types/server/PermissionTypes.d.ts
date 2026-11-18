@@ -7,8 +7,17 @@
  * nothing, and these declarations do not activate normalized readers over unconverted storage.
  */
 
-import type {PermissionDefaultsContract} from '../shared/ApiSchemas';
+import type {PermissionDefaultsContract, NormalizedPermissionResponsibilityContract, NormalizedPermissionPairContract,
+    NormalizedPermissionPolicyTargetContract, NormalizedPermissionResourceContract,
+    NormalizedPermissionCellContract, NormalizedPermissionPolicyBaselineContract,
+    NormalizedPermissionLinkViewContract, NormalizedPermissionLinkPageContract,
+    NormalizedPermissionAssociationBaselineContract, NormalizedPermissionAssociationChangeContract,
+    NormalizedPermissionReviewItemContract, NormalizedPermissionReviewRoleContract,
+    NormalizedPermissionReviewTextContract, NormalizedPermissionReviewDietaryContract,
+    NormalizedPermissionReviewDriversOfferContract, NormalizedPermissionReviewDriversPassengerContract,
+    NormalizedPermissionReviewActivityContract, NormalizedPermissionReviewRegistrationContract} from '../shared/ApiSchemas';
 import type {ListType} from './ListTypes';
+import type {ApiCommandPreparation} from '../shared/ApiTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -52,6 +61,7 @@ import type {ActivityParticipantSummary} from './ActivityTypes';
 
 import type {ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
 import type {Session} from '../../backend/modules/database/entities/session/Session';
+import type {BaseEntity} from '../../backend/modules/database/entities/abstract/resources';
 
 /** Private join projection relating an existing administrator grant identity to its selected Profile. */
 
@@ -375,7 +385,7 @@ export type PermissionResourceType = EntityType;
 export type PermissionCapabilityId = keyof typeof PERMISSION_CAPABILITIES;
 
 /** The authored responsibility vocabulary from the shared registry, without an inferred ordering or hierarchy. */
-export type PermissionResponsibility = keyof typeof PERMISSION_RESPONSIBILITY_DEFINITIONS;
+export type PermissionResponsibility = NormalizedPermissionResponsibilityContract;
 
 /** The explicitly declared management responsibility associated with each responsibility; no grant is implied by this projection. */
 export type PermissionManagementResponsibility = typeof PERMISSION_RESPONSIBILITY_DEFINITIONS[PermissionResponsibility]['management'];
@@ -459,7 +469,7 @@ export type PermissionAuthoredCapabilityDefinition<Kind extends PermissionCapabi
     };
 
 /** One exact current capability/responsibility tuple; applicability and actual effective permission require separate validation. */
-export interface PermissionPair {
+export interface PermissionPair extends Omit<NormalizedPermissionPairContract, 'capability'> {
     readonly capability: PermissionCapabilityId;
     readonly responsibility: PermissionResponsibility;
 }
@@ -474,15 +484,10 @@ export interface PermissionPairValidationOptions {
 }
 
 /** The selected local fixed audience, named Profile or Group namespace; target selection supplies no membership or edit authority. */
-export type PermissionPolicyTarget = {readonly kind: 'audience'; readonly audience: PermissionAudience}
-    | {readonly kind: 'personal'; readonly profileId: string}
-    | {readonly kind: 'group'; readonly groupId: string};
+export type PermissionPolicyTarget = NormalizedPermissionPolicyTargetContract;
 
 /** Application root kind and logical ID used by shared permission owners; private row IDs and item identities are not interchangeable. */
-export interface PermissionResourceReference {
-    readonly resourceType: PermissionResourceType;
-    readonly resourceId: string;
-}
+export type PermissionResourceReference = NormalizedPermissionResourceContract;
 
 /** Actor and viewed recipient remain explicit and distinct from a mutable HTTP Session.
  * The caller supplies current validated Profile control; this structural value is not proof of identity.
@@ -640,9 +645,7 @@ export type PermissionReadFailureReason = 'incomplete' | 'unavailable';
 /** Sparse local editor and finite starter transformations; proposed input never grants its own submission authority. */
 
 /** One explicit local editor value; Inherit becomes decision absence only at persistence. */
-export interface PermissionCell extends PermissionPair {
-    readonly value: PermissionLocalValue;
-}
+export type PermissionCell = Omit<NormalizedPermissionCellContract, 'capability'> & PermissionPair;
 
 /** One selected local policy, including sparse untouched values and unusual valid combinations. */
 export interface PermissionPolicyDraft {
@@ -722,17 +725,30 @@ export interface PermissionAudienceInitializer {
     readonly allowedCapabilities: readonly PermissionCapabilityId[];
 }
 
-/** Callback-local locked administration inputs and current-value baselines for the existing atomic Save. */
-
-/** Callback-local current evidence; never attached to a request or retained as later authority. */
-export interface PermissionAdministrationContext {
+/** Callback-local held actor/root authority; ordinary commands receive no unrelated canonical Access corpus. */
+export interface PermissionAuthorityContext {
     readonly resource: PermissionResourceReference;
     readonly session: SessionLike;
     readonly recipient: PermissionRecipient;
     readonly write: PermissionWriteContext;
     readonly authority: readonly PermissionPairResult[];
+}
+
+/** Consume current actor/root authority on its existing coordinated manager; this supplies no private Access projection. */
+export type PermissionAuthorityAction<Result> = (manager: EntityManager, context: PermissionAuthorityContext) => Promise<Result>;
+
+/** Genuine Access inspection/Save additionally consumes the validated complete canonical corpus on that same manager. */
+export interface PermissionAdministrationContext extends PermissionAuthorityContext {
     readonly access: PermissionAccessStorage;
 }
+
+/** Standalone relationship/selection operations need actual accepted-pair evidence, without unrelated policies or Group rosters. */
+export interface PermissionAssociationContext extends PermissionAuthorityContext {
+    readonly access: Pick<PermissionAccessStorage, 'acceptedPairs'>;
+}
+
+/** Keep selected acceptance evidence and source decisions inside their original coordinated callback lifetime. */
+export type PermissionAssociationAction<Result> = (manager: EntityManager, context: PermissionAssociationContext) => Promise<Result>;
 
 /** Run feature-owned administration on the supplied locked manager and current callback-local authority; rejection aborts that operation. */
 export type PermissionAdministrationAction<Result> = (manager: EntityManager, context: PermissionAdministrationContext) => Promise<Result>;
@@ -750,6 +766,8 @@ export interface PermissionPolicyMutation {
 /** Explicit Group creation or existing-Group update/deletion input; existing subjects require the supplied edit baseline before mutation. */
 export type PermissionGroupMutation = {
     readonly operation: 'create';
+    /** Internal prospective identity issued by the server review owner; never an untrusted raw browser field. */
+    readonly groupId?: string;
     readonly name: string;
     readonly members: readonly string[];
     readonly changes: readonly PermissionCell[];
@@ -768,18 +786,17 @@ export interface PermissionAdministrationSave {
     readonly session: SessionLike;
     readonly policies: readonly PermissionPolicyMutation[];
     readonly groups: readonly PermissionGroupMutation[];
+    /** Synchronous projection/validation on the held transaction before its commit. */
+    readonly prepare?: ApiCommandPreparation<PermissionAdministrationSaveResult>;
 
     /** A submitted association shares the ordinary Save's transaction, authority and rollback. */
     readonly association?: PermissionAssociationChange;
 }
 
 /** The selected policy's actual existence, local cells and comparison token, separate from its recipient's effective result. */
-export interface PermissionPolicyEditBaseline {
-    readonly target: PermissionPolicyTarget;
-    readonly exists: boolean;
+export type PermissionPolicyEditBaseline = Omit<NormalizedPermissionPolicyBaselineContract, 'cells'> & {
     readonly cells: readonly PermissionCell[];
-    readonly editToken: string;
-}
+};
 
 /** The new Group identities produced by the completed atomic ordinary Save, not speculative client-selected IDs. */
 export interface PermissionAdministrationSaveResult {
@@ -806,31 +823,15 @@ export interface PermissionConnectionRecord {
 export type PermissionConnectionPosition = Pick<PermissionConnectionRecord, 'title' | 'id'>;
 
 /** Connection authority permits identifiers only, independently of ordinary resource entry. */
-export interface PermissionConnectionPresentation {
-    readonly resource: PermissionResourceReference;
-    readonly title: string;
-    readonly ownerName: string;
-    readonly event: {readonly id: string; readonly title: string} | null;
-}
+export type PermissionConnectionPresentation = NormalizedPermissionAssociationBaselineContract['connection'];
 
 /** Separately admitted connection display facts plus comparison evidence for the existing actual association. */
-export interface PermissionAssociationBaseline {
-    readonly connection: PermissionConnectionPresentation;
-
-    /** Existing current-value comparison evidence, never permission or a writable revision. */
-    readonly editToken: string;
-}
+export type PermissionAssociationBaseline = NormalizedPermissionAssociationBaselineContract;
 
 /** A relationship command retains its actual old association and the separately reviewed selection. */
-export interface PermissionAssociationChange {
-    readonly eventId: string | null;
-    readonly expectedEventId: string | null;
-
-    /** The Event-side operation only unlinks its own currently matching relationship. */
-    readonly side?: 'child' | 'event';
-    readonly editToken?: string;
+export type PermissionAssociationChange = Omit<NormalizedPermissionAssociationChangeContract, 'optionalPairs'> & {
     readonly optionalPairs?: readonly PermissionPair[];
-}
+};
 
 /** Submitted optional matching-pair selections and comparison evidence; mandatory positive connection inputs are not deselectable here. */
 export interface PermissionInheritanceChange {
@@ -1707,7 +1708,7 @@ export interface PermissionWriteOptions {
         readonly id: string;
 
         /** Validate the actual stored Session in the existing first lock stage; rejection prevents the coordinated write. */
-        readonly validate: (stored: Session | null) => void | Promise<void>;
+        readonly validate: (stored: Session | null, manager: EntityManager) => void | Promise<void>;
     };
 }
 
@@ -1810,6 +1811,50 @@ export interface PermissionLinkMetadataPatch {
     readonly expiresAt?: Date | null;
 }
 
+/** The actual postwrite native values, including database datetime precision, without token or issuer fields. */
+export type PermissionLinkSavedMetadata = Pick<PermissionStoredLink, 'remainingUses' | 'expiresAt'>;
+
+/** Actor/resource capture shared by fresh generic-link management; this input is not authority. */
+export interface PermissionLinkManagementRequest {
+    readonly resource: PermissionResourceReference;
+    readonly session: SessionLike;
+}
+
+/** Finite immutable offer creation; omission selects one use and no expiry, never copied issuer identity. */
+export interface PermissionLinkCreateRequest extends PermissionLinkManagementRequest {
+    readonly pairs: readonly PermissionPair[];
+    readonly remainingUses?: number | null;
+    readonly expiresAt?: Date | null;
+    readonly prepare?: ApiCommandPreparation<PermissionLinkManagementView>;
+}
+
+/** An exact link identity scoped to the actual managed resource, independent of its secret token. */
+export interface PermissionLinkSelection extends PermissionLinkManagementRequest {
+    readonly linkId: string;
+}
+
+/** Explicit submitted metadata fields and current-value comparison; fixed selection/issuer are not writable. */
+export interface PermissionLinkEditRequest extends PermissionLinkSelection, PermissionLinkMetadataPatch {
+    readonly editToken?: string;
+    readonly prepare?: ApiCommandPreparation<PermissionLinkManagementView>;
+}
+
+/** Token-free manageable offer with a source-owned field comparison; expiry is an immutable wire-safe instant. */
+export type PermissionLinkManagementView = Readonly<Omit<NormalizedPermissionLinkViewContract, 'pairs'>> & {
+    readonly pairs: readonly PermissionStoredPair[];
+};
+
+/** Only manageable rows enter the requested page; the separately approved aggregate contains no hidden metadata. */
+export type PermissionLinkPage = Readonly<Omit<NormalizedPermissionLinkPageContract, 'links'>> & {
+    readonly links: readonly PermissionLinkManagementView[];
+};
+
+/** Bounded presentation pagination, applied after complete qualification rather than to the private source set. */
+export interface PermissionLinkListRequest extends PermissionLinkManagementRequest {
+    readonly offset?: number;
+    readonly limit?: number;
+}
+
 /** The namespace selects the actual FK owner; scalar write mechanics remain shared. */
 export type PermissionCellParent = {readonly kind: 'personal' | 'audience'; readonly id: number}
     | {readonly kind: 'group'; readonly id: string};
@@ -1872,3 +1917,45 @@ export type PermissionLinkReader = (manager: EntityManager) => Promise<Permissio
 
 /** The finite policy/accepted-pair source families in physical compiled reads, independent of actor or grant meaning. */
 export type PermissionCompiledSourceKind = PermissionPolicyTarget['kind'] | 'accepted';
+
+/** One actual retained-own root graph and its typed reference, used only inside the source component's held snapshot. */
+export interface PermissionContributionRootSource {
+    readonly reference: PermissionResourceReference;
+    readonly root: BaseEntity;
+}
+
+/** Optional independently admitted Activity instructions, without private field tracking or parent identities. */
+export type PermissionContributionText = Readonly<NormalizedPermissionReviewTextContract>;
+
+/** Common retained-own context; resource/source identities remain private until an authorized transport projects them. */
+export interface PermissionOwnContributionContext {
+    readonly resource: PermissionResourceReference;
+    readonly title: string;
+    readonly owner: {readonly name: string} | null;
+    readonly mayOpen: boolean;
+    readonly description?: string | null;
+}
+
+/** Exact saved source fields for the nonfinancial contribution component; no ordinary mutation authority follows. */
+export type PermissionOwnContribution = PermissionOwnContributionContext & (
+    (Readonly<NormalizedPermissionReviewItemContract> & {readonly kind: 'packing-assignment'; readonly sourceId: number; readonly itemId: string})
+    | (Readonly<NormalizedPermissionReviewItemContract> & Readonly<Pick<NormalizedPermissionReviewDriversOfferContract, 'capacity'>>
+        & {readonly kind: 'drivers-offer'; readonly sourceId: string; readonly passengers: readonly string[]})
+    | (Readonly<NormalizedPermissionReviewItemContract> & Readonly<Pick<NormalizedPermissionReviewDriversPassengerContract, 'driver'>>
+        & {readonly kind: 'drivers-passenger'; readonly sourceId: number; readonly itemId: string})
+    | (Readonly<NormalizedPermissionReviewItemContract> & Readonly<Pick<NormalizedPermissionReviewActivityContract, 'day' | 'startTime' | 'endTime'>>
+        & {readonly kind: 'activity-assignment'; readonly sourceId: number; readonly itemId: string;
+        readonly roles: readonly Readonly<NormalizedPermissionReviewRoleContract>[];
+        readonly sharedText?: readonly PermissionContributionText[]}
+    )
+    | (Readonly<Pick<NormalizedPermissionReviewRegistrationContract, 'startDate' | 'endDate' | 'location'>>
+        & Readonly<Required<Pick<NormalizedPermissionReviewRegistrationContract, 'arrivalDate' | 'departureDate'>>>
+        & {readonly kind: 'event-registration'; readonly sourceId: number;
+        readonly dietary: readonly Readonly<NormalizedPermissionReviewDietaryContract>[]})
+);
+
+/** Deliberately partial source component; callers must add source-owned finance before claiming complete contribution assessment. */
+export interface PermissionOwnContributionComponent {
+    readonly scope: 'nonfinancial';
+    readonly records: readonly PermissionOwnContribution[];
+}

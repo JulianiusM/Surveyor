@@ -9,6 +9,7 @@
 import {PermissionCompiledStorageError} from '../errors';
 import {PermissionStorageScopeError} from '../errors';
 import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
+import type {PermissionLinkSavedMetadata} from '../../../../types/server/PermissionTypes';
 import type {PermissionRowSelection, PermissionLinkReader, CanonicalPolicyDocument, CompiledPermissionFrame, ExistingPolicyRecord, PreparedPolicyRecord, StoredCompiledPermissionFrame, PermissionPair, PermissionResourceReference, PermissionBoundedGroupRow, PermissionCellParent, PermissionCleanupReference, PermissionEventReferenceRow, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionPolicyDataSourceRow, PermissionPolicyOwnerRow, PermissionResourceCursor, PermissionResourceVisitor, PermissionStoredLink, PermissionStoredPair} from '../../../../types/server/PermissionTypes';
 import {
     Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral,
@@ -30,6 +31,8 @@ import {PermissionLinkPair} from '../entities/permissions/PermissionLinkPair';
 import {PermissionPolicyColumns} from '../entities/abstract/permissions';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
+import {EntityAdminAssignment} from '../entities/permissions/EntityAdminAssignment';
+import {EntityPermissions} from '../entities/permissions/EntityPermissions';
 import {getRootEventColumn, getRootRepository, lockRootIdentity} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import {assertProfileReferenceScope} from './UserService';
@@ -47,6 +50,24 @@ const permissionWriteRoots = new WeakMap<EntityManager, PermissionResourceRefere
 // owner row; parent FKs remove direct memberships and fixed link pairs. Legacy policies stay separate.
 const permissionResourceTargets = [PermissionPersonalPolicy, PermissionAudiencePolicy, PermissionGroup,
     PermissionAcceptance, PermissionLink] as const;
+
+/** Detect any retained exact typed-root authority after native birth, without reading old subjects or merging their state. */
+export async function hasPermissionResourceState(manager: EntityManager, reference: PermissionResourceReference): Promise<boolean> {
+    const where = permissionCleanupWhere(manager, reference);
+
+    // Include empty policy headers, revoked links and optional-pair rows. Their
+    // former eligibility cannot authorize adopting them into a newly born root.
+    for (const target of permissionResourceTargets) {
+        if (await manager.getRepository<PermissionResourceReference>(target).existsBy(where)) return true;
+    }
+
+    // Legacy rows are also retained authority evidence until actual cutover.
+    // Resource kinds remain exact; the existing UUID column supplies identity equality.
+    const legacyWhere = {entityType: exactPermissionText(reference.resourceType, 'creationEntityType'),
+        entityId: permissionUuidIdentity(reference.resourceId)};
+    return await manager.getRepository(EntityAdminAssignment).existsBy(legacyWhere)
+        || await manager.getRepository(EntityPermissions).existsBy(legacyWhere);
+}
 
 /** Reject altered resource kinds before exact source grouping can discard their evidence. */
 export function assertPermissionResourceScope(rows: readonly PermissionCleanupReference[],
@@ -381,10 +402,11 @@ async function requireGroup(manager: EntityManager, reference: PermissionResourc
 
 /** Create a genuinely new selectable identity without enrolling members or manufacturing grants. */
 export async function createPermissionGroup(manager: EntityManager, reference: PermissionResourceReference, name: string,
-    initial: PreparedPolicyRecord): Promise<PermissionGroup> {
+    initial: PreparedPolicyRecord, prospectiveId?: string): Promise<PermissionGroup> {
     const ref = await requirePermissionWriteResource(manager, reference);
+    if (prospectiveId !== undefined && !isUuidIdentity(prospectiveId)) throw new TypeError('Invalid prospective Group UUID');
     const repository = manager.getRepository(PermissionGroup);
-    const group = repository.create({...ref, id: generateUniqueId(), name, policyData: permissionPreparedColumns(initial)});
+    const group = repository.create({...ref, id: prospectiveId === undefined ? generateUniqueId() : uuidKey(prospectiveId), name, policyData: permissionPreparedColumns(initial)});
     await repository.insert(group);
     return group;
 }
@@ -419,6 +441,30 @@ export async function replacePermissionGroupMembers(manager: EntityManager, ref:
     }
 }
 
+/** Decode one selected Group's physical record for both current write and held-snapshot readers. */
+function permissionGroupPolicyRecord(groupId: string, stored: PermissionPolicyDataSourceRow,
+    maxCompiledBytes: number): ExistingPolicyRecord {
+    return {parent: {kind: 'group', id: groupId}, canonical: permissionCanonicalDocument(stored.canonical),
+        compiled: permissionCompiledFrame(stored, maxCompiledBytes)};
+}
+
+/**
+ * Read one actual selected Group's policy on an already held source snapshot without another root/write entry.
+ * Native UUID identity and the existing paired-resource reader preserve stored spelling, exact containment
+ * and bounded vectors. No roster or unrelated policy corpus is loaded; missing or ambiguous selected
+ * evidence refuses rather than becoming an empty policy. Catalogue meaning and qualification remain feature-owned.
+ */
+export async function readPermissionGroupPolicyOnManager(manager: EntityManager, reference: PermissionResourceReference,
+    groupId: string, maxCompiledBytes: number): Promise<ExistingPolicyRecord> {
+    requirePermissionTransaction(manager);
+    if (!isUuidIdentity(groupId)) throw new PermissionStorageScopeError();
+    const groups = await readPermissionResourceRows(manager, PermissionGroup, [reference],
+        query => { query.andWhere({id: permissionUuidIdentity(groupId)}); }, false, maxCompiledBytes);
+    const group = groups[0];
+    if (groups.length !== 1 || !group || !isUuidIdentity(group.id) || !sameUuid(group.id, groupId)) throw new PermissionStorageScopeError();
+    return permissionGroupPolicyRecord(group.id, group.policyData, maxCompiledBytes);
+}
+
 /** Return current raw canonical/compiled data after the existing Group/root lock and scope proof. */
 export async function readPermissionGroupPolicyForWrite(manager: EntityManager, ref: PermissionResourceReference, groupId: string,
     maxCompiledBytes: number): Promise<ExistingPolicyRecord> {
@@ -434,14 +480,25 @@ export async function readPermissionGroupPolicyForWrite(manager: EntityManager, 
         .where({id: Equal(group.id)}).setParameter('permissionGroupWriteMaxBytes', maxCompiledBytes).setLock('pessimistic_write');
     const stored = await query.getRawOne<PermissionPolicyDataSourceRow>();
     if (!stored) throw new PermissionStorageScopeError();
-    return {parent: {kind: 'group', id: group.id}, canonical: permissionCanonicalDocument(stored.canonical),
-        compiled: permissionCompiledFrame(stored, maxCompiledBytes)};
+    return permissionGroupPolicyRecord(group.id, stored, maxCompiledBytes);
 }
 
 /** Group FKs remove its decisions/members only, leaving independent personal settings untouched. */
 export async function deletePermissionGroup(manager: EntityManager, ref: PermissionResourceReference, groupId: string): Promise<void> {
     const group = await requireGroup(manager, ref, groupId);
     await manager.getRepository(PermissionGroup).delete(group.id);
+}
+
+/**
+ * Read only raw accepted tuples for the caller's actual bound root on its held transaction.
+ * Reuse existing paired-scope row validation and current shared locks without loading policy headers,
+ * canonical documents or Group rosters. The feature retains catalogue applicability and disclosure.
+ */
+export async function readCurrentPermissionAcceptedPairs(manager: EntityManager,
+    reference: PermissionResourceReference): Promise<readonly PermissionStoredPair[]> {
+    const ref = await requirePermissionWriteResource(manager, reference);
+    const rows = await readPermissionResourceRows(manager, PermissionAcceptance, [ref], undefined, true);
+    return rows.map(row => ({capability: row.capability, responsibility: row.responsibility}));
 }
 
 /** Replace optional selections on the real current association, retaining unchanged pair timestamps. */
@@ -505,12 +562,18 @@ async function requireLink(manager: EntityManager, reference: PermissionResource
 }
 
 /** Change only submitted metadata; expiry-only edits preserve the actual remaining budget. */
-export async function updatePermissionLinkMetadata(manager: EntityManager, ref: PermissionResourceReference, linkId: string, patch: PermissionLinkMetadataPatch): Promise<void> {
+export async function updatePermissionLinkMetadata(manager: EntityManager, ref: PermissionResourceReference, linkId: string, patch: PermissionLinkMetadataPatch): Promise<PermissionLinkSavedMetadata> {
     requireLinkMetadata(patch);
     const link = await requireLink(manager, ref, linkId);
     const changes = {...(patch.remainingUses !== undefined ? {remainingUses: patch.remainingUses} : {}),
         ...(patch.expiresAt !== undefined ? {expiresAt: patch.expiresAt} : {})};
     if (Object.keys(changes).length) await manager.getRepository(PermissionLink).update(link.id, changes);
+
+    // Keep the row identity in the projection so even two null metadata values hydrate as a real saved link.
+    // Reply preparation receives only the mutable values as actually stored, including native datetime precision.
+    const saved = await manager.getRepository(PermissionLink).findOneOrFail({where: {id: Equal(link.id)},
+        select: {id: true, remainingUses: true, expiresAt: true}});
+    return {remainingUses: saved.remainingUses, expiresAt: saved.expiresAt};
 }
 
 /** Metadata edits cannot clear deliberate revocation. */
@@ -530,12 +593,13 @@ export async function decrementPermissionLink(manager: EntityManager, ref: Permi
 }
 
 /** Share the exact nonsecret projection between snapshots and current source-owned transactions. */
-function permissionLinkReader(reference: PermissionResourceReference, current: boolean): PermissionLinkReader {
+function permissionLinkReader(reference: PermissionResourceReference, current: boolean, claimToken?: string): PermissionLinkReader {
     const ref = normalizePermissionResource(reference);
 
     /** Explicit columns prevent later ORM additions from broadening this operation's projection. */
     async function read(manager: EntityManager): Promise<PermissionStoredLink[]> {
-        const links = await manager.getRepository(PermissionLink).find({where: permissionResourceWhere(ref),
+        const where = {...permissionResourceWhere(ref), ...(claimToken === undefined ? {} : {token: exactPermissionText(claimToken, 'claimToken')})};
+        const links = await manager.getRepository(PermissionLink).find({where,
             select: {id: true, issuerProfileId: true, remainingUses: true, expiresAt: true, revoked: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
         const linkIds = new Set<string>();
 
@@ -589,6 +653,21 @@ export function readPermissionLinks(reference: PermissionResourceReference): Pro
 export async function readCurrentPermissionLinks(manager: EntityManager, reference: PermissionResourceReference): Promise<PermissionStoredLink[]> {
     const ref = await requirePermissionResource(manager, reference);
     return permissionLinkReader(ref, true)(manager);
+}
+
+/** Resolve a presented secret to its resource before taking any identity or root locks. */
+export async function discoverPermissionLinkResource(token: string): Promise<PermissionResourceReference | null> {
+    const link = await AppDataSource.getRepository(PermissionLink).findOne({where: {token: exactPermissionText(token, 'claimToken')},
+        select: {resourceType: true, resourceId: true}});
+    return link ? normalizePermissionResource(link) : null;
+}
+
+/** Recheck the exact secret within the locked resource before reading its fixed pairs. */
+export async function readCurrentPermissionLinkOffer(manager: EntityManager, reference: PermissionResourceReference,
+    token: string): Promise<PermissionStoredLink | null> {
+    const ref = await requirePermissionResource(manager, reference);
+    const [offer] = await permissionLinkReader(ref, true, token)(manager);
+    return offer ?? null;
 }
 
 /** Secret delivery is separately qualified, never bundled into evaluator or Access inputs. */

@@ -22,8 +22,8 @@
  * adapter admission joins those locks. Follow-up role writes retain their separate transaction behavior.
  */
 
-import type {ActivitySlotPatchContract} from '../../../../types/shared/ApiSchemas';
-import type {ActivitySelfAssignmentOperation, ActivitySlotAdmission, ActivityPropertyPatch, ActivityRoleInput, ActivityAssignmentRoleReference} from '../../../../types/server/ActivityTypes';
+import type {ActivityRoleAssignmentsInputContract, ActivitySlotPatchContract} from '../../../../types/shared/ApiSchemas';
+import type {ActivitySelfAssignmentOperation, ActivitySlotAdmission, ActivitySlotDraft, ActivityPropertyPatch, ActivityRoleInput, ActivityAssignmentRoleReference} from '../../../../types/server/ActivityTypes';
 import type {EntityManager} from 'typeorm';
 import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
 import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
@@ -120,10 +120,10 @@ export async function authorizeSelfAssignment(
 
 /** Add or reuse a named plan role after rejecting the reserved default name.
  * The admitted plan supplies scope; retain the direct form's checkbox interpretation and DBAL result. */
-export async function addActivityRole(plan: ActivityPlan, body: any) {
+export async function addActivityRole(plan: ActivityPlan, body: any, manager?: EntityManager) {
     const {name, description, isDefault} = body;
     if (!name || name === "default") throw new APIError('Missing name', body, 400, {cause: 'ACTIVITY_ROLE_NAME_INVALID'});
-    return activityService.ensureRoleId(plan.id, name, isDefault === 'on', description);
+    return activityService.ensureRoleId(plan.id, name, isDefault === 'on', description, manager);
 }
 
 /** Role quotas and assignment ownership are checked before replacing any role links. */
@@ -141,29 +141,41 @@ export async function updateRoleAssignments(slotId: string, body: any) {
         const plan = await requireRecommendationContext(manager, planId);
         const [slot] = await activityService.getLockedActivitySlots(manager, [slotId]);
         if (!slot) throw new APIError('Activity slot not found', {slotId}, 404);
-        const configured = await activityService.getConfiguredSlotRoles(manager, slotId, plan.id);
-        const byName = new Map(configured.map((entry) => [entry.role.title, entry]));
-        const currentAssignments = await activityService.getLockedPlanAssignments(manager, plan.id, slotId);
-        const assignmentIds = new Set(currentAssignments.map((assignment) => assignment.id));
-        const requestedCounts = new Map<string, number>();
-        const rows: ActivityAssignmentRoleReference[] = [];
-
-        // Validate every requested role and assignee before replacing any links.
-        for (const entry of assignments) {
-            const role = entry && byName.get(entry.role);
-            if (!role) throw new APIError('Roles must be configured for this activity slot', body, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
-            const assignmentId = entry.assignmentId === null ? null : Number.parseInt(entry.assignmentId) || null;
-            if (assignmentId === null) continue;
-            if (!assignmentIds.has(assignmentId)) throw new APIError('Assignment not found in this slot', body, 400, {cause: 'ACTIVITY_ASSIGNMENT_INVALID'});
-            const count = (requestedCounts.get(entry.role) ?? 0) + 1;
-            if (entry.role !== 'default') assertActivityRoleCapacity(count, role.maxQty ?? 0, {slotId, role: entry.role});
-            requestedCounts.set(entry.role, count);
-            rows.push({assignmentId, roleId: role.role.id});
-        }
-        await activityService.replaceActivityAssignmentRoles(manager, [...assignmentIds], rows);
+        await applyActivityRoleAssignments(manager, plan.id, slotId, assignments, body);
     }
     await activityService.withActivityTransaction(saveRoles);
     return 'Assignments updated';
+}
+
+/**
+ * Replace roles only among the actual slot's existing assignees on its caller's held graph manager.
+ * Load complete offered roles and current same-slot assignments, then preserve the original role-name,
+ * parseInt/null and named-role quota checks before any link replacement. Default roles retain their quota
+ * exemption; omitted choices remove role links without removing slot membership. Old and prepared commands
+ * share this business writer, with admission/transaction ownership remaining at their existing boundaries.
+ */
+export async function applyActivityRoleAssignments(manager: EntityManager, planId: string, slotId: string,
+    assignments: ActivityRoleAssignmentsInputContract['assignments'], body: object): Promise<void> {
+    const configured = await activityService.getConfiguredSlotRoles(manager, slotId, planId);
+    const byName = new Map(configured.map((entry) => [entry.role.title, entry]));
+    const currentAssignments = await activityService.getLockedPlanAssignments(manager, planId, slotId);
+    const assignmentIds = new Set(currentAssignments.map((assignment) => assignment.id));
+    const requestedCounts = new Map<string, number>();
+    const rows: ActivityAssignmentRoleReference[] = [];
+
+    // Validate every requested role and assignee before replacing any links.
+    for (const entry of assignments) {
+        const role = entry && byName.get(entry.role);
+        if (!role) throw new APIError('Roles must be configured for this activity slot', body, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
+        const assignmentId = entry.assignmentId === null ? null : Number.parseInt(entry.assignmentId) || null;
+        if (assignmentId === null) continue;
+        if (!assignmentIds.has(assignmentId)) throw new APIError('Assignment not found in this slot', body, 400, {cause: 'ACTIVITY_ASSIGNMENT_INVALID'});
+        const count = (requestedCounts.get(entry.role) ?? 0) + 1;
+        if (entry.role !== 'default') assertActivityRoleCapacity(count, role.maxQty ?? 0, {slotId, role: entry.role});
+        requestedCounts.set(entry.role, count);
+        rows.push({assignmentId, roleId: role.role.id});
+    }
+    await activityService.replaceActivityAssignmentRoles(manager, [...assignmentIds], rows);
 }
 
 /**
@@ -374,8 +386,13 @@ async function saveActivitySlot(slotId: string, fields: Partial<ActivitySlot>, a
     return activityService.withActivityTransaction(saveSlot);
 }
 
-/** Validate an activity draft, then retain the existing slot/role persistence order. */
-export async function quickAddSlot(plan: ActivityPlan, body: any, session: SessionLike) {
+/**
+ * Prepare the existing Quick Add payload in its original validation and allocation order.
+ * Date, title and time checks precede same-plan role validation, maximum position and UUID allocation.
+ * Reuse a supplied held manager for staged atomic creation without changing direct form coercions,
+ * defaults or create-only identity failure semantics; persistence stages remain with the caller.
+ */
+export async function prepareActivitySlotDraft(plan: ActivityPlan, body: any, manager?: EntityManager): Promise<ActivitySlotDraft> {
 
     // Reject unusable draft dates and times before preparing any persistence.
     const {date, title = '', description = '', startTime, endTime, maxAssignees = 1, roles = []} = body;
@@ -397,8 +414,8 @@ export async function quickAddSlot(plan: ActivityPlan, body: any, session: Sessi
     }
 
     // Role membership and the next saved position come from this same plan.
-    const normalizedRoles = await validatePlanRoleIds(plan.id, roles, body);
-    const last = Number(await activityService.getLastActivitySlotNumber(plan.id, date)) || 0;
+    const normalizedRoles = await validatePlanRoleIds(plan.id, roles, body, manager);
+    const last = Number(await activityService.getLastActivitySlotNumber(plan.id, date, manager)) || 0;
     const slot: Partial<ActivitySlot> = {
         id: generateUniqueId(),
         day: date,
@@ -409,6 +426,12 @@ export async function quickAddSlot(plan: ActivityPlan, body: any, session: Sessi
         maxAssignees: Number(maxAssignees) || 1,
         pos: last + 1
     };
+    return {slot, roleIds: normalizedRoles};
+}
+
+/** Validate an activity draft, then retain the existing slot transaction followed by its separate offered-role write. */
+export async function quickAddSlot(plan: ActivityPlan, body: any, session: SessionLike) {
+    const {slot, roleIds} = await prepareActivitySlotDraft(plan, body);
 
     /** Recheck the current date range under the plan lock before adding the row. */
     async function saveSlot(manager: EntityManager): Promise<void> {
@@ -421,8 +444,8 @@ export async function quickAddSlot(plan: ActivityPlan, body: any, session: Sessi
     await activityService.withActivityTransaction(saveSlot);
 
     // Preserve the follow-up role write; diagnostics add no new transaction guarantee.
-    if (normalizedRoles.length > 0) {
-        await activityService.addActivitySlotRoles(slot.id!, normalizedRoles);
+    if (roleIds.length > 0) {
+        await activityService.addActivitySlotRoles(slot.id!, roleIds);
     }
     return 'Slot added';
 }
@@ -473,12 +496,7 @@ export async function updateSlotAttr(slotId: string, body: any, permData?: PermB
 
     // Preserve each direct control's clearing/conversion behavior independently
     // of versioned numeric drafts and their different transport contract.
-    const staged: Partial<ActivitySlot> = {};
-    if (body.startTime !== undefined) staged.startTime = body.startTime || null;
-    if (body.endTime !== undefined) staged.endTime = body.endTime || null;
-    if (body.title !== undefined) staged.title = body.title;
-    if (body.description !== undefined) staged.description = body.description || null;
-    if (body.maxAssignees !== undefined) staged.maxAssignees = Number(body.maxAssignees) || null;
+    const staged = normalizeActivitySlotPatch(body);
 
     if (!(await saveActivitySlot(slotId, staged, admit))) {
         throw new APIError('Unknown error while saving', body, 500);
@@ -492,8 +510,24 @@ export async function updateSlotAttr(slotId: string, body: any, permData?: PermB
     return 'Slot updated';
 }
 
+/**
+ * Normalize the existing sparse slot editor's scalar values without writing or changing field authority.
+ * Omitted fields remain absent; cleared times/descriptions and falsey numeric capacity retain their
+ * existing null conversion. Roles remain a separately validated relationship selection, so this shared
+ * projection can serve direct edits and an atomic manager-bound normalized command without a second writer.
+ */
+export function normalizeActivitySlotPatch(body: ActivitySlotPatchContract): Partial<ActivitySlot> {
+    const staged: Partial<ActivitySlot> = {};
+    if (body.startTime !== undefined) staged.startTime = body.startTime || null;
+    if (body.endTime !== undefined) staged.endTime = body.endTime || null;
+    if (body.title !== undefined) staged.title = body.title;
+    if (body.description !== undefined) staged.description = body.description || null;
+    if (body.maxAssignees !== undefined) staged.maxAssignees = Number(body.maxAssignees) || null;
+    return staged;
+}
+
 /** Normalize selected role IDs and reject roles outside their activity plan. */
-async function validatePlanRoleIds(planId: string, roles: unknown, body: unknown): Promise<number[]> {
+export async function validatePlanRoleIds(planId: string, roles: unknown, body: unknown, manager?: EntityManager): Promise<number[]> {
 
     // Numeric conversion retains form values; malformed IDs never reach a query.
     if (!Array.isArray(roles)) throw new APIError('Invalid roles', {body}, 400);
@@ -503,7 +537,7 @@ async function validatePlanRoleIds(planId: string, roles: unknown, body: unknown
     }
 
     // Membership, rather than a posted role ID alone, authorizes this plan's selection.
-    const allowed = new Set((await activityService.getAllRoles(planId)).map((role) => role.id));
+    const allowed = new Set((await activityService.getAllRoles(planId, manager)).map((role) => role.id));
     if (normalized.some((roleId) => !allowed.has(roleId))) {
         throw new APIError('Roles must belong to this activity plan', {body}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
     }

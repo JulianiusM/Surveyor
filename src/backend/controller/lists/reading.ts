@@ -27,6 +27,7 @@ import {getHeaderImageVersion} from '../../modules/lib/presentation/entityCards'
 import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import type {EntityBase} from '../../../types/server/UserTypes';
 import {comparisonActor, comparisonToken} from '../../modules/api/transport';
+import {rootHeaderToken} from '../../modules/entityHeader';
 import {ApiProblem} from '../../modules/api/errors';
 import {archiveKey} from '../../modules/archive/policy';
 import {getArchivePresentations} from '../../modules/entityArchival';
@@ -77,18 +78,6 @@ export async function listSettingsToken(type: ListType, manager: EntityManager, 
     const defaults = includeAccess ? completeDefaults(await entityAdminService.getDefaultPerms(type, list.id, manager)) : null;
     return comparisonToken(`${type}-settings`, uuidKey(list.id), session, {...(defaults ? defaultPermissionValues(defaults) : {}),
         header: list.headerImg ?? null, eventId: list.eventId ?? null, ...(includeAccess ? {newAdmin: null} : {})});
-}
-
-/**
- * Build the narrow header-edit comparison token for the supplied loaded list and captured session. Use the same
- * feature settings domain/root identity as the writer but include only the nullable stored header reference. The
- * opaque token allows an independently admitted editor to compare that reference without returning its storage
- * path; image read permission, byte delivery and persistence stay with their separate owners.
- */
-export function listHeaderToken(type: ListType, list: EntityBase, session: SessionLike): string {
-
-    // Compare only the saved nullable header reference in the writer-compatible settings token domain.
-    return comparisonToken(`${type}-settings`, uuidKey(list.id), session, {header: list.headerImg ?? null});
 }
 
 /**
@@ -152,7 +141,7 @@ export async function readListHeaderBaseline<Root extends ListReadRoot, Item ext
 
         // Method-only authority never implies access to the actual image bytes.
         if (!operations.mayPerform(await listPermissions(type, manager, list, session), 'editHeader')) throw new ApiProblem('FORBIDDEN');
-        return {editToken: listHeaderToken(type, list, session)};
+        return {editToken: rootHeaderToken(type, list.id, list.headerImg, session)};
     }
     return operations.withSnapshot(id, readHeaderVersion);
 }

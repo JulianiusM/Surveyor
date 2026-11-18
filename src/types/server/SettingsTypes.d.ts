@@ -89,6 +89,13 @@ export type Settings = {
 
     /** Largest explicit orphan-maintenance page size admitted by its storage reader. */
     permissionCleanupMaxBatchSize: number;
+
+    /** Effective operator opt-in for access-change notices, which requires a configured finite lifetime. */
+    permissionAccessChangeNoticesEnabled: boolean;
+
+    /** Deployment-justified notice lifetime in milliseconds. Null means no usable duration was supplied. */
+    permissionAccessChangeNoticeRetentionMs: number | null;
+
     rootUrl: string;
     sessionSecret: string;
     smtpEmail: string;

@@ -514,18 +514,29 @@ describe('approved local creation defaults', () => {
     });
 
     /**
-     * Inspect Event's three selected Inherit cells and unresolved Read rather than borrowing a complete host
-     * recipe.
+     * Check the provisional Event mapping against the current native creation choices. Assert exact
+     * audience/Use coverage to catch anonymous publication, wider management grants and lost roster reads.
      */
-    it('keeps unselected Event defaults partial instead of inventing empty complete policies', () => {
+    it('maps current Event defaults at the corresponding audiences and keeps unselected values partial', () => {
         const result = createPermissionCreationDefaults('event');
+        const profileAllows = ['resource.read', 'event.registration.use', 'event.attachments.read'];
+        const participantAllows = ['participants.read', 'event.attendance.read', 'event.contacts.read', 'event.dietary.read'];
+        const selected = [...profileAllows, ...participantAllows, 'connections.manage', 'connections.read', 'resource.header.edit'];
+
+        // Exact omission coverage preserves unresolved metadata while retaining the previously selected Inherit cells.
         expect(result.completeness).toBe('partial');
-        expect(result.unresolved).toEqual(expect.arrayContaining([{capability: 'resource.read', responsibility: 'use'}]));
+        expect(result.unresolved).toEqual(getPermissionPairs('event')
+            .filter(pair => pair.responsibility !== 'use' || !selected.includes(pair.capability)));
+        expect(result.policies.map(policy => policy.target)).toEqual(PERMISSION_AUDIENCES.map(audience => ({kind: 'audience', audience})));
         for (const policy of result.policies) {
-            expect(policy.cells).toHaveLength(3);
-            expect(policy.cells.map(cell => cell.capability).sort()).toEqual(['connections.manage', 'connections.read', 'resource.header.edit']);
-            expect(policy.cells.every(cell => cell.responsibility === 'use' && cell.value === 'inherit')).toBe(true);
-            expect(explicitCell(policy, 'resource.read')).toBeUndefined();
+            if (policy.target.kind !== 'audience') throw new Error('An Event creation initializer must select an audience.');
+            const allowed = policy.target.audience === 'profile' ? profileAllows
+                : policy.target.audience === 'participant' ? participantAllows : [];
+            expect(policy.cells.map(cell => cell.capability).sort()).toEqual([...selected].sort());
+            for (const cell of policy.cells) {
+                expect(cell.responsibility).toBe('use');
+                expect(cell.value).toBe(allowed.includes(cell.capability) ? 'allow' : 'inherit');
+            }
         }
     });
 

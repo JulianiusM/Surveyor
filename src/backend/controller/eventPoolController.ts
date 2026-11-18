@@ -28,6 +28,7 @@ import type {
     FinancePreviewTotalsContract,
     FinanceRollbackResultContract,
     FinanceViewContract,
+    NormalizedPermissionOwnInvoiceProofReferenceContract,
 } from '../../types/shared/ApiSchemas';
 import type {InvoiceReviewAction, SavedPoolNoticeReason, InvoiceSharesPdfData, InvoiceManagementContext} from '../../types/server/InvoicePoolTypes';
 
@@ -71,6 +72,9 @@ import {
 } from '../modules/invoice/reading/presentation';
 
 import {ApiProblem} from '../modules/api/errors';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
+import {contractValidator} from '../modules/api/contracts';
+import {readPermissionOwnInvoiceProof} from '../modules/invoice/reading/reading';
 import {declaredApiProblem} from '../modules/api/problem';
 import {requireApiProfileId} from '../modules/api/session';
 
@@ -157,6 +161,20 @@ export async function readEventInvoiceProof(eventId: string, poolId: string, inv
 
     // The proof policy admits an attributed participant or the independent manage-assignment method grant.
     return serveInvoiceProof(event, poolId, invoiceId, session as Request['session'], {entity: permissions} as PermBundle);
+}
+
+/**
+ * Validate the pool and invoice references already delivered to the prepared retained-own host. Resolve the
+ * protected file through the finance reader and the original stored Session. The caller delivers its bytes
+ * through private binary transport and receives no containing Event or separate authorization from this adapter.
+ */
+export function readPreparedPermissionOwnInvoiceProof(reference: NormalizedPermissionOwnInvoiceProofReferenceContract,
+    admission: ApiSessionAdmissionEvidence): Promise<string> {
+    if (!contractValidator('NormalizedPermissionOwnInvoiceProofReference')(reference)) throw new ApiProblem('VALIDATION_FAILED');
+    if (!admission.recognized) throw new ApiProblem('AUTH_REQUIRED');
+
+    // The finance owner resolves the actual parent and verifies the current invoice-to-Profile relationship.
+    return readPermissionOwnInvoiceProof(undefined, reference.poolId, Number(reference.invoiceId), admission);
 }
 
 /** Admit only the management method, retaining explicit identity requirements for attributed invoice changes. */

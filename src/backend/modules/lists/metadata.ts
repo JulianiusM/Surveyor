@@ -10,13 +10,14 @@
  */
 
 import type {EntityDescriptionBaselineContract, EntityDescriptionPatchContract} from '../../../types/shared/ApiSchemas';
-import type {ListType, DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext, ListMetadataContext, ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot} from '../../../types/server/ListTypes';
+import type {ListType, DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext, ListMetadataContext, ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot, PermissionListMetadataBaseline} from '../../../types/server/ListTypes';
+import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
 import type {EntityManager} from 'typeorm';
 import type {EntityBase} from '../../../types/server/UserTypes';
 
 import type {BasicEntityPropertyField, BasicEntityPropertyPatch, BasicEntityPropertyValues} from '../../../types/server/EntityTypes';
 import type {LockedArchiveContext} from '../../../types/server/ArchiveTypes';
-import type {PermEngineCaches, PermView, SessionLike} from '../../../types/server/PermissionTypes';
+import type {PermEngineCaches, PermView, SessionLike, PermissionAuthorityContext} from '../../../types/server/PermissionTypes';
 
 
 import {comparisonActor, comparisonToken, requireFieldComparison} from '../api/transport';
@@ -29,9 +30,65 @@ import {withListRootLock} from '../database/services/ListService';
 import {withLockedArchiveTarget} from '../database/services/EntityLifecycleService';
 import {getPackingSnapshotRoot, updatePackingListProperties} from '../database/services/PackingService';
 import {getDriversSnapshotRoot, updateDriversListProperties} from '../database/services/DriverService';
+import {contractValidator} from '../api/contracts';
+import {permissionAuthorityReadContext, withPermissionAuthority} from '../permissions/management/administration';
+import {permissionOperationAllowed} from '../permissions/reading/reading';
 
 const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRoot};
 const writeProperties = {packing: updatePackingListProperties, drivers: updateDriversListProperties};
+
+/**
+ * Project only normalized title/description fields admitted by their actual catalogue Reads and Uses.
+ * The caller already holds current actor/root authority; source metadata supplies no additional grant.
+ * Parent/archive facts remain absent and the existing comparison owner binds only the permitted values.
+ */
+function permissionListMetadataBaseline(context: PermissionAuthorityContext, root: EntityBase): PermissionListMetadataBaseline {
+    const read = permissionAuthorityReadContext(context);
+    const title = permissionOperationAllowed(read, 'resource.title.edit');
+    const description = permissionOperationAllowed(read, 'resource.description.edit');
+    if (!title && !description) throw new ApiProblem('FORBIDDEN');
+    const values = {...(title ? {title: root.title} : {}), ...(description ? {description: root.description ?? null} : {})};
+    return {values, editToken: comparisonToken(`${context.resource.resourceType}-meta`, root.id, context.session, values)};
+}
+
+/**
+ * Read a staged normalized list metadata baseline after current controlled-actor and coordinated root admission.
+ * Exact finite field authority controls both values and comparison material; ordinary Read alone cannot
+ * expose an editor, and a description editor without description Read receives no description value.
+ */
+export function readPermissionListMetadata(type: ListType, id: string, session: SessionLike): Promise<PermissionListMetadataBaseline> {
+    return withPermissionAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
+
+        // Reuse the actual family snapshot owner only after fresh current admission, without returning its parent graph.
+        const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
+        return permissionListMetadataBaseline(context, root);
+    });
+}
+
+/**
+ * Save an already normalized sparse title/description patch under fresh normalized field authority.
+ * Detach and validate the closed shared input before admission can wait. Every submitted field must be
+ * permitted and match its current baseline; existing sparse DBAL and family readback remain the sole
+ * writer/presenter source. Fallible reply preparation finishes before this same transaction commits.
+ */
+export function savePermissionListMetadata(type: ListType, id: string, input: BasicEntityPropertyPatch,
+    editToken: string | undefined, session: SessionLike,
+    prepare?: ApiCommandPreparation<PermissionListMetadataBaseline>): Promise<PermissionListMetadataBaseline> {
+    const patch = {...input};
+    if (!contractValidator('BasicEntityMetadataPatch')(patch)) throw new ApiProblem('VALIDATION_FAILED');
+    return withPermissionAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
+
+        // Whole submitted-field authority and current comparison precede any sparse persistence.
+        const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
+        const baseline = permissionListMetadataBaseline(context, root);
+        if (Object.keys(patch).some(field => !Object.hasOwn(baseline.values, field))) throw new ApiProblem('FORBIDDEN');
+        requireFieldComparison(editToken, baseline.editToken, Object.keys(patch));
+        await writeProperties[type](root.id, patch, manager);
+        const result = permissionListMetadataBaseline(context, requireRoot(await readRoot[type](manager, root.id)));
+        prepare?.(result);
+        return result;
+    });
+}
 
 /**
  * Resolve the supplied title/description field through its list family's existing property permission.

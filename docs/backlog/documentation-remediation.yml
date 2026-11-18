@@ -3,8 +3,54 @@
 # That archive is reference evidence, not a work queue: do not automatically select, retry or request its items.
 # IMP-117 is closed as unreproducible; D04V and OPSV-001 through OPSV-007 are permanently deferred.
 schema_version: 1
-implementation_defects: []
+implementation_defects:
+  - id: OVERVIEW-MYSQL-REPEATED-VISIBILITY
+    status: open
+    discovered_on: 2026-11-17
+    severity: medium
+    owner: Overview persistence maintainers
+    title: Repeated Overview visibility requests can fail on MySQL
+    implementation_evidence:
+      - src/backend/modules/database/services/UserService.ts
+      - src/backend/modules/entityArchival.ts
+      - tests/integration/packing-management-api.spec.ts
+    evidence:
+      - The existing mixed Overview scenario fails on MySQL during repeated private placement writes,
+        with TypeORM reporting that its input entity has no ID during generated-value hydration.
+      - The same complete file passes that scenario on MariaDB. The visibility writer, mapped entity
+        and scenario are unchanged by the current permission implementation.
+      - Source tracing identifies the native upsert hydration branch as the probable cause;
+        the MySQL result packet was not captured, so a zero generated ID remains an inference.
+    closes_when:
+      - A separately authorized repair preserves actor and root admission, private compound identity,
+        native write and tracking semantics, transaction rollback and unchanged repeated-write assertions.
+      - Current supported-engine evidence proves initial, changed, repeated and default-removal behavior
+        without suppressing native errors, fabricating identifiers or replaying mutations.
+    disposition: Outside the approved permission implementation delta; retain the failed MySQL evidence
+      and passing MariaDB result. No persistence remedy is authorized or implemented by this record.
 findings:
+  - id: PERMISSION-EVENT-REWORK-DEFAULTS
+    status: open
+    discovered_on: 2026-11-18
+    severity: medium
+    category: permission-rework
+    owner: Event rework maintainers
+    title: Define the final Event permission catalogue and creation defaults
+    implementation_evidence:
+      - src/backend/modules/lib/permissions.ts
+      - src/backend/modules/permissions/catalogue/defaults.ts
+      - docs/permission-rework/CONVERSION_BASELINE.md
+    evidence:
+      - The prepared starter provisionally maps the current native Public View, registration and
+        attachment-card bits to Profile Use, and the Participant roster bit to Participant Read
+        of participants, attendance, contacts and diet. Current native Public ACCESS_CREATE has
+        no guarded Event operation or corresponding normalized grant.
+      - The initial Event policy and Event-specific catalogue still depend on the Event rework.
+        The prepared draft exposes unresolved pairs and preserves the selected header and connection Inherit values.
+    closes_when:
+      - The Event rework selects the final Event catalogue and initial policy for each audience.
+      - Replace the provisional mapping and verify the approved defaults in creation, Duplicate and recovery.
+    disposition: The compatibility mapping is staged. Activation requires separate review and approval.
   - id: PERF-PERMISSION-MIXED-BASELINE
     status: open
     discovered_on: 2026-11-17

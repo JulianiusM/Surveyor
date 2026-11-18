@@ -22,8 +22,8 @@
  */
 
 import {ActivityRecommendationScopeError} from '../errors';
-import {EntityManager, In, type Repository} from 'typeorm';
-import type {RecommendationInput} from '../../../../types/server/ActivityTypes';
+import {EntityManager, In, Not, type Repository} from 'typeorm';
+import type {RecommendationInput, RecommendationProfileReference, ActivityRecommendationProfileWriteScope} from '../../../../types/server/ActivityTypes';
 import {AppDataSource} from '../dataSource';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import {preparedRootReference} from './EntityLifecycleService';
@@ -54,6 +54,18 @@ export async function getRecommendations(planId: string, manager: EntityManager 
     });
     assertRecommendationReferences(rows);
     return rows;
+}
+
+/** Discover only this exact plan's persisted recommendation Profile FK set before the caller takes root locks. */
+export async function getRecommendationProfileIds(planId: string, scope: ActivityRecommendationProfileWriteScope,
+    manager: EntityManager = AppDataSource.manager): Promise<string[]> {
+    const entity = preparedRootReference(planId);
+    const rows = await manager.getRepository(ActivityAssignmentRecommendation).createQueryBuilder('recommendation')
+        .select('recommendation.profile_id', 'profileId').where(scope === 'retained-history'
+            ? [{entity, status: 'APPLIED'}, {entity, status: 'REJECTED', manual: false}]
+            : {entity, status: 'APPROVED', operation: Not('UNASSIGN')})
+        .getRawMany<RecommendationProfileReference>();
+    return rows.map(row => canonicalUuid(row.profileId));
 }
 
 /** Read sibling review rows in one query; the calling feature chooses which states reserve time. */
@@ -165,15 +177,15 @@ export async function markRecommendationsApplied(planId: string, ids: string[], 
 }
 
 /** Delete only the selected row identities belonging to this plan through the default manager. */
-export async function deleteRecommendations(planId: string, ids: string[]): Promise<void> {
+export async function deleteRecommendations(planId: string, ids: string[], manager: EntityManager = AppDataSource.manager): Promise<void> {
     if (!ids.length) return;
-    await AppDataSource.getRepository(ActivityAssignmentRecommendation).delete({id: In(ids.map(canonicalUuid)), entity: preparedRootReference(planId)});
+    await manager.getRepository(ActivityAssignmentRecommendation).delete({id: In(ids.map(canonicalUuid)), entity: preparedRootReference(planId)});
 }
 
 /** Record REJECTED for selected same-plan rows without changing their hidden/manual history fields. */
-export async function markRecommendationsRejected(planId: string, ids: string[]): Promise<void> {
+export async function markRecommendationsRejected(planId: string, ids: string[], manager: EntityManager = AppDataSource.manager): Promise<void> {
     if (!ids.length) return;
-    await AppDataSource.getRepository(ActivityAssignmentRecommendation).update(
+    await manager.getRepository(ActivityAssignmentRecommendation).update(
         {id: In(ids.map(canonicalUuid)), entity: preparedRootReference(planId)}, {status: 'REJECTED'},
     );
 }

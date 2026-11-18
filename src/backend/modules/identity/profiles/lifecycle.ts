@@ -3,13 +3,19 @@
  * Controllers supply admitted actors and completion callbacks; UserService supplies owner/Profile locks,
  * queries and transactions. Transfer and account deletion prepare notifications before commit and deliver
  * afterward, while deactivation deliberately preserves its detach-then-cleanup/mail partial failures.
+ * Prepared transfer compares current consequences under its existing identity locks before moving the Profile.
  * The private weak set distinguishes only this feature's exact pre-detach ownership rejection. Session
  * staging, save/adoption and response completion remain with their existing controller/DBAL owners.
  */
 
-import type {IdentityTokenPreparation, ProfileCleanupPreparation, PreparedOwnerCleanup, ProfileOwnerCleanup, IdentityUsernameEvidence, IdentityNameEvidence} from '../../../../types/server/IdentityTypes';
+import type {
+    CurrentProfileMigrationAction, IdentityNameEvidence, IdentityTokenPreparation, IdentityUsernameEvidence, PreparedOwnerCleanup,
+    ProfileCleanupPreparation, ProfileMigrationReview, ProfileMigrationReviewAction, ProfileOwnerCleanup, ReviewedProfileMigrationAction,
+} from '../../../../types/server/IdentityTypes';
 import type {Request} from 'express';
 import type {EntityManager} from 'typeorm';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {IdentitySessionTransactionEntry} from '../../../../types/server/UserTypes';
 import type {SessionLike} from '../../../../types/server/PermissionTypes';
 import type {PreparedIdentityEmail} from '../../../../types/server/EmailTypes';
 import {User} from '../../database/entities/user/User';
@@ -17,10 +23,11 @@ import {Guest} from '../../database/entities/user/Guest';
 import {Profile} from '../../database/entities/user/Profile';
 import * as userService from '../../database/services/UserService';
 import mailer, {prepareDeletionEmail, prepareMigrationEmail, resolveEmailRecipientName} from '../../email';
-import {ExpectedError} from '../../lib/errors';
-import {ValidationError} from '../../lib/errors';
+import {APIError, ExpectedError, ValidationError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
-import {uuidKey} from '../../../../common/lib/uuid';
+import {requireLockedApiSessionGeneration} from '../../api/session';
+import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {requireIdentityName} from '../validation';
 
 /**
@@ -298,27 +305,107 @@ export async function deliverPreparedIdentityEmails(emails: PreparedIdentityEmai
 }
 
 /**
- * Consume one current transfer capability and move its Profile to the actual destination User atomically.
- * Discover the candidate, then recheck exact token/expiry on the locked source, prepare migration mail,
- * move/consume through UserService and clean a redundant former owner on the same transaction. Prepare
- * the caller's completion before commit; afterward attempt prepared deliveries and return its result.
- * DBAL owns locks/commit, feature owns capability/cleanup policy, and SMTP failure never retries transfer.
+ * Discover the token's actual Profile and revalidate it on the original migration transaction.
+ * A reviewed transfer must still have the discovered owner scope before taking any further owner lock.
  */
-export async function migrateProfile<Result>(userId: number, token: string,
-    prepareResult: ProfileCleanupPreparation<Result>): Promise<Result> {
+async function withCurrentProfileMigration<Result>(userId: number, token: string,
+    operation: CurrentProfileMigrationAction<Result>, session?: IdentitySessionTransactionEntry): Promise<Result> {
     const candidate = await getProfileToMigrate(token);
+
+    /** Interpret the held source and destination before a review or the existing business writer. */
+    async function transferLocked(manager: EntityManager, profile: Profile | null): Promise<Result> {
+        requireCurrentMigrationToken(profile, token);
+
+        // The prepared entry may have waited for the Session or a former owner.
+        // Refuse ownership outside the prelocked scope even if a valid token survived deactivation.
+        if (session && ((candidate.userId ?? null) !== (profile.userId ?? null)
+            || (candidate.guestId ?? null) !== (profile.guestId ?? null) && !sameUuid(candidate.guestId, profile.guestId))) {
+            throw new ApiProblem('PRECONDITION_FAILED');
+        }
+        if (session && profile.userId != null && profile.guestId != null) {
+            throw new APIError('Transfer Profile control unavailable', {}, 503);
+        }
+        const previousOwner = await userService.lockIdentityOwner(profile, manager);
+        if (session && !previousOwner && (profile.userId != null || profile.guestId != null)) {
+            throw new APIError('Transfer Profile control unavailable', {}, 503);
+        }
+        const recipient = await userService.getUserById(userId, manager);
+        if (!recipient) throw new ApiProblem('AUTH_REQUIRED');
+        return operation(manager, profile, previousOwner, recipient);
+    }
+
+    return userService.withMigrationProfileTransaction(candidate.id, transferLocked, candidate, userId, session);
+}
+
+/**
+ * Admit the exact receiving Session and actual source before preview or confirmation. The store read
+ * after the identity locks fixes the committed view used by either callback. The receiving actor's
+ * currently selected Profile stays separate from the proposed controller of the transferred Profile.
+ */
+function withReviewedProfileMigration<Result>(token: string, input: ApiSessionAdmissionEvidence,
+    operation: ReviewedProfileMigrationAction<Result>): Promise<Result> {
+    const admission = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
+    const account = admission.identity.auth?.user;
+    const viewerId = admission.identity.profile?.id;
+    if (admission.identity.auth?.guest) throw new ApiProblem(account ? 'AUTH_REQUIRED' : 'FORBIDDEN');
+    if (!admission.recognized || !account || !isUuidIdentity(viewerId)) throw new ApiProblem('AUTH_REQUIRED');
+
+    return withCurrentProfileMigration(account.id, token, async function reviewLocked(manager, profile, previousOwner, recipient) {
+
+        // Session spelling remains exact in admission. Permission review uses the
+        // persisted Profile UUID and its current, independently confirmed controller.
+        const [viewer] = await userService.getProfileReferences(manager, [viewerId]);
+        if (!viewer || viewer.userId !== recipient.id || viewer.guestId !== null) {
+            throw new ApiProblem('SESSION_CONTEXT_CHANGED');
+        }
+        const facts: ProfileMigrationReview = Object.freeze({
+            profile: Object.freeze({id: profile.id}),
+            current: Object.freeze({id: profile.id, userId: profile.userId ?? null, guestId: profile.guestId ?? null}),
+            proposed: Object.freeze({id: profile.id, userId: recipient.id, guestId: null}),
+            admission,
+            viewer: Object.freeze({accountKind: 'fullAccount' as const, profileId: viewer.id}),
+        });
+
+        return operation(manager, facts, profile, previousOwner, recipient);
+    }, {id: admission.sessionId, validate: manager => requireLockedApiSessionGeneration(manager, admission)});
+}
+
+/**
+ * Review the actual capability and receiver on one held snapshot without consuming the token.
+ * A source read can outlive the capability while the row is held, so recheck expiry before returning.
+ */
+export function reviewProfileMigration<Result>(token: string, admission: ApiSessionAdmissionEvidence,
+    review: ProfileMigrationReviewAction<Result>): Promise<Result> {
+    return withReviewedProfileMigration(token, admission, async function prepareReview(manager, facts, profile) {
+        const result = await review(manager, facts);
+        requireCurrentMigrationToken(profile, token);
+        return result;
+    });
+}
+
+/** Move the admitted Profile to its destination using the existing identity workflow. */
+export function migrateProfile<Result>(userId: number, token: string,
+    prepareResult: ProfileCleanupPreparation<Result>): Promise<Result>;
+
+/** Move the same Profile only after the prepared review matches the final held snapshot. */
+export function migrateProfile<Result>(admission: ApiSessionAdmissionEvidence, token: string,
+    prepareResult: ProfileCleanupPreparation<Result>, confirm: ProfileMigrationReviewAction<void>): Promise<Result>;
+
+/**
+ * Move the Profile and consume its capability on the original identity transaction. Prepared confirmation
+ * uses one fresh view as the cutoff for consequence changes and rechecks expiry immediately before moving.
+ * Both callers prepare completion before commit and attempt the existing identity deliveries after commit.
+ */
+export async function migrateProfile<Result>(receiver: number | ApiSessionAdmissionEvidence, token: string,
+    prepareResult: ProfileCleanupPreparation<Result>, confirm?: ProfileMigrationReviewAction<void>): Promise<Result> {
 
     /**
      * Prepare and execute the transfer using this actual locked Profile and transaction manager.
-     * Revalidate the opaque capability, resolve the held former owner/current destination, prepare notification
-     * content before moving, then reuse composed owner cleanup and caller result preparation. Return result
+     * Use the admitted capability, held former owner and receiving User to prepare notification content
+     * before moving, then reuse composed owner cleanup and caller result preparation. Return result
      * plus deliveries to the outer commit owner; no external mail is sent while rollback remains possible.
      */
-    async function transferLocked(manager: EntityManager, profile: Profile | null) {
-        requireCurrentMigrationToken(profile, token);
-        const previousOwner = await userService.lockIdentityOwner(profile, manager);
-        const recipient = await userService.getUserById(userId, manager);
-        if (!recipient) throw new ApiProblem('AUTH_REQUIRED');
+    async function transferLocked(manager: EntityManager, profile: Profile, previousOwner: User | Guest | null, recipient: User) {
 
         // Prepare migration content from the locked source and current recipient,
         // then retain the established detach/assign/consume DBAL operation.
@@ -326,14 +413,28 @@ export async function migrateProfile<Result>(userId: number, token: string,
             name: resolveEmailRecipientName(previousOwner instanceof User ? previousOwner.name : undefined, previousOwner.username),
             address: previousOwner.email,
         }, profile, recipient)] : [];
-        await userService.moveProfileToUserTx(profile.id, userId, manager);
+        await userService.moveProfileToUserTx(profile.id, recipient.id, manager);
         const cleanup = await cleanupFormerOwner(previousOwner, manager);
         emails.push(...cleanup.emails);
         const result = await prepareResult(cleanup.cleanup);
         return {result, emails};
     }
 
-    const committed = await userService.withMigrationProfileTransaction(candidate.id, transferLocked, candidate, userId);
+    /** Compare the admitted review on the cutoff view, then invoke the same writer before releasing the identity rows. */
+    async function confirmOnSnapshot(manager: EntityManager, facts: ProfileMigrationReview, profile: Profile,
+        previousOwner: User | Guest | null, recipient: User) {
+        if (!confirm) throw new TypeError('Prepared Profile transfer requires a consequence check');
+        await confirm(manager, facts);
+
+        // Expiry can change while the assessment runs even though the capability row stays locked.
+        requireCurrentMigrationToken(profile, token);
+        return transferLocked(manager, profile, previousOwner, recipient);
+    }
+
+    // Legacy callers retain their original entry. The held stored-Session view belongs to prepared review and confirmation.
+    const committed = typeof receiver === 'number'
+        ? await withCurrentProfileMigration(receiver, token, transferLocked)
+        : await withReviewedProfileMigration(token, receiver, confirmOnSnapshot);
     await deliverPreparedIdentityEmails(committed.emails);
     return committed.result;
 }

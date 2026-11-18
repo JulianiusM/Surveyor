@@ -28,6 +28,9 @@ export interface ArchiveReference extends UtilityIdentityRow {
     type: EntityType;
 }
 
+/** Only the four adopted operational hosts expose normalized archival; Survey keeps its existing owner-only entry. */
+export type PermissionArchiveReference = ArchiveReference & {type: Exclude<EntityType, 'survey'>};
+
 /**
  * Select the actual persisted root facts needed by lifecycle, relationship and automatic-archive coordination.
  * Physical id/owner/Event references remain source facts; the raw query uses SQL NULL/0 placeholders where relationship or schedule columns do not exist.
@@ -68,6 +71,9 @@ export type ArchiveMetadataPatch = Partial<Pick<ArchiveTarget, 'archivedAt' | 'a
  * The feature owns current source interpretation and authorization, and this callback opens no replacement transaction.
  */
 export type LockedRootOperation<Result> = (manager: EntityManager, root: ArchiveTarget | null) => Promise<Result>;
+
+/** Visit one actual physical child reference as the lifecycle owner reads its Event relationship. */
+export type EventChildReferenceAction = (reference: ArchiveReference) => Promise<void>;
 
 /**
  * Inspect one discovered Event child's actual reference and nullable current row after its primary-row lock.
@@ -195,10 +201,3 @@ export type RootEndDateRow = {[Field in 'id' | 'endDate']: NonNullable<ArchiveTa
  * Return its T or reject to roll back; the callback itself supplies no retry, new transaction or automatic business approval.
  */
 export type ArchiveTargetAction<T> = (manager: EntityManager, context: LockedArchiveContext) => Promise<T>;
-
-/**
- * Enter optional existing actor/reference coordination on the fresh transaction manager before acquiring lifecycle root locks.
- * Invoke the supplied asynchronous acquireRootLocks continuation only after that caller-owned prerequisite is satisfied, returning its same T.
- * This seam cannot retrofit reference discovery into an already root-locked manager or create a separate identity/transaction engine.
- */
-export type ArchiveTransactionEntry<T> = (manager: EntityManager, acquireRootLocks: () => Promise<T>) => Promise<T>;

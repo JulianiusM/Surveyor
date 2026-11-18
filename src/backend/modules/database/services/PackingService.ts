@@ -68,7 +68,8 @@ export async function createPackingListTx(
     items: Partial<PackingItem>[],
     eventId?: string | null,
     headerImg?: string | null,
-    manager?: EntityManager
+    manager?: EntityManager,
+    listId = uuidKey(generateUniqueId()),
 ) {
 
     // Admit supplied item UUIDs before this operation inserts its root. A caller
@@ -77,7 +78,7 @@ export async function createPackingListTx(
 
     /** Insert a new Packing root before its caller-selected item identities on this transaction. */
     async function persist(manager: EntityManager) {
-        const listId = uuidKey(generateUniqueId());
+        listId = canonicalUuid(listId);
         const listRepo = manager.getRepository(PackingList);
         const itemRepo = manager.getRepository(PackingItem);
 

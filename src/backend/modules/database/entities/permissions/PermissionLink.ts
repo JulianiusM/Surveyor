@@ -23,7 +23,7 @@ export class PermissionLink extends PermissionResourceRecord {
     token!: string;
 
     // Creator attribution is retained as a value, not a foreign-key lifecycle dependency.
-    // Profile deletion cannot erase or mutate the fixed operations in a distributed link.
+    // Detaching the Profile from a login leaves the distributed link and its fixed operations intact.
     @Column({...UUID_COLUMN_OPTIONS, name: 'issuer_profile_id'})
     issuerProfileId!: string;
 

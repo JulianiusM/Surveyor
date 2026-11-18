@@ -17,7 +17,7 @@ import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {PermissionCell, PermissionHeaderTarget, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -44,8 +44,15 @@ import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entit
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import {readPermissionListContent, readPermissionListView} from '../../src/backend/modules/lists/reading';
+import {readPermissionListActionView, readPermissionListContent, readPermissionListView} from '../../src/backend/modules/lists/reading';
+import {setPermissionListSelfAssignment} from '../../src/backend/modules/lists/management/commands';
+import {
+    createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem, deletePermissionOwnDriversOffer, patchPermissionListItem,
+    reorderPermissionListItems,
+} from '../../src/backend/modules/lists/management/itemCommands';
 import {readPermissionDescription, readPermissionRootMetadata} from '../../src/backend/modules/permissions/delivery/metadata';
+import {readPermissionListMetadata} from '../../src/backend/modules/lists/metadata';
+import {patchPermissionListMetadata} from '../../src/backend/controller/lists/commands';
 import {
     readPermissionActivityContent, readPermissionActivityExport, readPermissionActivityText, readPermissionActivityView,
 } from '../../src/backend/modules/activity/reading/reading';
@@ -133,6 +140,48 @@ describe('permission-scoped source information', () => {
          * This hook performs no normalized permission activation, installed-data conversion or byte delivery.
          */
         async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+
+    /** Finite root fields require their own Reads/Uses and whole sparse comparison without disclosing the parent context. */
+    it.each(['packing', 'drivers'] as const)('guards normalized %s root metadata and rolls back prepared sparse saves', type =>
+        withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const event = await resource('event', owner);
+            const root = await resource(type, owner, event.resourceId);
+            const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+            await write(root, target, [reading,
+                {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'}]);
+            const titleOnly = await readPermissionListMetadata(type, root.resourceId, session(viewer));
+            expect(titleOnly.values).toEqual({title: `${type} content`});
+            expect(JSON.stringify(titleOnly)).not.toContain(event.resourceId);
+            await expect(patchPermissionListMetadata(type, root.resourceId, {title: 'Rejected mixed title', description: 'Hidden baseline'},
+                titleOnly.editToken, session(viewer))).rejects.toMatchObject({code: 'FORBIDDEN'});
+            expect((await getRootRepository(AppDataSource.manager, type).findOneByOrFail({id: root.resourceId})).title).toBe(`${type} content`);
+
+            // Independent description Read admits the second field; an unrelated changed title does not stale its comparison.
+            await write(root, target, [descriptions]);
+            const baseline = await readPermissionListMetadata(type, root.resourceId, session(viewer));
+            expect(baseline.values.description).toBe('Private root description');
+            const saved = await patchPermissionListMetadata(type, root.resourceId, {title: '  Normalized title  '}, baseline.editToken, session(viewer));
+            expect(saved.values.title).toBe('Normalized title');
+            await expect(patchPermissionListMetadata(type, root.resourceId, {title: 'Stale title'}, baseline.editToken, session(viewer)))
+                .rejects.toMatchObject({status: 412});
+            await expect(patchPermissionListMetadata(type, root.resourceId, {description: 'Rolled back description'}, baseline.editToken, session(viewer),
+
+                /** Refuse this receipt while the same sparse write can still roll back. */
+                () => { throw new Error('Root metadata preparation rejected'); })).rejects.toThrow('Root metadata preparation rejected');
+            expect((await readPermissionListMetadata(type, root.resourceId, session(viewer))).values)
+                .toEqual({title: 'Normalized title', description: 'Private root description'});
+            expect((await patchPermissionListMetadata(type, root.resourceId, {description: ''}, baseline.editToken, session(viewer))).values)
+                .toEqual({title: 'Normalized title', description: null});
+
+            // Losing ordinary Read removes the editor even when both mutation Uses remain present.
+            await write(root, target, [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]);
+            await expect(readPermissionListMetadata(type, root.resourceId, session(viewer))).rejects.toMatchObject({code: 'FORBIDDEN'});
+            await expect(patchPermissionListMetadata(type, root.resourceId, {title: 'Forbidden after Read loss'}, saved.editToken, session(viewer)))
+                .rejects.toMatchObject({code: 'FORBIDDEN'});
+        })());
 
     /**
      * Compare registered and unregistered readers of actual linked Packing items with duplicate assignments and equal hidden names.
@@ -242,6 +291,387 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(ordinaryView, 'capabilities')).toBe(false);
         expect(JSON.stringify(ordinaryView)).not.toContain(peer.name);
     }));
+
+    /**
+     * Prepare actual Packing command controls from independent current grants and saved ownership.
+     * Own-item authoring survives denial of the ordinary alternative but never grants ordering,
+     * Everyone flags or individual coordination. A later own-item denial leaves independently
+     * allowed capacity editing intact; hidden assignments never acquire response handles.
+     */
+    it('prepares finite Packing own-item alternatives without broadening flags, ordering or participant handles', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const hidden = await persistIntegrationProfile({name: 'Private Packing assignee'});
+        const root = await resource('packing', owner);
+        const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+        await write(root, target, [reading,
+            {capability: 'items.own.manage', responsibility: 'use', value: 'allow'},
+            {capability: 'items.title.edit', responsibility: 'use', value: 'deny'},
+            {capability: 'packing.requiredByAll.edit', responsibility: 'use', value: 'deny'},
+            {capability: 'packing.items.order', responsibility: 'use', value: 'deny'}]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
+            profile: {id: viewer.id}, title: 'Owned Packing item', maxAssignees: 3});
+        const other = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
+            profile: {id: owner.id}, title: 'Another item', pos: 1});
+        const assignments = await AppDataSource.getRepository(PackingAssignment).save([viewer, hidden].map(profile =>
+            ({entity: {id: root.resourceId}, item: {id: item.id}, profile: {id: profile.id}})));
+
+        // The independently valid own route supplies finite fields/removal despite ordinary title Deny.
+        const view = await readPermissionListActionView('packing', root.resourceId, session(viewer));
+        expect(contractValidator('PackingListView')(view)).toBe(true);
+        expect(view.capabilities).toMatchObject({reorder: false, selfAssign: false});
+        expect(view.items.find(row => row.id === item.id)!.capabilities).toEqual({showTitleEdit: true,
+            showCapacityEdit: true, editTitle: true, editDescription: true, editCapacity: true,
+            editRequired: false, removeItem: true, removeAssignments: false});
+        expect(view.items.find(row => row.id === other.id)!.capabilities).toMatchObject({editTitle: false, removeItem: false});
+        expect(view.items.find(row => row.id === item.id)!.assignees).toEqual([{name: viewer.name, assignmentId: null}]);
+        expect(JSON.stringify(view)).not.toContain(hidden.name);
+        expect(JSON.stringify(view)).not.toContain(`"assignmentId":"${assignments[1]!.id}"`);
+
+        // Revoking the own alternative cannot cancel a separately allowed ordinary capacity action.
+        await write(root, target, [{capability: 'items.own.manage', responsibility: 'use', value: 'deny'},
+            {capability: 'packing.items.capacity', responsibility: 'use', value: 'allow'}]);
+        const current = await readPermissionListActionView('packing', root.resourceId, session(viewer));
+        expect(current.items.find(row => row.id === item.id)!.capabilities).toMatchObject({editTitle: false,
+            editCapacity: true, removeItem: false, editRequired: false});
+    }));
+
+    /**
+     * Keep Drivers passenger coordination distinct from own-item authoring and local roster permission.
+     * An actual offer owner with the specialized grant receives handles for their visible passengers,
+     * including duplicates, while another offer remains unmanageable. Revocation removes every handle
+     * without hiding the source-guaranteed driver/passenger counterpart information.
+     */
+    it('prepares Drivers own-offer removal only for actual saved offers and current authority', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const passenger = await persistIntegrationProfile({name: 'Actual passenger'});
+        const root = await resource('drivers', owner);
+        const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+        await write(root, target, [reading,
+            {capability: 'drivers.assignments.ownOffers.manage', responsibility: 'use', value: 'allow'}]);
+        const offer = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+            profile: {id: viewer.id}, title: 'Actual owned offer', maxAssignees: 3});
+        const other = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+            profile: {id: owner.id}, title: 'Other offer', pos: 1});
+        const assignments = await AppDataSource.getRepository(DriversAssignment).save([passenger, passenger].map(profile =>
+            ({entity: {id: root.resourceId}, item: {id: offer.id}, profile: {id: profile.id}})));
+
+        // Actual own-offer coordination exposes only this offer's currently visible passenger handles.
+        const view = await readPermissionListActionView('drivers', root.resourceId, session(viewer));
+        expect(contractValidator('DriversListView')(view)).toBe(true);
+        expect(view.items.find(row => row.id === offer.id)!.capabilities).toMatchObject({removeAssignments: true,
+            editTitle: false, removeItem: false});
+        expect(view.items.find(row => row.id === other.id)!.capabilities).toMatchObject({removeAssignments: false});
+        expect(view.items.find(row => row.id === offer.id)!.assignees).toEqual(assignments.map(assignment =>
+            ({name: passenger.name, assignmentId: String(assignment.id)})));
+
+        // Source relationships remain readable after coordination authority is revoked, without writable handles.
+        await write(root, target, [{capability: 'drivers.assignments.ownOffers.manage', responsibility: 'use', value: 'deny'}]);
+        const current = await readPermissionListActionView('drivers', root.resourceId, session(viewer));
+        expect(current.items.find(row => row.id === offer.id)!.capabilities).toMatchObject({removeAssignments: false});
+        expect(current.items.find(row => row.id === offer.id)!.assignees).toEqual([
+            {name: passenger.name, assignmentId: null}, {name: passenger.name, assignmentId: null}]);
+    }));
+
+    /**
+     * Execute both finite list families through their prepared normalized command and actual membership writers.
+     * Current Read/self-contribution authorizes joining and leaving; denial cannot become an unconditional
+     * release. Existing capacity/idempotence and duplicate-removal behavior remains, and fallible reply
+     * preparation must roll back the write before this source transaction completes.
+     */
+    it.each(['packing', 'drivers'] as const)('guards normalized %s membership and prepares replies before commit', type =>
+        withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const root = await resource(type, owner);
+            const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+            const self: PermissionCell = {capability: 'self.contribute', responsibility: 'use', value: 'allow'};
+            await write(root, target, [reading, self]);
+            const item = type === 'packing'
+                ? await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: owner.id}, title: 'Actual Packing item', maxAssignees: 1})
+                : await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: owner.id}, title: 'Actual Drivers offer', maxAssignees: 1});
+
+            // Joining and an idempotent retry use the real capacity/idempotence owner on the held manager.
+            expect(await setPermissionListSelfAssignment(type, root.resourceId, item.id, true, session(viewer)))
+                .toMatchObject({selfAssigned: true, assignedCount: 1});
+            expect(await setPermissionListSelfAssignment(type, root.resourceId, item.id, true, session(viewer)))
+                .toMatchObject({selfAssigned: true, assignedCount: 1});
+
+            // A reply that cannot be prepared is still a transaction rejection, so the assignment survives.
+            await expect(setPermissionListSelfAssignment(type, root.resourceId, item.id, false, session(viewer),
+
+                /** Reject this proposed receipt before commit to exercise membership rollback. */
+                () => { throw new Error('Prepared membership receipt rejected'); }))
+                .rejects.toThrow('Prepared membership receipt rejected');
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items[0])
+                .toMatchObject({selfAssigned: true, assignedCount: 1});
+
+            // Neither removing the action nor removing ordinary Read permits a privileged release shortcut.
+            await write(root, target, [{...self, value: 'deny'}]);
+            await expect(setPermissionListSelfAssignment(type, root.resourceId, item.id, false, session(viewer)))
+                .rejects.toMatchObject({code: 'FORBIDDEN'});
+            await write(root, target, [self, {...reading, value: 'deny'}]);
+            await expect(setPermissionListSelfAssignment(type, root.resourceId, item.id, false, session(viewer)))
+                .rejects.toMatchObject({code: 'FORBIDDEN'});
+
+            // Restoring current required grants enables the actual saved release, with no counter or replay.
+            await write(root, target, [reading]);
+            expect(await setPermissionListSelfAssignment(type, root.resourceId, item.id, false, session(viewer)))
+                .toMatchObject({selfAssigned: false, assignedCount: 0});
+        })());
+
+    /**
+     * Keep a self-contribution remedy bound to actual saved offer ownership despite broader ordinary Remove.
+     * A changed owner or foreign offer must refuse under the original item lock; the generic command still
+     * supports its separately authorized nonowned path. Preparation failure restores native dependants,
+     * and successful own-offer removal needs no separate participant-information grant.
+     */
+    it('keeps own Drivers offer removal source-bound while retaining generic whole-item removal', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const passenger = await persistIntegrationProfile();
+        const root = await resource('drivers', owner);
+        await write(root, {kind: 'personal', profileId: viewer.id}, [reading,
+            {capability: 'items.remove', responsibility: 'use', value: 'allow'}]);
+        const own = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+            profile: {id: viewer.id}, title: 'Actual owned offer'});
+        const foreign = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+            profile: {id: owner.id}, title: 'Separately removable foreign offer'});
+        await AppDataSource.getRepository(DriversAssignment).save({entity: {id: root.resourceId}, item: {id: own.id}, profile: {id: passenger.id}});
+
+        // Broad Remove cannot turn this exact self-source entry into a command against another person's offer.
+        await expect(deletePermissionOwnDriversOffer(root.resourceId, foreign.id, session(viewer))).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await AppDataSource.getRepository(DriversItem).update(own.id, {profile: {id: owner.id}});
+        await expect(deletePermissionOwnDriversOffer(root.resourceId, own.id, session(viewer))).rejects.toMatchObject({code: 'FORBIDDEN'});
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: own.id}})).toBe(1);
+        expect(await deletePermissionListItem('drivers', root.resourceId, foreign.id, session(viewer))).toEqual({changed: true});
+        await AppDataSource.getRepository(DriversItem).update(own.id, {profile: {id: viewer.id}});
+
+        // The shared native deletion and synchronous receipt retain one rollback boundary for all actual dependants.
+        await expect(deletePermissionOwnDriversOffer(root.resourceId, own.id, session(viewer),
+
+            /** Refuse this exact self-source receipt before its item and passenger cascade commits. */
+            () => { throw new Error('Own offer receipt rejected'); })).rejects.toThrow('Own offer receipt rejected');
+        expect(await AppDataSource.getRepository(DriversItem).findOneBy({id: own.id})).not.toBeNull();
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: own.id}})).toBe(1);
+        expect(await deletePermissionOwnDriversOffer(root.resourceId, own.id, session(viewer))).toEqual({changed: true});
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: own.id}})).toBe(0);
+        expect(await AppDataSource.getRepository(Profile).findOneBy({id: passenger.id})).not.toBeNull();
+    }));
+
+    /**
+     * Exercise sparse normalized item writes against the same real writer used by existing controllers.
+     * Own-item edits use current saved ownership, stale same-field baselines reject, a preparation
+     * failure rolls back and a mixed unauthorized patch remains wholly unsaved. Independent capacity
+     * authority survives own-item revocation while saved assignments survive capacity reduction.
+     */
+    it.each(['packing', 'drivers'] as const)('guards normalized %s sparse item writes and retains assignments', type =>
+        withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const root = await resource(type, owner);
+            const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+            await write(root, target, [reading,
+                {capability: 'items.own.manage', responsibility: 'use', value: 'allow'}]);
+            const item = type === 'packing'
+                ? await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: viewer.id}, title: 'Original title', description: 'Original logistics', maxAssignees: 3})
+                : await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: viewer.id}, title: 'Original title', description: 'Original logistics', maxAssignees: 3});
+            if (type === 'packing') await AppDataSource.getRepository(PackingAssignment).save([viewer, owner].map(profile =>
+                ({entity: {id: root.resourceId}, item: {id: item.id}, profile: {id: profile.id}})));
+            else await AppDataSource.getRepository(DriversAssignment).save([viewer, owner].map(profile =>
+                ({entity: {id: root.resourceId}, item: {id: item.id}, profile: {id: profile.id}})));
+            const baseline = await readPermissionListActionView(type, root.resourceId, session(viewer));
+            const editToken = baseline.items[0]!.editToken;
+
+            // Same saved ownership supplies the finite title edit, then its old title comparison becomes stale.
+            expect(await patchPermissionListItem(type, root.resourceId, item.id, {title: 'Saved title'}, editToken, session(viewer)))
+                .toEqual({changed: true});
+            await expect(patchPermissionListItem(type, root.resourceId, item.id, {title: 'Stale title'}, editToken, session(viewer)))
+                .rejects.toMatchObject({status: 412});
+
+            // A different unchanged field retains its baseline, but rejected preparation rolls that write back.
+            await expect(patchPermissionListItem(type, root.resourceId, item.id, {description: 'Uncommitted text'}, editToken, session(viewer),
+
+                /** Reject this prepared sparse-edit receipt before its enclosing transaction commits. */
+                () => { throw new Error('Prepared item receipt rejected'); }))
+                .rejects.toThrow('Prepared item receipt rejected');
+
+            // Current ordinary capacity authority remains independent of the now denied ownership alternative.
+            await write(root, target, [{capability: 'items.own.manage', responsibility: 'use', value: 'deny'},
+                {capability: type === 'packing' ? 'packing.items.capacity' : 'drivers.items.capacity', responsibility: 'use', value: 'allow'}]);
+            await expect(patchPermissionListItem(type, root.resourceId, item.id, {title: 'Forbidden title', maxAssignees: 1}, editToken, session(viewer)))
+                .rejects.toMatchObject({code: 'FORBIDDEN'});
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items[0]!.maxAssignees).toBe(3);
+            expect(await patchPermissionListItem(type, root.resourceId, item.id, {maxAssignees: 1}, editToken, session(viewer)))
+                .toEqual({changed: true});
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items[0])
+                .toMatchObject({title: 'Saved title', description: 'Original logistics', maxAssignees: 1, assignedCount: 2});
+        })());
+
+    /**
+     * Keep finite whole-item authoring independent from collection ordering in both actual list families.
+     * Owning all items supplies no ordering grant. Whole deletion retains dependent cascades without
+     * requiring participant Read, and both new operations roll back if receipt preparation rejects.
+     * Full-order comparison detects stale/partial sets and captured input cannot change while awaiting locks.
+     */
+    it.each(['packing', 'drivers'] as const)('separates normalized %s whole-item removal from complete ordering', type =>
+        withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const hidden = await persistIntegrationProfile({name: 'Private saved assignment'});
+            const root = await resource(type, owner);
+            const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+            await write(root, target, [reading,
+                {capability: 'items.own.manage', responsibility: 'use', value: 'allow'}]);
+            const first = type === 'packing'
+                ? await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: viewer.id}, title: 'First owned item', pos: 0})
+                : await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: viewer.id}, title: 'First owned offer', pos: 0});
+            const second = type === 'packing'
+                ? await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: viewer.id}, title: 'Second owned item', pos: 1})
+                : await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: viewer.id}, title: 'Second owned offer', pos: 1});
+            if (type === 'packing') await AppDataSource.getRepository(PackingAssignment).save(
+                {entity: {id: root.resourceId}, item: {id: first.id}, profile: {id: hidden.id}});
+            else await AppDataSource.getRepository(DriversAssignment).save(
+                {entity: {id: root.resourceId}, item: {id: first.id}, profile: {id: hidden.id}});
+            const baseline = await readPermissionListActionView(type, root.resourceId, session(viewer));
+            expect(baseline.capabilities.reorder).toBe(false);
+            if (type === 'packing') expect(JSON.stringify(baseline)).not.toContain(hidden.name);
+
+            // Owning every saved item is not collection authority, and a failed delete receipt restores dependants.
+            await expect(reorderPermissionListItems(type, root.resourceId, {itemIds: [second.id, first.id]}, baseline.orderToken, session(viewer)))
+                .rejects.toMatchObject({code: 'FORBIDDEN'});
+            await expect(deletePermissionListItem(type, root.resourceId, first.id, session(viewer),
+
+                /** Reject whole deletion's prepared reply before item/assignment cascades commit. */
+                () => { throw new Error('Prepared deletion receipt rejected'); }))
+                .rejects.toThrow('Prepared deletion receipt rejected');
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items.find(item => item.id === first.id))
+                .toMatchObject({assignedCount: 1});
+
+            // The explicit order grant admits a captured complete set, retaining its original native dispatch.
+            await write(root, target, [{capability: type === 'packing' ? 'packing.items.order' : 'drivers.items.order',
+                responsibility: 'use', value: 'allow'}]);
+            await expect(reorderPermissionListItems(type, root.resourceId, {itemIds: [second.id, first.id]}, baseline.orderToken, session(viewer),
+
+                /** Reject order's prepared reply before saved positions commit. */
+                () => { throw new Error('Prepared order receipt rejected'); }))
+                .rejects.toThrow('Prepared order receipt rejected');
+            const desired = [second.id, first.id];
+            const pending = reorderPermissionListItems(type, root.resourceId, {itemIds: desired}, baseline.orderToken, session(viewer));
+            desired.reverse();
+            expect(await pending).toEqual({changed: true});
+            const current = await readPermissionListActionView(type, root.resourceId, session(viewer));
+            expect(current.items.map(item => item.id)).toEqual([second.id, first.id]);
+            await expect(reorderPermissionListItems(type, root.resourceId, {itemIds: [first.id, second.id]}, baseline.orderToken, session(viewer)))
+                .rejects.toMatchObject({status: 412});
+            await expect(reorderPermissionListItems(type, root.resourceId, {itemIds: [second.id]}, current.orderToken, session(viewer)))
+                .rejects.toMatchObject({code: 'RESOURCE_CONFLICT'});
+
+            // Whole removal needs no extra roster grant and the original database cascade removes saved assignments.
+            expect(await deletePermissionListItem(type, root.resourceId, first.id, session(viewer))).toEqual({changed: true});
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items.map(item => item.id)).toEqual([second.id]);
+            const remaining = type === 'packing'
+                ? await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: first.id}})
+                : await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: first.id}});
+            expect(remaining).toBe(0);
+        })());
+
+    /**
+     * Exercise complete Add independently of later item editing, and distinguish finite passenger coordination.
+     * Packing initial true needs its genuine flag authority, while normal initial fields need only Add.
+     * Saved creator attribution and captured payload survive waiting. Own-item authoring never permits
+     * per-person removal; actual Drivers own-offer coordination or common authority does, within exact root
+     * root/item scope without additional target Profile qualification. Receipt rejection rolls writes back.
+     */
+    it.each(['packing', 'drivers'] as const)('guards normalized %s Add and finite individual removal', type =>
+        withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const root = await resource(type, owner);
+            const target: PermissionHeaderTarget = {kind: 'personal', profileId: viewer.id};
+            await write(root, target, [reading, {capability: 'items.add', responsibility: 'use', value: 'allow'}]);
+            if (type === 'packing') {
+
+                // The complete initial payload does not let Add or creator attribution bypass the special flag.
+                await expect(createPermissionListItem('packing', root.resourceId, {title: 'Forbidden initial flag',
+                    description: null, maxAssignees: 3, requiredByAll: true}, session(viewer)))
+                    .rejects.toMatchObject({code: 'FORBIDDEN'});
+                expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items).toEqual([]);
+            }
+            const initial = type === 'packing'
+                ? {title: 'Captured new item', description: 'Initial logistics', maxAssignees: 3, requiredByAll: false}
+                : {title: 'Captured new offer', description: 'Initial logistics', maxAssignees: 3};
+
+            // Add needs no later title/description/capacity authority, and a rejected receipt creates no record.
+            await expect(createPermissionListItem(type, root.resourceId, initial, session(viewer),
+
+                /** Reject creation's prepared reply before its new row can commit. */
+                () => { throw new Error('Prepared creation receipt rejected'); }))
+                .rejects.toThrow('Prepared creation receipt rejected');
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items).toEqual([]);
+            const title = initial.title;
+            const pending = createPermissionListItem(type, root.resourceId, initial, session(viewer));
+            initial.title = 'Retargeted caller draft';
+            const created = await pending;
+            const view = await readPermissionListActionView(type, root.resourceId, session(viewer));
+            expect(view.items[0]!.capabilities).toMatchObject({editTitle: false, editDescription: false, editCapacity: false});
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items[0]).toMatchObject({id: created.id, title});
+            const assignment = type === 'packing'
+                ? await AppDataSource.getRepository(PackingAssignment).save(
+                    {entity: {id: root.resourceId}, item: {id: created.id}, profile: {id: owner.id}})
+                : await AppDataSource.getRepository(DriversAssignment).save(
+                    {entity: {id: root.resourceId}, item: {id: created.id}, profile: {id: owner.id}});
+            await write(root, target, [{capability: 'items.own.manage', responsibility: 'use', value: 'allow'}]);
+
+            // Owning/authoring the item supplies no individual removal, and malformed raw handles retain the old parser.
+            await expect(deletePermissionListAssignment(type, root.resourceId, String(assignment.id), session(viewer)))
+                .rejects.toMatchObject({code: 'FORBIDDEN'});
+            await expect(deletePermissionListAssignment(type, root.resourceId, `0${assignment.id}`, session(viewer)))
+                .rejects.toMatchObject({code: 'VALIDATION_FAILED'});
+            await write(root, target, [{capability: type === 'packing' ? 'assignments.others.manage' : 'drivers.assignments.ownOffers.manage',
+                responsibility: 'use', value: 'allow'}]);
+
+            // Missing, stale and nonowned handles share the same refusal and cannot disclose another person's membership.
+            await expect(deletePermissionListAssignment(type, root.resourceId, String(assignment.id + 100_000), session(viewer)))
+                .rejects.toMatchObject({status: 403, code: 'FORBIDDEN'});
+            if (type === 'drivers') {
+                const other = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: root.resourceId},
+                    profile: {id: owner.id}, title: 'Nonowned offer', pos: 5});
+                const foreign = await AppDataSource.getRepository(DriversAssignment).save(
+                    {entity: {id: root.resourceId}, item: {id: other.id}, profile: {id: owner.id}});
+                await expect(deletePermissionListAssignment(type, root.resourceId, String(foreign.id), session(viewer)))
+                    .rejects.toMatchObject({status: 403, code: 'FORBIDDEN'});
+                expect(await AppDataSource.getRepository(DriversAssignment).countBy({id: foreign.id})).toBe(1);
+            }
+            const departed = await persistIntegrationProfile();
+            const stale = type === 'packing'
+                ? await AppDataSource.getRepository(PackingAssignment).save(
+                    {entity: {id: root.resourceId}, item: {id: created.id}, profile: {id: departed.id}})
+                : await AppDataSource.getRepository(DriversAssignment).save(
+                    {entity: {id: root.resourceId}, item: {id: created.id}, profile: {id: departed.id}});
+            await AppDataSource.getRepository(Profile).delete(departed.id);
+            await expect(deletePermissionListAssignment(type, root.resourceId, String(stale.id), session(viewer)))
+                .rejects.toMatchObject({status: 403, code: 'FORBIDDEN'});
+
+            // Current finite coordination is rechecked, and preparation still precedes the actual removal commit.
+            await expect(deletePermissionListAssignment(type, root.resourceId, String(assignment.id), session(viewer),
+
+                /** Reject individual removal's prepared reply while its assignment can still roll back. */
+                () => { throw new Error('Prepared removal receipt rejected'); }))
+                .rejects.toThrow('Prepared removal receipt rejected');
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items[0]!.assignedCount).toBe(1);
+            expect(await deletePermissionListAssignment(type, root.resourceId, String(assignment.id), session(viewer))).toEqual({changed: true});
+            expect((await readPermissionListContent(type, root.resourceId, session(viewer))).items[0]!.assignedCount).toBe(0);
+        })());
 
     /**
      * Give the viewer ordinary Read and description editing while explicitly denying description disclosure.

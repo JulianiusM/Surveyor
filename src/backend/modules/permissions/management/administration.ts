@@ -1,7 +1,8 @@
 /**
  * Owns current admission and comparison baselines for local permission administration.
  * Captured Session/Profile scalars enter the shared identity/root lock coordinator, where current
- * control, complete effective authority and every local canonical policy are rechecked on one manager.
+ * control and complete applicable effective authority are rechecked on one manager. Genuine Access
+ * inspection/Save separately validates its complete local canonical corpus on that same held scope.
  * Inspection, positive maintenance and per-cell delegation remain separate decisions; Group roster
  * disclosure requires maintenance qualification. Deterministic responsibility/Group comparison tokens
  * support existing drafts while pure DBAL owners provide locking and persistence rather than business grants.
@@ -11,14 +12,16 @@ import type {EntityManager} from 'typeorm';
 import type {
     PermissionAdministrationAction,
     PermissionAdministrationContext,
+    PermissionAuthorityAction,
+    PermissionAuthorityContext,
     PermissionGroupEditBaseline,
     PermissionPolicyEditBaseline,
     PermissionPair,
     PermissionPairResult,
+    PermissionReadContext,
     PermissionPolicyTarget,
     PermissionRecipient,
     PermissionResourceReference,
-    PermissionResponsibility,
     PermissionHistoricalDecision,
     PermissionStoredGroup,
     PermissionWriteOptions,
@@ -26,6 +29,7 @@ import type {
 } from '../../../../types/server/PermissionTypes';
 
 import type {ProfileReferenceFact} from '../../../../types/server/UserTypes';
+import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionGroupEditorContract} from '../../../../types/shared/ApiSchemas';
 
 import {comparisonToken} from '../../api/transport';
 import {APIError} from '../../lib/errors';
@@ -40,11 +44,9 @@ import {PERMISSION_MAX_COMPILED_BYTES, readCanonicalPolicy} from '../evaluation/
 import {evaluatePermissionsOnManager} from '../evaluation/evaluator';
 import {samePermissionPair, samePermissionPolicyTarget} from '../evaluation/resolution';
 import {readCurrentPermissionDecisions} from './policies';
-import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITY_DEFINITIONS} from '../catalogue/values';
-
-// Management is declared by the catalogue's relationships, not by assuming every non-Use role manages others.
-const managementResponsibilities: ReadonlySet<PermissionResponsibility> = new Set(
-    Object.values(PERMISSION_RESPONSIBILITY_DEFINITIONS).map(definition => definition.management));
+import {isPermissionManagementResponsibility, PERMISSION_AUDIENCES} from '../catalogue/values';
+import {getProfilesByIds} from '../../database/services/UserService';
+import {getPermissionCapability} from '../catalogue/catalogue';
 
 /**
  * Detach the admitted actor's Profile and account identity scalars before asynchronous discovery.
@@ -135,7 +137,7 @@ export function permissionAuthorityOwner(results: readonly PermissionPairResult[
  * roster: those actions have their own positive-basis and carried-decision checks.
  */
 export function qualifiesPermissionInspection(results: readonly PermissionPairResult[]): boolean {
-    return permissionAuthorityOwner(results) || results.some(result => managementResponsibilities.has(result.responsibility) && result.effectiveValue === 'allow');
+    return permissionAuthorityOwner(results) || results.some(result => isPermissionManagementResponsibility(result.responsibility) && result.effectiveValue === 'allow');
 }
 
 /**
@@ -147,7 +149,7 @@ export function qualifiesPermissionInspection(results: readonly PermissionPairRe
 export function positiveMaintenanceBasis(results: readonly PermissionPairResult[]): boolean {
     return permissionAuthorityOwner(results) || results.some(result => result.responsibility === 'use'
         && result.effectiveValue === 'allow' && results.some(management => management.capability === result.capability
-            && managementResponsibilities.has(management.responsibility) && management.effectiveValue === 'allow'));
+            && isPermissionManagementResponsibility(management.responsibility) && management.effectiveValue === 'allow'));
 }
 
 /**
@@ -166,7 +168,7 @@ export function qualifiesPermissionMaintenance(results: readonly PermissionPairR
  * the edited responsibility. Empty lists satisfy this cell-only predicate, so maintenance callers must
  * separately require a positive basis; proposed values never create authority in the supplied results.
  */
-function permissionCellsAllowed(results: readonly PermissionPairResult[], cells: readonly PermissionPair[]): boolean {
+export function permissionCellsAllowed(results: readonly PermissionPairResult[], cells: readonly PermissionPair[]): boolean {
     return cells.every(pair => permissionAuthorityAllows(results, {...pair, responsibility: 'use'})
         && permissionAuthorityAllows(results, {...pair, responsibility: getPermissionManagementResponsibility(pair.responsibility)}));
 }
@@ -184,14 +186,27 @@ export function requirePermissionCellAuthority(results: readonly PermissionPairR
 }
 
 /**
- * Admit one administration callback through the shared identity-owner and root transaction coordinator.
+ * Project complete held applicable authority into the independent read/action context vocabulary.
+ * Copy exact current Allow pairs only, retaining the already admitted resource and recipient. Feature
+ * commands use this after actor/root coordination; it resolves no source and adds no ownership fact,
+ * cache authority, disclosure permission or independent transaction.
+ */
+export function permissionAuthorityReadContext(context: PermissionAuthorityContext): PermissionReadContext {
+    return {resource: context.resource, recipient: context.recipient,
+        allowedPairs: context.authority.filter(pair => pair.effectiveValue === 'allow')
+            .map(pair => ({capability: pair.capability, responsibility: pair.responsibility}))};
+}
+
+/**
+ * Admit one authority callback through the shared identity-owner and root transaction coordinator.
  * Capture resource, actor, anticipated Profile references and optional Event/Session lock inputs before
  * waiting. On the held manager require the current root, unchanged/held Event association, actual Profile
- * control and complete authority, then validate every local canonical policy and acceptance pair before
- * action. The callback owns feature decisions; its failure rolls back the shared managed transaction.
+ * control and complete applicable authority. Ordinary feature commands consume these facts without
+ * reading unrelated canonical policies/Groups. The callback owns finite feature decisions; its failure
+ * rolls back the shared managed transaction, and genuine Access composes its own full corpus below.
  */
-export function withPermissionAdministration<Result>(reference: PermissionResourceReference, input: SessionLike,
-    profileIds: readonly string[], action: PermissionAdministrationAction<Result>, options?: PermissionWriteOptions): Promise<Result> {
+export function withPermissionAuthority<Result>(reference: PermissionResourceReference, input: SessionLike,
+    profileIds: readonly string[], action: PermissionAuthorityAction<Result>, options?: PermissionWriteOptions): Promise<Result> {
 
     // Capture actor, resource and every anticipated identity reference before the shared lock owner can wait.
     const resource = storage.normalizePermissionResource(reference);
@@ -216,26 +231,39 @@ export function withPermissionAdministration<Result>(reference: PermissionResour
             && !sameUuid(write.initialEventId, write.root.eventId)) throw new APIError('Event association changed', {}, 409);
         if (write.root.eventId && !write.parents.has(uuidKey(write.root.eventId))) throw new APIError('Event source unavailable', {}, 503);
 
-        // Recheck current control and read complete effective authority before disclosing or changing any local policy.
+        // Recheck current control and complete applicable authority before the feature callback can disclose or change state.
         assertPermissionAdministrationControl(session, write.profileReferences);
         const current = {...resource, resourceId: write.root.id};
         const authority = await loadPermissionAuthority(manager, current, recipient);
+        return action(manager, {resource: current, recipient, session, write, authority});
+    }, writeOptions);
+}
+
+/**
+ * Compose genuine Access inspection/Save with current actor/root authority on the same existing manager.
+ * Validate every local canonical policy, Group and acceptance pair before exposing the corpus to its
+ * business callback. Ordinary actions use the authority entry directly; malformed Access data remains
+ * unavailable for Access rather than being interpreted as an empty editable policy or partial roster.
+ */
+export function withPermissionAdministration<Result>(reference: PermissionResourceReference, input: SessionLike,
+    profileIds: readonly string[], action: PermissionAdministrationAction<Result>, options?: PermissionWriteOptions): Promise<Result> {
+    return withPermissionAuthority(reference, input, profileIds, async (manager, context) => {
         let access;
         try {
-            access = await admin.readCurrentPermissionAccess(manager, current, PERMISSION_MAX_COMPILED_BYTES);
+            access = await admin.readCurrentPermissionAccess(manager, context.resource, PERMISSION_MAX_COMPILED_BYTES);
 
             // Canonical evidence for every local policy is validated before any mutation or disclosure.
             // A malformed unrelated stored header must not be interpreted as an empty editable policy.
             for (const policy of [...access.personal, ...access.audiences, ...access.groups]) {
-                readCanonicalPolicy(current.resourceType, {version: 1, cells: policy.decisions});
+                readCanonicalPolicy(context.resource.resourceType, {version: 1, cells: policy.decisions});
             }
-            readStoredPermissionPairs(current.resourceType, access.acceptedPairs);
+            readStoredPermissionPairs(context.resource.resourceType, access.acceptedPairs);
             readStoredPermissionPairs('event', access.acceptedPairs);
         } catch (error) {
             throw new APIError('Permission source incomplete', {}, 503, {cause: error});
         }
-        return action(manager, {resource: current, recipient, session, write, authority, access});
-    }, writeOptions);
+        return action(manager, {...context, access});
+    }, options);
 }
 
 /**
@@ -295,15 +323,66 @@ export function readPermissionPolicyEdit(resource: PermissionResourceReference, 
      */
     async function readBaseline(_manager: EntityManager, context: PermissionAdministrationContext): Promise<PermissionPolicyEditBaseline> {
         if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Permission inspection not allowed', {}, 403);
-        const selected = captured.kind === 'group' ? context.access.groups.find(group => sameUuid(group.id, captured.groupId))
-            : [...context.access.personal, ...context.access.audiences].find(policy => samePermissionPolicyTarget(policy.target, captured));
-        if (captured.kind === 'group' && !selected) throw new APIError('Group not found', {}, 404);
-        const decisions = selected?.decisions ?? [];
-        const active = readCurrentPermissionDecisions(context.resource.resourceType, decisions);
-        return {target: captured, exists: !!selected, cells: active, editToken:
-                permissionPolicyComparison(context.resource, context.session, captured, decisions, !!selected)};
+        return policyEditBaseline(context, captured);
     }
     return withPermissionAdministration(resource, session, captured.kind === 'personal' ? [captured.profileId] : [], readBaseline);
+}
+
+/** Project one local baseline from already admitted complete context, preserving empty/missing headers and responsibility comparisons. */
+function policyEditBaseline(context: PermissionAdministrationContext, target: PermissionPolicyTarget): PermissionPolicyEditBaseline {
+    const selected = target.kind === 'group' ? context.access.groups.find(group => sameUuid(group.id, target.groupId))
+        : [...context.access.personal, ...context.access.audiences].find(policy => samePermissionPolicyTarget(policy.target, target));
+    if (target.kind === 'group' && !selected) throw new APIError('Group not found', {}, 404);
+    const decisions = selected?.decisions ?? [];
+
+    // Active local values remain distinct from effective authority; retained cells stay in the comparison owner.
+    return {target: {...target}, exists: !!selected, cells: readCurrentPermissionDecisions(context.resource.resourceType, decisions),
+        editToken: permissionPolicyComparison(context.resource, context.session, target, decisions, !!selected)};
+}
+
+/** Prepare common normalized Access presentation on one current Session/Profile/root administration transaction.
+ * AD inspection reveals all local policies but never a Group roster or upstream source identities. Per-cell controls
+ * consume the same current Use/delegation rule as Save; neither presentation nor tokens authorize later writes. */
+export function readPermissionAccessEditor(resource: PermissionResourceReference,
+    session: SessionLike): Promise<NormalizedPermissionAccessEditorContract> {
+    return withPermissionAdministration(resource, session, [], async (manager, context) => {
+        if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Permission inspection not allowed', {}, 403);
+        const profileIds = context.access.personal.map(policy => {
+            if (policy.target.kind !== 'personal') throw new APIError('Permission source incomplete', {}, 503);
+            return policy.target.profileId;
+        });
+        const expected = new Set(profileIds.map(uuidKey));
+        const names = new Map<string, string>();
+        for (const profile of await getProfilesByIds([...expected], manager)) {
+            const key = uuidKey(profile.id);
+            if (!expected.has(key) || names.has(key)) throw new APIError('Permission source incomplete', {}, 503);
+            names.set(key, profile.name);
+        }
+        if (names.size !== expected.size) throw new APIError('Permission source incomplete', {}, 503);
+
+        // Catalogue labels and editability are server presentation. Capability keys remain symbolic wire strings.
+        const pairs = getPermissionPairs(context.resource.resourceType).map(pair => ({...pair,
+            label: getPermissionCapability(pair.capability).label,
+            help: getPermissionCapability(pair.capability).help,
+            editable: permissionCellsAllowed(context.authority, [pair])}));
+        const policies: NormalizedPermissionAccessEditorContract['policies'] = [];
+        const append = (target: PermissionPolicyTarget, name: string | null, memberCount: number | null) => {
+            const baseline = policyEditBaseline(context, target);
+            policies.push({baseline: {...baseline, cells: [...baseline.cells]}, name, memberCount});
+        };
+
+        // Missing audience rows display Inherit without creating a stored header. Existing personal identities remain exact.
+        for (const audience of PERMISSION_AUDIENCES) append({kind: 'audience', audience}, null, null);
+        for (const profileId of profileIds) append({kind: 'personal', profileId}, names.get(uuidKey(profileId))!, null);
+        for (const group of context.access.groups) {
+            append({kind: 'group', groupId: group.id}, group.name, new Set(group.memberProfileIds.map(uuidKey)).size);
+        }
+        return {resource: {...context.resource}, pairs, policies,
+            maintenance: {personalEntries: positiveMaintenanceBasis(context.authority),
+                createGroup: qualifiesPermissionMaintenance(context.authority, [])},
+            effective: context.authority.map(result => ({capability: result.capability,
+                responsibility: result.responsibility, value: result.effectiveValue}))};
+    });
 }
 
 /**
@@ -324,16 +403,46 @@ export function readPermissionGroupEdit(resource: PermissionResourceReference, g
      * with the Group token; no upstream Group provenance or member lookup outside this snapshot is introduced.
      */
     async function readBaseline(_manager: EntityManager, context: PermissionAdministrationContext): Promise<PermissionGroupEditBaseline> {
-        if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Group maintenance not allowed', {}, 403);
-        const group = context.access.groups.find(candidate => sameUuid(candidate.id, selectedId));
-        if (!group) throw new APIError('Group not found', {}, 404);
-        if (!qualifiesPermissionMaintenance(context.authority, readCurrentPermissionDecisions(context.resource.resourceType, group.decisions))) {
-            throw new APIError('Group maintenance not allowed', {}, 403);
-        }
-        return {...group, memberProfileIds: [...group.memberProfileIds], decisions: group.decisions.map(cell => ({...cell})),
-            editToken: permissionGroupComparison(context.resource, context.session, group)};
+        return groupEditBaseline(context, selectedId);
     }
     return withPermissionAdministration(resource, session, [], readBaseline);
+}
+
+/** Share the actual carried-policy qualification and whole-Group baseline between private and browser consumers. */
+function groupEditBaseline(context: PermissionAdministrationContext, groupId: string): PermissionGroupEditBaseline {
+    if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Group maintenance not allowed', {}, 403);
+    const group = context.access.groups.find(candidate => sameUuid(candidate.id, groupId));
+    if (!group) throw new APIError('Group not found', {}, 404);
+    if (!qualifiesPermissionMaintenance(context.authority, readCurrentPermissionDecisions(context.resource.resourceType, group.decisions))) {
+        throw new APIError('Group maintenance not allowed', {}, 403);
+    }
+    return {...group, memberProfileIds: [...group.memberProfileIds], decisions: group.decisions.map(cell => ({...cell})),
+        editToken: permissionGroupComparison(context.resource, context.session, group)};
+}
+
+/** Read only this qualified Group's direct names on the same held manager; a count-only inventory is never an empty roster. */
+export function readPermissionGroupEditor(resource: PermissionResourceReference, groupId: string,
+    session: SessionLike): Promise<NormalizedPermissionGroupEditorContract> {
+    if (!isUuidIdentity(groupId)) throw new TypeError('Group UUID is required');
+    const selected = uuidKey(groupId);
+    return withPermissionAdministration(resource, session, [], async (manager, context) => {
+        const baseline = groupEditBaseline(context, selected);
+        if (baseline.memberProfileIds.some(id => !isUuidIdentity(id))) throw new APIError('Permission source incomplete', {}, 503);
+        const expected = new Set(baseline.memberProfileIds.map(uuidKey));
+        const members = await getProfilesByIds([...expected], manager);
+        const returned = new Set<string>();
+
+        // Missing, repeated or extraneous source identities refuse the complete roster rather than silently shorten it.
+        for (const member of members) {
+            const key = uuidKey(member.id);
+            if (!expected.has(key) || returned.has(key)) throw new APIError('Permission source incomplete', {}, 503);
+            returned.add(key);
+        }
+        if (returned.size !== expected.size) throw new APIError('Permission source incomplete', {}, 503);
+        return {groupId: baseline.id, name: baseline.name, members: members.map(member => ({id: member.id, name: member.name})),
+            cells: [...readCurrentPermissionDecisions(context.resource.resourceType, baseline.decisions)], editToken: baseline.editToken,
+            policyEditToken: permissionPolicyComparison(context.resource, context.session, {kind: 'group', groupId: baseline.id}, baseline.decisions, true)};
+    });
 }
 
 /**

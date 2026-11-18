@@ -8,6 +8,7 @@
 
 import type {ApiOperationMap} from '../shared/ApiSchemas';
 import type {SessionLike} from './PermissionTypes';
+import type {FrontendSessionIdentityEvidence} from './IdentityTypes';
 
 import type {Request} from 'express';
 import type {EntityType} from '../shared/UtilityTypes';
@@ -21,6 +22,14 @@ import type {ApiBodyNormalizer, ApiSuccessStatus, ApiResponseBody} from '../shar
  */
 export interface ApiActor extends SessionLike {
     context: string | null;
+}
+
+/** Immutable request-generation evidence captured before waiting; recognition includes non-identity Session state. */
+export interface ApiSessionAdmissionEvidence {
+    readonly sessionId: string;
+    readonly identity: FrontendSessionIdentityEvidence;
+    readonly recognized: boolean;
+    readonly cookiePresent: boolean;
 }
 
 

@@ -22,7 +22,27 @@ import {getLockedListAssignment} from '../../modules/database/services/ListServi
 import {ApiProblem} from '../../modules/api/errors';
 import type {EntityManager} from 'typeorm';
 import type {PermView, SessionLike} from '../../../types/server/PermissionTypes';
+import type {PermissionListMetadataBaseline} from '../../../types/server/ListTypes';
+import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
+import type {BasicEntityPropertyPatch} from '../../../types/server/EntityTypes';
 import {listItemPermissions} from './authority';
+import {normalizeListMetadataPatch} from '../entity/properties';
+import {contractValidator} from '../../modules/api/contracts';
+import {savePermissionListMetadata} from '../../modules/lists/metadata';
+
+/**
+ * Prepare the existing metadata transport normalization before staged normalized field admission.
+ * Preserve omitted/cleared fields and title trimming, reject the closed generated shape, then delegate
+ * current authority/comparison and atomic persistence to the existing list metadata business owner.
+ * Optional response preparation stays inside that operation rather than re-reading after commit.
+ */
+export function patchPermissionListMetadata(type: ListType, id: string, body: unknown,
+    editToken: string | undefined, session: SessionLike,
+    prepare?: ApiCommandPreparation<PermissionListMetadataBaseline>): Promise<PermissionListMetadataBaseline> {
+    const patch = normalizeListMetadataPatch(body);
+    if (!contractValidator('BasicEntityMetadataPatch')(patch)) throw new ApiProblem('VALIDATION_FAILED');
+    return savePermissionListMetadata(type, id, patch as BasicEntityPropertyPatch, editToken, session, prepare);
+}
 
 /**
  * Apply a sparse versioned item patch inside the feature's already held root transaction. Lock/load itemId and
@@ -113,19 +133,6 @@ export async function reorderListItems<Type extends ListType, Patch extends obje
          */
         (item, position) => ({itemId: item.id, position})), manager);
     return {changed};
-}
-
-/**
- * Apply the existing decimal-pattern and safe-integer checks before the caller opens its root transaction.
- * Require a nonzero decimal string ending at the actual end of input and a safe integer from Number(assignmentId);
- * zero, signs, decimals, leading zeroes, trailing line terminators and unsafe values fail with VALIDATION_FAILED.
- * These checks load no membership, prove
- * no parent scope and confer no removal authority; those checks occur in the held removal operation.
- */
-export function requireListAssignmentHandle(assignmentId: string): void {
-
-    // Apply the existing pattern and safe-integer conversion before querying a membership or taking a root lock.
-    if (!/^[1-9][0-9]*(?![\s\S])/.test(assignmentId) || !Number.isSafeInteger(Number(assignmentId))) throw new ApiProblem('VALIDATION_FAILED');
 }
 
 /**

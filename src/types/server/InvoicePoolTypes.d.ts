@@ -23,7 +23,8 @@
  * browser download authority. These declarations perform no arithmetic, persistence, delivery or filesystem mutation.
  */
 
-import type {FinanceCalculationContract, FinanceShareStatusContract, FinanceSubmissionStateContract, FinancePoolStatusContract, FinancePoolDistributionContract, FinanceInvoiceStatusContract, ProblemContract} from '../shared/ApiSchemas';
+import type {FinanceCalculationContract, FinanceShareStatusContract, FinanceSubmissionStateContract, FinancePoolStatusContract, FinancePoolDistributionContract, FinanceInvoiceStatusContract, ProblemContract,
+    FinanceShareNoticeContract, NormalizedPermissionReviewFinancialComponentContract} from '../shared/ApiSchemas';
 import type {FinanceInvoiceReviewAction, FinanceCalculationSection, FinanceCalculationMetric, FinanceCalculationFormula, FinanceCalculationTerm} from '../shared/FinanceTypes';
 import type {EventInvoicePool} from '../../backend/modules/database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
@@ -199,6 +200,12 @@ export interface InvoicePoolCalculationSnapshot {
     settledRegistrationIds?: number[];
 }
 
+/** Minimal current registration/name read used only to select finance-owned counterpart display names. */
+export interface InvoiceParticipantName {
+    readonly id: number;
+    readonly name: string | null;
+}
+
 /** Applied coverage uses saved registration pairs rather than mutable database takeover row identifiers. */
 export interface InvoiceAppliedTakeover {
     payerRegistrationId: number;
@@ -221,7 +228,7 @@ export interface InvoiceSettledShareImpact {
 }
 
 /** Compact state and its full explanation are formatted once for views, emails, and exports. */
-export interface InvoiceSettledShareNoticePresentation {label: string; description: string}
+export type InvoiceSettledShareNoticePresentation = FinanceShareNoticeContract;
 
 /** The existing organizer or participant wording context for signed balance presentation. */
 export type InvoiceBalanceAudience = 'organizer' | 'participant';
@@ -338,10 +345,8 @@ export type InvoiceFinancialKey = 'baseShareAmount' | 'extraAmount' | 'invoiceCr
 export interface InvoiceFinancialColumn {key: InvoiceFinancialKey; label: string}
 
 /** One labeled signed amount drawn from a share component or preserved adjustment category. */
-export interface InvoiceFinancialComponent {
+export interface InvoiceFinancialComponent extends Omit<NormalizedPermissionReviewFinancialComponentContract, 'key'> {
     key: InvoiceFinancialKey | keyof InvoiceAdjustmentTotals;
-    label: string;
-    amount: number;
 }
 
 /** The presenter accepts persisted numeric shares and the existing decimal-string preview contract. */

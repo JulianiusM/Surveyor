@@ -11,7 +11,7 @@
  */
 
 import {randomUUID} from 'node:crypto';
-import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {PermissionCell, PermissionResourceReference, PermissionPolicyMutation} from '../../src/types/server/PermissionTypes';
 
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -22,15 +22,26 @@ import {
     PermissionPersonalPolicy,
 } from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
+import * as entityAdminService from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {
     readPermissionAccess, withLockedPermissionWrite,
 } from '../../src/backend/modules/database/services/EntityAdminService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
-import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {createPermissionGroup, writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionGroupEdit, readPermissionPolicyEdit} from '../../src/backend/modules/permissions/management/administration';
 import {savePermissionAdministration} from '../../src/backend/modules/permissions/management/commands';
-import {readPermissionAssociation} from '../../src/backend/modules/event/linkage';
+import {
+    changePermissionAssociation, readPermissionAssociation, readPermissionInheritance, replacePermissionInheritance,
+} from '../../src/backend/modules/event/linkage';
+import {readPermissionListMetadata, savePermissionListMetadata} from '../../src/backend/modules/lists/metadata';
+import {createPermissionListItem, deletePermissionListItem} from '../../src/backend/modules/lists/management/itemCommands';
+import {setPermissionListSelfAssignment} from '../../src/backend/modules/lists/management/commands';
+import {
+    copyManagedPermissionLink, createManagedPermissionLink, discontinueManagedPermissionLink,
+    editManagedPermissionLink, listManagedPermissionLinks,
+} from '../../src/backend/modules/permissions/management/links';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -127,6 +138,82 @@ describe('guarded normalized permission administration', () => {
          * No additional reset, cancellation or retry is introduced during teardown.
          */
         async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+
+    /**
+     * Keep ordinary command admission independent from unrelated canonical Access inspection.
+     * Use a valid nonmember Group first and monitor the actual full-corpus reader without replacing its
+     * result. Exercise each ordinary composition owner, then corrupt only that unused canonical record:
+     * applicable compiled authority still admits commands while genuine Access refuses its full corpus.
+     * Finally damage an applicable compiled frame and require refusal without a partial business write.
+     */
+    it.each(['packing', 'drivers'] as const)('separates %s ordinary authority from full Access validation', type =>
+        withIntegrationDatabaseFixture(async () => {
+            const [owner, manager] = actors;
+            const root = await getRootRepository(AppDataSource.manager, type).save({id: randomUUID(), owner: {id: owner.id}, title: 'Independent ordinary actions'});
+            const resource: PermissionResourceReference = {resourceType: type, resourceId: root.id};
+            const session = actor(manager);
+            await grant(resource, manager, [reading, sharing,
+                {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+                {capability: 'items.add', responsibility: 'use', value: 'allow'},
+                {capability: 'items.remove', responsibility: 'use', value: 'allow'},
+                {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+                {capability: 'connections.read', responsibility: 'use', value: 'allow'},
+                {capability: 'connections.manage', responsibility: 'use', value: 'allow'}]);
+            const group = await withLockedPermissionWrite(resource, [], transaction =>
+                createPermissionGroup(transaction, resource, 'Unrelated nonmember Group'));
+            const event = await getRootRepository(AppDataSource.manager, 'event').save({id: randomUUID(), owner: {id: manager.id},
+                title: 'Actual destination', startDate: '2027-06-01', endDate: '2027-06-03'});
+            const fullAccess = vi.spyOn(entityAdminService, 'readCurrentPermissionAccess');
+            try {
+
+                // Real metadata, item and self-assignment writers use no full canonical corpus under a valid unused Group.
+                const metadata = await readPermissionListMetadata(type, root.id, session);
+                expect((await savePermissionListMetadata(type, root.id, {title: 'Saved without unrelated inspection'}, metadata.editToken, session)).values.title)
+                    .toBe('Saved without unrelated inspection');
+                const item = await createPermissionListItem(type, root.id, {title: 'Actual item', description: null, maxAssignees: 5,
+                    ...(type === 'packing' ? {requiredByAll: false} : {})}, session);
+                expect((await setPermissionListSelfAssignment(type, root.id, item.id, true, session)).selfAssigned).toBe(true);
+                expect((await setPermissionListSelfAssignment(type, root.id, item.id, false, session)).selfAssigned).toBe(false);
+                expect(await deletePermissionListItem(type, root.id, item.id, session)).toEqual({changed: true});
+
+                // Creation, listing, Copy, metadata editing and discontinuation retain their actual full-offer qualification.
+                const input = {resource, session};
+                const link = await createManagedPermissionLink({...input, pairs: [reading]});
+                expect((await listManagedPermissionLinks(input)).links).toEqual([link]);
+                expect(await copyManagedPermissionLink({...input, linkId: link.id})).toMatch(/^[0-9a-f]{64}$/);
+                const edited = await editManagedPermissionLink({...input, linkId: link.id, editToken: link.editToken, remainingUses: 2});
+                expect((await discontinueManagedPermissionLink({...input, linkId: link.id, editToken: edited.editToken})).revoked).toBe(true);
+
+                // Standalone connection and optional-selection entries compose only actual held acceptance rows.
+                const association = await readPermissionAssociation(resource, session);
+                expect((await readPermissionInheritance(resource, session)).optionalPairs).toEqual([]);
+                await changePermissionAssociation(resource,
+                    {eventId: event.id, expectedEventId: null, editToken: association.editToken}, session);
+                const inherited = await readPermissionInheritance(resource, session);
+                expect(await replacePermissionInheritance(resource, {optionalPairs: [], editToken: inherited.editToken}, session)).toEqual({changed: false});
+                expect(fullAccess).not.toHaveBeenCalled();
+
+                // A defensive corrupt-canonical witness cannot add an unrelated prerequisite to otherwise valid operations.
+                await AppDataSource.getRepository(PermissionGroup).update(group.id, {policyData: {canonical: {version: 1,
+                    cells: [['resource.read', 'use', 'allow'], ['resource.read', 'use', 'deny']]}}});
+                expect((await readPermissionListMetadata(type, root.id, session)).values.title).toBe('Saved without unrelated inspection');
+                expect(await copyManagedPermissionLink({...input, linkId: link.id})).toMatch(/^[0-9a-f]{64}$/);
+                expect((await readPermissionAssociation(resource, session)).connection.event?.id).toBe(event.id);
+                expect(fullAccess).not.toHaveBeenCalled();
+                await expect(readPermissionPolicyEdit(resource, {kind: 'audience', audience: 'profile'}, session)).rejects.toMatchObject({status: 503});
+                expect(fullAccess).toHaveBeenCalledOnce();
+
+                // Applicable malformed compiled authority still refuses the whole ordinary write; no canonical fallback is installed.
+                const baseline = await readPermissionListMetadata(type, root.id, session);
+                await AppDataSource.getRepository(PermissionPersonalPolicy).update({...resource, profile: {id: manager.id}},
+                    {policyData: {layout: 'unsupported-applicable-layout'}});
+                await expect(savePermissionListMetadata(type, root.id, {title: 'Must not persist'}, baseline.editToken, session))
+                    .rejects.toMatchObject({status: 503});
+                expect((await getRootRepository(AppDataSource.manager, type).findOneByOrFail({id: root.id})).title).toBe('Saved without unrelated inspection');
+            } finally {
+                fullAccess.mockRestore();
+            }
+        })());
 
     /**
      * Create a personal header with independent carried decisions and require full removal qualification.

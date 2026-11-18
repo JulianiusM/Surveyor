@@ -43,17 +43,22 @@ import type {
     EventSettingsContract,
     EventViewContract,
     MutationResultContract,
+    NormalizedPermissionChangeReviewContract,
+    NormalizedPermissionReviewAcknowledgementContract,
     PermissionDefaultsPatchContract,
 } from '../../types/shared/ApiSchemas';
 import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
 
 import type {SaveOpts, PermissionCleanupAdmission, PermBundle, PermView, SessionLike} from '../../types/server/PermissionTypes';
 import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
-import {projectEventOrdinaryFacts, projectEventRegistration, presentEventView, presentEventParticipants} from '../modules/event/reading/presentation';
-import type {EventChildType, EventManagementAction, EventMethod, EventSettingsContext} from '../../types/server/EventTypes';
+import {projectEventOrdinaryFacts, projectEventRegistration, projectEventDuplicateFields, presentEventView,
+    presentEventParticipants} from '../modules/event/reading/presentation';
+import type {EventChildType, EventManagementAction, EventMethod, EventRegistrationReviewCommand,
+    EventSettingsContext} from '../../types/server/EventTypes';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 
 import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, defaultPermissionValues, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
-import { getEntityPropertyPresentation, basicEntityPropertyRules } from './entity/properties';
+import { getEntityPropertyPresentation } from './entity/properties';
 
 import {eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields} from '../modules/permissions/legacy/declarations';
 import {can, evaluateSubject, isOwner} from '../modules/permissions/legacy/evaluation';
@@ -61,12 +66,14 @@ import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
 import {
     registerAttendance as registerEventAttendance, cancelRegistration, updateRegistrationDates,
     eventCapacityReached, listDeadlineBypassLinks, createDeadlineBypassLink, revokeDeadlineBypassLink,
+    reviewEventRegistration, saveReviewedEventRegistration,
 } from '../modules/event/participation/registration';
-import {saveEventProperties} from '../modules/event/linkage';
+import {normalizeEventPropertyAliases, prepareEventProperties, saveEventProperties} from '../modules/event/linkage';
 
 import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 import {comparisonToken, requireFieldComparison} from '../modules/api/transport';
+import {contractValidator} from '../modules/api/contracts';
 import {
     archiveEntity, classifyArchiveCommandError, getArchivePresentations, getArchiveView, restoreEntity,
     setAutomaticArchival,
@@ -99,17 +106,18 @@ import {ApiProblem} from '../modules/api/errors';
 import {APIError} from '../modules/lib/errors';
 import {ValidationError} from '../modules/lib/errors';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/files/fileCommons';
+import {rootHeaderToken} from '../modules/entityHeader';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {projectEventParticipants, getResource} from '../modules/lib/util';
 import {convertToSingleList, getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
-import {rewriteISOToZone, validateCalendarDate} from '../modules/lib/calendar';
+import {rewriteISOToZone} from '../modules/lib/calendar';
 import {uuidKey} from '../../common/lib/uuid';
 import {projectEntityCard} from '../modules/lib/presentation/entityCards';
 import {summarizeEventParticipants} from '../modules/event/participation/participants';
 import {requireSessionProfileId} from '../modules/lib/identity/session';
 
 
-import type {ApiResponsePreparer} from '../../types/shared/ApiTypes';
+import type {ApiCommandPreparation, ApiResponsePreparer} from '../../types/shared/ApiTypes';
 import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 import type {EntityBase} from '../../types/server/UserTypes';
 import {WithRequired} from '../../types/shared/UtilityTypes';
@@ -121,26 +129,6 @@ const CREATE_TEMPLATE = 'event/event-create';
  * Page/method admission and each child's lifecycle grants remain separate checks. */
 function mayReadEventChildren(registration: EventRegistration | null, managesAssignments: boolean): boolean {
     return Boolean(registration || managesAssignments);
-}
-
-/** Identify only authored Event property rejections from the existing validator.
- * Controller prose, submitted values and validation rules stay with their owner;
- * versioned adapters receive a finite reason for an already rejected request. */
-function eventPropertyRejectionCause(error: Joi.ValidationError): string | undefined {
-
-    // Generated structural validation precedes this shared validation boundary, but
-    // calendar semantics, trim checks and string lengths still apply here.
-    const detail = error.details[0];
-    switch (detail?.path[0]) {
-        case 'title': return 'EVENT_TITLE_INVALID';
-        case 'startDate':
-        case 'endDate': return 'EVENT_CALENDAR_DATE_INVALID';
-        case 'maxParticipants': return 'EVENT_PARTICIPANT_LIMIT_INVALID';
-        case 'description': return detail.type === 'string.max' ? 'EVENT_DESCRIPTION_TOO_LONG' : undefined;
-        case 'location': return detail.type === 'string.max' ? 'EVENT_LOCATION_TOO_LONG' : undefined;
-        case 'deadlineTz': return 'EVENT_TIMEZONE_INVALID';
-        default: return undefined;
-    }
 }
 
 /** Validate the legacy creation form and its lexical date range, then normalize
@@ -207,16 +195,29 @@ export function preprocessCreate(body: any): WithRequired<Partial<Event>, 'title
     };
 }
 
-/** Create the supplied normalized Event through DBAL's fresh transaction and return its committed generated ID.
- * Callers retain account admission, image ownership and separately committed default-permission work. */
-export async function createEntity(ownerId: string, eventData: WithRequired<Partial<Event>, "title" | "startDate" | "endDate">) {
-    return await eventService.createEventTx(ownerId, eventData);
+/** Insert the normalized Event with its route's own transaction by default or join the prepared creation manager. */
+export async function createEntity(ownerId: string, eventData: WithRequired<Partial<Event>, "title" | "startDate" | "endDate">,
+    manager?: EntityManager, id?: string) {
+    return await eventService.createEventTx(ownerId, eventData, manager, id);
 }
 
 /** Persist requested default permissions after direct/versioned Event creation has committed.
  * Keep the declared input encoding; a later failure cannot establish that the already created Event is absent. */
 export async function afterCreateItems(id: string, data: any, inputFormat?: NonNullable<SaveOpts['inputFormat']>) {
     await saveDefaultPermsFromBody(ENTITIES.EVENT, id, data._body, {inputFormat});
+}
+
+/** Parse the common typed Event fields through the existing cross-field validation and header-path representation. */
+export function prepareEventCreationInput(body: Omit<EventCreateInputContract, 'defaultPermissions'>,
+    headerPath?: string): ReturnType<typeof preprocessCreate> {
+
+    // JSON booleans and nullable controls select the same native form values in both creation entries.
+    const formBody = {...body, maxParticipants: body.maxParticipants ?? '',
+        requireDietaryInfo: body.requireDietaryInfo ? 'on' : '', allowDietComment: body.allowDietComment ? 'on' : '',
+        allowRegDateUpdatesAfterDeadline: body.allowRegDateUpdatesAfterDeadline ? 'on' : '',
+        allowRegCancelationAfterDeadline: body.allowRegCancelationAfterDeadline ? 'on' : '',
+        allowRegDietUpdateAfterDeadline: body.allowRegDietUpdateAfterDeadline ? 'on' : ''};
+    return {...preprocessCreate(formBody), ...(headerPath === undefined ? {} : {headerImg: path.relative(process.cwd(), headerPath)})};
 }
 
 /**
@@ -229,17 +230,9 @@ export async function createEvent(body: EventCreateInputContract, file: Express.
     requireEventCreation(session);
     let parsed: ReturnType<typeof preprocessCreate>;
     try {
-
-        // JSON booleans and nullable controls select the same form values.
-        // The form parser remains the single owner of cross-field validation.
-        const formBody = {...body, maxParticipants: body.maxParticipants ?? '',
-            requireDietaryInfo: body.requireDietaryInfo ? 'on' : '', allowDietComment: body.allowDietComment ? 'on' : '',
-            allowRegDateUpdatesAfterDeadline: body.allowRegDateUpdatesAfterDeadline ? 'on' : '',
-            allowRegCancelationAfterDeadline: body.allowRegCancelationAfterDeadline ? 'on' : '',
-            allowRegDietUpdateAfterDeadline: body.allowRegDietUpdateAfterDeadline ? 'on' : ''};
-        delete (formBody as Partial<typeof formBody>).defaultPermissions;
         checkNewImage(file);
-        parsed = preprocessCreate(formBody);
+        const {defaultPermissions: _defaultPermissions, ...fields} = body;
+        parsed = prepareEventCreationInput(fields, file?.path);
     } catch (error) {
 
         // No creation has started. This upload cannot be referenced by an Event.
@@ -247,8 +240,7 @@ export async function createEvent(body: EventCreateInputContract, file: Express.
         throw error;
     }
 
-    const data = {...parsed, ...(file ? {headerImg: path.relative(process.cwd(), file.path)} : {}),
-        _body: {defaultPerms: body.defaultPermissions}};
+    const data = {...parsed, _body: {defaultPerms: body.defaultPermissions}};
     try {
 
         // Preserve the inherited order and partial outcomes; no new encompassing
@@ -355,55 +347,15 @@ export async function registerAttendance(event: Event, body: any, req: EventSett
  * transaction so reviewed comparison and final result preparation share that lock. */
 export async function updateEventSettings(event: Event, body: any, permData?: Pick<PermBundle, 'entity'>, manager?: EntityManager) {
     if (!event) throw new APIError('Event not found', {}, 404);
-    const normalizedBody = {...body};
-
-    // Retain the old date aliases at this request boundary only. The shared permission
-    // policy and persistence see one canonical field name for each editable property.
-    if (normalizedBody.startDate === undefined && normalizedBody.start !== undefined) normalizedBody.startDate = normalizedBody.start;
-    if (normalizedBody.endDate === undefined && normalizedBody.end !== undefined) normalizedBody.endDate = normalizedBody.end;
-    delete normalizedBody.start;
-    delete normalizedBody.end;
+    const normalizedBody = normalizeEventPropertyAliases(body);
     if (!permData) throw new APIError('Not allowed', {}, 403);
     assertEditableEntityFields('event', normalizedBody, permData.entity);
 
-    // Validate the sparse admitted field set before translating request names and
-    // optional empty values into a storage patch; locked linkage checks follow.
-    const checkbox = Joi.boolean().truthy('on').falsy('off', '');
-    const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom(validateCalendarDate);
-    const schema = Joi.object({
-        ...basicEntityPropertyRules(),
-        startDate: date, endDate: date,
-        location: Joi.string().max(255).allow('', null),
-        bindingDeadline: Joi.string().allow('', null),
-        allowRegDateUpdatesAfterDeadline: checkbox,
-        allowRegCancelationAfterDeadline: checkbox,
-        requireDietaryInfo: checkbox,
-        allowDietComment: checkbox,
-        allowRegDietUpdateAfterDeadline: checkbox,
-        maxParticipants: Joi.number().integer().positive().allow('', null),
-        deadlineTz: Joi.string().max(255).allow(''),
-    }).min(1).unknown(false);
-    const {error, value} = schema.validate(normalizedBody, {abortEarly: false});
-    if (error) throw new APIError(error.message, {}, 400, {cause: eventPropertyRejectionCause(error)});
-
-    // Preserve omitted fields, normalize explicit empty values, and validate a
-    // supplied timezone before the shared date/deadline owner merges current context.
-    const patch: Partial<Event> = {};
-    for (const field of ['title', 'description', 'startDate', 'endDate', 'location',
-        'allowRegDateUpdatesAfterDeadline', 'allowRegCancelationAfterDeadline',
-        'requireDietaryInfo', 'allowDietComment', 'allowRegDietUpdateAfterDeadline'] as const) {
-        if (value[field] !== undefined) Object.assign(patch, {[field]: value[field] === '' ? null : value[field]});
-    }
-    if (value.maxParticipants !== undefined) patch.maxParticipants = value.maxParticipants || null;
-    if (value.deadlineTz !== undefined) {
-        try { new Intl.DateTimeFormat('en', {timeZone: value.deadlineTz || 'UTC'}); }
-        catch { throw new APIError('Invalid time zone.', {}, 400, {cause: 'EVENT_TIMEZONE_INVALID'}); }
-        patch.timezone = value.deadlineTz || null;
-    }
+    const {patch, dates} = prepareEventProperties(normalizedBody);
 
     // Domain date/deadline decisions retain the current locked context and the
     // supplied-or-standalone transaction choice in the shared feature owner.
-    await saveEventProperties(event.id, patch, value, manager);
+    await saveEventProperties(event.id, patch, dates, manager);
     return 'Event updated';
 }
 
@@ -539,17 +491,7 @@ export async function readEventDuplicate(id: string, session: SessionLike): Prom
             if (!mayPerformEventMethod(await eventPermissions(event, session, manager), 'duplicate')) throw new ApiProblem('FORBIDDEN');
 
             // Source attendance, invoices, images and archival state never become new-event input.
-            return {values: {title: event.title, description: event.description ?? '',
-                    startDate: event.startDate, endDate: event.endDate, location: event.location ?? '',
-
-                    // Retain the established empty copied deadline rather than promoting
-                    // the source timestamp into a new Event's local-time deadline.
-                    bindingDeadline: '', deadlineTz: event.timezone || 'UTC',
-                    maxParticipants: event.maxParticipants || null, requireDietaryInfo: Boolean(event.requireDietaryInfo),
-                    allowDietComment: Boolean(event.allowDietComment),
-                    allowRegDateUpdatesAfterDeadline: Boolean(event.allowRegDateUpdatesAfterDeadline),
-                    allowRegCancelationAfterDeadline: Boolean(event.allowRegCancelationAfterDeadline),
-                    allowRegDietUpdateAfterDeadline: Boolean(event.allowRegDietUpdateAfterDeadline),
+            return {values: {...projectEventDuplicateFields(event), description: event.description ?? '',
                     defaultPermissions: completeDefaults(await adminService.getDefaultPerms('event', id, manager))}, formContext: eventFormContext()};
         });
 }
@@ -693,6 +635,45 @@ export async function cancelEventRegistration(id: string, session: SessionLike) 
     // the shared operation still rejects a closed deadline before its scoped delete.
     await cancelRegistration(event, session);
     return {changed: true};
+}
+
+/** Admit the finite review command through the existing registration input and numeric ID grammars. */
+function validateRegistrationReviewCommand(command: EventRegistrationReviewCommand): void {
+    switch (command?.kind) {
+        case 'save':
+            if (contractValidator('EventRegistrationInput')(command.input)) return;
+            break;
+        case 'cancel':
+            return;
+        case 'remove':
+            if (contractValidator('DecimalId')(command.registrationId)) return;
+            break;
+    }
+    throw new ApiProblem('VALIDATION_FAILED');
+}
+
+/** Prepare the Event source transition and deliver only the common generated consequence report. */
+export async function reviewPreparedEventRegistrationChange(id: string, admission: ApiSessionAdmissionEvidence,
+    command: EventRegistrationReviewCommand, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    validateRegistrationReviewCommand(command);
+    const report = await reviewEventRegistration(id, admission, command, locale);
+    if (!contractValidator('NormalizedPermissionChangeReview')(report)) throw new Error('Invalid prepared registration review');
+    return report;
+}
+
+/** Revalidate current review evidence, then prepare the checked receipt on the original registration transaction. */
+export async function savePreparedEventRegistrationChange(id: string, admission: ApiSessionAdmissionEvidence,
+    command: EventRegistrationReviewCommand, acknowledgement?: NormalizedPermissionReviewAcknowledgementContract,
+    locale?: string, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    validateRegistrationReviewCommand(command);
+    if (!acknowledgement?.reviewToken) throw new ApiProblem('PRECONDITION_REQUIRED');
+    if (!contractValidator('NormalizedPermissionReviewAcknowledgement')(acknowledgement) || acknowledgement.prospectiveGroupIds.length) {
+        throw new ApiProblem('PRECONDITION_FAILED');
+    }
+    return saveReviewedEventRegistration(id, admission, command, acknowledgement.reviewToken, locale, result => {
+        if (!contractValidator('MutationResult')(result)) throw new Error('Invalid prepared registration response');
+        prepare?.(result);
+    });
 }
 
 /** Authorize a named Event method without disclosing its protected operation data first. */
@@ -934,7 +915,7 @@ export async function searchEventProfiles(id: string, query: string, session: Se
 /** Method-only image writers receive a reference hash without protected image bytes. */
 export async function readEventHeaderBaseline(id: string, session: SessionLike): Promise<EntityHeaderBaselineContract> {
     const event = await requireEventMethod(id, session, 'editHeader');
-    return {editToken: comparisonToken('event-settings', uuidKey(event.id), session, {header: event.headerImg ?? null})};
+    return {editToken: rootHeaderToken('event', event.id, event.headerImg, session)};
 }
 
 /** Shared image replacement owns validation and cleanup; the adapter owns grants/comparison under its lock. */
@@ -947,7 +928,7 @@ export async function setEventHeader(id: string, file: Express.Multer.File | und
             /** Compare the current header under its field grant before saving the selected reference on this manager. */
             async function saveHeader(manager, event, permissions) {
                 if (!mayPerformEventMethod(permissions, 'editHeader')) throw new ApiProblem('FORBIDDEN');
-                requireFieldComparison(token, comparisonToken('event-settings', uuidKey(event.id), session, {header: event.headerImg ?? null}), ['header']);
+                requireFieldComparison(token, rootHeaderToken('event', event.id, event.headerImg, session), ['header']);
                 await eventService.updateHeaderImage(event.id, path, manager);
                 return {previousImage: event.headerImg, changed: Boolean(file || event.headerImg)};
             });

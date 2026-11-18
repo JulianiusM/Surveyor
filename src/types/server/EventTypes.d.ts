@@ -28,9 +28,13 @@ import type {
     EventPickerOptionContract,
     EventPickerOptionsContract,
     EventPickerQueryContract,
+    EventRegistrationInputContract,
     EventViewContract,
+    NormalizedPermissionChangeReviewContract,
 } from '../shared/ApiSchemas';
 import type {SessionLike, PermView} from './PermissionTypes';
+import type {PermissionReadContext} from './PermissionTypes';
+import type {PermissionEventRegistrationChange} from './PermissionReviewTypes';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {EntityManager} from 'typeorm';
 
@@ -162,6 +166,39 @@ export type RegistrationLinkUseResult = {
     linkId?: string;
 };
 
+/** Qualified Event attendance values on the caller's held Event, pool and deadline-link transaction.
+ * The prior ID is the latest attendance used for admission. An optional deadline link includes only
+ * locked use evidence, omitting the bearer value. Persistence belongs to the Event registration owner. */
+export interface EventAttendanceSavePlan {
+    readonly eventId: string;
+    readonly profileId: string;
+    readonly priorRegistrationId: number | null;
+    readonly arrivalDate: string;
+    readonly departureDate: string;
+    readonly dietary: readonly DIETARY[];
+    readonly allergyNotes: string | null;
+    readonly dietComment: string | null;
+    readonly bindingDeadline: number | null;
+    readonly deadlinePassed: boolean;
+    readonly deadlineLink: {readonly id: string; readonly expiresAt: number | null;
+        readonly usedCount: number; readonly maxUses: number} | null;
+}
+
+/** Exact attendance removal scope. Own cancellation removes the Profile's matching rows;
+ * an organizer operation targets a single numeric registration within its Event. */
+export type EventRegistrationRemovalTarget = {readonly profileId: string} | {readonly registrationId: string | number};
+
+/** Captured initiating operation. Own cancellation always uses the active Profile; only organizer
+ * removal accepts a numeric target. Existing API schemas supply the input and DecimalId grammar. */
+export type EventRegistrationReviewCommand = {
+    readonly kind: 'save';
+    readonly input: EventRegistrationInputContract;
+} | {readonly kind: 'cancel'} | {readonly kind: 'remove'; readonly registrationId: string};
+
+/** Continue the exact attendance operation from its fresh held transaction and permitted consequence review. */
+export type EventRegistrationReviewAction<Result> = (manager: EntityManager, event: Event,
+    change: PermissionEventRegistrationChange, review: NormalizedPermissionChangeReviewContract) => Promise<Result>;
+
 /**
  * Sparse internal settings update understood by EventService.updateEventMeta after feature admission.
  * Omitted fields remain unchanged and nullable fields can be cleared; existing short deadline-policy names map
@@ -219,6 +256,33 @@ export interface EventPropertyDateInput {
     bindingDeadline?: string | null;
     deadlineTz?: string;
 }
+
+/** Existing Event property grammar normalized before its held current-date/deadline writer. */
+export interface EventPropertyPreparation {
+    readonly patch: Partial<Event>;
+    readonly dates: EventPropertyDateInput;
+}
+
+/** Finite ordinary Event editor; deadline, dietary and other separately owned settings are absent. */
+export type PermissionEventMetadataValues = Partial<Pick<Event,
+    'title' | 'description' | 'location' | 'startDate' | 'endDate' | 'maxParticipants'>>;
+
+/** Same-snapshot finite values and their actor/resource current-value evidence, without parent or roster context. */
+export interface PermissionEventMetadataBaseline {
+    readonly values: Readonly<PermissionEventMetadataValues>;
+    readonly editToken: string;
+}
+
+/** Actual held Event and fresh permission inputs for its finite editor projection. */
+export interface PermissionEventMetadataContext {
+    readonly event: Event;
+    readonly session: SessionLike;
+    readonly read: PermissionReadContext;
+}
+
+/** Finite editor work retained within its original Event transaction and current identity admission. */
+export type PermissionEventMetadataAction<Result> = (manager: EntityManager,
+    context: PermissionEventMetadataContext) => Promise<Result>;
 
 /** Canonical authored dietary-choice vocabulary shared with Event API consumers and persisted dietary rows. */
 export type DIETARY = EventDietaryChoiceContract;

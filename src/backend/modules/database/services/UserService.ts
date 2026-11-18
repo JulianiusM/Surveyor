@@ -2,7 +2,8 @@
  * Owns account/guest/Profile persistence, the transaction-bound Session store and bounded Overview reads.
  * Identity features supply validated values and policy; this DBAL preserves hash/token storage, source
  * relationships and existing transaction order. Reference scopes retain real owner/Profile locks,
- * never fabricated manager flags. Overview builders reuse feature membership and supplied prepared
+ * never fabricated manager flags. Retained-own discovery loads actual nonfinancial relationship graphs
+ * without page admission; feature owners validate and project them. Overview builders reuse feature membership and supplied prepared
  * permission relations before filtering/counting/paging; private placement creates no membership.
  */
 
@@ -26,7 +27,7 @@ import type {DatabaseManagerAction} from '../../../../types/server/UtilTypes';
  * limitations under the License.
  */
 
-import type {IdentitySessionAction, MigrationProfileAction, ProfileReferenceAction, Entity, OverviewCollection, OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure, OverviewSource, OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, OverviewPageCounts, ProfileReferenceLockState} from '../../../../types/server/UserTypes';
+import type {IdentitySessionAction, IdentitySessionTransactionEntry, MigrationProfileAction, ProfileReferenceAction, Entity, OverviewCollection, OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure, OverviewSource, OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, OverviewPageCounts, ProfileReferenceLockState} from '../../../../types/server/UserTypes';
 
 import bcrypt from 'bcryptjs';
 import {TypeormStore} from 'connect-typeorm';
@@ -37,6 +38,7 @@ import {
 import type {ArchiveReference, PersonalVisibility} from '../../../../types/server/ArchiveTypes';
 
 import {archiveKey} from '../../archive/policy';
+import {ENTITIES, isEntityType} from '../../../../common/lib/entityIdentity';
 import {convertEntity} from '../../lib/presentation/entityCards';
 import {generateUniqueToken} from '../../lib/util';
 import {generateUniqueId} from '../../lib/identity/generation';
@@ -53,18 +55,219 @@ import {sqlTextEqual} from '../utils/textComparison';
 import {getActivityParticipationQuery} from './ActivityService';
 import {getDriversParticipationQuery} from './DriverService';
 import {createManagedEntityQuery} from './EntityAdminService';
-import {addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository} from './EntityLifecycleService';
+import {addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository, readPermissionReviewRootScope} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import {getEventParticipationQuery} from './EventService';
 import {getPackingParticipationQuery} from './PackingService';
 import {getSurveyParticipationQuery} from './SurveyService';
 
-import type {PermissionOverviewDescriptionRow, PermissionOverviewRelations, PermissionQueryScope} from '../../../../types/server/PermissionTypes';
+import type {PermissionAudience, PermissionOverviewDescriptionRow, PermissionOverviewRelations, PermissionQueryScope, PermissionResourceReference} from '../../../../types/server/PermissionTypes';
+import type {PermissionReviewSubjectCandidates, PermissionReviewSubjectRow} from '../../../../types/server/PermissionReviewTypes';
 
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
+import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
 import {composedSubquery, rewriteQueryParameters} from './QueryCompositionService';
+import type {ProfileContributionSources, PermissionProfileCandidateSource} from '../../../../types/server/UserTypes';
+import {PackingAssignment} from '../entities/packing/PackingAssignment';
+import {DriversItem} from '../entities/drivers/DriversItem';
+import {ActivityAssignment} from '../entities/activity/ActivityAssignment';
+import {EventRegistration} from '../entities/event/EventRegistration';
+import {PackingItem} from '../entities/packing/PackingItem';
+import {DriversAssignment} from '../entities/drivers/DriversAssignment';
+import {ActivitySlot} from '../entities/activity/ActivitySlot';
+import {normalizePermissionResource, permissionResourceWhere} from './PermissionStorageService';
+import {PermissionStorageScopeError} from '../errors';
+
+/**
+ * Load actual nonfinancial Profile relationships on the caller's active snapshot, without Overview/Read filtering.
+ * Direct assignments retain their actual item/root links for feature validation. Drivers offers include
+ * owned empty offers; only an owner loads all its passengers, while a passenger loads their own row.
+ * Saved Activity roles and own dietary rows survive configuration changes. Optional Event identity only
+ * narrows actual containing roots. This DBAL returns private source facts, not a complete assessment,
+ * finance projection, notice recipient list or authority to disclose another Profile's records.
+ */
+export async function getProfileContributionSources(manager: EntityManager, profileId: string,
+    eventId?: string, references?: readonly PermissionResourceReference[]): Promise<ProfileContributionSources> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Contribution sources require an active snapshot');
+    const subject = canonicalUuid(profileId);
+    const event = eventId === undefined ? undefined : canonicalUuid(eventId);
+    const scope = references?.map(normalizePermissionResource);
+    if (scope && !scope.length) return {packing: [], drivers: [], activity: [], registrations: []};
+
+    // LEFT joins retain defective item/role/parent evidence for the feature's complete validation.
+    const packing = manager.getRepository(PackingAssignment).createQueryBuilder('assignment')
+        .leftJoinAndSelect('assignment.entity', 'root').leftJoinAndSelect('assignment.item', 'item')
+        .leftJoin('root.owner', 'owner').addSelect(['owner.id', 'owner.name'])
+        .where('assignment.profile_id = :contributionSubject', {contributionSubject: subject});
+    const activity = manager.getRepository(ActivityAssignment).createQueryBuilder('assignment')
+        .leftJoinAndSelect('assignment.entity', 'root').leftJoinAndSelect('assignment.item', 'item')
+        .leftJoin('root.owner', 'owner').addSelect(['owner.id', 'owner.name'])
+        .leftJoinAndSelect('assignment.activityAssignmentRoles', 'mapping').leftJoinAndSelect('mapping.role', 'role')
+        .where('assignment.profile_id = :contributionSubject', {contributionSubject: subject});
+    const registrations = manager.getRepository(EventRegistration).createQueryBuilder('registration')
+        .leftJoinAndSelect('registration.event', 'root').leftJoin('root.owner', 'owner').addSelect(['owner.id', 'owner.name'])
+        .leftJoinAndSelect('registration.dietaryChoices', 'dietary')
+        .where('registration.profile_id = :contributionSubject', {contributionSubject: subject});
+
+    // Restrict the joined passenger collection itself. Filtering only after materialization would fetch peer records.
+    const drivers = manager.getRepository(DriversItem).createQueryBuilder('item')
+        .leftJoinAndSelect('item.entity', 'root').leftJoin('root.owner', 'owner').addSelect(['owner.id', 'owner.name'])
+        .leftJoin('item.profile', 'driver').addSelect(['driver.id', 'driver.name'])
+        .leftJoinAndSelect('item.assignments', 'passenger', 'item.profile_id = :contributionSubject OR passenger.profile_id = :contributionSubject')
+        .leftJoin('passenger.profile', 'person').addSelect(['person.id', 'person.name'])
+        .where('(item.profile_id = :contributionSubject OR passenger.profile_id = :contributionSubject)', {contributionSubject: subject});
+
+    // A filter supplies no Event authority and adds no Event content join to a child source.
+    // Preserve missing-parent evidence so the feature refuses corruption instead of claiming an empty filtered result.
+    if (event !== undefined) {
+        for (const query of [packing, drivers, activity]) query.andWhere('(root.event_id = :contributionEvent OR root.id IS NULL)', {contributionEvent: event});
+        registrations.andWhere('(root.id = :contributionEvent OR root.id IS NULL)', {contributionEvent: event});
+    }
+    if (scope) {
+
+        // Bound by the stored source FK, preserving dangling parent/item evidence for feature refusal.
+        function narrow<Row extends ObjectLiteral>(query: SelectQueryBuilder<Row>, type: EntityType, column: string): void {
+            const ids = scope!.filter(row => row.resourceType === type).map(row => row.resourceId);
+            query.andWhere(ids.length ? `${column} IN (:...reviewRoots)` : '1 = 0', {reviewRoots: ids});
+        }
+        narrow(packing, 'packing', 'assignment.entity_id');
+        narrow(drivers, 'drivers', 'item.entity_id');
+        narrow(activity, 'activity', 'assignment.entity_id');
+        narrow(registrations, 'event', 'registration.event_id');
+    }
+    const packingRows = await packing.getMany();
+    const driversRows = await drivers.getMany();
+    const activityRows = await activity.getMany();
+    const registrationRows = await registrations.getMany();
+    return {packing: packingRows, drivers: driversRows, activity: activityRows, registrations: registrationRows};
+}
+
+/**
+ * Keep the source-specific ownership and assignment tables for this root in one inventory.
+ * Event registration is a saved source relationship and uses its Event FK.
+ */
+function permissionReviewRelationships(type: EntityType) {
+    const item = type === 'packing' ? PackingItem : type === 'drivers' ? DriversItem : type === 'activity' ? ActivitySlot : null;
+    const assignment = type === 'packing' ? PackingAssignment : type === 'drivers' ? DriversAssignment
+        : type === 'activity' ? ActivityAssignment : type === 'event' ? EventRegistration : null;
+    return {item, assignment, assignmentRoot: type === 'event' ? 'event_id' : 'entity_id'};
+}
+
+/**
+ * Discover actual known subjects in exact resource/source scopes without Overview or business filtering.
+ * Root/item ownership, personal entries, direct rosters and saved commitments
+ * establish candidates. No interaction history, contact fields, authority or recipient locks are added.
+ */
+export async function getPermissionReviewSubjects(manager: EntityManager,
+    references: readonly PermissionResourceReference[]): Promise<PermissionReviewSubjectCandidates> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Review discovery requires an active snapshot');
+    const pending = references.map(normalizePermissionResource);
+    const visited = new Set<string>();
+    const profiles = new Set<string>();
+
+    /** Validate each selected scalar without turning malformed retained attribution into a missing candidate. */
+    function collect(rows: readonly PermissionReviewSubjectRow[], target: Set<string>): void {
+        for (const row of rows) if (row.profileId !== null) {
+            if (!isUuidIdentity(row.profileId)) throw new PermissionStorageScopeError();
+            target.add(uuidKey(row.profileId));
+        }
+    }
+    for (let index = 0; index < pending.length; index++) {
+        const ref = pending[index]!;
+        const key = `${ref.resourceType}:${ref.resourceId}`;
+        if (visited.has(key)) continue;
+        visited.add(key);
+        const root = getRootRepository(manager, ref.resourceType);
+        const eventColumn = getRootEventColumn(manager, ref.resourceType);
+        collect(await root.createQueryBuilder('root').select('root.owner_id', 'profileId')
+            .where({id: Equal(ref.resourceId)}).getRawMany<PermissionReviewSubjectRow>(), profiles);
+        if (eventColumn) {
+            const rows = await root.createQueryBuilder('root').select(`root.${manager.dataSource.driver.escape(eventColumn)}`, 'profileId')
+                .where({id: Equal(ref.resourceId)}).getRawMany<PermissionReviewSubjectRow>();
+            for (const row of rows) if (row.profileId !== null) pending.push({resourceType: 'event', resourceId: canonicalUuid(row.profileId)});
+        }
+        const where = permissionResourceWhere(ref);
+        collect(await manager.getRepository(PermissionPersonalPolicy).createQueryBuilder('policy').select('policy.profile_id', 'profileId')
+            .where(where).getRawMany<PermissionReviewSubjectRow>(), profiles);
+        collect(await manager.getRepository(PermissionGroup).createQueryBuilder('permissionGroup')
+            .innerJoin(PermissionGroupMember, 'member', 'member.group_id = permissionGroup.id').select('member.profile_id', 'profileId')
+            .where(where).getRawMany<PermissionReviewSubjectRow>(), profiles);
+        const {item, assignment, assignmentRoot} = permissionReviewRelationships(ref.resourceType);
+        if (item) collect(await manager.getRepository<ObjectLiteral>(item).createQueryBuilder('item')
+            .select('item.profile_id', 'profileId').where('item.entity_id = :reviewRoot', {reviewRoot: ref.resourceId})
+            .getRawMany<PermissionReviewSubjectRow>(), profiles);
+        if (assignment) collect(await manager.getRepository<ObjectLiteral>(assignment).createQueryBuilder('assignment')
+            .select('assignment.profile_id', 'profileId').where('assignment.' + assignmentRoot + ' = :reviewRoot', {reviewRoot: ref.resourceId})
+            .getRawMany<PermissionReviewSubjectRow>(), profiles);
+    }
+    return {referencedProfileIds: [...profiles].sort()};
+}
+
+/**
+ * Discover exact source roots that can matter for this transferred Profile.
+ * The caller supplies the audiences whose eligibility can change; DBAL adds actual Profile
+ * relationships without any Overview placement, permitted output or effective policy filtering.
+ */
+async function discoverProfileTransferReviewRoots(manager: EntityManager, profileId: string,
+    audiences: readonly PermissionAudience[]): Promise<Map<string, PermissionResourceReference>> {
+    const selected = new Map<string, PermissionResourceReference>();
+
+    /** Validate the stored kind and UUID before accepting this actual source relationship. */
+    function add(reference: PermissionResourceReference): void {
+        if (!isEntityType(reference.resourceType) || !isUuidIdentity(reference.resourceId)) throw new PermissionStorageScopeError();
+        const current = normalizePermissionResource(reference);
+        selected.set(archiveKey({type: current.resourceType, id: current.resourceId}), current);
+    }
+
+    // A changed branch can affect resources with no known personal contribution or membership.
+    // Only roots with actual selected audience rows are candidates on that basis.
+    if (audiences.length) {
+        const rows = await manager.getRepository(PermissionAudiencePolicy).createQueryBuilder('policy')
+            .select('policy.resource_type', 'resourceType').addSelect('policy.resource_id', 'resourceId')
+            .where('policy.audience IN (:...audiences)', {audiences}).getRawMany<PermissionResourceReference>();
+        rows.forEach(add);
+    }
+    const personal = await manager.getRepository(PermissionPersonalPolicy).createQueryBuilder('policy')
+        .select('policy.resource_type', 'resourceType').addSelect('policy.resource_id', 'resourceId')
+        .where('policy.profile_id = :profileId', {profileId}).getRawMany<PermissionResourceReference>();
+    personal.forEach(add);
+    const groups = await manager.getRepository(PermissionGroupMember).createQueryBuilder('member')
+        .leftJoin('member.group', 'permissionGroup')
+        .select('permissionGroup.resource_type', 'resourceType').addSelect('permissionGroup.resource_id', 'resourceId')
+        .where('member.profile_id = :profileId', {profileId}).getRawMany<PermissionResourceReference>();
+    groups.forEach(add);
+
+    /** Add only real root FKs from one already selected subject-owned relationship query. */
+    async function addRoots<Row extends ObjectLiteral>(type: EntityType, query: SelectQueryBuilder<Row>, column: string): Promise<void> {
+        const rows = await query.select(column, 'id').getRawMany<UtilityIdentityRow>();
+        for (const row of rows) add({resourceType: type, resourceId: row.id});
+    }
+
+    for (const type of Object.values(ENTITIES)) {
+        await addRoots(type, getRootRepository(manager, type).createQueryBuilder('root')
+            .where('root.owner_id = :profileId', {profileId}), 'root.id');
+        const {item, assignment, assignmentRoot} = permissionReviewRelationships(type);
+        if (item) await addRoots(type, manager.getRepository<ObjectLiteral>(item).createQueryBuilder('item')
+            .where('item.profile_id = :profileId', {profileId}), 'item.entity_id');
+        if (assignment) await addRoots(type, manager.getRepository<ObjectLiteral>(assignment).createQueryBuilder('assignment')
+            .where('assignment.profile_id = :profileId', {profileId}), 'assignment.' + assignmentRoot);
+    }
+    return selected;
+}
+
+/**
+ * Select the complete finite transfer scope from one fresh committed view on the held identity transaction.
+ * Existing source relationships and changed audience rows select candidates; actual source readers determine
+ * their before/proposed consequences. The feature independently controls all viewer disclosure.
+ */
+export async function readProfileTransferReviewScope(manager: EntityManager, profileId: string,
+    audiences: readonly PermissionAudience[]): Promise<readonly PermissionResourceReference[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Transfer review roots require an active snapshot');
+    const discovered = await discoverProfileTransferReviewRoots(manager, canonicalUuid(profileId), audiences);
+    return readPermissionReviewRootScope(manager, [...discovered.values()]);
+}
 
 /** Persist the account/default profile using standalone transaction scope or the supplied registration manager. */
 export async function registerUser(username: string, name: string, password: string, email: string, manager?: EntityManager) {
@@ -372,6 +575,21 @@ export async function lockIdentitySession(manager: EntityManager, sessionId: str
     return manager.getRepository(Session).findOne({where: {id: sessionId}, lock: {mode: 'pessimistic_write'}});
 }
 
+/** Read private claim comparison state on the transaction that already holds the receiving Session. */
+export async function readLockedPermissionLinkConfirmation(manager: EntityManager, sessionId: string): Promise<string | null> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Claim confirmation requires a held Session transaction');
+    const row = await manager.getRepository(Session).findOneOrFail({where: {id: sessionId},
+        select: {id: true, permissionLinkConfirmation: true}});
+    return row.permissionLinkConfirmation;
+}
+
+/** Invalidate earlier claim confirmations on the same held Session without saving its serialized identity. */
+export async function replaceLockedPermissionLinkConfirmation(manager: EntityManager, sessionId: string): Promise<void> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Claim confirmation requires a held Session transaction');
+    const result = await manager.getRepository(Session).update({id: sessionId}, {permissionLinkConfirmation: generateUniqueToken()});
+    if (result.affected !== 1) throw new Error('Receiving Session missing during claim confirmation');
+}
+
 /** Match the supplied guest ID and private capability together, returning its contact/Profile evidence without changing the acting identity. */
 export async function getGuestByToken(token: string, guestId: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(Guest);
@@ -501,16 +719,27 @@ export async function findUserByNameOrEmail(identifier: string | number): Promis
 }
 
 /** Query admitted account-profile prefixes; callers own input limits and safe display projection. */
-export async function queryUserProfiles(prefix: string, limit: number): Promise<Profile[]> {
+export function queryUserProfiles(prefix: string, limit: number): Promise<Profile[]>;
+export function queryUserProfiles(prefix: string, limit: number, manager: EntityManager,
+    projection: 'permissionCandidate'): Promise<PermissionProfileCandidateSource[]>;
+export async function queryUserProfiles(prefix: string, limit: number, manager: EntityManager = AppDataSource.manager,
+    projection?: 'permissionCandidate'): Promise<Profile[] | PermissionProfileCandidateSource[]> {
 
     // Preserve the account-only join, prefix matching, visible-name order and row limit.
     const likePrefix = prefix + '%';
-    return AppDataSource.getRepository(Profile).createQueryBuilder('p')
-        .innerJoinAndSelect('p.user', 'u')
+    const query = manager.getRepository(Profile).createQueryBuilder('p');
+
+    // Both consumers use the same account-only population and matching. The prepared consumer selects no account/address object.
+    if (projection === 'permissionCandidate') query.innerJoin('p.user', 'u')
+        .select('p.id', 'profileId').addSelect('p.name', 'name').addSelect('u.username', 'username');
+    else query.innerJoinAndSelect('p.user', 'u');
+    query
         .where({name: Like(likePrefix)})
         .orWhere({user: {email: Like(likePrefix)}})
         .orWhere({user: {username: Like(likePrefix)}})
-        .orderBy('p.name', 'ASC').limit(limit).getMany();
+        .orderBy('p.name', 'ASC').limit(limit);
+    return projection === 'permissionCandidate'
+        ? query.getRawMany<PermissionProfileCandidateSource>() : query.getMany();
 }
 
 /** Read this numeric account and its Profile roster on the selected manager without choosing an active Profile or authenticating the caller. */
@@ -1177,20 +1406,27 @@ export async function verifyMigrationToken(token: string) {
     });
 }
 
-/** Hold the profile row while the feature checks current ownership or consumes its token. */
+/**
+ * Hold the same Profile while the feature checks ownership or consumes its capability.
+ * The prepared preview takes the Session first and all existing identity row locks before its
+ * first consistent read. Other identity writers retain their original READ COMMITTED entry.
+ */
 export function withMigrationProfileTransaction<Result>(profileId: string,
     operation: MigrationProfileAction<Result>,
-    source?: Pick<Profile, 'userId' | 'guestId'>, recipientId?: number): Promise<Result> {
+    source?: Pick<Profile, 'userId' | 'guestId'>, recipientId?: number,
+    session?: IdentitySessionTransactionEntry): Promise<Result> {
 
-    /** Reissuance and consumption serialize on the same profile, with no request or policy dependency. */
+    /** Retain only identity rows here so a legacy root writer can complete its Profile FK checks. */
     async function lockProfile(manager: EntityManager): Promise<Result> {
-
-        // Share the established lock order with manager-bound profile editing;
-        // this standalone migration entry retains its original transaction.
+        const stored = session ? await lockIdentitySession(manager, session.id) : null;
         const profile = await lockProfileForOwner(profileId, manager, source, recipientId);
+
+        // This configured-store read anchors the reviewed transaction's view after all
+        // current locks. Its identity and source reads share that one committed view.
+        if (session) await session.validate(manager, stored);
         return operation(manager, profile);
     }
-    return AppDataSource.transaction('READ COMMITTED', lockProfile);
+    return AppDataSource.transaction(session ? 'REPEATABLE READ' : 'READ COMMITTED', lockProfile);
 }
 
 /** Lock supplied owner rows before the selected Profile on an existing transaction.

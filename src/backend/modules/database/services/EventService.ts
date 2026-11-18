@@ -18,15 +18,17 @@
  * Feature owners supply admission, calendar validation and disclosure decisions. Supplied managers retain
  * their transaction; standalone entry points open only their declared boundary. Event/pool/token lock
  * ordering and UUID-versus-opaque-text comparisons stay explicit so callers can reuse the same storage scope. */
-import type {EventStorageAction, DIETARY, EventLinkOptionsQuery, EventSettingsPatch, EventDateReference, EventRegistrationLinkPatch} from '../../../../types/server/EventTypes';
+import type {EventStorageAction, DIETARY, EventLinkOptionsQuery, EventSettingsPatch, EventDateReference,
+    EventRegistrationLinkPatch, EventRegistrationRemovalTarget} from '../../../../types/server/EventTypes';
 import type {BaseEntity} from '../entities/abstract/resources';
 import {sqlTextEqual} from '../utils/textComparison';
 import {
     EntityManager, Equal, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not,
-    type ObjectLiteral, type SelectQueryBuilder,
+    type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder,
 } from 'typeorm';
 
 import type {EntityPermissionQueryScope} from '../../../../types/server/PermissionTypes';
+import type {DatabaseTransactionEntry} from '../../../../types/server/UtilTypes';
 import {WithRequired} from '../../../../types/shared/UtilityTypes';
 import {canonicalUuid, isUuidIdentity} from '../../../../common/lib/uuid';
 import {generateUniqueId} from '../../lib/identity/generation';
@@ -59,21 +61,23 @@ export async function getPermissionAttachmentCardRows(query: SelectQueryBuilder<
         .addOrderBy(`${alias}.id`, 'ASC').getMany() as Promise<BaseEntity[]>;
 }
 
-/** Insert an Event with a generated identity and explicit owner in a fresh READ COMMITTED transaction.
- * Return its ID after commit. Metadata cannot replace identity/ownership, and native INSERT failures
- * reject the transaction rather than updating an existing primary-key row. */
+/** Insert an Event on the supplied creation manager or open the original standalone READ COMMITTED transaction.
+ * A prepared caller can supply its already allocated identity and owns the outer commit. Metadata cannot replace
+ * identity/ownership, and native INSERT failures cannot update an existing primary-key row. */
 export async function createEventTx(
     ownerId: string,
     eventData: WithRequired<Partial<Event>, "title" | "startDate" | "endDate">,
+    manager?: EntityManager,
+    resourceId?: string,
 ) {
     const owner = canonicalUuid(ownerId);
-    return await AppDataSource.transaction('READ COMMITTED', async (manager) => {
-        const id = canonicalUuid(generateUniqueId());
-        const repo = manager.getRepository(Event);
 
-        // Generate the storage identity inside this creation transaction and use
-        // INSERT so a primary-key collision cannot become an update.
+    /** Share the same owner binding and insert with direct and prepared creation. */
+    async function insert(creationManager: EntityManager): Promise<string> {
+        const id = canonicalUuid(resourceId ?? generateUniqueId());
+        const repo = creationManager.getRepository(Event);
 
+        // Supplying identity and owner after the data prevents accidental metadata overrides.
         const ev = repo.create({
             ...eventData,
             id,
@@ -82,7 +86,8 @@ export async function createEventTx(
 
         await repo.insert(ev);
         return id;
-    });
+    }
+    return manager ? insert(manager) : AppDataSource.transaction('READ COMMITTED', insert);
 }
 
 /** Delete the selected Event on the feature operation's manager. */
@@ -170,13 +175,18 @@ export async function getActiveManagedEvents(profileId: string) {
 
 /** Retain the existing RC boundary, optionally preparing/locking its selected Event before feature work. */
 export async function withEventTransaction<T>(action: EventStorageAction<T>,
-    eventId?: string): Promise<T> {
+    eventId?: string, enterTransaction?: DatabaseTransactionEntry<T>): Promise<T> {
 
     /** Only this known RC entry resolves logical spelling; current APIs receive prepared physical keys. */
     async function enter(manager: EntityManager): Promise<T> {
-        const physical = eventId === undefined ? null : await lockResolvedRootIdentity(manager, {type: 'event', id: eventId});
-        const event = physical ? await lockEvent(manager, physical) : null;
-        return action(manager, event);
+
+        /** Preserve the original Event identity/root locks after selected caller-owned identity admission. */
+        async function acquireRootLocks(): Promise<T> {
+            const physical = eventId === undefined ? null : await lockResolvedRootIdentity(manager, {type: 'event', id: eventId});
+            const event = physical ? await lockEvent(manager, physical) : null;
+            return action(manager, event);
+        }
+        return enterTransaction ? enterTransaction(manager, acquireRootLocks) : acquireRootLocks();
     }
     return AppDataSource.transaction('READ COMMITTED', enter);
 }
@@ -282,6 +292,7 @@ export async function register(
     dietaryAllergies?: string | null,
     dietComment?: string | null,
     manager?: EntityManager,
+    reviewedRegistrationId?: number | null,
 ) {
     eventId = canonicalUuid(eventId);
     profileId = canonicalUuid(profileId);
@@ -293,7 +304,10 @@ export async function register(
         // the existing registration row is reused when this profile already joined.
         await lockEventPools(manager, eventId);
         const repo = manager.getRepository(EventRegistration);
-        let reg = await eventRegistrationQuery(eventId, manager, profileId).take(1).getOne();
+        let reg = await getEventRegistrationForWrite(manager, eventId, profileId, reviewedRegistrationId ?? undefined);
+        if (reviewedRegistrationId !== undefined && (reg?.id ?? null) !== reviewedRegistrationId) {
+            throw new Error('Reviewed Event registration changed');
+        }
         if (reg) {
             reg.arrivalDate = arrivalDate;
             reg.departureDate = departureDate;
@@ -316,6 +330,15 @@ export async function register(
         return reg.id;
     }
     return manager ? persistRegistration(manager) : withEventTransaction(persistRegistration);
+}
+
+/** Read the exact writer selection, distinct from the latest record used for attendance admission.
+ * A reviewed existing numeric row remains bound to the same Event and Profile predicates at persistence. */
+export function getEventRegistrationForWrite(manager: EntityManager, eventId: string, profileId: string,
+    reviewedRegistrationId?: number): Promise<EventRegistration | null> {
+    const query = eventRegistrationQuery(eventId, manager, profileId);
+    if (reviewedRegistrationId !== undefined) query.andWhere({id: reviewedRegistrationId});
+    return query.take(1).getOne();
 }
 
 /** Read the latest matching registration and dietary rows; malformed Profile/Event lookup values remain misses. */
@@ -353,22 +376,43 @@ export async function getEventParticipantRows(eventId: string, manager: EntityMa
     });
 }
 
-/** Delete this profile's Event registration and stale affected pool calculations.
- * Admit a canonical Event UUID before coordination; numeric registration identities remain separate. */
-export async function deleteRegistrationFor(eventId: string, profileId: string) {
+/** Bind own cancellation or organizer removal to the same exact Event and row predicates. */
+function registrationRemovalWhere(eventId: string, target: EventRegistrationRemovalTarget): FindOptionsWhere<EventRegistration> {
+    const event = preparedRootReference(eventId);
+    return 'profileId' in target ? {event, profile: profileReference(target.profileId)}
+        : {event, id: Number(target.registrationId)};
+}
+
+/** Read the real rows subject to removal after pool coordination, without applying the deletion.
+ * The existing writer consumes the same scoped predicate. The caller owns admission and source interpretation. */
+export function getEventRegistrationsForRemoval(manager: EntityManager, eventId: string,
+    target: EventRegistrationRemovalTarget): Promise<EventRegistration[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Registration removal requires an active transaction');
+    return manager.getRepository(EventRegistration).find({where: registrationRemovalWhere(canonicalUuid(eventId), target),
+        order: {id: 'ASC'}});
+}
+
+/** Preserve pool-before-delete coordination and invalidate only after an effective removal in the same transaction. */
+async function removeEventRegistrationRows(eventId: string, target: EventRegistrationRemovalTarget,
+    manager?: EntityManager): Promise<boolean> {
     eventId = canonicalUuid(eventId);
-    profileId = canonicalUuid(profileId);
+    const selection = 'profileId' in target ? {profileId: canonicalUuid(target.profileId)} : target;
 
-    // Hold pool coordination before deletion and invalidate only when a row was
-    // actually removed, keeping the existing READ COMMITTED transaction boundary.
-    await AppDataSource.transaction('READ COMMITTED', async (manager) => {
-
-        // Ordinary canonical FK predicates need no preliminary namespace read. Pool coordination and the scoped
-        // DELETE retain their existing order and transaction without adding implicit Profile/Event locks.
+    /** Standalone callers keep their original transaction. Prepared commands reuse their held manager and locks. */
+    async function remove(manager: EntityManager): Promise<boolean> {
         await lockEventPools(manager, eventId);
-        const result = await manager.getRepository(EventRegistration).delete({event: preparedRootReference(eventId), profile: profileReference(profileId)});
+        const result = await manager.getRepository(EventRegistration).delete(registrationRemovalWhere(eventId, selection));
         if (result.affected) await invalidateEventPools(manager, eventId);
-    });
+        return (result.affected ?? 0) > 0;
+    }
+    if (manager && !manager.queryRunner?.isTransactionActive) throw new Error('Registration removal requires an active transaction');
+    return manager ? remove(manager) : AppDataSource.transaction('READ COMMITTED', remove);
+}
+
+/** Cancel all of this Profile's attendance rows in this Event and keep the existing void outcome.
+ * A supplied manager keeps the source cascade and pool invalidation in the caller's transaction. */
+export async function deleteRegistrationFor(eventId: string, profileId: string, manager?: EntityManager): Promise<void> {
+    await removeEventRegistrationRows(eventId, {profileId}, manager);
 }
 
 /** Replace a registration's dietary rows on the supplied transaction, keeping
@@ -469,19 +513,10 @@ export function getEventRegistrationInputQuery(profileId: string, eventIds: read
     return constrainEventSourceIds(query, eventIds);
 }
 
-/** Delete an Event-scoped registration and report whether a stored row was removed.
- * UUID aliases are canonicalized before pool coordination; the registration key remains numeric. */
-export async function deleteRegistration(eventId: string, regId: string | number) {
-    eventId = canonicalUuid(eventId);
-
-    // Serialize against pool calculations, scope deletion to this Event, then mark
-    // calculation inputs stale only after an effective delete in the same transaction.
-    return AppDataSource.transaction('READ COMMITTED', async (manager) => {
-        await lockEventPools(manager, eventId);
-        const res = await manager.getRepository(EventRegistration).delete({id: Number(regId), event: preparedRootReference(eventId)});
-        if (res.affected) await invalidateEventPools(manager, eventId);
-        return (res?.affected ?? 0) > 0;
-    });
+/** Remove exactly one numeric attendance row in this Event and report whether it existed.
+ * Reuse the held manager for prepared operations, or retain the standalone writer's pool transaction. */
+export function deleteRegistration(eventId: string, regId: string | number, manager?: EntityManager): Promise<boolean> {
+    return removeEventRegistrationRows(eventId, {registrationId: regId}, manager);
 }
 
 /** Persist caller-validated dates and invalidate financial inputs on the same transaction.

@@ -17,6 +17,8 @@
 import {fingerprintRecommendationContext} from './recommendationFingerprint';
 import {RecommendationQueueFullError} from './errors';
 import {RecommendationWorkerExecutor} from './recommendationWorkerExecutor';
+import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
+import type {RecommendationJobExecutionScope} from '../../../../types/server/ActivityTypes';
 
 import type {RecommendationJobEntry, AutoAssignmentContext, RecommendationInput, RecommendationJobStatus, RecommendationJobView, RecommendationJobCoordinatorOptions, ActivityRecommendationPersistenceContext, RecommendationJobRecord, CachedRecommendationResult, RecommendationWorkerPending, RecommendationWorkerReply, RecommendationJobReceipt, RecommendationCancellation} from '../../../../types/server/ActivityTypes';
 
@@ -75,14 +77,19 @@ export class RecommendationJobCoordinator {
      * return its internal view plus whether work was coalesced. The feature supplies admitted plan identity,
      * and the controller separately removes private diagnostics before HTTP delivery.
      */
-    enqueue(planId: string): RecommendationJobReceipt {
+    enqueue(planId: string, scope?: RecommendationJobExecutionScope,
+        prepare?: ApiCommandPreparation<RecommendationJobReceipt>): RecommendationJobReceipt {
 
         // Retire expired terminal state before coalescing active plan work.
         this.prune();
         const activeId = this.activeByPlan.get(planId);
         if (activeId) {
             const active = this.jobs.get(activeId);
-            if (active) return {job: this.toView(active), coalesced: true};
+            if (active) {
+                const receipt = {job: this.toView(active), coalesced: true};
+                prepare?.(receipt);
+                return receipt;
+            }
         }
 
         // Bound waiting work before allocating or publishing another observable job.
@@ -99,12 +106,17 @@ export class RecommendationJobCoordinator {
             updatedAt: new Date(now).toISOString(),
             createdAtMs: now,
             updatedAtMs: now,
+            ...(scope ? {executionScope: Object.freeze({loadContext: scope.loadContext, persist: scope.persist})} : {}),
         };
+
+        // Reply preparation must finish before publishing process state that a database rollback cannot undo.
+        const receipt = {job: this.toView(record), coalesced: false};
+        prepare?.(receipt);
         this.jobs.set(record.id, record);
         this.activeByPlan.set(planId, record.id);
         this.queue.push(record.id);
         setImmediate(() => void this.drain());
-        return {job: this.toView(record), coalesced: false};
+        return receipt;
     }
 
     /**
@@ -137,7 +149,10 @@ export class RecommendationJobCoordinator {
         // Preserve the old polling record while releasing this plan's active slot.
         const activeId = this.activeByPlan.get(planId);
         const active = activeId ? this.jobs.get(activeId) : undefined;
-        if (active) this.update(active, 'STALE', {error: 'Activity plan context changed; generate recommendations again'});
+        if (active) {
+            this.update(active, 'STALE', {error: 'Activity plan context changed; generate recommendations again'});
+            delete active.executionScope;
+        }
         this.activeByPlan.delete(planId);
     }
 
@@ -177,9 +192,10 @@ export class RecommendationJobCoordinator {
     private async run(job: RecommendationJobRecord): Promise<void> {
 
         // Capture inputs before consulting the bounded result cache or executor.
+        const scope = job.executionScope;
         this.update(job, "RUNNING");
         try {
-            const context = await this.loadContext(job.planId);
+            const context = await (scope?.loadContext ?? this.loadContext)(job.planId);
             const fingerprint = fingerprintRecommendationContext(context);
             const cached = this.resultCache.get(fingerprint);
             const recommendations = cached && cached.expiresAt > Date.now()
@@ -187,7 +203,7 @@ export class RecommendationJobCoordinator {
                 : await this.executeContext(context);
 
             // A changed fingerprint or invalidated job cannot persist old work.
-            const freshContext = await this.loadContext(job.planId);
+            const freshContext = await (scope?.loadContext ?? this.loadContext)(job.planId);
             if (this.isInvalidated(job) || fingerprintRecommendationContext(freshContext) !== fingerprint) {
                 this.update(job, "STALE", {error: "Plan inputs changed while recommendations were being calculated"});
                 return;
@@ -195,7 +211,7 @@ export class RecommendationJobCoordinator {
 
             // The feature writer rechecks these values under the same root lock used by relinking.
             // Retain the full fingerprint above: that lock does not stabilize every input.
-            await this.persistRecommendations(job.planId, recommendations, {
+            await (scope?.persist ?? this.persistRecommendations)(job.planId, recommendations, {
                 eventId: context.plan.eventId ?? null,
                 startDate: context.plan.startDate,
                 endDate: context.plan.endDate,
@@ -224,6 +240,9 @@ export class RecommendationJobCoordinator {
                 error: error instanceof Error ? error.message : String(error),
             });
         } finally {
+
+            // Terminal observations retain no Session-bearing invocation closures; an executing call uses only its local capture.
+            delete job.executionScope;
 
             // Invalidating an executing job can already have queued its replacement.
             if (this.activeByPlan.get(job.planId) === job.id) this.activeByPlan.delete(job.planId);

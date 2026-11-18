@@ -1,0 +1,318 @@
+# Prepared consequence review and retained-own display. Internal discovery and raw provenance stay private.
+schemas:
+  NormalizedPermissionReviewWarning:
+    type: string
+    enum: [disclosure-limited, remaining-contributions, no-current-controller, registration-removal-finance]
+  NormalizedPermissionReviewAcknowledgement:
+    type: object
+    additionalProperties: false
+    required: [reviewToken, prospectiveGroupIds]
+    properties:
+      reviewToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
+      prospectiveGroupIds:
+        type: array
+        uniqueItems: true
+        items: {$ref: './common.yaml#/schemas/Uuid'}
+        description: Server-issued prospective identities in submitted Group-create order, bound by the existing comparison evidence.
+  NormalizedPermissionReviewValue:
+    type: object
+    additionalProperties: false
+    required: [value, attribution]
+    properties:
+      value: {type: string, enum: [allow, unavailable]}
+      attribution: {type: string, const: limited}
+      protectedOwner: {type: boolean, description: Omitted unless this actual subject-to-owner attribution is independently admitted.}
+  NormalizedPermissionReviewPair:
+    type: object
+    additionalProperties: false
+    required: [pair, before, proposed]
+    properties:
+      pair: {$ref: './common.yaml#/schemas/NormalizedPermissionPair'}
+      before: {$ref: '#/schemas/NormalizedPermissionReviewValue'}
+      proposed: {$ref: '#/schemas/NormalizedPermissionReviewValue'}
+  NormalizedPermissionReviewContext:
+    type: object
+    additionalProperties: false
+    required: [title, ownerName, mayOpen]
+    properties:
+      resource: {$ref: './common.yaml#/schemas/NormalizedPermissionResource'}
+      title: {type: string}
+      ownerName: {type: [string, 'null']}
+      mayOpen: {type: boolean}
+      description: {type: [string, 'null'], description: Omitted without the current viewer's independent information permission.}
+    if: {properties: {mayOpen: {const: true}}}
+    then: {properties: {resource: true}, required: [resource]}
+    else: {not: {properties: {resource: true}, required: [resource]}}
+  NormalizedPermissionReviewAccessChange:
+    type: object
+    additionalProperties: false
+    required: [context, subjectName, pairs]
+    properties:
+      context: {$ref: '#/schemas/NormalizedPermissionReviewContext'}
+      subjectName: {type: string}
+      pairs: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewPair'}}
+  NormalizedPermissionReviewItem:
+    type: object
+    additionalProperties: false
+    required: [itemTitle, itemDescription]
+    properties:
+      itemTitle: {type: [string, 'null']}
+      itemDescription: {type: [string, 'null']}
+  NormalizedPermissionReviewPacking:
+    type: object
+    additionalProperties: false
+    required: [kind, item]
+    properties:
+      kind: {const: packing-assignment, type: string}
+      item: {$ref: '#/schemas/NormalizedPermissionReviewItem'}
+  NormalizedPermissionReviewDriversOffer:
+    type: object
+    additionalProperties: false
+    required: [kind, item, capacity, passengers]
+    properties:
+      kind: {const: drivers-offer, type: string}
+      item: {$ref: '#/schemas/NormalizedPermissionReviewItem'}
+      capacity: {type: [integer, 'null']}
+      passengers: {type: array, items: {type: string}}
+  NormalizedPermissionReviewDriversPassenger:
+    type: object
+    additionalProperties: false
+    required: [kind, item, driver]
+    properties:
+      kind: {const: drivers-passenger, type: string}
+      item: {$ref: '#/schemas/NormalizedPermissionReviewItem'}
+      driver: {type: [string, 'null']}
+  NormalizedPermissionReviewRole:
+    type: object
+    additionalProperties: false
+    required: [title, description]
+    properties:
+      title: {type: [string, 'null']}
+      description: {type: [string, 'null']}
+  NormalizedPermissionReviewText:
+    type: object
+    additionalProperties: false
+    required: [title, text]
+    properties:
+      title: {type: string}
+      text: {type: [string, 'null']}
+  NormalizedPermissionReviewActivity:
+    type: object
+    additionalProperties: false
+    required: [kind, item, day, startTime, endTime, roles]
+    properties:
+      kind: {const: activity-assignment, type: string}
+      item: {$ref: '#/schemas/NormalizedPermissionReviewItem'}
+      day: {type: string, format: date}
+      startTime: {type: [string, 'null']}
+      endTime: {type: [string, 'null']}
+      roles: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewRole'}}
+      sharedText: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewText'}}
+  NormalizedPermissionReviewRegistration:
+    type: object
+    additionalProperties: false
+    required: [kind, startDate, endDate, location]
+    properties:
+      kind: {const: event-registration, type: string}
+      startDate: {type: string, format: date}
+      endDate: {type: string, format: date}
+      location: {type: [string, 'null']}
+      arrivalDate: {type: string, format: date}
+      departureDate: {type: string, format: date}
+      dietary:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionReviewDietary'}
+  NormalizedPermissionReviewDietary:
+    type: object
+    additionalProperties: false
+    required: [choice, additionalInfo]
+    properties:
+      choice: {$ref: './events.yaml#/schemas/EventDietaryChoice'}
+      additionalInfo: {type: [string, 'null']}
+  NormalizedPermissionReviewPool:
+    type: object
+    additionalProperties: false
+    required: [id, name, description, status, needsRecalculation]
+    properties:
+      id: {$ref: './common.yaml#/schemas/Uuid'}
+      name: {type: string}
+      description: {type: [string, 'null']}
+      status: {$ref: './finance.yaml#/schemas/FinancePoolStatus'}
+      needsRecalculation: {type: boolean}
+  NormalizedPermissionReviewInvoiceContent:
+    type: object
+    additionalProperties: false
+    required: [id, poolId, poolName, revision, status, amount, description, correctedAmount, correctedDescription, rejectionReason, createdAt, organizerRecorded, recordedByName, participantName, proofOriginalName, hasProof]
+    properties:
+      id: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/id'}
+      poolId: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/poolId'}
+      poolName: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/poolName'}
+      revision: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/revision'}
+      status: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/status'}
+      amount: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/amount'}
+      description: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/description'}
+      correctedAmount: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/correctedAmount'}
+      correctedDescription: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/correctedDescription'}
+      rejectionReason: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/rejectionReason'}
+      createdAt: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/createdAt'}
+      organizerRecorded: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/organizerRecorded'}
+      recordedByName: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/recordedByName'}
+      participantName: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/participantName'}
+      proofOriginalName: {$ref: './finance.yaml#/schemas/FinanceInvoice/properties/proofOriginalName'}
+      hasProof: {type: boolean, description: Existing viewer-qualified proof metadata only; this supplies no URL or read authority.}
+  NormalizedPermissionReviewInvoice:
+    type: object
+    additionalProperties: false
+    required: [kind, pool, invoice]
+    properties:
+      kind: {type: string, const: own-invoice}
+      pool: {$ref: '#/schemas/NormalizedPermissionReviewPool'}
+      invoice: {$ref: '#/schemas/NormalizedPermissionReviewInvoiceContent'}
+  NormalizedPermissionReviewMembership:
+    type: object
+    additionalProperties: false
+    required: [basis, factor, isExempt]
+    properties:
+      basis: {type: string, enum: [current, saved]}
+      factor: {type: [number, 'null']}
+      isExempt: {type: [boolean, 'null']}
+  NormalizedPermissionReviewAllocation:
+    type: object
+    additionalProperties: false
+    required: [amount, factor, isExempt]
+    properties:
+      amount: {$ref: './finance.yaml#/schemas/FinanceMoney'}
+      factor: {type: number}
+      isExempt: {type: boolean}
+  NormalizedPermissionReviewAdjustment:
+    type: object
+    additionalProperties: false
+    required: [amount, note, subtractFromPool]
+    properties:
+      amount: {$ref: './finance.yaml#/schemas/FinanceMoney'}
+      note: {type: string}
+      subtractFromPool: {type: boolean}
+  NormalizedPermissionReviewFinancialComponent:
+    type: object
+    additionalProperties: false
+    required: [key, label, amount]
+    properties:
+      key: {type: string}
+      label: {type: string}
+      amount: {type: number}
+  NormalizedPermissionReviewPayer:
+    type: object
+    additionalProperties: false
+    required: [share, components]
+    properties:
+      share: {$ref: './finance.yaml#/schemas/FinanceShare'}
+      components: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewFinancialComponent'}}
+  NormalizedPermissionReviewCoverage:
+    type: object
+    additionalProperties: false
+    required: [registrationId, name]
+    properties:
+      registrationId: {type: integer, minimum: 1}
+      name: {type: string}
+  NormalizedPermissionReviewFinancialParticipation:
+    type: object
+    additionalProperties: false
+    required: [kind, pool, membership, allocation, adjustments, coverageKnown, settledShareNotice, coveredBy, payer]
+    properties:
+      kind: {type: string, const: financial-participation}
+      pool: {$ref: '#/schemas/NormalizedPermissionReviewPool'}
+      membership: {anyOf: [{$ref: '#/schemas/NormalizedPermissionReviewMembership'}, {type: 'null'}]}
+      allocation: {anyOf: [{$ref: '#/schemas/NormalizedPermissionReviewAllocation'}, {type: 'null'}]}
+      adjustments: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewAdjustment'}}
+      coverageKnown: {type: boolean}
+      settledShareNotice: {anyOf: [{$ref: './finance.yaml#/schemas/FinanceShareNotice'}, {type: 'null'}]}
+      coveredBy: {anyOf: [{$ref: '#/schemas/NormalizedPermissionReviewCoverage'}, {type: 'null'}]}
+      payer: {anyOf: [{$ref: '#/schemas/NormalizedPermissionReviewPayer'}, {type: 'null'}]}
+  NormalizedPermissionReviewContributionContent:
+    oneOf:
+      - {$ref: '#/schemas/NormalizedPermissionReviewPacking'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewDriversOffer'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewDriversPassenger'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewActivity'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewRegistration'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewInvoice'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewFinancialParticipation'}
+  NormalizedPermissionOwnContributions:
+    type: object
+    additionalProperties: false
+    required: [scope, records]
+    properties:
+      scope: {type: string, const: own-current-sources}
+      records:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [context, content]
+          properties:
+            context: {$ref: '#/schemas/NormalizedPermissionReviewContext'}
+            content: {$ref: '#/schemas/NormalizedPermissionReviewContributionContent'}
+  NormalizedPermissionOwnInvoiceProofReference:
+    type: object
+    additionalProperties: false
+    required: [poolId, invoiceId]
+    properties:
+      poolId: {$ref: '#/schemas/NormalizedPermissionReviewInvoiceContent/properties/poolId'}
+      invoiceId: {$ref: '#/schemas/NormalizedPermissionReviewInvoiceContent/properties/id'}
+    description: Selects a saved own invoice for a fresh guarded binary read. The reference grants no access.
+  NormalizedPermissionReviewItemRemedy:
+    type: object
+    additionalProperties: false
+    required: [operation, resource, itemId]
+    properties:
+      operation: {type: string, enum: [packing-unassign, drivers-leave, drivers-remove-offer]}
+      resource: {$ref: './common.yaml#/schemas/NormalizedPermissionResource'}
+      itemId: {$ref: './common.yaml#/schemas/Uuid'}
+  NormalizedPermissionReviewRegistrationRemedy:
+    type: object
+    additionalProperties: false
+    required: [operation, resource]
+    properties:
+      operation: {type: string, const: event-cancel-registration}
+      resource: {$ref: './common.yaml#/schemas/NormalizedPermissionResource'}
+  NormalizedPermissionReviewInvoiceRemedy:
+    type: object
+    additionalProperties: false
+    required: [operation, resource, poolId, invoiceId]
+    properties:
+      operation: {type: string, enum: [invoice-retract, invoice-close]}
+      resource: {$ref: './common.yaml#/schemas/NormalizedPermissionResource'}
+      poolId: {$ref: './common.yaml#/schemas/Uuid'}
+      invoiceId: {$ref: './common.yaml#/schemas/DecimalId'}
+  NormalizedPermissionReviewRemedy:
+    oneOf:
+      - {$ref: '#/schemas/NormalizedPermissionReviewItemRemedy'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewRegistrationRemedy'}
+      - {$ref: '#/schemas/NormalizedPermissionReviewInvoiceRemedy'}
+  NormalizedPermissionReviewContribution:
+    type: object
+    additionalProperties: false
+    required: [context, subjectName, content, pairs, warnings, remedies]
+    properties:
+      context: {$ref: '#/schemas/NormalizedPermissionReviewContext'}
+      subjectName: {type: string}
+      content: {$ref: '#/schemas/NormalizedPermissionReviewContributionContent'}
+      sourceEffect: {type: string, enum: [added, removed, changed], description: Supplied for a proposed registration-source change.}
+      previousContent:
+        $ref: '#/schemas/NormalizedPermissionReviewContributionContent'
+        description: Current admitted fields when this saved record will change.
+      pairs: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewPair'}}
+      warnings: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewWarning'}}
+      remedies: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewRemedy'}}
+  NormalizedPermissionChangeReview:
+    type: object
+    additionalProperties: false
+    required: [reviewToken, prospectiveGroupIds, status, disclosure, accessChanges, contributions, warnings]
+    properties:
+      reviewToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
+      prospectiveGroupIds: {$ref: '#/schemas/NormalizedPermissionReviewAcknowledgement/properties/prospectiveGroupIds'}
+      status: {type: string, enum: [review, no-affected-contributions, limited]}
+      disclosure: {type: string, enum: [complete, limited]}
+      accessChanges: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewAccessChange'}}
+      contributions: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewContribution'}}
+      warnings: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewWarning'}}

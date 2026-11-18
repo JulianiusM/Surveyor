@@ -684,13 +684,14 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         };
         hydrated.value = true;
         let checking = false;
+        let foregroundPending = false;
 
         /**
          * Join authoritative Session recovery before optional active-resource recovery while visible and not already checking/disposed.
          * Default refreshReads true for focus/reconnect; the periodic identity check supplies false.
          * Join observers already resumed by admission with cancelRefetch false, retaining their own
-         * server deadlines. Consume failure at the existing bootstrap/query surface and release the
-         * checking flag in finally, without duplicate GET cancellation or command replay.
+         * server deadlines. Consume failure at the existing bootstrap/query surface. A foreground
+         * event received during this cycle may start one later check through the same admission.
          */
         async function revalidate(refreshReads = true): Promise<void> {
             if (disposed || checking || document.visibilityState === 'hidden') return;
@@ -706,7 +707,24 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
 
                 // The bootstrap owner records only a current failure. A retired
                 // request must never create another actor's warning here.
-            } finally { checking = false; }
+            } finally {
+                checking = false;
+
+                // Consume the event before starting its successor. Admission checks current visibility and disposal again.
+                const pending = foregroundPending;
+                foregroundPending = false;
+                if (pending) void revalidate();
+            }
+        }
+
+        /**
+         * Revalidate on focus, reconnect or return to visibility. Coalesce foreground events during a running
+         * refresh into one later Session check. The event carries no actor or request data.
+         */
+        function onForeground(): void {
+            if (disposed || document.visibilityState === 'hidden') return;
+            if (checking) { foregroundPending = true; return; }
+            void revalidate();
         }
 
         /**
@@ -722,7 +740,7 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             // Close admission before publishing visibility, then bootstrap normally.
             if (resumed) readsReady.value = false;
             visible.value = resumed;
-            if (visible.value) void revalidate();
+            if (visible.value) onForeground();
         }
 
         /**
@@ -736,16 +754,9 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             void revalidate();
         }
 
-        /**
-         * Request the same guarded Session-then-active-read recovery for browser focus or online events.
-         * revalidate suppresses hidden/disposed/overlapping work and owns failure consumption.
-         * This zero-argument listener stores no event or actor state and introduces no independent
-         * retry scheduler or automatic mutation replay.
-         */
-        const onFocus = () => { void revalidate(); };
         document.addEventListener('visibilitychange', visibilityChanged);
-        window.addEventListener('focus', onFocus);
-        window.addEventListener('online', onFocus);
+        window.addEventListener('focus', onForeground);
+        window.addEventListener('online', onForeground);
         if ('BroadcastChannel' in window) {
             channel = new BroadcastChannel('surveyor-identity');
             channel.addEventListener('message', identityHint);
@@ -753,6 +764,7 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
         const timer = window.setInterval(() => { void revalidate(false); }, 30_000);
         return () => {
             disposed = true;
+            foregroundPending = false;
             readsReady.value = false;
             stopQueryState();
 
@@ -762,8 +774,8 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
             epoch.value++;
             window.clearInterval(timer);
             document.removeEventListener('visibilitychange', visibilityChanged);
-            window.removeEventListener('focus', onFocus);
-            window.removeEventListener('online', onFocus);
+            window.removeEventListener('focus', onForeground);
+            window.removeEventListener('online', onForeground);
             channel?.close();
             stopLanguage();
             updates.dispose();

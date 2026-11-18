@@ -17,18 +17,27 @@ import type {ApiFieldComparisonContext} from '../../src/types/shared/ApiTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
+import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {
     getRootEventColumn, getRootRepository,
 } from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {evaluatePermissions} from '../../src/backend/modules/permissions/evaluation/evaluator';
+import {
+    readPreparedPermissionAssociation, readPreparedPermissionInheritance, reviewPreparedPermissionAssociation,
+    reviewPreparedPermissionInheritance, savePreparedPermissionAssociation, savePreparedPermissionInheritance,
+} from '../../src/backend/controller/entity/access';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {entityTag} from '../../src/backend/modules/api/transport';
+import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {
     changePermissionAssociation, readPermissionAssociation, readPermissionInheritance,
     replacePermissionInheritance,
 } from '../../src/backend/modules/event/linkage';
-import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -386,6 +395,73 @@ describe('dormant guarded permission associations', () => {
         await replacePermissionInheritance(child, {optionalPairs: [], editToken: current.editToken}, actor);
         await replacePermissionInheritance(child, {optionalPairs: [description], editToken: original.editToken}, actor);
         expect((await readPermissionInheritance(child, actor)).optionalPairs).toEqual([description]);
+    }));
+
+    /** Confirm the separately prepared relationship and optional changes through their original writer without granting new reads. */
+    it('reviews standalone selection and unlink effects before committing the exact change', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const subject = await persistIntegrationProfile();
+        const event = await resource('event', owner.id);
+        const child = await resource('packing', owner.id, event.resourceId);
+        const request = await persistIntegrationPermissionSession(owner);
+        const admission = captureApiSessionAdmission(request);
+        await grant(event, subject.id, [reading]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: child.resourceId},
+            title: 'Retained packing assignment'});
+        await AppDataSource.getRepository(PackingAssignment).save({entity: {id: child.resourceId}, item: {id: item.id}, profile: {id: subject.id}});
+
+        // Preview adds no accepted row, and its comparison cannot authorize an altered optional selection.
+        const baseline = await readPreparedPermissionInheritance(child, admission);
+        expect(baseline).toEqual({optionalPairs: [], editToken: expect.any(String)});
+        const selection = {optionalPairs: [reading], editToken: baseline.editToken};
+        const additions = await reviewPreparedPermissionInheritance(child, admission, selection);
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child)).toBe(0);
+        expect(additions.accessChanges.find(change => change.subjectName === subject.name)?.pairs).toEqual(expect.arrayContaining([
+            expect.objectContaining({pair: reading, proposed: {value: 'allow', attribution: 'limited'}}),
+        ]));
+        expect(JSON.stringify(additions)).not.toContain(event.resourceId);
+        const selectionReceipt = {reviewToken: additions.reviewToken, prospectiveGroupIds: additions.prospectiveGroupIds};
+        await expect(savePreparedPermissionInheritance(child, admission, {...selection, optionalPairs: [description]}, selectionReceipt))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect(await savePreparedPermissionInheritance(child, admission, selection, selectionReceipt)).toEqual({changed: true});
+
+        // A reviewed normal no-op keeps the original omission rule for relationship comparison evidence.
+        const noChange = {eventId: event.resourceId, expectedEventId: event.resourceId};
+        const noChangeReview = await reviewPreparedPermissionAssociation(child, admission, noChange);
+        expect(await savePreparedPermissionAssociation(child, admission, noChange,
+            {reviewToken: noChangeReview.reviewToken, prospectiveGroupIds: noChangeReview.prospectiveGroupIds}))
+            .toEqual({changed: false, eventId: event.resourceId});
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child)).toBe(1);
+
+        // Unlink separately removes the inherited source. Failure to prepare its response preserves every source row.
+        const connection = await readPreparedPermissionAssociation(child, admission);
+        const unlink = {eventId: null, expectedEventId: event.resourceId, editToken: connection.editToken};
+        const removals = await reviewPreparedPermissionAssociation(child, admission, unlink);
+        expect(removals.accessChanges.find(change => change.subjectName === subject.name)?.pairs).toEqual(expect.arrayContaining([
+            expect.objectContaining({pair: reading, proposed: {value: 'unavailable', attribution: 'limited'}}),
+        ]));
+        const unlinkReceipt = {reviewToken: removals.reviewToken, prospectiveGroupIds: removals.prospectiveGroupIds};
+        await expect(savePreparedPermissionAssociation(child, admission, unlink, unlinkReceipt, undefined, () => {
+            throw new Error('Unlink receipt rejected');
+        })).rejects.toThrow('Unlink receipt rejected');
+        expect(await eventReference(child)).toBe(event.resourceId);
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child)).toBe(1);
+
+        // A stored Session change refuses the captured request and leaves the same relationship and selection in place.
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(savePreparedPermissionAssociation(child, admission, unlink, unlinkReceipt))
+            .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED', status: 409});
+        expect(await eventReference(child)).toBe(event.resourceId);
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child)).toBe(1);
+
+        const currentAdmission = captureApiSessionAdmission(request);
+        const refreshed = await reviewPreparedPermissionAssociation(child, currentAdmission, unlink);
+        expect(await savePreparedPermissionAssociation(child, currentAdmission, unlink,
+            {reviewToken: refreshed.reviewToken, prospectiveGroupIds: refreshed.prospectiveGroupIds})).toEqual({changed: true, eventId: null});
+        expect(await eventReference(child)).toBeNull();
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child)).toBe(0);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id: child.resourceId}})).toBe(1);
     }));
 
     /**

@@ -159,7 +159,7 @@ test('transfers only after preview, then deactivates through JSON while retainin
         // deactivation through the shell and form without creating unowned rows.
         await page.getByRole('button', {name: session.activeProfile.name, exact: true}).click();
         await page.getByRole('link', {name: 'Profile settings', exact: true}).click();
-        await page.getByRole('link', {name: 'Delete profile', exact: true}).click();
+        await page.getByRole('link', {name: 'Deactivate Profile', exact: true}).click();
 
         // Both the previous editor and this confirmation use #name. Lazy SPA
         // delivery can retain the old editor, so its visible input cannot prove
@@ -312,7 +312,7 @@ test('enters profile workflows through Router and issues a token once without hi
         // Warm destructive entry must display its admitted form without asking
         // for another document request before the controls can become usable.
         await page.goBack();
-        await page.getByRole('link', {name: 'Delete profile', exact: true}).click();
+        await page.getByRole('link', {name: 'Deactivate Profile', exact: true}).click();
         await expect(page.locator('#name')).toBeVisible();
         await expect(page.getByRole('button', {name: 'Permanently deactivate profile', exact: true})).toBeEnabled();
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);

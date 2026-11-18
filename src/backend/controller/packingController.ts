@@ -32,7 +32,7 @@ import type {
     PermissionDefaultsPatchContract,
 } from '../../types/shared/ApiSchemas';
 import type {PermissionListItemContent} from '../../types/server/PermissionTypes';
-import type {ListItemViewActions, ListItemCommandOperations, ListReadOperations} from '../../types/server/ListTypes';
+import type {ListItemViewActions, ListItemCommandOperations, ListMembershipTransport, ListReadOperations} from '../../types/server/ListTypes';
 import {presentListView} from '../modules/lists/presentation';
 import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
 
@@ -52,9 +52,10 @@ import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
  * limitations under the License.
  */
 
-import type {ListMembershipTransport} from '../../types/server/ListTypes';
 import type {SaveOpts, PermissionFieldRule, PermEngineCaches, PermView, SessionLike, PermissionCleanupAdmission} from '../../types/server/PermissionTypes';
-import type {PackingManagementAction, PackingMethod, PackingInitialItems, PackingCopyItems, DirectPackingAssignment, VersionedPackingAssignment} from '../../types/server/PackingTypes';
+import type {PackingManagementAction, PackingMethod, PackingInitialItems, PackingCopyItems} from '../../types/server/PackingTypes';
+import {applyListItemPatch, createListItem} from '../modules/lists/management/items';
+import {listOrderComparison} from '../modules/lists/management/actions';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
     changeEntityEvent, getEntityViewAdmission,
@@ -62,14 +63,14 @@ import {
 import {
     withListRootLock, getLockedListAssignment, withListCreationTransaction,
 } from '../modules/database/services/ListService';
-import {applyListMembership, listSelfAssignedItemIds} from '../modules/lists/membership';
+import {applyListMembership, listSelfAssignedItemIds, requireListAssignmentHandle} from '../modules/lists/membership';
 import {
     saveListMetadata, listPermissions, assertListContext, listDescriptionBaseline, mayEditListMetadataField,
 } from '../modules/lists/metadata';
-import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, listHeaderToken, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
+import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
 import { authorizeListRead, listItemPermissions, mayOpenListSettings } from './lists/authority';
 import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, entityCreationPermissionContext } from './entity/access';
-import { updateListItem, deleteListItem, reorderListItems, requireListAssignmentHandle, deleteListAssignment } from './lists/commands';
+import { updateListItem, deleteListItem, reorderListItems, deleteListAssignment } from './lists/commands';
 import { normalizeBasicProperties } from './entity/properties';
 import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 
@@ -77,7 +78,7 @@ import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
-import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
+import {comparisonToken, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
 import {entityMethodPermission} from '../modules/permissions/legacy/declarations';
 import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
@@ -103,11 +104,13 @@ import {requireApiProfileId} from '../modules/api/session';
 import {APIError} from '../modules/lib/errors';
 import {ValidationError} from '../modules/lib/errors';
 import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/files/fileCommons';
+import {rootHeaderToken} from '../modules/entityHeader';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {sameUuid, uuidKey, groupByUuid} from '../../common/lib/uuid';
 import {generateUniqueId} from '../modules/lib/identity/generation';
 import {countListItems} from '../modules/lib/util';
 import type {EntityBase} from '../../types/server/UserTypes';
+import {presentPackingDuplicateItems} from '../modules/lists/presentation';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'packing/packing-create';
@@ -177,6 +180,7 @@ export async function createEntity(
     listData: Omit<Partial<PackingList>, 'items' | 'eventId'> & PackingCopyItems,
     manager?: EntityManager,
     transport: ListMembershipTransport = 'direct',
+    rootId?: string,
 ) {
 
     // Fresh row identities and adapter-specific coercion stay in this controller;
@@ -204,6 +208,7 @@ export async function createEntity(
         listData.eventId,
         listData.headerImg,
         manager,
+        rootId,
     );
 }
 
@@ -275,18 +280,18 @@ export async function quickAddItem(list: PackingList, body: any, session: Sessio
     const {title = '', description = '', maxAssignees = '1'} = body;
     if (!title) throw new APIError('Title required', body, 400);
 
-    await addPackingItem(list.id, {
+    await createListItem('packing', list.id, {
         title,
         description,
         maxAssignees: Number(maxAssignees) || 1,
-    }, session.profile!.id, 'direct');
+    }, session.profile!.id, {transport: 'direct'});
     return 'Item added';
 }
 
 /** The description method forwards its raw draft and original errors;
  * sparse item persistence and vanished-row handling stay in the shared owner. */
 export async function updateItemDescription(itemId: string, body: any) {
-    await applyPackingItemPatch(itemId, {description: body.description}, {kind: 'direct', body});
+    await applyListItemPatch('packing', itemId, {description: body.description}, {kind: 'direct', body});
     return 'Description updated';
 }
 
@@ -298,7 +303,7 @@ export async function updateItemAttr(itemId: string, body: any) {
 
     if (!allowed[field]) throw new APIError('Invalid field', body, 400);
 
-    await applyPackingItemPatch(itemId, {[field]: value}, {kind: 'direct', body});
+    await applyListItemPatch('packing', itemId, {[field]: value}, {kind: 'direct', body});
     return 'Item updated';
 }
 
@@ -309,7 +314,7 @@ export async function updateRequired(itemId: string, body: any) {
 
     // This direct action acknowledges a vanished row and forwards its raw flag.
     // The shared operation preserves that outcome through the adapter option.
-    await applyPackingItemPatch(itemId, {requiredByAll: flag}, {kind: 'direct', body, acknowledgeMissing: true});
+    await applyListItemPatch('packing', itemId, {requiredByAll: flag}, {kind: 'direct', body, acknowledgeMissing: true});
     return 'Requirement updated';
 }
 
@@ -576,46 +581,6 @@ export async function setPackingSelfAssignment(listId: string, itemId: string, a
     return lifecycleService.withLockedArchiveTarget({type: 'packing', id: listId}, assignLocked);
 }
 
-/**
- * Direct and versioned item adapters share sparse persistence and retain assignments when
- * reducing capacity. V1 compares its locked baseline; the direct operation sends the raw scalar and
- * preserves its original vanished-row diagnostic (Everyone acknowledges that case).
- */
-async function applyPackingItemPatch(itemId: string, fields: PackingItemPatchContract,
-    context: DirectPackingAssignment | VersionedPackingAssignment): Promise<boolean> {
-    const changed = context.kind === 'direct'
-        || Object.entries(fields).some(([key, value]) => (context.item[key as keyof PackingItem] ?? null) !== value);
-    if (changed) {
-        if (context.kind === 'direct' && context.acknowledgeMissing) {
-
-            // Direct Everyone forwards even an omitted/raw flag to its direct
-            // column update. Preserve that ORM write and automatic metadata;
-            // the sparse updater intentionally skips an omitted business field.
-            await packingService.togglePackingItemRequiredByAll(itemId, fields.requiredByAll!);
-            return true;
-        }
-        const saved = await packingService.updatePackingItem(itemId, packingItemPersistenceFields(fields),
-            context.kind === 'versioned' ? context.manager : undefined);
-        if (!saved && context.kind === 'direct' && !context.acknowledgeMissing) {
-            throw new APIError('Unknown error while saving', context.body, 500);
-        }
-    }
-    return changed;
-}
-
-/**
- * Retain the established number-control transport at the persistence boundary.
- * TypeORM's entity describes the integer after retrieval, while its parameterized update
- * also accepts the raw numeric string. Passing that draft unchanged preserves
- * MariaDB's half-away rounding, signed bounds and configured invalid-input handling; there is no
- * competing JavaScript converter or copied SQL range. The generated closed request
- * shape and locked field authorization have already constrained the supplied fields.
- * Keep this one transport-to-persistence assertion private to the operation owner.
- */
-function packingItemPersistenceFields(body: PackingItemPatchContract): Partial<PackingItem> {
-    return {...body} as Partial<PackingItem>;
-}
-
 /** Keep visible rendered controls separate from actual method authority. These
  * flags describe presentation; every command still evaluates current grants. */
 function itemCapabilities(permissions: PermView): NonNullable<PackingItemViewContract['capabilities']> {
@@ -664,7 +629,7 @@ function itemEditToken(list: PackingList, item: PackingItem, session: SessionLik
 /** Order comparisons bind this root, actor and complete stored ID/position set.
  * Unrelated field edits do not stale ordering, but additions/removals/reorders do. */
 function orderEditToken(list: PackingList, items: PackingItem[], session: SessionLike): string {
-    return entityTag('packing-order', {id: list.id, items: items.map(item => [item.id, item.pos]), actor: comparisonActor(session)});
+    return listOrderComparison('packing', list.id, items, session);
 }
 
 /** Coordinate current management admission under DBAL's parent/root locks; shared feature owners retain their business rules. */
@@ -686,7 +651,8 @@ async function withPackingManagement<T>(id: string, session: SessionLike,
 const listItemCommandOperations: ListItemCommandOperations<'packing', PackingItemPatchContract,
     PackingItemEditBaselineContract['values']> = {
     type: 'packing', item: (manager, id) => packingService.getPackingItemById(id, manager), mayEditField: mayEditItemField, projectItem: itemEditProjection, itemToken: itemEditToken,
-    applyPatch: applyPackingItemPatch, capabilities: itemCapabilities, deleteItem,
+    applyPatch: (itemId, fields, context) => applyListItemPatch('packing', itemId, fields, context),
+    capabilities: itemCapabilities, deleteItem,
     mayPerform: mayPerformPackingMethod, items: packingService.getPackingSnapshotItems, orderToken: orderEditToken,
     reorder: reorderItems, assignment: packingService.getPackingAssignmentById, deleteAssignment,
 };
@@ -752,7 +718,7 @@ export async function readPackingDuplicate(id: string, session: SessionLike, eve
             const items = await packingService.getPackingSnapshotItems(manager, list.id);
             const selected = await readEventLinkSelection(eventId, session);
             return {title: list.title, description: list.description ?? null, eventId: null,
-                items: items.map(item => ({title: item.title, description: item.description ?? null, maxAssignees: item.maxAssignees ?? null, requiredByAll: Boolean(item.requiredByAll)})),
+                items: presentPackingDuplicateItems(items),
                 defaultPermissions: completeDefaults(await adminService.getDefaultPerms('packing', id, manager)),
 
                 // The source's parent is deliberately excluded. Only a separately
@@ -767,25 +733,12 @@ export async function readPackingSettings(id: string, session: SessionLike): Pro
     return readListSettings('packing', id, session, packingListReadOperations);
 }
 
-/**
- * Add one item through the common creator/persistence operation. Direct Quick Add
- * retains its ignored position spelling (pos defaults to zero); the v1 adapter's
- * approved order uses the next stored position under its existing root transaction.
- */
-async function addPackingItem(id: string, fields: Partial<PackingItem>, profileId: string,
-    transport: ListMembershipTransport, manager?: EntityManager): Promise<string> {
-    const itemId = generateUniqueId();
-    const pos = transport === 'versioned' ? Math.max(0, await packingService.getLastPackingItemNumber(id, manager)) + 1 : undefined;
-    await packingService.createPackingItem(id, {...fields, id: itemId, ...(pos !== undefined ? {pos} : {})}, profileId, manager);
-    return itemId;
-}
-
 /** A versioned add has method authority independently of linked detail-page admission. */
 export async function createPackingItem(id: string, body: PackingNewItemContract, session: SessionLike): Promise<EntityCreationResultContract> {
     requireApiProfileId(session);
     return withPackingManagement(id, session, async function addItem(manager, list, permissions) {
         if (!mayPerformPackingMethod(permissions, 'addItem')) throw new ApiProblem('FORBIDDEN');
-        const itemId = await addPackingItem(list.id, body, requireApiProfileId(session), 'versioned', manager);
+        const itemId = await createListItem('packing', list.id, body, requireApiProfileId(session), {transport: 'versioned', manager});
         return {id: itemId};
     });
 }
@@ -986,7 +939,7 @@ export async function setPackingHeader(
                 // A valid upload still needs current method authority and the
                 // captured actor-bound comparison before its reference is persisted.
                 if (!mayPerformPackingMethod(permissions, 'editHeader')) throw new ApiProblem('FORBIDDEN');
-                requireFieldComparison(token, listHeaderToken('packing', list, session), ['header']);
+                requireFieldComparison(token, rootHeaderToken('packing', list.id, list.headerImg, session), ['header']);
 
                 await packingService.updateHeaderImage(list.id, path, manager);
 

@@ -27,13 +27,10 @@ import type {
     ActivityProfileOptionsContract,
     ActivityRecommendationApplicationContract,
     ActivityRecommendationApplyResultContract,
-    ActivityRecommendationJobContract,
     ActivityRecommendationJobResultContract,
     ActivityRecommendationPreviewContract,
     ActivityRecommendationQueuedContract,
     ActivityRecommendationReviewContract,
-    ActivityRecommendationSlotContract,
-    ActivityRecommendationWarningContract,
     ActivityRecommendationsContract,
     ActivityRequirementsContract,
     ActivityRequirementsInputContract,
@@ -54,7 +51,10 @@ import type {
 } from '../../types/shared/ApiSchemas';
 import {listCapacityState} from '../../common/lib/listCapacity';
 import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
-import {presentActivityParticipant, presentActivityView} from '../modules/activity/reading/presentation';
+import {presentActivityParticipant, presentActivityView,
+    presentActivityRecommendationSlot as activityRecommendationSlot,
+    presentActivityRecommendationJob as activityRecommendationJob,
+    presentActivityRecommendationWarnings as activityRecommendationWarnings} from '../modules/activity/reading/presentation';
 import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 
 /*
@@ -75,7 +75,9 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 
 import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
 import { defaultPermissionValues as activityDefaultValues, readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
-import { getEntityPropertyPresentation, basicEntityPropertyRules } from './entity/properties';
+import { getEntityPropertyPresentation } from './entity/properties';
+import {normalizeActivityProperties} from '../modules/activity/management/metadata';
+import {rootHeaderToken} from '../modules/entityHeader';
 import type {RequirementPageSection} from '../../types/shared/ActivityRequirementTypes';
 import * as requirementService from '../modules/database/services/ActivityRequirementService';
 import {summarizeActivityParticipants} from '../modules/activity/participation/participants';
@@ -102,12 +104,13 @@ import type {
     PermissionActivityPrintData, RecommendationJobView, ActivityCreationCompletion, ActivityPropertyPatch,
     AssignmentWarningPreview, RecommendationWarningResult, RecommendationGenerationOutcome,
     RecommendationApplicationSummary, ActivityRequirementUpdate, ActivityPropertyTransportContext,
-    ActivitySlotCreationInput, ActivitySlotPosition, ActivitySlotViewWithActions,
+    ActivitySlotCreationInput, ActivitySlotPosition, ActivitySlotViewWithActions, ActivityCreationFormInput,
 } from '../../types/server/ActivityTypes';
 import type {
     PermissionCleanupAdmission, PermBundle, PermView, PermType, SessionLike,
 } from '../../types/server/PermissionTypes';
 import {readPermissionActivityExport} from '../modules/activity/reading/reading';
+import {prepareActivityDuplicateSlots} from '../modules/activity/reading/presentation';
 import {
     getRecommendations, getRecommendationWarningPreview, applyRecommendations, getAssignmentWarningPreview,
 } from '../modules/activity/recommendations/recommendations';
@@ -139,7 +142,7 @@ import {getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
 import {projectEventParticipants} from '../modules/lib/util';
 import {uuidKey, sameUuid, resolveUuidReferences} from '../../common/lib/uuid';
 import {generateUniqueId} from '../modules/lib/identity/generation';
-import {fromISOtoLocal, validateCalendarDate} from '../modules/lib/calendar';
+import {fromISOtoLocal} from '../modules/lib/calendar';
 import {civilDateWeeks, civilDateWindow, parseCivilDate} from '../../common/lib/civilDate';
 import {archiveKey} from '../modules/archive/policy';
 
@@ -271,6 +274,8 @@ export async function createEntity(
     ownerId: string,
     planData: Partial<ActivityPlan> & ActivitySlotCreationInput,
     complete?: ActivityCreationCompletion,
+    manager?: EntityManager,
+    rootId?: string,
 ): Promise<string> {
     return await activityService.createActivityPlanTx(
         ownerId,
@@ -282,6 +287,8 @@ export async function createEntity(
         planData.eventId,
         planData.headerImg,
         complete,
+        manager,
+        rootId,
     );
 }
 
@@ -445,20 +452,6 @@ export async function deleteEntity(plan: ActivityPlan, session: SessionLike, val
 
 // ---------- API ----------
 // API-specific controllers
-
-/** Schema ownership stays with this feature; the shared API checks each supplied field's permission first. */
-function normalizeActivityProperties(body: unknown): ActivityPropertyPatch {
-    const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom(validateCalendarDate);
-    const schema = Joi.object<ActivityPropertyPatch>({
-        ...basicEntityPropertyRules(),
-        startDate: date,
-        endDate: date,
-    }).min(1).unknown(false).required();
-    const {error, value} = schema.validate(body, {abortEarly: false});
-    if (error) throw new APIError(error.message, {}, 400);
-    if (value.description === '') value.description = null;
-    return value;
-}
 
 /** Decode a direct root patch and preserve its captured parent scope in the shared locked property operation. */
 export async function updateProperties(plan: ActivityPlan, body: unknown): Promise<string> {
@@ -764,16 +757,8 @@ export async function createActivityPlan(body: ActivityCreateInputContract, file
     checkNewImage(file);
     const event = await authorizeEventLink(body.eventId, session);
 
-    // Adapt only wire names and grouping; form parsing still owns date/time checks.
-    const grouped: Record<string, unknown[]> = {};
-    for (const slot of body.slots) {
-        grouped[slot.day] ??= [];
-        grouped[slot.day].push({...slot, pos: slot.position, position: undefined});
-    }
-
     // Preserve the admitted Event's stored FK spelling through the existing parser.
-    const parsed = preprocessCreate({...body, slots: JSON.stringify(grouped), event_id: event?.id ?? ''});
-    parsed.headerImg = file?.path;
+    const parsed = prepareActivityCreationInput(body, event?.id ?? null, file?.path);
 
     /** Prepare the bounded creation receipt before the root/slot transaction can commit. */
     function prepareCreated(id: string): void { prepare?.({id}); }
@@ -786,6 +771,23 @@ export async function createActivityPlan(body: ActivityCreateInputContract, file
     return {id};
 }
 
+/** Adapt both validated creation bodies through the original civil-date/time/slot decoder before their actual writer. */
+export function prepareActivityCreationInput(body: ActivityCreationFormInput, eventId: string | null, headerImg?: string):
+    Partial<ActivityPlan> & ActivitySlotCreationInput {
+
+    // Adapt only wire names and grouping; form parsing still owns date/time checks.
+    const grouped: Record<string, unknown[]> = {};
+    for (const slot of body.slots) {
+        grouped[slot.day] ??= [];
+        grouped[slot.day].push({...slot, pos: slot.position, position: undefined});
+    }
+
+    // Preserve the admitted Event's stored FK spelling through the existing parser.
+    const parsed = preprocessCreate({...body, slots: JSON.stringify(grouped), event_id: eventId ?? ''});
+    parsed.headerImg = headerImg;
+    return parsed;
+}
+
 /** Duplicate form content without creation constraints: existing edits may need
  * correction in the copied form. Membership, images, history and ACLs are excluded. */
 export async function readActivityDuplicate(id: string, session: SessionLike, eventId?: unknown): Promise<ActivityDuplicateContract> {
@@ -796,8 +798,7 @@ export async function readActivityDuplicate(id: string, session: SessionLike, ev
     // Match form defaults without hiding signed capacities or blank titles;
     // submitting the copied draft still uses the stricter creation contract.
     return {title: plan.title, description: plan.description ?? null, startDate: plan.startDate, endDate: plan.endDate,
-        eventId: null, slots: slots.map(slot => ({id: generateUniqueId(), day: slot.day, position: slot.pos, title: slot.title,
-            description: slot.description ?? '', startTime: slot.startTime ?? null, endTime: slot.endTime ?? null, maxAssignees: slot.maxAssignees || 1})),
+        eventId: null, slots: prepareActivityDuplicateSlots(slots),
         defaultPermissions: completeDefaults(await adminService.getDefaultPerms('activity', id)), formContext: activityFormContext(),
         ...(eventId !== undefined ? {selectedEvent: selected ? {...selected, description: selected.description ?? null} : null} : {})};
 }
@@ -912,7 +913,7 @@ export async function searchActivityProfiles(id: string, query: string, session:
 /** Method-only header baseline supplies no stored path or protected page fields. */
 export async function readActivityHeaderBaseline(id: string, session: SessionLike): Promise<ActivityHeaderBaselineContract> {
     const {plan} = await requireActivityMethod(id, entityMethodPermission('editHeader'), session);
-    return {editToken: comparisonToken('activity-settings', uuidKey(plan.id), session, {header: plan.headerImg ?? null})};
+    return {editToken: rootHeaderToken('activity', plan.id, plan.headerImg, session)};
 }
 
 /** Header bytes retain full detail admission independently of upload authority. */
@@ -930,7 +931,7 @@ export async function setActivityHeader(id: string, file: Express.Multer.File | 
 
     // Header-only callers compare the same field as the full settings dialog;
     // no stored path or unrelated access values leave either baseline.
-    requireFieldComparison(token, comparisonToken('activity-settings', uuidKey(plan.id), session, {header: plan.headerImg ?? null}), ['header']);
+    requireFieldComparison(token, rootHeaderToken('activity', plan.id, plan.headerImg, session), ['header']);
     if (file) await updateHeaderImg(plan, file);
     else await deleteHeaderImg(plan);
 }
@@ -1184,31 +1185,6 @@ export async function saveActivityRequirements(id: string, input: ActivityRequir
     await requireActivityMethod(id, 'MANAGE_REQUIREMENTS', session);
     const {removedOverrideIds = [], ...settings} = input;
     await updateRequirements(id, settings, removedOverrideIds);
-}
-
-/** Recommendations display only their slot labels, never full slot persistence records. */
-function activityRecommendationSlot(slot: Pick<ActivitySlot, 'id' | 'title' | 'day' | 'startTime' | 'endTime'>): ActivityRecommendationSlotContract {
-    return {id: slot.id, title: slot.title, day: slot.day, startTime: slot.startTime ?? null, endTime: slot.endTime ?? null};
-}
-
-/** Domain job diagnostics remain server-owned; status and identity are sufficient
- * for the localized terminal presentation without exposing worker or database errors. */
-function activityRecommendationJob(job: RecommendationJobView): ActivityRecommendationJobContract {
-    return {id: job.id, planId: job.planId, status: job.status, createdAt: job.createdAt, updatedAt: job.updatedAt,
-        ...(job.recommendationCount === undefined ? {} : {recommendationCount: job.recommendationCount})};
-}
-
-/** Whitelist a warning's operation identity after the shared warning owner redacts sibling details. */
-function activityRecommendationWarnings(results: RecommendationWarningResult[]): ActivityRecommendationWarningContract[] {
-
-    // Existing domain warnings are plain scalar projections; normalize their optional profile shape.
-    return results.map(result => ({recommendation: {
-            ...(result.recommendation.id ? {id: result.recommendation.id} : {}),
-            itemId: result.recommendation.itemId, profileId: result.recommendation.profileId ?? undefined,
-            status: result.recommendation.status, operation: result.recommendation.operation,
-            sourceItemId: result.recommendation.sourceItemId, manual: result.recommendation.manual,
-            ...(result.recommendation.swapGroup === undefined ? {} : {swapGroup: result.recommendation.swapGroup}),
-        }, warnings: result.warnings}));
 }
 
 /** Entry intentionally retains workspace maintenance/enqueue semantics. Recovery reads and

@@ -7,7 +7,7 @@
  * validate stored identities before projection and transaction owners persist explicit rotations.
  */
 
-import type {FrontendSessionDerivationLabel} from '../../../../types/server/IdentityTypes';
+import type {FrontendSessionDerivationLabel, FrontendSessionIdentityEvidence} from '../../../../types/server/IdentityTypes';
 import {createHmac, randomBytes} from 'node:crypto';
 import type {Request} from 'express';
 import type {SessionData} from 'express-session';
@@ -43,13 +43,25 @@ export function readGuestLinkHandoff(value: unknown, context: string): FrontendG
  * do not count as an actor transition. This does not normalize IDs or validate source ownership and
  * must not be used with browser identity claims as if they were authenticated Session records.
  */
-export function sameFrontendSessionIdentity(left: Partial<SessionData>, right: Partial<SessionData>): boolean {
+export function sameFrontendSessionIdentity(left: FrontendSessionIdentityEvidence, right: FrontendSessionIdentityEvidence): boolean {
 
     // IDs come from server-loaded session records. Serialized ORM relations and
     // browser-supplied profile/context claims are never inputs to this comparison.
     return left.auth?.user?.id === right.auth?.user?.id && left.auth?.guest?.id === right.auth?.guest?.id
         && left.profile?.id === right.profile?.id && left.frontendContext === right.frontendContext
         && left.frontendCsrfToken === right.frontendCsrfToken;
+}
+
+/** Capture only original server identity/generation scalars without normalizing UUID spelling or retaining mutable ORM graphs. */
+export function captureFrontendSessionIdentity(session: FrontendSessionIdentityEvidence): FrontendSessionIdentityEvidence {
+
+    // Exact Session comparison deliberately differs from business UUID identity.
+    // Freeze each selected container so a queued operation retains its admitted generation.
+    const user = session.auth?.user ? Object.freeze({id: session.auth.user.id}) : session.auth?.user;
+    const guest = session.auth?.guest ? Object.freeze({id: session.auth.guest.id}) : session.auth?.guest;
+    const profile = session.profile ? Object.freeze({id: session.profile.id}) : session.profile;
+    return Object.freeze({auth: session.auth ? Object.freeze({user, guest}) : undefined, profile,
+        frontendContext: session.frontendContext, frontendCsrfToken: session.frontendCsrfToken});
 }
 
 /**

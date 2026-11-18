@@ -1,25 +1,26 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
 /**
- * Owns shared legacy resource access presentation, reviewed audience/administrator commands and admitted Profile
- * discovery. Feature controllers retain current root/method admission, source managers and explicit
- * diagnostic/receipt order while these existing adapters reuse the single legacy policy/persistence owners.
- * Settings ACLs, narrow comparison baselines, creation permission definitions and direct form acknowledgements
- * share their established masks and identity rules. This owner supplies no replacement transaction, source cache,
- * account control or normalized permission activation.
+ * Owns shared resource Access presentation, candidate discovery and command transport. Legacy callers retain
+ * existing admission, masks and receipt ordering. Prepared normalized callers validate separate inventory,
+ * consequence-review and Save contracts, with actual material recheck and response preparation inside the
+ * policy transaction. Independent list remedies enter their original guarded writers and return those receipts.
  */
 
 import type {
     EntityAccessContract,
     EntityAdministratorProfileOptionsContract,
     EntityCreationContextContract,
+    NormalizedPermissionOwnContributionsContract,
     PermissionDefaultsContract,
     PermissionDefaultsPatchContract,
 } from '../../../types/shared/ApiSchemas';
 import type {EntityDefaultReviewOptions, EntityAdministratorReviewOptions} from '../../../types/server/EntityTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
+import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
 import Joi from 'joi';
 import {coerceLimit, maskEmail, SQL_ALLOW_LIST} from '../../modules/lib/util';
-import {uuidKey} from '../../../common/lib/uuid';
+import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import type {UserInfo} from '../../../types/server/UserTypes';
 import {comparisonToken, requireFieldComparison} from '../../modules/api/transport';
 import {ApiProblem} from '../../modules/api/errors';
@@ -37,6 +38,338 @@ import type {
     SessionLike,
 } from '../../../types/server/PermissionTypes';
 import type {CombEntityType, EntityType} from '../../../types/shared/UtilityTypes';
+import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionCellSaveContract,
+    NormalizedPermissionAccessSaveContract, NormalizedPermissionGroupEditorContract,
+    NormalizedPermissionPolicyBaselineContract, NormalizedPermissionPolicyTargetContract,
+    NormalizedPermissionCandidatePurposeContract, NormalizedPermissionRecipientEditorContract,
+    NormalizedPermissionChangeReviewContract, NormalizedPermissionReviewAcknowledgementContract,
+    NormalizedPermissionAssociationBaselineContract, NormalizedPermissionAssociationChangeContract,
+    NormalizedPermissionAssociationResultContract, NormalizedPermissionInheritanceBaselineContract,
+    NormalizedPermissionInheritanceChangeContract,
+    NormalizedPermissionReviewItemRemedyContract, MutationResultContract, ListAssignmentResultContract} from '../../../types/shared/ApiSchemas';
+import type {PermissionAdministrationSave, PermissionAdministrationSaveResult, PermissionCell, PermissionAssociationChange,
+    PermissionInheritanceChange, PermissionResourceReference, PermissionGroupMutation, PermissionWriteOptions} from '../../../types/server/PermissionTypes';
+import {readPermissionAccessEditor, readPermissionGroupEditor, readPermissionPolicyEdit,
+    withPermissionAdministration} from '../../modules/permissions/management/administration';
+import {reviewPermissionAdministrationSave, saveReviewedPermissionAdministration} from '../../modules/permissions/review/commands';
+import {reviewPermissionAssociation, reviewPermissionInheritance, saveReviewedPermissionAssociation,
+    saveReviewedPermissionInheritance} from '../../modules/permissions/review/association';
+import {readPermissionAssociation, readPermissionInheritance} from '../../modules/event/linkage';
+import {requireLockedApiSessionGeneration} from '../../modules/api/session';
+import {captureFrontendSessionIdentity} from '../../modules/lib/identity/frontendSession';
+import {assertPermissionPairs} from '../../modules/permissions/evaluation/resolution';
+import {PERMISSION_LOCAL_VALUES} from '../../modules/permissions/catalogue/values';
+import {contractValidator} from '../../modules/api/contracts';
+import {searchPermissionProfileCandidates} from '../../modules/permissions/management/candidates';
+import {inspectPermissionRecipient} from '../../modules/permissions/delivery/inspection';
+import {setPermissionListSelfAssignment} from '../../modules/lists/management/commands';
+import {deletePermissionOwnDriversOffer} from '../../modules/lists/management/itemCommands';
+import {presentPermissionContributionContent, readPermissionOwnContributionComponent, readPermissionOwnContributions} from '../../modules/permissions/delivery/contributions';
+
+/** Capture the same human maintenance draft for preview and Save, including deliberate personal and Group intent. */
+function captureAccessMaintenance(resource: PermissionResourceReference, session: SessionLike,
+    input: NormalizedPermissionAccessSaveContract): PermissionAdministrationSave {
+    if (!contractValidator('NormalizedPermissionAccessSave')(input)) throw new TypeError('Invalid prepared Access input');
+
+    // Adapt only the validated variants. A personal operation is always bound to its supplied Profile subject.
+    const policies = input.policies.map(policy => ({
+        target: 'entry' in policy ? {kind: 'personal' as const, profileId: policy.profileId} : {...policy.target},
+        ...('entry' in policy ? {entry: policy.entry} : {}),
+        changes: capturePreparedPermissionCells(resource, policy.changes), editToken: policy.editToken,
+    }));
+    const groups = input.groups.map((group): PermissionGroupMutation => {
+
+        // A new Group has no submitted stored identity. The review owner handles prospective identities separately.
+        if (group.operation === 'create') return {operation: 'create', name: group.name, members: [...group.members],
+            changes: capturePreparedPermissionCells(resource, group.changes)};
+        if (group.operation === 'delete') return {operation: 'delete', groupId: group.groupId, editToken: group.editToken};
+        return {operation: 'update', groupId: group.groupId, editToken: group.editToken,
+            ...(group.name !== undefined ? {name: group.name} : {}),
+            ...(group.members !== undefined ? {members: [...group.members]} : {}),
+            ...(group.changes !== undefined ? {changes: capturePreparedPermissionCells(resource, group.changes)} : {})};
+    });
+    return {resource, session, policies, groups, prepare: validateAccessReceipt};
+}
+
+/** Validate the actual reply inside the original atomic Save transaction. */
+function validateAccessReceipt(result: PermissionAdministrationSaveResult): void {
+    if (!contractValidator('NormalizedPermissionAccessSaveResult')(result)) throw new Error('Invalid prepared Access response');
+}
+
+/** Project an independently qualified consequence preview through the authored public contract. */
+async function reviewAccessDraft(draft: PermissionAdministrationSave, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    const report = await reviewPermissionAdministrationSave(draft, locale);
+    if (!contractValidator('NormalizedPermissionChangeReview')(report)) throw new Error('Invalid prepared Access review');
+    return report;
+}
+
+/** Hand the explicit acknowledgement to the shared owner, which rechecks the same intent and current sources before writing. */
+function saveAccessDraft(draft: PermissionAdministrationSave, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+    locale?: string): Promise<PermissionAdministrationSaveResult> {
+    if (!acknowledgement) throw new ApiProblem('PRECONDITION_REQUIRED');
+    if (!contractValidator('NormalizedPermissionReviewAcknowledgement')(acknowledgement)) throw new ApiProblem('PRECONDITION_FAILED');
+    return saveReviewedPermissionAdministration(draft, acknowledgement, locale);
+}
+
+/** Preview the exact full maintenance draft without persisting any of its effects. */
+export function reviewPreparedEntityAccessMaintenance(resource: PermissionResourceReference, session: SessionLike,
+    input: NormalizedPermissionAccessSaveContract, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    return reviewAccessDraft(captureAccessMaintenance(resource, session, input), locale);
+}
+
+/** Commit the full maintenance draft only after an explicit and still-current consequence acknowledgement. */
+export function savePreparedEntityAccessMaintenance(resource: PermissionResourceReference, session: SessionLike,
+    input: NormalizedPermissionAccessSaveContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+    locale?: string): Promise<PermissionAdministrationSaveResult> {
+    return saveAccessDraft(captureAccessMaintenance(resource, session, input), acknowledgement, locale);
+}
+
+/** Capture catalogue-qualified symbolic cells; the generated structural validator and shared Save retain distinct duties. */
+function capturePreparedPermissionCells(resource: PermissionResourceReference,
+    cells: NormalizedPermissionPolicyBaselineContract['cells']): PermissionCell[] {
+    const captured = cells.map(cell => ({...cell}));
+    assertPermissionPairs(resource.resourceType, captured as PermissionCell[]);
+    return captured as PermissionCell[];
+}
+
+/** Read an existing or absent selected personal baseline without upserting it or minting client authority. */
+export async function readPreparedPermissionPolicy(resource: PermissionResourceReference, session: SessionLike,
+    target: NormalizedPermissionPolicyTargetContract): Promise<NormalizedPermissionPolicyBaselineContract> {
+    if (!contractValidator('NormalizedPermissionPolicyTarget')(target)) throw new TypeError('Invalid prepared policy target');
+    const baseline = await readPermissionPolicyEdit(resource, target, session);
+    const result = {...baseline, cells: [...baseline.cells]};
+    if (!contractValidator('NormalizedPermissionPolicyBaseline')(result)) throw new Error('Invalid prepared policy response');
+    return result;
+}
+
+/** Complete Group names/roster are delivered only by the existing same-snapshot maintenance qualification. */
+export async function readPreparedPermissionGroup(resource: PermissionResourceReference, session: SessionLike,
+    groupId: string): Promise<NormalizedPermissionGroupEditorContract> {
+    const result = await readPermissionGroupEditor(resource, groupId, session);
+    if (!contractValidator('NormalizedPermissionGroupEditor')(result)) throw new Error('Invalid prepared Group response');
+    return result;
+}
+
+/** Purpose-qualified account discovery exposes only minimal stable choices and never a global guest lookup. */
+export async function searchPreparedPermissionProfiles(resource: PermissionResourceReference, session: SessionLike,
+    purpose: NormalizedPermissionCandidatePurposeContract, query: string): Promise<EntityAdministratorProfileOptionsContract> {
+    if (!contractValidator('NormalizedPermissionCandidatePurpose')(purpose)) throw new TypeError('Invalid prepared candidate purpose');
+    const result = await searchPermissionProfileCandidates(resource, session, purpose, query);
+    if (!contractValidator('EntityAdministratorProfileOptions')(result)) throw new Error('Invalid prepared candidate response');
+    return result;
+}
+
+/** Current actor control qualifies inspection; the backend derives the existing selected subject's actual account branch. */
+export function readPreparedPermissionRecipient(resource: PermissionResourceReference, session: SessionLike,
+    profileId: string): Promise<NormalizedPermissionRecipientEditorContract> {
+    return withPermissionAdministration(resource, session, [],
+
+        /** Keep current actor admission and target branch resolution on the same held root snapshot before explicit wire projection. */
+        async (manager, context) => {
+            const selected = await inspectPermissionRecipient({resource: context.resource, recipient: context.recipient}, profileId, manager);
+            const result = {profile: {id: selected.id, name: selected.name}, effective: selected.effective.map(pair => ({
+                capability: pair.capability, responsibility: pair.responsibility, value: pair.effectiveValue}))};
+            if (!contractValidator('NormalizedPermissionRecipientEditor')(result)) throw new Error('Invalid prepared recipient response');
+            return result;
+        });
+}
+
+/** Read the prepared normalized editor through its current Session-qualified shared owner; no active route is switched here. */
+export async function readPreparedEntityAccess(resource: PermissionResourceReference,
+    session: SessionLike): Promise<NormalizedPermissionAccessEditorContract> {
+    const editor = await readPermissionAccessEditor(resource, session);
+
+    // The prepared controller validates the actual browser projection without substituting a broader internal source object.
+    if (!contractValidator('NormalizedPermissionAccessEditor')(editor)) throw new Error('Invalid prepared Access response');
+    return editor;
+}
+
+/** Capture a cell-only request without deriving personal header, Group roster or link intent from the selected cells. */
+function captureAccessCells(resource: PermissionResourceReference, session: SessionLike,
+    input: NormalizedPermissionCellSaveContract): PermissionAdministrationSave {
+    if (!contractValidator('NormalizedPermissionCellSave')(input)) throw new TypeError('Invalid prepared Access input');
+    const policies = input.policies.map(policy => {
+
+        // Wire keys are symbolic strings, never an independent capability registry or authority claim.
+        const changes = capturePreparedPermissionCells(resource, policy.changes);
+        if (changes.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) throw new TypeError('Invalid permission value');
+        return {target: {...policy.target}, changes, editToken: policy.editToken};
+    });
+    return {resource, session, policies, groups: [], prepare: validateAccessReceipt};
+}
+
+/** Cell-only editors use the same guarded human review owner as complete maintenance. */
+export function reviewPreparedEntityAccess(resource: PermissionResourceReference, session: SessionLike,
+    input: NormalizedPermissionCellSaveContract, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    return reviewAccessDraft(captureAccessCells(resource, session, input), locale);
+}
+
+/** A cell-only payload requires the same explicit consequence acknowledgement before atomic Save. */
+export function savePreparedEntityAccess(resource: PermissionResourceReference, session: SessionLike,
+    input: NormalizedPermissionCellSaveContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+    locale?: string): Promise<PermissionAdministrationSaveResult> {
+    return saveAccessDraft(captureAccessCells(resource, session, input), acknowledgement, locale);
+}
+
+/** Detach the original Session request evidence for the source transaction's first lock stage. */
+function captureAssociationAdmission(input: ApiSessionAdmissionEvidence) {
+    const evidence = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
+    const sessionEntry: NonNullable<PermissionWriteOptions['session']> = {id: evidence.sessionId,
+        validate: (_stored, manager) => requireLockedApiSessionGeneration(manager, evidence)};
+    return {session: evidence.identity, sessionEntry};
+}
+
+/** Deliver the independently authorized connection baseline from its current held source. */
+export async function readPreparedPermissionAssociation(resource: PermissionResourceReference,
+    admission: ApiSessionAdmissionEvidence): Promise<NormalizedPermissionAssociationBaselineContract> {
+    const {session, sessionEntry} = captureAssociationAdmission(admission);
+    const result = await readPermissionAssociation(resource, session, sessionEntry);
+    if (!contractValidator('NormalizedPermissionAssociationBaseline')(result)) throw new Error('Invalid prepared association baseline');
+    return result;
+}
+
+/** Deliver only the accepted optional selections, without the protected Event identity. */
+export async function readPreparedPermissionInheritance(resource: PermissionResourceReference,
+    admission: ApiSessionAdmissionEvidence): Promise<NormalizedPermissionInheritanceBaselineContract> {
+    const {session, sessionEntry} = captureAssociationAdmission(admission);
+    const baseline = await readPermissionInheritance(resource, session, sessionEntry);
+    const result = {...baseline, optionalPairs: [...baseline.optionalPairs]};
+    if (!contractValidator('NormalizedPermissionInheritanceBaseline')(result)) throw new Error('Invalid prepared inheritance baseline');
+    return result;
+}
+
+/** Validate the reviewed consequence presentation without exposing the private plan or its source rows. */
+async function deliverAssociationReview(review: Promise<NormalizedPermissionChangeReviewContract>): Promise<NormalizedPermissionChangeReviewContract> {
+    const result = await review;
+    if (!contractValidator('NormalizedPermissionChangeReview')(result)) throw new Error('Invalid prepared association review');
+    return result;
+}
+
+/** Check transport shape; the linkage owner checks catalogue applicability for both hosts. */
+function associationDraft(input: NormalizedPermissionAssociationChangeContract): PermissionAssociationChange {
+    if (!contractValidator('NormalizedPermissionAssociationChange')(input)) throw new ApiProblem('VALIDATION_FAILED');
+    return input as PermissionAssociationChange;
+}
+
+/** Keep optional-only transport distinct while letting the same source owner admit its pairs. */
+function inheritanceDraft(input: NormalizedPermissionInheritanceChangeContract): PermissionInheritanceChange {
+    if (!contractValidator('NormalizedPermissionInheritanceChange')(input)) throw new ApiProblem('VALIDATION_FAILED');
+    return input as PermissionInheritanceChange;
+}
+
+/** Prepare the exact attach, replace or unlink request without writing to its relationship. */
+export function reviewPreparedPermissionAssociation(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
+    input: NormalizedPermissionAssociationChangeContract, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    const {session, sessionEntry} = captureAssociationAdmission(admission);
+    return deliverAssociationReview(reviewPermissionAssociation(resource, associationDraft(input), session, locale, sessionEntry));
+}
+
+/** Save only the currently reviewed relationship, preparing its finite result before the original transaction commits. */
+export function savePreparedPermissionAssociation(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
+    input: NormalizedPermissionAssociationChangeContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+    locale?: string, prepare?: ApiCommandPreparation<NormalizedPermissionAssociationResultContract>): Promise<NormalizedPermissionAssociationResultContract> {
+    const {session, sessionEntry} = captureAssociationAdmission(admission);
+    return saveReviewedPermissionAssociation(resource, associationDraft(input), session, acknowledgement, locale, result => {
+        if (!contractValidator('NormalizedPermissionAssociationResult')(result)) throw new Error('Invalid prepared association response');
+        prepare?.(result);
+    }, sessionEntry);
+}
+
+/** Prepare optional choices through their own authority, independently of relationship inspection. */
+export function reviewPreparedPermissionInheritance(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
+    input: NormalizedPermissionInheritanceChangeContract, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    const {session, sessionEntry} = captureAssociationAdmission(admission);
+    return deliverAssociationReview(reviewPermissionInheritance(resource, inheritanceDraft(input), session, locale, sessionEntry));
+}
+
+/** Save only the reviewed optional selection and prepare its identity-free result under the held source locks. */
+export function savePreparedPermissionInheritance(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
+    input: NormalizedPermissionInheritanceChangeContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+    locale?: string, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    const {session, sessionEntry} = captureAssociationAdmission(admission);
+    return saveReviewedPermissionInheritance(resource, inheritanceDraft(input), session, acknowledgement, locale, result => {
+        if (!contractValidator('MutationResult')(result)) throw new Error('Invalid prepared inheritance response');
+        prepare?.(result);
+    }, sessionEntry);
+}
+
+/** Validate an original source command's finite reply while its independent transaction can still roll back. */
+function validatePermissionItemRemedyReceipt(result: MutationResultContract | ListAssignmentResultContract): void {
+    const schema = 'selfAssigned' in result ? 'ListAssignmentResult' : 'MutationResult';
+    if (!contractValidator(schema)(result)) throw new Error('Invalid prepared contribution remedy response');
+}
+
+/** Detach the same closed source descriptor for independent application and current-own-state inspection. */
+function capturePermissionItemRemedy(input: NormalizedPermissionReviewItemRemedyContract): NormalizedPermissionReviewItemRemedyContract {
+    if (!contractValidator('NormalizedPermissionReviewItemRemedy')(input)) throw new ApiProblem('VALIDATION_FAILED');
+    const {operation, itemId} = input;
+    const resource = {...input.resource};
+    if (operation === 'packing-unassign' && resource.resourceType === 'packing'
+        || (operation === 'drivers-leave' || operation === 'drivers-remove-offer') && resource.resourceType === 'drivers') {
+        return {operation, itemId, resource};
+    }
+    throw new ApiProblem('VALIDATION_FAILED');
+}
+
+/**
+ * Apply one separately confirmed own-source list remedy through its existing fresh guarded command.
+ * A displayed descriptor supplies no authority: the source command rechecks actor control, ordinary
+ * Read, its exact action and the held item's containment/current attribution. Commit is independent
+ * of the later Access Save, and this adapter neither impersonates a summarized person nor writes policies.
+ */
+export function applyPreparedPermissionItemRemedy(input: NormalizedPermissionReviewItemRemedyContract,
+    session: SessionLike): Promise<MutationResultContract | ListAssignmentResultContract> {
+    const {operation, itemId, resource} = capturePermissionItemRemedy(input);
+    if (operation === 'drivers-remove-offer' && resource.resourceType === 'drivers') {
+        return deletePermissionOwnDriversOffer(resource.resourceId, itemId, session, validatePermissionItemRemedyReceipt);
+    }
+    if (operation === 'packing-unassign' && resource.resourceType === 'packing'
+        || operation === 'drivers-leave' && resource.resourceType === 'drivers') {
+        return setPermissionListSelfAssignment(resource.resourceType, resource.resourceId, itemId, false, session, validatePermissionItemRemedyReceipt);
+    }
+    throw new ApiProblem('VALIDATION_FAILED');
+}
+
+/**
+ * Inspect only the actual current actor's exact saved source relationship after an uncertain remedy.
+ * Retained-own reading survives ordinary Deny; source failures still refuse. A missing relationship
+ * says nothing about which earlier operation committed, and never supplies confirmation or permission
+ * to repeat it. The prepared boolean reveals no non-own identity, containing-resource existence or roster.
+ */
+export async function inspectPreparedPermissionItemRemedy(input: NormalizedPermissionReviewItemRemedyContract,
+    session: SessionLike): Promise<boolean> {
+    const {operation, itemId, resource} = capturePermissionItemRemedy(input);
+    const component = await readPermissionOwnContributionComponent(session, undefined, [resource]);
+    return component.records.some(record => record.resource.resourceType === resource.resourceType
+        && sameUuid(record.resource.resourceId, resource.resourceId)
+        && (operation === 'packing-unassign' && record.kind === 'packing-assignment' && sameUuid(record.itemId, itemId)
+            || operation === 'drivers-leave' && record.kind === 'drivers-passenger' && sameUuid(record.itemId, itemId)
+            || operation === 'drivers-remove-offer' && record.kind === 'drivers-offer' && sameUuid(record.sourceId, itemId)));
+}
+
+/**
+ * Prepare the controlled Profile's current contribution view, optionally narrowed by a validated Event identity.
+ * The shared reader checks the captured stored Session and supplies actual retained nonfinancial and finance
+ * records. Deliver only the shared presentation fields and ordinary Open references to a future prepared host.
+ */
+export async function readPreparedPermissionOwnContributions(admission: ApiSessionAdmissionEvidence,
+    eventId?: string, locale?: string): Promise<NormalizedPermissionOwnContributionsContract> {
+    if (eventId !== undefined && !contractValidator('Uuid')(eventId)) throw new ApiProblem('VALIDATION_FAILED');
+    if (!admission.recognized) throw new ApiProblem('AUTH_REQUIRED');
+
+    // Require the current recognized generation before selecting any retained source data.
+    const {scope, records} = await readPermissionOwnContributions(admission, eventId, locale);
+
+    // A retained title and owner display do not become unrestricted resource navigation or raw source handles.
+    const result = {scope, records: records.map(record => ({context: {title: record.title, ownerName: record.owner?.name ?? null,
+        mayOpen: record.mayOpen, ...(record.mayOpen ? {resource: {...record.resource}} : {}),
+        ...(Object.hasOwn(record, 'description') ? {description: record.description} : {})},
+        content: presentPermissionContributionContent(record, true)}))};
+
+    // Apply the same closed contract the prepared browser consumes, including gated ordinary navigation.
+    if (!contractValidator('NormalizedPermissionOwnContributions')(result)) throw new Error('Invalid prepared contributions response');
+    return result;
+}
 
 /**
  * Build creation-form permission choices for the requested non-Survey feature before any resource exists. Return

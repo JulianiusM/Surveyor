@@ -598,6 +598,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
             // consuming delivery failure never acknowledges or retries a write.
             return await reconcile(read);
         } catch (failure) {
+            if (failure instanceof ObsoleteRequestError) return false;
 
             // The read owner retains its failure, cooldown and last admitted data.
             // Renew only this still-owned read identity after a failed Retry so

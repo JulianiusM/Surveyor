@@ -22,6 +22,9 @@ export type ApiPathMap = paths;
 /** Application resource-root identity vocabulary used by generated transport and the common runtime registry. */
 export type EntityRootTypeContract = ApiSchemaMap['EntityRootType'];
 
+/** Minimal already-admitted Profile identity/name, without account, guest or contact fields. */
+export type PublicProfileReferenceContract = ApiSchemaMap['PublicProfileReference'];
+
 /** Retry classification from the authored operation metadata vocabulary, shared by manifest and browser policy delivery. */
 export type ApiRetryPolicyContract = ApiSchemaMap['ApiRetryPolicy'];
 
@@ -162,6 +165,9 @@ export type ActivityRecommendationWarningContract = ApiSchemaMap['ActivityRecomm
 
 /** Shared ActivityRecommendations wire contract, derived directly from its authored API definition. */
 export type ActivityRecommendationsContract = ApiSchemaMap['ActivityRecommendations'];
+export type NormalizedActivityRecommendationsContract = ApiSchemaMap['NormalizedActivityRecommendations'];
+export type NormalizedActivityRecommendationApplyResultContract = ApiSchemaMap['NormalizedActivityRecommendationApplyResult'];
+export type ActivityRecommendationGenerationOutcomeContract = ApiSchemaMap['ActivityRecommendationGenerationOutcome'];
 
 /** Shared ActivityRequirementRole wire contract, derived directly from its authored API definition. */
 export type ActivityRequirementRoleContract = ApiSchemaMap['ActivityRequirementRole'];
@@ -210,6 +216,9 @@ export type ActivityTextFieldInputContract = ApiSchemaMap['ActivityTextFieldInpu
 
 /** Shared ActivityTextFieldPatch wire contract, derived directly from its authored API definition. */
 export type ActivityTextFieldPatchContract = ApiSchemaMap['ActivityTextFieldPatch'];
+
+/** Prepared sparse Activity shared-text input; authored property rules remain shared with the existing full-content patch. */
+export type NormalizedActivityTextPatchContract = ApiSchemaMap['NormalizedActivityTextPatch'];
 
 /** Shared ActivityView wire contract, derived directly from its authored API definition. */
 export type ActivityViewContract = ApiSchemaMap['ActivityView'];
@@ -643,6 +652,47 @@ export type PasswordResetCheckContract = ApiSchemaMap['PasswordResetCheck'];
 /** Shared PermissionDefaults wire contract, derived directly from its authored API definition. */
 export type PermissionDefaultsContract = ApiSchemaMap['PermissionDefaults'];
 
+/** Prepared normalized Access wire vocabulary, authored once and shared with the runtime choices generator. */
+export type NormalizedPermissionResponsibilityContract = ApiSchemaMap['NormalizedPermissionResponsibility'];
+export type NormalizedPermissionLocalValueContract = ApiSchemaMap['NormalizedPermissionLocalValue'];
+export type NormalizedPermissionAudienceContract = ApiSchemaMap['NormalizedPermissionAudience'];
+
+/** Shared symbolic identities and trinary cells; effective grants still require current server evaluation. */
+export type NormalizedPermissionPairContract = ApiSchemaMap['NormalizedPermissionPair'];
+export type NormalizedPermissionCellContract = ApiSchemaMap['NormalizedPermissionCell'];
+export type NormalizedPermissionPolicyTargetContract = ApiSchemaMap['NormalizedPermissionPolicyTarget'];
+export type NormalizedPermissionResourceContract = ApiSchemaMap['NormalizedPermissionResource'];
+
+/** Separate closed connection and optional inheritance presentations with shared comparison evidence. */
+export type NormalizedPermissionAssociationBaselineContract = ApiSchemaMap['NormalizedPermissionAssociationBaseline'];
+export type NormalizedPermissionAssociationChangeContract = ApiSchemaMap['NormalizedPermissionAssociationChange'];
+export type NormalizedPermissionAssociationResultContract = ApiSchemaMap['NormalizedPermissionAssociationResult'];
+export type NormalizedPermissionInheritanceBaselineContract = ApiSchemaMap['NormalizedPermissionInheritanceBaseline'];
+export type NormalizedPermissionInheritanceChangeContract = ApiSchemaMap['NormalizedPermissionInheritanceChange'];
+
+/** Current local comparison baselines and broad AD-qualified presentation, without roster or upstream evidence. */
+export type NormalizedPermissionPolicyBaselineContract = ApiSchemaMap['NormalizedPermissionPolicyBaseline'];
+export type NormalizedPermissionPolicyEntryContract = ApiSchemaMap['NormalizedPermissionPolicyEntry'];
+export type NormalizedPermissionEditorPairContract = ApiSchemaMap['NormalizedPermissionEditorPair'];
+export type NormalizedPermissionEffectivePairContract = ApiSchemaMap['NormalizedPermissionEffectivePair'];
+export type NormalizedPermissionAccessEditorContract = ApiSchemaMap['NormalizedPermissionAccessEditor'];
+
+/** Sparse cell edits consumed by the existing atomic server administration owner. */
+export type NormalizedPermissionPolicyMutationContract = ApiSchemaMap['NormalizedPermissionPolicyMutation'];
+export type NormalizedPermissionCellSaveContract = ApiSchemaMap['NormalizedPermissionCellSave'];
+export type NormalizedPermissionInitialPolicyContract = ApiSchemaMap['NormalizedPermissionInitialPolicy'];
+export type NormalizedPermissionInitialGroupContract = ApiSchemaMap['NormalizedPermissionInitialGroup'];
+export type NormalizedPermissionCreationSettingsContract = ApiSchemaMap['NormalizedPermissionCreationSettings'];
+export type NormalizedPermissionCreationContextContract = ApiSchemaMap['NormalizedPermissionCreationContext'];
+export type NormalizedPackingCreateInputContract = ApiSchemaMap['NormalizedPackingCreateInput'];
+export type NormalizedDriversCreateInputContract = ApiSchemaMap['NormalizedDriversCreateInput'];
+export type NormalizedActivityCreateInputContract = ApiSchemaMap['NormalizedActivityCreateInput'];
+export type NormalizedEventCreateInputContract = ApiSchemaMap['NormalizedEventCreateInput'];
+export type NormalizedPackingDuplicateContract = ApiSchemaMap['NormalizedPackingDuplicate'];
+export type NormalizedDriversDuplicateContract = ApiSchemaMap['NormalizedDriversDuplicate'];
+export type NormalizedActivityDuplicateContract = ApiSchemaMap['NormalizedActivityDuplicate'];
+export type NormalizedEventDuplicateContract = ApiSchemaMap['NormalizedEventDuplicate'];
+
 /** Shared PermissionDefaultsPatch wire contract, derived directly from its authored API definition. */
 export type PermissionDefaultsPatchContract = ApiSchemaMap['PermissionDefaultsPatch'];
 
@@ -744,3 +794,66 @@ export type TokenInputContract = ApiSchemaMap['TokenInput'];
 
 /** Shared UsernameInput wire contract, derived directly from its authored API definition. */
 export type UsernameInputContract = ApiSchemaMap['UsernameInput'];
+
+/** Prepared Access maintenance and link management contracts from the authored schema owners. */
+export type NormalizedPermissionRecipientEditorContract = ApiSchemaMap['NormalizedPermissionRecipientEditor'];
+export type NormalizedPermissionPersonalEntryChangeContract = ApiSchemaMap['NormalizedPermissionPersonalEntryChange'];
+export type NormalizedPermissionGroupCreateContract = ApiSchemaMap['NormalizedPermissionGroupCreate'];
+export type NormalizedPermissionGroupUpdateContract = ApiSchemaMap['NormalizedPermissionGroupUpdate'];
+export type NormalizedPermissionGroupDeleteContract = ApiSchemaMap['NormalizedPermissionGroupDelete'];
+export type NormalizedPermissionGroupMutationContract = ApiSchemaMap['NormalizedPermissionGroupMutation'];
+export type NormalizedPermissionAccessSaveContract = ApiSchemaMap['NormalizedPermissionAccessSave'];
+export type NormalizedPermissionAccessSaveResultContract = ApiSchemaMap['NormalizedPermissionAccessSaveResult'];
+export type NormalizedPermissionGroupEditorContract = ApiSchemaMap['NormalizedPermissionGroupEditor'];
+export type NormalizedPermissionCandidatePurposeContract = ApiSchemaMap['NormalizedPermissionCandidatePurpose'];
+export type NormalizedPermissionLinkStoredPairContract = ApiSchemaMap['NormalizedPermissionLinkStoredPair'];
+export type NormalizedPermissionLinkBudgetContract = ApiSchemaMap['NormalizedPermissionLinkBudget'];
+export type NormalizedPermissionLinkExpiryContract = ApiSchemaMap['NormalizedPermissionLinkExpiry'];
+export type NormalizedPermissionLinkViewContract = ApiSchemaMap['NormalizedPermissionLinkView'];
+export type NormalizedPermissionLinkPageContract = ApiSchemaMap['NormalizedPermissionLinkPage'];
+export type NormalizedPermissionLinkCreateContract = ApiSchemaMap['NormalizedPermissionLinkCreate'];
+export type NormalizedPermissionLinkPatchContract = ApiSchemaMap['NormalizedPermissionLinkPatch'];
+export type NormalizedPermissionLinkDiscontinueContract = ApiSchemaMap['NormalizedPermissionLinkDiscontinue'];
+export type NormalizedPermissionLinkClaimPreviewContract = ApiSchemaMap['NormalizedPermissionLinkClaimPreview'];
+export type NormalizedPermissionLinkClaimConfirmationContract = ApiSchemaMap['NormalizedPermissionLinkClaimConfirmation'];
+export type NormalizedPermissionLinkClaimResultContract = ApiSchemaMap['NormalizedPermissionLinkClaimResult'];
+
+/** Human consequence review projections; private subject/source facts remain server-owned. */
+export type NormalizedPermissionReviewAcknowledgementContract = ApiSchemaMap['NormalizedPermissionReviewAcknowledgement'];
+export type NormalizedPermissionReviewValueContract = ApiSchemaMap['NormalizedPermissionReviewValue'];
+export type NormalizedPermissionReviewPairContract = ApiSchemaMap['NormalizedPermissionReviewPair'];
+export type NormalizedPermissionReviewContextContract = ApiSchemaMap['NormalizedPermissionReviewContext'];
+export type NormalizedPermissionReviewAccessChangeContract = ApiSchemaMap['NormalizedPermissionReviewAccessChange'];
+export type NormalizedPermissionReviewItemContract = ApiSchemaMap['NormalizedPermissionReviewItem'];
+export type NormalizedPermissionReviewPackingContract = ApiSchemaMap['NormalizedPermissionReviewPacking'];
+export type NormalizedPermissionReviewDriversOfferContract = ApiSchemaMap['NormalizedPermissionReviewDriversOffer'];
+export type NormalizedPermissionReviewDriversPassengerContract = ApiSchemaMap['NormalizedPermissionReviewDriversPassenger'];
+export type NormalizedPermissionReviewRoleContract = ApiSchemaMap['NormalizedPermissionReviewRole'];
+export type NormalizedPermissionReviewTextContract = ApiSchemaMap['NormalizedPermissionReviewText'];
+export type NormalizedPermissionReviewActivityContract = ApiSchemaMap['NormalizedPermissionReviewActivity'];
+export type NormalizedPermissionReviewRegistrationContract = ApiSchemaMap['NormalizedPermissionReviewRegistration'];
+export type NormalizedPermissionReviewDietaryContract = ApiSchemaMap['NormalizedPermissionReviewDietary'];
+export type NormalizedPermissionReviewPoolContract = ApiSchemaMap['NormalizedPermissionReviewPool'];
+export type NormalizedPermissionReviewInvoiceContentContract = ApiSchemaMap['NormalizedPermissionReviewInvoiceContent'];
+export type NormalizedPermissionReviewInvoiceContract = ApiSchemaMap['NormalizedPermissionReviewInvoice'];
+export type NormalizedPermissionReviewMembershipContract = ApiSchemaMap['NormalizedPermissionReviewMembership'];
+export type NormalizedPermissionReviewAllocationContract = ApiSchemaMap['NormalizedPermissionReviewAllocation'];
+export type NormalizedPermissionReviewAdjustmentContract = ApiSchemaMap['NormalizedPermissionReviewAdjustment'];
+export type NormalizedPermissionReviewFinancialComponentContract = ApiSchemaMap['NormalizedPermissionReviewFinancialComponent'];
+export type NormalizedPermissionReviewPayerContract = ApiSchemaMap['NormalizedPermissionReviewPayer'];
+export type NormalizedPermissionReviewCoverageContract = ApiSchemaMap['NormalizedPermissionReviewCoverage'];
+export type NormalizedPermissionReviewFinancialParticipationContract = ApiSchemaMap['NormalizedPermissionReviewFinancialParticipation'];
+export type NormalizedPermissionReviewContributionContentContract = ApiSchemaMap['NormalizedPermissionReviewContributionContent'];
+export type NormalizedPermissionReviewItemRemedyContract = ApiSchemaMap['NormalizedPermissionReviewItemRemedy'];
+export type NormalizedPermissionReviewRegistrationRemedyContract = ApiSchemaMap['NormalizedPermissionReviewRegistrationRemedy'];
+export type NormalizedPermissionReviewInvoiceRemedyContract = ApiSchemaMap['NormalizedPermissionReviewInvoiceRemedy'];
+export type NormalizedPermissionReviewRemedyContract = ApiSchemaMap['NormalizedPermissionReviewRemedy'];
+export type NormalizedPermissionReviewContributionContract = ApiSchemaMap['NormalizedPermissionReviewContribution'];
+export type NormalizedPermissionChangeReviewContract = ApiSchemaMap['NormalizedPermissionChangeReview'];
+
+/** Retained-own display and current proof selection reuse existing contribution and finance wire fields. */
+export type NormalizedPermissionOwnContributionsContract = ApiSchemaMap['NormalizedPermissionOwnContributions'];
+export type NormalizedPermissionOwnInvoiceProofReferenceContract = ApiSchemaMap['NormalizedPermissionOwnInvoiceProofReference'];
+
+/** Shared bounded human review warnings; no hidden record identity or count. */
+export type NormalizedPermissionReviewWarningContract = ApiSchemaMap['NormalizedPermissionReviewWarning'];

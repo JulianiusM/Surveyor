@@ -606,6 +606,18 @@ components:
       $ref: ./activity.yaml#/schemas/ActivityTextFieldInput
     ActivityTextFieldPatch:
       $ref: ./activity.yaml#/schemas/ActivityTextFieldPatch
+    NormalizedActivityTextPatch:
+      $ref: ./activity.yaml#/schemas/NormalizedActivityTextPatch
+    NormalizedActivityRecommendations:
+      $ref: ./activity.yaml#/schemas/NormalizedActivityRecommendations
+    NormalizedActivityRecommendationApplyResult:
+      $ref: ./activity.yaml#/schemas/NormalizedActivityRecommendationApplyResult
+    ActivityRecommendationGenerationOutcome:
+      $ref: ./activity.yaml#/schemas/ActivityRecommendationGenerationOutcome
+    ActivityTextTitle:
+      $ref: ./activity.yaml#/schemas/ActivityTextTitle
+    ActivityTextContents:
+      $ref: ./activity.yaml#/schemas/ActivityTextContents
     ActivityRoleInput:
       $ref: ./activity.yaml#/schemas/ActivityRoleInput
     ActivityRoleAssignmentsInput:
@@ -1034,5 +1046,177 @@ components:
       $ref: ./common.yaml#/schemas/ListCreationTitle
     ListCopiedTitle:
       $ref: ./common.yaml#/schemas/ListCopiedTitle
+    NormalizedPermissionResponsibility:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionResponsibility
+    NormalizedPermissionLocalValue:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionLocalValue
+    NormalizedPermissionAudience:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAudience
+    NormalizedPermissionPair:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionPair
+    NormalizedPermissionCell:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionCell
+    NormalizedPermissionPolicyTarget:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionPolicyTarget
+    NormalizedPermissionResource:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionResource
+    NormalizedPermissionAssociationBaseline:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAssociationBaseline
+    NormalizedPermissionAssociationChange:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAssociationChange
+    NormalizedPermissionAssociationResult:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAssociationResult
+    NormalizedPermissionInheritanceBaseline:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionInheritanceBaseline
+    NormalizedPermissionInheritanceChange:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionInheritanceChange
+    NormalizedPermissionPolicyBaseline:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionPolicyBaseline
+    NormalizedPermissionPolicyEntry:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionPolicyEntry
+    NormalizedPermissionEditorPair:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionEditorPair
+    NormalizedPermissionEffectivePair:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionEffectivePair
+    NormalizedPermissionAccessEditor:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAccessEditor
+    NormalizedPermissionPolicyMutation:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionPolicyMutation
+    NormalizedPermissionCellSave:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionCellSave
+    NormalizedPermissionInitialPolicy:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionInitialPolicy
+    NormalizedPermissionInitialGroup:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionInitialGroup
+    NormalizedPermissionCreationSettings:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionCreationSettings
+    NormalizedPermissionCreationContext:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionCreationContext
+    NormalizedPackingCreateInput:
+      $ref: ./common.yaml#/schemas/NormalizedPackingCreateInput
+    NormalizedDriversCreateInput:
+      $ref: ./common.yaml#/schemas/NormalizedDriversCreateInput
+    NormalizedActivityCreateInput:
+      $ref: ./common.yaml#/schemas/NormalizedActivityCreateInput
+    NormalizedEventCreateInput:
+      $ref: ./events.yaml#/schemas/NormalizedEventCreateInput
+    NormalizedPackingDuplicate:
+      $ref: ./common.yaml#/schemas/NormalizedPackingDuplicate
+    NormalizedDriversDuplicate:
+      $ref: ./common.yaml#/schemas/NormalizedDriversDuplicate
+    NormalizedActivityDuplicate:
+      $ref: ./common.yaml#/schemas/NormalizedActivityDuplicate
+    NormalizedEventDuplicate:
+      $ref: ./events.yaml#/schemas/NormalizedEventDuplicate
     ListDescriptionValue:
       $ref: ./common.yaml#/schemas/ListDescriptionValue
+    NormalizedPermissionRecipientEditor:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionRecipientEditor
+    NormalizedPermissionPersonalEntryChange:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionPersonalEntryChange
+    NormalizedPermissionGroupCreate:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionGroupCreate
+    NormalizedPermissionGroupUpdate:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionGroupUpdate
+    NormalizedPermissionGroupDelete:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionGroupDelete
+    NormalizedPermissionGroupMutation:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionGroupMutation
+    NormalizedPermissionAccessSave:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAccessSave
+    NormalizedPermissionAccessSaveResult:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionAccessSaveResult
+    NormalizedPermissionGroupEditor:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionGroupEditor
+    NormalizedPermissionCandidatePurpose:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionCandidatePurpose
+    NormalizedPermissionLinkStoredPair:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkStoredPair
+    NormalizedPermissionLinkBudget:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkBudget
+    NormalizedPermissionLinkExpiry:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkExpiry
+    NormalizedPermissionLinkView:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkView
+    NormalizedPermissionLinkPage:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkPage
+    NormalizedPermissionLinkCreate:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkCreate
+    NormalizedPermissionLinkPatch:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkPatch
+    NormalizedPermissionLinkDiscontinue:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkDiscontinue
+    NormalizedPermissionLinkClaimPreview:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkClaimPreview
+    NormalizedPermissionLinkClaimConfirmation:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkClaimConfirmation
+    NormalizedPermissionLinkClaimResult:
+      $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkClaimResult
+    NormalizedPermissionReviewAcknowledgement:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement
+    NormalizedPermissionReviewValue:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewValue
+    NormalizedPermissionReviewPair:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewPair
+    NormalizedPermissionReviewContext:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewContext
+    NormalizedPermissionReviewAccessChange:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewAccessChange
+    NormalizedPermissionReviewItem:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewItem
+    NormalizedPermissionReviewPacking:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewPacking
+    NormalizedPermissionReviewDriversOffer:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewDriversOffer
+    NormalizedPermissionReviewDriversPassenger:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewDriversPassenger
+    NormalizedPermissionReviewRole:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewRole
+    NormalizedPermissionReviewText:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewText
+    NormalizedPermissionReviewActivity:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewActivity
+    NormalizedPermissionReviewRegistration:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewRegistration
+    NormalizedPermissionReviewDietary:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewDietary
+    NormalizedPermissionReviewPool:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewPool
+    NormalizedPermissionReviewInvoiceContent:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewInvoiceContent
+    NormalizedPermissionReviewInvoice:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewInvoice
+    NormalizedPermissionReviewMembership:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewMembership
+    NormalizedPermissionReviewAllocation:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewAllocation
+    NormalizedPermissionReviewAdjustment:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewAdjustment
+    NormalizedPermissionReviewFinancialComponent:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewFinancialComponent
+    NormalizedPermissionReviewPayer:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewPayer
+    NormalizedPermissionReviewCoverage:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewCoverage
+    NormalizedPermissionReviewFinancialParticipation:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewFinancialParticipation
+    NormalizedPermissionReviewContributionContent:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewContributionContent
+    NormalizedPermissionOwnContributions:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnContributions
+    NormalizedPermissionOwnInvoiceProofReference:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnInvoiceProofReference
+    NormalizedPermissionReviewItemRemedy:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewItemRemedy
+    NormalizedPermissionReviewRegistrationRemedy:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewRegistrationRemedy
+    NormalizedPermissionReviewInvoiceRemedy:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewInvoiceRemedy
+    NormalizedPermissionReviewRemedy:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewRemedy
+    NormalizedPermissionReviewContribution:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewContribution
+    NormalizedPermissionChangeReview:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionChangeReview
+    NormalizedPermissionReviewWarning:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewWarning

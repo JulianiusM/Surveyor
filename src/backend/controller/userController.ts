@@ -25,6 +25,8 @@
 import type {
     AccountDeletionInputContract,
     ApiOperationMap,
+    NormalizedPermissionChangeReviewContract,
+    NormalizedPermissionReviewAcknowledgementContract,
     OverviewCardContract,
     OverviewVisibilityInputContract,
     OverviewVisibilityResultContract,
@@ -97,9 +99,11 @@ import {
     readFrontendSessionMetadata, rotateFrontendSessionContext, sameFrontendSessionIdentity,
 } from '../modules/lib/identity/frontendSession';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
-import type {AccountRegistrationTransactionOptions, RegistrationEmailDelivery, RegistrationReceipt, GuestRegistrationTransactionOptions, IdentityCompletionOptions, IdentityCompletionReceipt, IdentityLinkOptions, IdentityTransitionOptions, ProfileOwnerCleanup, ProfileWorkflowPreparation, ProviderLogoutOutcome, ProviderLogoutPresentation, ProfileDeactivationPresentation} from '../../types/server/IdentityTypes';
+import type {AccountRegistrationTransactionOptions, RegistrationEmailDelivery, RegistrationReceipt, GuestRegistrationTransactionOptions, IdentityCompletionOptions, IdentityCompletionReceipt, IdentityLinkOptions, IdentityTransitionOptions, ProfileOwnerCleanup, ProfileTransferExecution, ProfileWorkflowPreparation, ProviderLogoutOutcome, ProviderLogoutPresentation, ProfileDeactivationPresentation} from '../../types/server/IdentityTypes';
 import type {MessageKey} from '../../types/shared/LocalizationTypes';
 import {ApiProblem} from '../modules/api/errors';
+import {captureApiSessionAdmission} from '../modules/api/session';
+import {reviewPermissionProfileTransfer, saveReviewedPermissionProfileTransfer} from '../modules/permissions/review/transfer';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {buildGuestLink} from '../modules/lib/util';
 import {uuidKey} from '../../common/lib/uuid';
@@ -1249,6 +1253,20 @@ const profileWorkflowNoticeKeys = {
         'guest-deleted': 'profile.deactivationCompletedGuestDeleted'},
 } as const satisfies Record<ProfileWorkflowNoticeKind, Record<ProfileOwnerCleanup, MessageKey>>;
 
+/** Read the prepared transfer's admitted consequences for the receiving Profile on its current stored Session. */
+export function reviewPreparedIdentityProfileMigration(req: Request, token: string, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+    requireProfileWorkflow(req.apiActor!, true);
+    return reviewPermissionProfileTransfer(token, captureApiSessionAdmission(req), locale);
+}
+
+/** Confirm the receiver-visible review via the original transfer writer, with no change to legacy route admission. */
+export function executePreparedIdentityProfileMigration<Result>(req: Request, token: string,
+    acknowledgement: NormalizedPermissionReviewAcknowledgementContract, prepareResult: ProfileWorkflowPreparation<Result>,
+    locale?: string): Promise<Result> {
+    return completeProfileTransfer(req, prepareCompletion => saveReviewedPermissionProfileTransfer(
+        token, captureApiSessionAdmission(req), acknowledgement, prepareCompletion, locale), prepareResult);
+}
+
 /** Execute the explicit admitted transfer and return only its scalar workflow completion, with unknown later failures kept uncertain. */
 export function executeIdentityProfileMigration(req: Request, token: string): Promise<ProfileWorkflowCompletionContract>;
 
@@ -1256,17 +1274,24 @@ export function executeIdentityProfileMigration(req: Request, token: string): Pr
 export function executeIdentityProfileMigration<Result>(req: Request, token: string, prepareResult: ProfileWorkflowPreparation<Result>): Promise<Result>;
 
 /** Coordinate admitted transfer and precommit response preparation without rotating the recipient's Session. */
-export async function executeIdentityProfileMigration<Result>(req: Request, token: string,
+export function executeIdentityProfileMigration<Result>(req: Request, token: string,
     prepareResult?: ProfileWorkflowPreparation<Result>): Promise<Result | ProfileWorkflowCompletionContract> {
+    return completeProfileTransfer<Result | ProfileWorkflowCompletionContract>(req,
+        prepareCompletion => migrateProfile(req.apiActor!.auth!.user!.id, token, prepareCompletion), prepareResult ?? (completion => completion));
+}
+
+/** Prepare the original scalar completion inside either admitted transfer transaction. */
+async function completeProfileTransfer<Result>(req: Request, execute: ProfileTransferExecution<Result>,
+    prepareResult: ProfileWorkflowPreparation<Result>): Promise<Result> {
     requireProfileWorkflow(req.apiActor!, true);
     try {
 
         /** The feature invokes this while ownership, cleanup and result preparation may still roll back. */
         function prepareCompletion(cleanup: ProfileOwnerCleanup) {
             const completion = profileWorkflowCompletion(req, '/users/profile/manage', profileWorkflowNoticeKeys.migration[cleanup]);
-            return prepareResult ? prepareResult(completion) : completion;
+            return prepareResult(completion);
         }
-        return await migrateProfile(req.apiActor!.auth!.user!.id, token, prepareCompletion);
+        return await execute(prepareCompletion);
     } catch (error) {
 
         // Current-token and locked admission rejections precede mutation. An

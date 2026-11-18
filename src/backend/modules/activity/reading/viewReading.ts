@@ -50,7 +50,7 @@ export async function prepareActivityReadView(manager: EntityManager, context: P
 
     // Offered role structure belongs to the displayed slots. Read it on this same held manager; full plan-role
     // selectors remain absent, as do every assignment handle and action comparison token.
-    const configured = await getActivitySlotRoles(plan.id, window, manager);
+    const configured = await getActivitySlotRoles(plan.id, window, manager, true);
     const savedSlots = new Map(slots.map(slot => [slot.id, slot]));
     const bySlot = groupByUuid(assignments, assignment => assignment.itemId);
     const viewSlots: ActivitySlotViewContract[] = [];

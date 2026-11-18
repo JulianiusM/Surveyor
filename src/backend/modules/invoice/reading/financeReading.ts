@@ -77,8 +77,8 @@ export async function admitFinance(eventId: string, session: SessionLike, audien
 }
 
 /** Keep recorder and participant attribution distinct, with contact details restricted to the organizer audience. */
-function projectFinanceInvoice(eventId: string, pool: EventInvoicePool, invoice: EventInvoice,
-    participants: readonly ParticipantRow[], audience: FinanceViewContract['audience'],
+export function projectFinanceInvoice(eventId: string, pool: EventInvoicePool, invoice: EventInvoice,
+    participants: readonly Pick<ParticipantRow, 'id' | 'name' | 'email'>[], audience: FinanceViewContract['audience'],
     registrationId?: number): FinanceInvoiceContract {
     const participant = participants.find(row => row.id === invoice.registrationId);
     const ownsInvoice = registrationId !== undefined && invoice.registrationId === registrationId;
@@ -97,8 +97,8 @@ function projectFinanceInvoice(eventId: string, pool: EventInvoicePool, invoice:
 }
 
 /** Project saved payer rows using the shared settlement and applied-coverage presentation owners. */
-function projectFinanceShare(pool: EventInvoicePool, share: EventInvoiceShare,
-    participants: readonly ParticipantRow[], audience: FinanceViewContract['audience'],
+export function projectFinanceShare(pool: EventInvoicePool, share: EventInvoiceShare,
+    participants: readonly Pick<ParticipantRow, 'id' | 'name'>[], audience: FinanceViewContract['audience'],
     text: InvoiceTextFormatter): FinanceShareContract {
     const payerName = participants.find(row => row.id === share.registrationId)?.name
         || text('participant', {id: share.registrationId});

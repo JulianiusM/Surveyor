@@ -20,9 +20,8 @@ supersede only the identified representation/freshness clauses, preserving all o
 P0/P1 source and finite semantics remain at the audit/inventories/status owners; P2's approved representation is
 fully specified in that handoff. No historical delivery verdict is imported as current acceptance.
 
-The recorded creator-independent link lifetime and application-time current-issuer interpretation boundary
-remain at [authorization](AUTHORIZATION.md) and [P2 status](P2_STATUS.md). This work introduces no fallback issuer
-or P8 activation. Any actual later P8 conflict must be resolved at that phase before its implementation.
+The [18 November link decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18)
+sets the issuance-only authority check. [P2 status](P2_STATUS.md) records the independent stored-link lifetime.
 
 ## P3 — one effective evaluator and equivalent query authorization
 
@@ -197,8 +196,9 @@ save must not reject an already committed creation and leave unintended records;
 Duplicate requires actual source content/info Read and Duplicate authority, current full-account creation and valid
 destination ownership/association. DP01 initializes normal destination audiences, not source Allow or Deny.
 PC02 does not copy personal/group policy/memberships or generic links. A valid duplicate may be more broadly
-readable than its source; do not invent a private-clone mode or mandatory acknowledgement. Do not infer unselected
-Event starters. Preserve the actual finite copied content/relationships and separate creation authority.
+readable than its source; do not invent a private-clone mode or mandatory acknowledgement. Use the authorized
+provisional current-default Event mapping until the Event rework selects the final catalogue and starter. Preserve the
+actual finite copied content/relationships and separate creation authority.
 
 Consume existing Event guided/settings drafts at their implemented boundary. Preserve unfinished descriptive content
 and exact reset/compare integration where already relevant; do not implement the broader Event redesign. Old Event
@@ -216,8 +216,9 @@ issuer, is transferable without recipient binding, and confirms the receiving Pr
 Profile invalidates the earlier confirmation. Initial claim does not require already possessing offered Use or
 disclose unrelated business data.
 
-At application recheck link validity, issuer's full current grant authority for every selected pair and current
-personal settings. Preserve personal Deny and existing Allow; write only the explicitly confirmed eligible
+At creation qualify every selected pair through the issuer's full current grant authority. At application recheck
+offer validity, receiving Profile control and current personal settings. No later issuer authority or control enters
+the offer. Preserve personal Deny and existing Allow; write only the explicitly confirmed eligible
 Inherit-to-Allow remainder. This particular partial application does not weaken all-or-nothing ordinary saves.
 Audience-derived effective Allow does not make a new personal Allow free.
 
@@ -227,6 +228,11 @@ finite/Unlimited/expiry edits without usage reconstruction. Leaving Unlimited ne
 expiry-only changes preserve remaining uses. No metadata edit alters issuer/fixed selection, clears deliberate
 revocation or reconstructs past totals. Accepted personal Allows survive later expiry/revocation/issuer-authority
 loss, subject to ordinary authorized policy changes.
+
+Under the [one-use confirmation amendment](AUTHORIZATION.md#operative-amendment-one-use-claim-confirmation-and-renewed-passes--2026-11-18),
+successful confirmation, including a no-op, replaces one private receiving-Session field in the same transaction.
+Preview only reads the field. Ordinary Session saves and unrelated editor comparisons leave it alone. Rollback
+retains the prior value. A previously successful confirmation cannot become valid again after exact restoration.
 
 Token retrieval and management require current qualification over every selected pair. Filter manageable rows
 before pagination. PL05's limited separate aggregate never exposes unmanageable rows, identifiers, metadata or

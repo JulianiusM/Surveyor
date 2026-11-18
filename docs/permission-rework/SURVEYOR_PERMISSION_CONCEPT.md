@@ -220,9 +220,9 @@ Generic permission links are **transferable**. They contain no intended-Profile 
 
 The link's resource and selected applicable capability/responsibility pairs are fixed after creation. A selection means a proposed future Allow in the recipient's one personal policy. Changing that grant definition requires discontinuing the old link and creating a new one. It does not redirect a distributed token, update earlier recipients, establish a definition-version chain or add a second grant source. [M §§3.1, 3.5]
 
-Current underlying Use and the matching management responsibility bound the selected grants. The actual issuing Profile remains the subject of application-time authority checks. Another manager's copy or metadata edit does not replace that issuer or cure missing issuer authority. Missing or invalid selections cannot pass through an empty authorization check. A link that fails validity or current grant authority does not become valid simply because some recipient settings can be skipped. [M §§2.4, 3.5, 3.7; L §2, read with later CSTATE PL05]
+Current underlying Use and the matching management responsibility bound the selected grants when the offer is created. The original historical design also rechecked the issuing Profile at application. The [18 November decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18) supersedes that later check. Issuer authority or control changes do not change the offer or enter application admission. Copy and metadata edits keep the original attribution. An invalid or unavailable offer cannot apply simply because the recipient would make no changes. [M §§2.4, 3.5, 3.7; L §2; CSTATE PL05]
 
-The claim flow deliberately permits an initial-access recipient who does not already have the offered Use. Applying the management-list full-grant disclosure requirement to that recipient would defeat the sharing purpose. Possession still supplies no unrelated resource information or ordinary page entry before an actual grant; receiving-Profile confirmation, validity, current issuer authority and protected personal Deny remain. [M §3.7]
+The claim flow deliberately permits an initial-access recipient who does not already have the offered Use. Applying the management-list full-grant disclosure requirement to that recipient would defeat the sharing purpose. Possession supplies no unrelated resource information or ordinary page entry before an actual grant. Receiving-Profile confirmation, current offer validity and protected personal Deny remain. [M §3.7]
 
 #### Current preview and personal settings
 
@@ -271,7 +271,7 @@ The authorized Access → Permission links surface returns only manageable rows.
 
 The expressly approved insufficient-access aggregate acknowledges other links in that resource without returning their rows, identifiers, tokens, selections, issuers, expiry, budget or other per-link metadata. Filtering happens before visible sorting/pagination; the aggregate is separate and reveals only the total. It is not a general permission to expose hidden counts. AD's broad policy inspection does not widen this special link/token boundary. [M §§2.25, 3.7]
 
-Link issuer/grant/claim/budget checks and token delivery, including Copy transported by GET, require fresh current evidence and bypass the ordinary prepared-policy cache. The separate approved rejection of creator-lifecycle deletion/invalidity remains in force. The later P8 interpretation of missing-issuer application authority is not resolved by D1/D2/G1; this amendment adds neither a creator-existence gate nor a fallback issuer.
+Issuance authority, current offer/recipient/budget checks and qualified token delivery use fresh evidence and bypass the ordinary prepared-policy cache. The application detaches Profiles from login control while retaining the Profile row. The offer has no later issuer lookup or issuer-based invalidation. Current qualification for Copy and metadata management applies to the person performing that operation.
 
 ### 10. Canonical policy storage, compiled reads and one query contract
 
@@ -596,6 +596,8 @@ Profile includes identified guest and full-account Profiles. Everyone includes a
 **Management starters:** MG01, MG02 and MG03 independently choose all-audience Inherit/no initial Allow for **Share**, **Appoint** and **Pass**, respectively, across every currently approved applicable finite capability on every supported new Packing/Drivers/Activity root. This does not choose unaddressed Event or future unapproved-capability values. It grants no ordinary Use and does not narrow broad AD manager inspection. [D/H: M §2.33]
 
 **Existing Events are not a creation default:** GC02's supplied later summary records one-time Profile Allow/no Everyone Allow for existing Event description Read. Its visible approval is preserved, with exact scope B-qualified. The future new-Event description starter remains unselected by that record. C03-C must not be used to fill it by analogy. [D status/B-M, B-P]
+
+**Provisional new Event starter:** The [18 November decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18) maps the actual current Event creation defaults into the existing prepared capabilities for both ordinary creation and the destination of Duplicate. The Event rework retains ownership of the final catalogue and starters. Existing Event conversion and the already settled header and connection cells retain their separate rules.
 
 ### 5. Existing-resource conversion and its limits
 

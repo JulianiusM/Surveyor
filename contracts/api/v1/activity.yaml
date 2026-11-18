@@ -83,26 +83,33 @@ schemas:
       - "defaultPermissions"
     properties:
       title:
-        type: "string"
-        minLength: 1
-        maxLength: 255
+        $ref: '#/schemas/ActivityCreationTitle'
       description:
-        type: "string"
-        maxLength: 16000
+        $ref: '#/schemas/ActivityCreationDescription'
       startDate:
-        type: "string"
-        format: "date"
+        $ref: '#/schemas/ActivityCreationDate'
       endDate:
-        type: "string"
-        format: "date"
+        $ref: '#/schemas/ActivityCreationDate'
       eventId:
         "$ref": "./common.yaml#/schemas/NullableUuid"
       slots:
-        type: "array"
-        items:
-          "$ref": "#/schemas/ActivitySlotInput"
+        $ref: '#/schemas/ActivityCreationSlots'
       defaultPermissions:
         "$ref": "./common.yaml#/schemas/PermissionDefaults"
+  ActivityCreationTitle:
+    type: string
+    minLength: 1
+    maxLength: 255
+  ActivityCreationDescription:
+    type: string
+    maxLength: 16000
+  ActivityCreationDate:
+    type: string
+    format: date
+  ActivityCreationSlots:
+    type: array
+    items:
+      $ref: '#/schemas/ActivitySlotInput'
   ActivityCreateForm:
     type: "object"
     additionalProperties: false
@@ -330,7 +337,6 @@ schemas:
           - "inlineMetadataAdmission"
           - "editCapacity"
           - "editRoles"
-          - "manageAssignments"
           - "remove"
         properties:
           editTitle:
@@ -1024,8 +1030,13 @@ schemas:
         maxLength: 255
         pattern: "\\S"
       text:
-        type: "string"
-        maxLength: 16000
+        $ref: "#/schemas/ActivityTextContents"
+  ActivityTextTitle:
+    type: string
+    maxLength: 255
+  ActivityTextContents:
+    type: string
+    maxLength: 16000
   ActivityTextFieldPatch:
     type: "object"
     additionalProperties: false
@@ -1033,11 +1044,19 @@ schemas:
       - "text"
     properties:
       title:
-        type: "string"
-        maxLength: 255
+        $ref: "#/schemas/ActivityTextTitle"
       text:
-        type: "string"
-        maxLength: 16000
+        $ref: "#/schemas/ActivityTextContents"
+  NormalizedActivityTextPatch:
+    description: Staged sparse shared-text editing; title management and existing-content editing are independently admitted.
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      title:
+        $ref: "#/schemas/ActivityTextTitle"
+      text:
+        $ref: "#/schemas/ActivityTextContents"
   ActivityRoleInput:
     type: "object"
     additionalProperties: false
@@ -1611,8 +1630,7 @@ schemas:
     properties:
       generationOutcome:
         description: Application has committed; this independently reports the existing follow-up suggestion refresh.
-        type: string
-        enum: [not-required, complete, failed]
+        $ref: '#/schemas/ActivityRecommendationGenerationOutcome'
       applied:
         type: integer
         minimum: 0
@@ -1702,6 +1720,32 @@ schemas:
         anyOf:
           - $ref: "#/schemas/ActivityRecommendationJob"
           - type: "null"
+  ActivityRecommendationGenerationOutcome:
+    type: string
+    enum: [not-required, complete, failed]
+  NormalizedActivityRecommendations:
+    description: Prepared information-qualified workspace; incomplete row coverage cannot supply a whole-review replacement form.
+    type: object
+    additionalProperties: false
+    required: [view, completeReview, disclosure]
+    properties:
+      view:
+        $ref: '#/schemas/ActivityRecommendations'
+      completeReview:
+        type: boolean
+      disclosure:
+        type: string
+        enum: [complete, limited]
+  NormalizedActivityRecommendationApplyResult:
+    description: Application acknowledgement without disclosing hidden canonical operation counts.
+    type: object
+    additionalProperties: false
+    required: [changed, generationOutcome]
+    properties:
+      changed:
+        type: boolean
+      generationOutcome:
+        $ref: '#/schemas/ActivityRecommendationGenerationOutcome'
   ActivityRequirementRole:
     type: object
     additionalProperties: false
@@ -1734,8 +1778,6 @@ schemas:
       - key
       - profileId
       - label
-      - arrivalDate
-      - departureDate
     properties:
       key:
         type: string

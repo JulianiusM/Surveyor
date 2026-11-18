@@ -24,9 +24,10 @@
  * DBAL responsible for feature/HTTP rejections, archival policy or new permission authority.
  */
 
-import type {ListType, ListRootAction, ListRootRows, ListItemRows, ListAssignmentRows, ListItemRootReference} from '../../../../types/server/ListTypes';
+import type {ListType, ListRootAction, ListRootRows, ListItemRows, ListAssignmentRows, ListAssignmentSourceReference, ListItemRootReference} from '../../../../types/server/ListTypes';
 
 import type {EventStorageAction} from '../../../../types/server/EventTypes';
+import type {DatabaseTransactionEntry} from '../../../../types/server/UtilTypes';
 import type {EntityManager} from 'typeorm';
 
 import {AppDataSource} from '../dataSource';
@@ -56,7 +57,16 @@ export function assertListAssignmentRoot(row: PackingAssignment | DriversAssignm
 
     // The item supplies the existing removal scope; trusting only its hydrated
     // relation would allow a malformed membership Root FK into that mutation.
-    if (row?.item && (!row.entityId || !sameUuid(row.entityId, row.item.entityId))) throw new RootIdentityScopeError();
+    if (row?.item) assertAssignmentRootIdentity(row.entityId, row.item.entityId);
+}
+
+/**
+ * Require a present stored assignment-root FK to match its actual item's root identity.
+ * Hydrated legacy reads and minimal scalar discovery share this same mechanical check. It adds no
+ * permission, row lookup, namespace scan or mutation; malformed/mismatched source remains a scope refusal.
+ */
+function assertAssignmentRootIdentity(entityId: string | null | undefined, itemEntityId: string | null | undefined): void {
+    if (!entityId || !sameUuid(entityId, itemEntityId)) throw new RootIdentityScopeError();
 }
 
 /**
@@ -104,6 +114,27 @@ export async function getLockedListAssignment<Type extends ListType>(type: Type,
     const existing = scope && profileId ? await repository.findOneBy({...scope, profile: profileReference(profileId)}) : null;
     const count = scope ? await repository.countBy(scope) : 0;
     return {item: item as ListItemRows[Type] | null, existing: existing as ListAssignmentRows[Type] | null, count};
+}
+
+/**
+ * Read one numeric assignment only within the requested real root and its item's matching root FK.
+ * Prepared commands use this exact metadata-backed scope after current root admission. Return null
+ * for absent/foreign handles; no namespace scan, target Profile facts, permission decision or lock
+ * is introduced. Callers retain actual actor/root/item coordination and response privacy.
+ */
+export async function getListResourceAssignment<Type extends ListType>(type: Type, rootId: string, assignmentId: number,
+    manager: EntityManager = AppDataSource.manager): Promise<ListAssignmentSourceReference | null> {
+    const assignment = await manager.getRepository<PackingAssignment | DriversAssignment>(assignmentTargets[type])
+        .createQueryBuilder('assignment').innerJoin('assignment.item', 'item')
+        .select('assignment.id', 'id').addSelect('assignment.entity_id', 'entityId')
+        .addSelect('assignment.item_id', 'itemId')
+        .addSelect('item.id', 'joinedItemId').addSelect('item.entity_id', 'itemEntityId')
+        .where({id: assignmentId, entity: preparedRootReference(rootId), item: {entity: preparedRootReference(rootId)}})
+        .getRawOne<ListAssignmentSourceReference>();
+
+    // Preserve the existing raw FK/item-root check without loading unrelated private item columns.
+    if (assignment) assertAssignmentRootIdentity(assignment.entityId, assignment.itemEntityId);
+    return assignment ?? null;
 }
 
 /**
@@ -166,7 +197,7 @@ export async function insertListAssignment(type: ListType, itemId: string, profi
  * or choosing a feature-specific response inside DBAL.
  */
 export async function withListCreationTransaction<Result>(eventId: string | null,
-    operation: EventStorageAction<Result>): Promise<Result> {
+    operation: EventStorageAction<Result>, enterTransaction?: DatabaseTransactionEntry<Result>): Promise<Result> {
 
     /**
      * Acquire the enclosing optional Event lock before invoking the captured creation operation on manager.
@@ -176,10 +207,16 @@ export async function withListCreationTransaction<Result>(eventId: string | null
      */
     async function createLocked(manager: EntityManager): Promise<Result> {
 
-        // Take the same optional parent lock before invoking any caller-owned creation.
-        const event = eventId ? await manager.getRepository(Event)
-            .findOne({where: {id: preparedRootReference(eventId)}, lock: {mode: 'pessimistic_write'}}) : null;
-        return operation(manager, event);
+        /** Continue the original Event-before-creation sequence after optional caller-owned identity admission. */
+        async function acquireRootLocks(): Promise<Result> {
+            const event = eventId ? await manager.getRepository(Event)
+                .findOne({where: {id: preparedRootReference(eventId)}, lock: {mode: 'pessimistic_write'}}) : null;
+            return operation(manager, event);
+        }
+
+        // Normalized callers enter Session/Profile coordination before the Event.
+        // Existing two-argument callers retain their original lock/transaction order.
+        return enterTransaction ? enterTransaction(manager, acquireRootLocks) : acquireRootLocks();
     }
     return AppDataSource.transaction('READ COMMITTED', createLocked);
 }

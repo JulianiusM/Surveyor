@@ -40,6 +40,7 @@ import EntityHeaderEditor from './EntityHeaderEditor.vue';
 import EntityEventEditor from './EntityEventEditor.vue';
 import EntityLifecycleActions from './EntityLifecycleActions.vue';
 import EntityAccessEditor from './EntityAccessEditor.vue';
+import PermissionAccessEditor from './PermissionAccessEditor.vue';
 
 // The detail's metadata capability schedules its independent read early. It never
 // grants fields or commands; each metadata response supplies its own authority/token.
@@ -77,6 +78,7 @@ function retireEditor(): void {
 }
 const panel = ref(props.metadataAvailable === true ? 'general' : '');
 const accessEditor = ref<InstanceType<typeof EntityAccessEditor> | null>(null);
+const normalizedAccessEditor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
 
 // Surveys deliberately have no general permission model. Require a complete
 // feature adapter and profile-query inputs before composing the shared ACL panel;
@@ -164,7 +166,7 @@ function receiveSettings(value: EntitySettingsProjection | undefined, fresh = fa
  * reconciliation and the underlying retained drafts with their existing owners.
  */
 function awaitingSettingsAuthority(): boolean {
-    return !!accessEditor.value?.awaitingAuthority || event.value?.confirmed !== undefined;
+    return !!accessEditor.value?.awaitingAuthority || !!normalizedAccessEditor.value?.awaitingAuthority || event.value?.confirmed !== undefined;
 }
 
 watch(settings.error, (failure) => {
@@ -210,7 +212,7 @@ const panels = computed(() => {
             key: 'access',
             label: 'packing.access' as const,
             icon: 'bi-people',
-            enabled: state.capabilities.managePermissions && state.access && accessSetup.value,
+            enabled: props.normalizedAccess || state.capabilities.managePermissions && state.access && accessSetup.value,
         },
         {
             key: 'actions',
@@ -420,6 +422,7 @@ const dirty = computed(
     () =>
         !!image.value ||
         !!accessEditor.value?.dirty ||
+        !!normalizedAccessEditor.value?.dirty ||
         event.value?.value !== (event.value?.confirmed !== undefined ? event.value.confirmed : event.value?.original),
 );
 
@@ -742,7 +745,10 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :conflict="eventConflict" :disabled="!!blocked" :pending="pendingAction === 'event' && command.pending.value"
                     @review="reviewEvent" @save="saveEvent" />
             </section>
-            <EntityAccessEditor v-if="data.access && accessSetup" ref="accessEditor" v-show="panel === 'access'"
+            <PermissionAccessEditor v-if="normalizedAccess" ref="normalizedAccessEditor" v-show="panel === 'access'"
+                :key="normalizedAccess.snapshot.resource.resourceType + ':' + normalizedAccess.snapshot.resource.resourceId"
+                v-bind="normalizedAccess" :command="command" :blocked="!!blocked" />
+            <EntityAccessEditor v-else-if="data.access && accessSetup" ref="accessEditor" v-show="panel === 'access'"
                 :settings="data" :resource-id="resourceId" :command="command" :operations="accessSetup.operations"
                 :profile-key="accessSetup.profileKey" :profile-family="accessSetup.profileFamily" :blocked="!!blocked"
                 :controls-pending="!!controlsPending" />

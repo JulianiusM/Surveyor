@@ -1,6 +1,6 @@
 /**
  * Exercises prepared permission-controlled private header/proof delivery through real HTTP and ORM sources.
- * An owned Express listener uses actual Session middleware/MemoryStore, production actor capture, shared
+ * An owned Express listener uses the configured database Session store, production actor capture, shared
  * normalized guards and existing private binary/problem transports. A finite fixture endpoint persists
  * only the preselected real account Profiles; it is not production login or an authority stub. Header
  * cases distinguish registered broad Event inheritance, named access and explicit anonymous child Read.
@@ -17,12 +17,16 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import session from 'express-session';
-import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {PermissionResourceReference, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/server/PermissionTypes';
 
 import {createPermissionHeaderHandler} from '../../src/backend/middleware/entityHeaderDownloadHandler';
-import {captureApiActor} from '../../src/backend/modules/api/session';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
+import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/eventPoolController';
+import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import type {NormalizedPermissionOwnContributionsContract} from '../../src/types/shared/ApiSchemas';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import {sendStoredApiBinary} from '../../src/backend/modules/api/transport';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -30,13 +34,14 @@ import {EventRegistration} from '../../src/backend/modules/database/entities/eve
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
-import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import {getPreparedRootHeader, getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import {readPermissionOwnInvoiceProof} from '../../src/backend/modules/invoice/reading/reading';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import settings from '../../src/backend/modules/settings';
-import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -82,7 +87,7 @@ async function write(reference: PermissionResourceReference, target: PermissionH
 }
 
 /**
- * Start an owned loopback Express server using real Session middleware, MemoryStore and prepared delivery handlers.
+ * Start an owned loopback Express server using the configured Session store and prepared delivery handlers.
  * The supplied fixed Profile roster alone may seed Session identity through the fixture POST; binary reads
  * then use production actor/source/transport owners. Return its origin, real cookie helper and closure.
  * The caller must await responses and close this listener; no production route, login or normalized cutover
@@ -91,7 +96,7 @@ async function write(reference: PermissionResourceReference, target: PermissionH
 async function deliveryServer(profiles: readonly Profile[]) {
 
     // Own one real Session store and listener; only the fixed Profile roster may seed identity for these delivery requests.
-    const store = new session.MemoryStore();
+    const store = createSessionStore(AppDataSource.manager);
     const app = express();
     app.use(session({secret: 'permission-delivery-owned-fixture', resave: false, saveUninitialized: false, store}));
     app.post('/fixture-session/:profileId', asyncHandler(
@@ -109,39 +114,28 @@ async function deliveryServer(profiles: readonly Profile[]) {
             if (!profile?.user) { res.status(404).end(); return; }
             req.session.auth = {user: profile.user};
             req.session.profile = profile;
-            await new Promise<void>(
-
-                /**
-                 * Request the real middleware Session save and retain its asynchronous completion before issuing the fixture cookie response.
-                 * The callback below forwards the original save error into this Promise; no signed cookie or stored result is fabricated.
-                 * The finite Profile roster has already selected the identity, while subsequent delivery requests still capture their own actor.
-                 */
-                (resolve, reject) => req.session.save(
-
-                    /**
-                     * Resolve the surrounding Promise only when the actual Session store save completes without an error.
-                     * Reject with its original error otherwise so the route cannot issue the successful fixture response early.
-                     * This completion changes no selected identity or later binary-delivery authorization.
-                     */
-                    error => error ? reject(error) : resolve()));
+            await persistSession(req.session);
             res.status(204).end();
         }));
 
-    // Bind the actual prepared header guard and retained-own proof operation to their existing binary transports.
+    // Bind prepared reads to the owned listener. Production action admission and binary delivery remain shared.
     app.get('/packing/:headerId/header', createPermissionHeaderHandler('packing'));
-    app.get('/events/:eventId/pools/:poolId/invoices/:invoiceId/proof', asyncHandler(
+    app.get('/contributions', asyncHandler(
+
+        /** Deliver the real prepared contribution response from the request's configured Session. */
+        async (req, res) => {
+            const contributions = await readPreparedPermissionOwnContributions(captureApiSessionAdmission(req));
+            res.set('Cache-Control', 'private, no-store').json(contributions);
+        }));
+    app.get('/contributions/pools/:poolId/invoices/:invoiceId/proof', asyncHandler(
 
         /**
-         * Capture the actual request actor before reading this invoice's retained-own proof reference.
-         * Use submitted parent/pool/invoice identifiers through the real feature guard, then deliver that
-         * admitted path through the existing private binary transport and configured proof directory.
-         * Authority and confinement failures propagate to the real Problem middleware instead of exposing bytes.
+         * Deliver the actual retained proof selected from the prepared view. The server rechecks current stored
+         * Session, ownership and file confinement before the common private binary transport receives a path.
          */
         async (req, res) => {
-
-            // Actor capture and the retained-own source guard both precede filesystem access and private binary delivery.
-            const actor = await captureApiActor(req);
-            const proof = await readPermissionOwnInvoiceProof(String(req.params.eventId), String(req.params.poolId), Number(req.params.invoiceId), actor);
+            const proof = await readPreparedPermissionOwnInvoiceProof(
+                {poolId: String(req.params.poolId), invoiceId: String(req.params.invoiceId)}, captureApiSessionAdmission(req));
             await sendStoredApiBinary(req, res, 'getEventInvoiceProof', 200, settings.value.invoiceDir, proof);
         }));
     app.use(handleApiProblem);
@@ -176,8 +170,8 @@ async function deliveryServer(profiles: readonly Profile[]) {
 
     /**
      * Close this owned HTTP listener and its connections after the caller has awaited its response bodies.
-     * Await server.close and clear this server's MemoryStore only after success; a close failure propagates before clearing.
-     * The helper touches no database server or unrelated process; callers retain database and temporary-file
+     * Await server.close and let the guarded database fixture own Session rows and temporary-file cleanup.
+     * The listener helper touches no unrelated process. The caller still owns fixture
      * cleanup and must not treat listener closure as proof that an interrupted response succeeded.
      */
     async function close(): Promise<void> {
@@ -185,19 +179,16 @@ async function deliveryServer(profiles: readonly Profile[]) {
         await new Promise<void>(
 
             /**
-             * Await completion of this owned listener's real close request after its connections were explicitly closed.
-             * The nested completion callback preserves the actual closure error, keeping MemoryStore clearing after successful closure.
-             * This executor performs no database teardown and does not settle an interrupted response on the caller's behalf.
+             * Await the owned listener's close after closing its connections and forward the actual closure error.
+             * Database and Session lifetime stay with the integration fixture.
              */
             (resolve, reject) => server.close(
 
                 /**
-                 * Forward the actual owned listener-close completion into its surrounding Promise.
-                 * Reject with the supplied close error or resolve without a value on success; the subsequent store clear
-                 * therefore runs only after successful closure. No database pool or unrelated listener is touched.
+                 * Forward the actual listener-close completion into its surrounding Promise.
+                 * Reject the supplied close error or acknowledge success without touching the database pool.
                  */
                 error => error ? reject(error) : resolve()));
-        store.clear();
     }
     return {origin, cookie, close};
 }
@@ -284,6 +275,55 @@ describe('staged normalized actual binary delivery', () => {
             await fs.rm(resolved, {recursive: true, force: true});
         });
 
+    /** Check the normalized editor's field admission, precommit response preparation and actual file lifetime. */
+    it('keeps the current header on failed preparation and retires it only after a prepared replacement commits', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const editor = await persistIntegrationProfile();
+        const packing = await resource(owner, 'packing');
+        const request = await persistIntegrationPermissionSession(editor);
+        const evidence = captureApiSessionAdmission(request);
+        const ref = {type: 'packing', id: packing.resourceId} as const;
+
+        // Stage three distinct files in the existing owned directory, following the upload owner's unique path convention.
+        const current = path.join(headerDirectory, 'edit-current.png');
+        const rejected = path.join(headerDirectory, 'edit-rejected.png');
+        const replacement = path.join(headerDirectory, 'edit-replacement.png');
+        await fs.writeFile(current, 'current header');
+        await fs.writeFile(rejected, 'discarded header');
+        await fs.writeFile(replacement, 'saved header');
+        await getRootRepository(AppDataSource.manager, 'packing').update(packing.resourceId, {headerImg: current});
+
+        // Header Edit without ordinary resource Read supplies neither the comparison nor the stored file path.
+        await write(packing, {kind: 'personal', profileId: editor.id}, [{capability: 'resource.header.edit', responsibility: 'use', value: 'allow'}]);
+        await expect(readPermissionHeaderBaseline('packing', packing.resourceId, evidence)).rejects.toMatchObject({status: 403});
+        await write(packing, {kind: 'personal', profileId: editor.id}, [reading]);
+        const baseline = await readPermissionHeaderBaseline('packing', packing.resourceId, evidence);
+        expect(Object.keys(baseline)).toEqual(['editToken']);
+        expect(baseline.editToken).not.toContain(current);
+
+        // The existing image owner removes only the rejected upload after native transaction rollback.
+        await expect(savePermissionHeader('packing', packing.resourceId, {path: rejected, mimetype: 'image/png'} as Express.Multer.File,
+            baseline.editToken, evidence, () => { throw new Error('Header receipt failed'); })).rejects.toThrow('Header receipt failed');
+        await vi.waitFor(async () => { await expect(fs.stat(rejected)).rejects.toMatchObject({code: 'ENOENT'}); });
+        await expect(getPreparedRootHeader(AppDataSource.manager, ref)).resolves.toBe(current);
+        await expect(fs.readFile(current, 'utf8')).resolves.toBe('current header');
+
+        // A valid confirmation installs the replacement, whose bytes survive selection of the actual previous path for cleanup.
+        await expect(savePermissionHeader('packing', packing.resourceId, {path: replacement, mimetype: 'image/png'} as Express.Multer.File,
+            baseline.editToken, evidence)).resolves.toEqual({changed: true});
+        await expect(getPreparedRootHeader(AppDataSource.manager, ref)).resolves.toBe(replacement);
+        await vi.waitFor(async () => { await expect(fs.stat(current)).rejects.toMatchObject({code: 'ENOENT'}); });
+        await expect(fs.readFile(replacement, 'utf8')).resolves.toBe('saved header');
+
+        // A stale field baseline and a superseded Session generation each preserve the current reference.
+        await expect(savePermissionHeader('packing', packing.resourceId, undefined, baseline.editToken, evidence)).rejects.toMatchObject({status: 412});
+        const latest = await readPermissionHeaderBaseline('packing', packing.resourceId, evidence);
+        request.session.frontendContext = randomUUID();
+        await persistSession(request.session);
+        await expect(savePermissionHeader('packing', packing.resourceId, undefined, latest.editToken, evidence)).rejects.toMatchObject({status: 409});
+        await expect(getPreparedRootHeader(AppDataSource.manager, ref)).resolves.toBe(replacement);
+    }));
+
     /**
      * Persist a real linked header, Event registration and accepted inheritance pair, then use actual stored Session cookies.
      * Broad Event Read admits the registrant while a nonregistrant needs its independent named source.
@@ -361,12 +401,27 @@ describe('staged normalized actual binary delivery', () => {
             const ownCookie = await server.cookie(participant);
             const recorderCookie = await server.cookie(recorder);
             const ownerCookie = await server.cookie(owner);
-            const url = `${server.origin}/events/${event.resourceId}/pools/${pool.id}/invoices/${invoice.id}/proof`;
+            // Navigate with only the references actually delivered for the retained invoice.
+            const response = await fetch(`${server.origin}/contributions`, {headers: {Cookie: ownCookie}});
+            expect(response.status).toBe(200);
+            const {records} = await response.json() as NormalizedPermissionOwnContributionsContract;
+            const retained = records.find(row => row.content.kind === 'own-invoice');
+            expect(retained?.context).toMatchObject({mayOpen: false});
+            expect(retained?.context).not.toHaveProperty('resource');
+            expect(JSON.stringify(retained)).not.toContain(event.resourceId);
+            expect(JSON.stringify(retained)).not.toContain(stored);
+            if (retained?.content.kind !== 'own-invoice') throw new Error('Fixture own invoice missing');
+            expect(retained.content.invoice.hasProof).toBe(true);
+            const url = `${server.origin}/contributions/pools/${retained.content.invoice.poolId}/invoices/${retained.content.invoice.id}/proof`;
             const own = await fetch(url, {headers: {Cookie: ownCookie}});
             expect(own.headers.get('content-type')).toContain('application/octet-stream');
             await expectBytes(own, bytes);
-            await expectDenied(await fetch(url, {headers: {Cookie: recorderCookie}}), 403, bytes.toString());
-            await expectDenied(await fetch(url, {headers: {Cookie: ownerCookie}}), 403, bytes.toString());
+
+            // A nonowner gets the same private result for the real reference and for a mismatched pool.
+            const missing = `${server.origin}/contributions/pools/${randomUUID()}/invoices/${retained.content.invoice.id}/proof`;
+            await expectDenied(await fetch(missing, {headers: {Cookie: recorderCookie}}), 404, bytes.toString());
+            await expectDenied(await fetch(url, {headers: {Cookie: recorderCookie}}), 404, bytes.toString());
+            await expectDenied(await fetch(url, {headers: {Cookie: ownerCookie}}), 404, bytes.toString());
             await expectDenied(await fetch(url), 401, bytes.toString());
 
             await fs.writeFile(path.join(ownedDirectory, 'outside-secret.bin'), 'outside-private-byte-sentinel');
@@ -375,7 +430,7 @@ describe('staged normalized actual binary delivery', () => {
             await AppDataSource.getRepository(EventInvoice).update(invoice.id,
                 {proofPath: path.join(settings.value.invoiceDir, '..', 'outside-secret.bin')});
             await expectDenied(await fetch(url, {headers: {Cookie: ownCookie}}), 400, 'outside-private-byte-sentinel');
-            await expectDenied(await fetch(url, {headers: {Cookie: recorderCookie}}), 403, 'outside-private-byte-sentinel');
+            await expectDenied(await fetch(url, {headers: {Cookie: recorderCookie}}), 404, 'outside-private-byte-sentinel');
         } finally { await server.close(); }
     }));
 });

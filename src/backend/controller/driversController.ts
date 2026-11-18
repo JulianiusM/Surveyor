@@ -55,7 +55,9 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
  */
 
 import type {SaveOpts, PermissionCleanupAdmission, PermissionFieldRule, PermEngineCaches, PermView, SessionLike} from '../../types/server/PermissionTypes';
-import type {DriversManagementAction, DriversMethod, DriversItemPosition, DirectDriversAssignment, VersionedDriversAssignment} from '../../types/server/DriversTypes';
+import type {DriversManagementAction, DriversMethod, DriversItemPosition} from '../../types/server/DriversTypes';
+import {applyListItemPatch, createListItem} from '../modules/lists/management/items';
+import {listOrderComparison} from '../modules/lists/management/actions';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
     changeEntityEvent, getEntityViewAdmission,
@@ -63,15 +65,15 @@ import {
 import {
     withListRootLock, getLockedListAssignment, withListCreationTransaction,
 } from '../modules/database/services/ListService';
-import {applyListMembership, listSelfAssignedItemIds} from '../modules/lists/membership';
+import {applyListMembership, listSelfAssignedItemIds, requireListAssignmentHandle} from '../modules/lists/membership';
 import {
     saveListMetadata, listMetadataResult, listPermissions, assertListContext, listDescriptionBaseline,
     mayEditListMetadataField,
 } from '../modules/lists/metadata';
-import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, listHeaderToken, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
+import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
 import { authorizeListRead, listItemPermissions, mayOpenListSettings } from './lists/authority';
 import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, entityCreationPermissionContext } from './entity/access';
-import { updateListItem, deleteListItem, reorderListItems, requireListAssignmentHandle, deleteListAssignment } from './lists/commands';
+import { updateListItem, deleteListItem, reorderListItems, deleteListAssignment } from './lists/commands';
 import { normalizeBasicProperties } from './entity/properties';
 import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 
@@ -80,7 +82,7 @@ import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
 
-import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
+import {comparisonToken, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
 import {entityMethodPermission} from '../modules/permissions/legacy/declarations';
 import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
@@ -105,9 +107,9 @@ import {requireApiProfileId} from '../modules/api/session';
 import {APIError} from '../modules/lib/errors';
 import {ValidationError} from '../modules/lib/errors';
 import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/files/fileCommons';
+import {rootHeaderToken} from '../modules/entityHeader';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {sameUuid, uuidKey, groupByUuid} from '../../common/lib/uuid';
-import {generateUniqueId} from '../modules/lib/identity/generation';
 import {countListItems} from '../modules/lib/util';
 
 // Template constant for create errors
@@ -149,6 +151,7 @@ export async function createEntity(
     ownerId: string,
     listData: Partial<DriversList>,
     manager?: EntityManager,
+    rootId?: string,
 ) {
     return await driverService.createDriversList(
         ownerId,
@@ -156,7 +159,7 @@ export async function createEntity(
         listData.description!,
         listData.eventId,
         listData.headerImg,
-        undefined, manager,
+        rootId, manager,
     );
 }
 
@@ -226,14 +229,15 @@ export async function quickAddItem(list: DriversList, body: any, session: Reques
     // diagnostic, then share construction/persistence with the versioned adapter.
     const last = Number(await driverService.getLastDriversItemNumber(list.id)) || 0;
     if (!session.profile) throw new APIError('Not logged in', body, 400);
-    await addDriversItem(list.id, {title, description, maxAssignees: Number(maxAssignees) || 1}, session.profile.id, undefined, last + 1);
+    await createListItem('drivers', list.id, {title, description, maxAssignees: Number(maxAssignees) || 1}, session.profile.id,
+        {transport: 'direct', position: last + 1});
 
     return 'Item added';
 }
 
 /** Forward the direct description draft to shared sparse persistence, preserving its vanished-row diagnostic. */
 export async function updateItemDescription(itemId: string, body: any) {
-    await applyDriversItemPatch(itemId, {description: body.description}, {kind: 'direct', body});
+    await applyListItemPatch('drivers', itemId, {description: body.description}, {kind: 'direct', body});
     return 'Description updated';
 }
 
@@ -246,7 +250,7 @@ export async function updateItemAttr(itemId: string, body: any) {
     // Allow only the shared method's three columns before forwarding any value.
     if (!allowed[field]) throw new APIError('Invalid field', body, 400);
 
-    await applyDriversItemPatch(itemId, {[field]: value}, {kind: 'direct', body});
+    await applyListItemPatch('drivers', itemId, {[field]: value}, {kind: 'direct', body});
     return 'Item updated';
 }
 
@@ -502,39 +506,6 @@ export async function setDriversSelfAssignment(listId: string, itemId: string, a
     return lifecycleService.withLockedArchiveTarget({type: 'drivers', id: listId}, assignLocked);
 }
 
-/**
- * Direct and versioned item adapters share sparse persistence and retain assignments when
- * reducing capacity. V1 compares its locked baseline; the direct operation sends the raw scalar and
- * preserves its original vanished-row diagnostic.
- */
-async function applyDriversItemPatch(itemId: string, fields: DriversItemPatchContract,
-    context: DirectDriversAssignment | VersionedDriversAssignment): Promise<boolean> {
-
-    // Direct edits always issue their original sparse write. Versioned edits skip
-    // an unchanged value while retaining every existing passenger assignment.
-    const changed = context.kind === 'direct'
-        || Object.entries(fields).some(([key, value]) => (context.item[key as keyof DriversItem] ?? null) !== value);
-    if (changed) {
-        const saved = await driverService.updateDriversItem(itemId, driversItemPersistenceFields(fields),
-            context.kind === 'versioned' ? context.manager : undefined);
-        if (!saved && context.kind === 'direct') throw new APIError('Unknown error while saving', context.body, 500);
-    }
-    return changed;
-}
-
-/**
- * Retain the established number-control transport at the persistence boundary.
- * TypeORM's entity describes the integer after retrieval, while its parameterized update
- * also accepts the raw numeric string. Passing that draft unchanged preserves
- * MariaDB's half-away rounding, signed bounds and configured invalid-input handling; there is no
- * competing JavaScript converter or copied SQL range. The generated closed request
- * shape and locked field authorization have already constrained the supplied fields.
- * Keep this one transport-to-persistence assertion private to the operation owner.
- */
-function driversItemPersistenceFields(body: DriversItemPatchContract): Partial<DriversItem> {
-    return {...body} as Partial<DriversItem>;
-}
-
 /** Keep visible rendered controls separate from actual method authority. These
  * flags describe presentation; every command still evaluates current grants. */
 function itemCapabilities(permissions: PermView): NonNullable<DriversItemViewContract['capabilities']> {
@@ -578,7 +549,7 @@ function itemEditToken(list: DriversList, item: DriversItem, session: SessionLik
 /** Order comparisons bind this root, actor and complete stored ID/position set.
  * Unrelated field edits do not stale ordering, but additions/removals/reorders do. */
 function orderEditToken(list: DriversList, items: DriversItem[], session: SessionLike): string {
-    return entityTag('drivers-order', {id: list.id, items: items.map(item => [item.id, item.pos]), actor: comparisonActor(session)});
+    return listOrderComparison('drivers', list.id, items, session);
 }
 
 /** Coordinate current management admission under DBAL's parent/root locks; shared feature owners retain their business rules. */
@@ -606,7 +577,8 @@ async function withDriversManagement<T>(id: string, session: SessionLike,
 const listItemCommandOperations: ListItemCommandOperations<'drivers', DriversItemPatchContract,
     DriversItemEditBaselineContract['values']> = {
     type: 'drivers', item: driverService.getDriversSnapshotItem, mayEditField: mayEditItemField, projectItem: itemEditProjection, itemToken: itemEditToken,
-    applyPatch: applyDriversItemPatch, capabilities: itemCapabilities, deleteItem,
+    applyPatch: (itemId, fields, context) => applyListItemPatch('drivers', itemId, fields, context),
+    capabilities: itemCapabilities, deleteItem,
     mayPerform: mayPerformDriversMethod, items: driverService.getDriversSnapshotItems, orderToken: orderEditToken,
     reorder: reorderItems, assignment: driverService.getDriversAssignmentById, deleteAssignment,
 };
@@ -689,28 +661,13 @@ export async function readDriversSettings(id: string, session: SessionLike): Pro
     return readListSettings('drivers', id, session, driversListReadOperations);
 }
 
-/**
- * Add one offer through the common creator/persistence operation. Direct Quick
- * Add and the new adapter both use the next stored position and the admitted
- * profile as the driver; direct callers retain their original position read order.
- */
-async function addDriversItem(id: string, fields: Partial<DriversItem>, profileId: string, manager?: EntityManager, position?: number): Promise<string> {
-
-    // The stored position and profile relationship match Quick Add. The
-    // browser label is presentation; the admitted profile is the driver's identity.
-    const itemId = generateUniqueId();
-    const pos = position ?? (Number(await driverService.getLastDriversItemNumber(id, manager)) || 0) + 1;
-    await driverService.createDriversItem(id, profileId, {...fields, id: itemId, pos}, manager);
-    return itemId;
-}
-
 /** A versioned add has method authority independently of linked detail-page admission. */
 export async function createDriversItem(id: string, body: DriversNewItemContract, session: SessionLike,
     prepare?: ApiCommandPreparation<DriversCreatedContract>): Promise<DriversCreatedContract> {
     requireApiProfileId(session);
     return withDriversManagement(id, session, async function addItem(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'addItem')) throw new ApiProblem('FORBIDDEN');
-        const itemId = await addDriversItem(list.id, body, requireApiProfileId(session), manager);
+        const itemId = await createListItem('drivers', list.id, body, requireApiProfileId(session), {transport: 'versioned', manager});
         return {id: itemId};
     }, prepare);
 }
@@ -924,7 +881,7 @@ export async function setDriversHeader(
                 // Upload existence does not replace current method authority or the
                 // actor-bound comparison on this freshly locked root.
                 if (!mayPerformDriversMethod(permissions, 'editHeader')) throw new ApiProblem('FORBIDDEN');
-                requireFieldComparison(token, listHeaderToken('drivers', list, session), ['header']);
+                requireFieldComparison(token, rootHeaderToken('drivers', list.id, list.headerImg, session), ['header']);
 
                 await driverService.updateHeaderImage(list.id, path, manager);
 

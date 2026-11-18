@@ -5,6 +5,7 @@
  * query/history checks inspect fixture secrets without establishing backend ownership or persisted migration. */
 
 import type {
+    NormalizedPermissionChangeReviewContract,
     ProfileMigrationPreviewContract,
     ProfileMigrationPreviewOutcomeContract,
     SessionViewContract,
@@ -25,6 +26,7 @@ import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/c
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {frontendContextKey} from '../../src/frontend/app/context';
+import {ApiFailure} from '../../src/frontend/app/transport/errors';
 import {useDraftProtection} from '../../src/frontend/composables/commands/command';
 import ProfileWorkflowPage from '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
 import {IdentityAdministrationApi} from '../../src/frontend/features/identity/administrationApi';
@@ -279,6 +281,68 @@ async function expectAuthorityRefresh(host: HTMLElement, request: ReturnType<typ
 }
 
 describe('SPA profile workflows', () => {
+    it('requires a fresh qualified transfer review after a definite conflict and never replays uncertain confirmation', async function reconcilesTransferReview() {
+        const path = '/users/profile/migrate/show';
+        const report: NormalizedPermissionChangeReviewContract = {status: 'limited', disclosure: 'limited', accessChanges: [],
+            contributions: [], warnings: ['disclosure-limited'], prospectiveGroupIds: [], reviewToken: 'private-comparison-fixture'};
+        const review = vi.fn().mockResolvedValue(report);
+        const confirm = vi.fn().mockRejectedValueOnce(new ApiFailure(412, null, null, 'Compare again', true))
+            .mockRejectedValueOnce(new ApiFailure(500, null));
+        const request = vi.fn(async function deliverCurrentAuthority(received: Request) {
+            const pathname = new URL(received.url).pathname;
+            if (pathname === '/api/v1/session') return json(session);
+            expect(pathname).toBe('/api/v1/profiles/workflow-entry');
+            return json({entry: {kind: 'render'}}, 200, received.headers.get('X-Surveyor-Context') ?? session.context);
+        });
+        vi.stubGlobal('fetch', request);
+        window.history.replaceState({}, '', path);
+        const application = createFrontendApp({session, initialUrl: path, profileWorkflow: {kind: 'entry'}}, true);
+        await application.router.isReady();
+        application.context.hydrated.value = true;
+        const wrapper = mount(ProfileWorkflowPage, {attachTo: document.body, props: {transferReview: {review, confirm,
+            presentation: {capabilityLabel: pair => pair.capability, openUrl: () => '/'},
+            effectiveLabels: {allow: 'Allowed', unavailable: 'Unavailable'},
+            responsibilityLabels: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'},
+        }}, global: {plugins: [application.router, [VueQueryPlugin, {queryClient: application.context.queryClient}],
+                [I18NextVue, {i18next: application.context.i18next}]], provide: {[frontendContextKey as symbol]: application.context}}});
+        cleanups.push(function disposeTransfer() { wrapper.unmount(); application.context.start()(); });
+        const host = document.body;
+        await flushPromises();
+
+        // The prepared visit uses only the receiver-qualified report. The input and comparison remain local.
+        await enterPreview(host);
+        expect(review).toHaveBeenCalledOnce();
+        expect(host.querySelector('[data-permission-consequence-review]')?.textContent)
+            .toContain(application.context.messages.value.t('permissions.changeReview.pointInTime'));
+        expect(host.textContent).not.toContain('Original owner');
+        expect(host.textContent).not.toContain(report.reviewToken);
+        expect(JSON.stringify(window.history.state)).not.toContain(report.reviewToken);
+        expect(window.location.href).not.toContain(token);
+        expectPrivateCache(application.context);
+
+        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
+        await flushPromises();
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(token, {reviewToken: report.reviewToken, prospectiveGroupIds: []}, expect.anything());
+        expect(host.querySelector('[data-permission-consequence-review]')).toBeNull();
+        expect(host.querySelector<HTMLInputElement>('#token')?.value).toBe(token);
+        expect(review).toHaveBeenCalledOnce();
+
+        // A deliberate read reopens confirmation. After uncertain delivery, authority recovery stays a read.
+        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
+        await flushPromises();
+        expect(review).toHaveBeenCalledTimes(2);
+        expect(confirm).toHaveBeenCalledTimes(1);
+        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
+        await flushPromises();
+        expect(confirm).toHaveBeenCalledTimes(2);
+        await expectAuthorityRefresh(host, request);
+        expect(host.querySelector<HTMLInputElement>('#token')?.value).toBe(token);
+        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
+        await flushPromises();
+        expect(review).toHaveBeenCalledTimes(2);
+        expect(confirm).toHaveBeenCalledTimes(2);
+    });
+
     it('recovers a failed workflow authority read through the visible common retry without releasing its draft', async function recoversWorkflowRead() {
         vi.useFakeTimers();
         let unavailable = true;

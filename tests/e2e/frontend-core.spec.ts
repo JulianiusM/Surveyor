@@ -1588,21 +1588,54 @@ test('frontend retains a dirty draft across a locale refresh and requires review
     const list = await packing(page);
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
     const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('tab', {name: 'Access', exact: true})).toBeVisible();
     const description = dialog.locator('[name="description"]');
     await description.fill('Local description to preserve');
     await description.focus();
     const current = await bootstrap(page.request);
     expect((await page.request.put('/api/v1/locale', {headers: headers(current), data: {locale: 'de'}})).status()).toBe(200);
 
-    // Another tab's locale preference is discovered on focus; the active modal retains its input node.
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(dialog.getByRole('heading', {name: 'Entitätseinstellungen', exact: true})).toBeVisible();
-    await expect(description).toHaveValue('Local description to preserve');
-    await expect(description).toBeFocused();
-    const german = await bootstrap(page.request);
-    expect((await page.request.put('/api/v1/locale', {headers: headers(german), data: {locale: 'en'}})).status()).toBe(200);
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(dialog.getByRole('heading', {name: 'Entity settings', exact: true})).toBeVisible();
+    // Keep the first foreground refresh busy on a genuine Settings response while the second preference is saved.
+    const settingsPattern = `**/api/v1/packing-lists/${list.id}/settings`;
+    const settingsStarted = readGate();
+    const settingsDelivery = readGate();
+    let settingsHeld = false;
+
+    /** Fetch the first browser Settings read at the real server and delay its delivery until the second focus. */
+    async function holdFirstSettings(route: Route): Promise<void> {
+        if (settingsHeld || route.request().method() !== 'GET') { await route.continue(); return; }
+        settingsHeld = true;
+        const response = await route.fetch();
+        settingsStarted.release();
+        await settingsDelivery.promise;
+        await route.fulfill({response});
+    }
+
+    await page.route(settingsPattern, holdFirstSettings);
+    try {
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await expect(dialog.getByRole('heading', {name: 'Entitätseinstellungen', exact: true})).toBeVisible();
+        await expect(description).toHaveValue('Local description to preserve');
+        await expect(description).toBeFocused();
+        await settingsStarted.promise;
+
+        // The browser's later Session GET must observe English after the held read drains. APIRequestContext
+        // traffic models the other tab's preference change and does not satisfy this browser response check.
+        const german = await bootstrap(page.request);
+        expect((await page.request.put('/api/v1/locale', {headers: headers(german), data: {locale: 'en'}})).status()).toBe(200);
+        const [english] = await Promise.all([
+            page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/session' && response.request().method() === 'GET'),
+            page.evaluate(() => window.dispatchEvent(new Event('focus'))).finally(settingsDelivery.release),
+            expect(dialog.getByRole('heading', {name: 'Entity settings', exact: true})).toBeVisible(),
+        ]);
+        expect(english.ok()).toBe(true);
+        expect(await english.json()).toMatchObject({locale: 'en'});
+        await expect(description).toHaveValue('Local description to preserve');
+        await expect(description).toBeFocused();
+    } finally {
+        settingsDelivery.release();
+        await page.unroute(settingsPattern, holdFirstSettings);
+    }
 
     // A second HTTP client edits the same real resource while this browser retains its original token.
     const freshSession = await bootstrap(page.request);

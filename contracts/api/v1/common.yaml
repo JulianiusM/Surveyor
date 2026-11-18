@@ -3,6 +3,463 @@
 # Feature contracts reference these owners rather than copying common wire shapes or borrowing another feature's name.
 # Declared structure and safe projections complement the server's independent authorization and business operations.
 schemas:
+  NormalizedPermissionGroupName:
+    type: string
+    minLength: 1
+    maxLength: 255
+  NormalizedPermissionInitialPolicy:
+    type: object
+    additionalProperties: false
+    required: [target, cells]
+    properties:
+      target: {$ref: '#/schemas/NormalizedPermissionPolicyTarget'}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionInitialGroup:
+    type: object
+    additionalProperties: false
+    required: [name, members, cells]
+    properties:
+      name: {$ref: '#/schemas/NormalizedPermissionGroupName'}
+      members:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionCreationSettings:
+    type: object
+    additionalProperties: false
+    required: [policies, groups]
+    properties:
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionInitialPolicy'}
+      groups:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionInitialGroup'}
+      optionalPairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+  NormalizedPermissionCreationContext:
+    type: object
+    additionalProperties: false
+    required: [resourceType, completeness, policies, unresolved, optionalPairs, mandatoryPairs, pairs]
+    properties:
+      resourceType: {type: string, enum: [packing, drivers, activity, event]}
+      completeness: {type: string, enum: [partial, complete]}
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionInitialPolicy'}
+      unresolved:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+      optionalPairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+      mandatoryPairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+      pairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEditorPair'}
+  NormalizedPackingCreateInput:
+    type: object
+    additionalProperties: false
+    required: [title, description, eventId, items, permissions]
+    properties:
+      title: {$ref: '#/schemas/ListCreationTitle'}
+      description: {$ref: '#/schemas/ListDescriptionValue'}
+      eventId: {$ref: '#/schemas/NullableUuid'}
+      items: {$ref: './packing.yaml#/schemas/PackingCreationItems'}
+      permissions: {$ref: '#/schemas/NormalizedPermissionCreationSettings'}
+  NormalizedDriversCreateInput:
+    type: object
+    additionalProperties: false
+    required: [title, description, eventId, permissions]
+    properties:
+      title: {$ref: '#/schemas/ListCreationTitle'}
+      description: {$ref: '#/schemas/ListDescriptionValue'}
+      eventId: {$ref: '#/schemas/NullableUuid'}
+      permissions: {$ref: '#/schemas/NormalizedPermissionCreationSettings'}
+  NormalizedActivityCreateInput:
+    type: object
+    additionalProperties: false
+    required: [title, description, eventId, startDate, endDate, slots, permissions]
+    properties:
+      title: {$ref: './activity.yaml#/schemas/ActivityCreationTitle'}
+      description: {$ref: './activity.yaml#/schemas/ActivityCreationDescription'}
+      eventId: {$ref: '#/schemas/NullableUuid'}
+      startDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+      endDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+      slots: {$ref: './activity.yaml#/schemas/ActivityCreationSlots'}
+      permissions: {$ref: '#/schemas/NormalizedPermissionCreationSettings'}
+  NormalizedDuplicateFields:
+    type: object
+    required: [title, eventId, formContext]
+    properties:
+      title: {$ref: '#/schemas/ListCopiedTitle'}
+      description: {$ref: '#/schemas/ListDescriptionValue'}
+      eventId: {type: 'null'}
+      formContext: {$ref: '#/schemas/NormalizedPermissionCreationContext'}
+  NormalizedPackingDuplicate:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedDuplicateFields'
+      - type: object
+        required: [items]
+        properties:
+          items:
+            type: array
+            items: {$ref: './packing.yaml#/schemas/PackingDuplicateItem'}
+    unevaluatedProperties: false
+  NormalizedDriversDuplicate:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedDuplicateFields'
+    unevaluatedProperties: false
+  NormalizedActivityDuplicate:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedDuplicateFields'
+      - type: object
+        required: [startDate, endDate, slots]
+        properties:
+          startDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+          endDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+          slots:
+            type: array
+            items: {$ref: './activity.yaml#/schemas/ActivityDuplicateSlot'}
+    unevaluatedProperties: false
+  NormalizedPermissionResponsibility:
+    description: Independent current responsibility identities; management relationships remain catalogue metadata.
+    type: string
+    enum: [use, share, appoint, pass]
+    x-surveyor-runtime-choices: {exportName: permissionResponsibilities}
+  NormalizedPermissionLocalValue:
+    description: Explicit local editor choice; Inherit removes only that selected cell when saved.
+    type: string
+    enum: [inherit, allow, deny]
+    x-surveyor-runtime-choices: {exportName: permissionLocalValues}
+  NormalizedPermissionAudience:
+    type: string
+    enum: [everyone, profile, guest, fullAccount, participant]
+    x-surveyor-runtime-choices: {exportName: permissionAudiences}
+  NormalizedPermissionPair:
+    description: Symbolic pair; the server catalogue validates exact identity and host applicability.
+    type: object
+    required: [capability, responsibility]
+    properties:
+      capability: {type: string, minLength: 1}
+      responsibility: {$ref: '#/schemas/NormalizedPermissionResponsibility'}
+  NormalizedPermissionCell:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedPermissionPair'
+      - type: object
+        required: [value]
+        properties:
+          value: {$ref: '#/schemas/NormalizedPermissionLocalValue'}
+    unevaluatedProperties: false
+  NormalizedPermissionPolicyTarget:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, audience]
+        properties:
+          kind: {type: string, const: audience}
+          audience: {$ref: '#/schemas/NormalizedPermissionAudience'}
+      - type: object
+        additionalProperties: false
+        required: [kind, profileId]
+        properties:
+          kind: {type: string, const: personal}
+          profileId: {$ref: '#/schemas/Uuid'}
+      - type: object
+        additionalProperties: false
+        required: [kind, groupId]
+        properties:
+          kind: {type: string, const: group}
+          groupId: {$ref: '#/schemas/Uuid'}
+  NormalizedPermissionResource:
+    type: object
+    additionalProperties: false
+    required: [resourceType, resourceId]
+    properties:
+      resourceType: {$ref: '#/schemas/EntityRootType'}
+      resourceId: {$ref: '#/schemas/Uuid'}
+  NormalizedPermissionAssociationBaseline:
+    description: Connection identifiers admitted independently of ordinary business Read; this is not a policy corpus.
+    type: object
+    additionalProperties: false
+    required: [connection, editToken]
+    properties:
+      connection:
+        type: object
+        additionalProperties: false
+        required: [resource, title, ownerName, event]
+        properties:
+          resource: {$ref: '#/schemas/NormalizedPermissionResource'}
+          title: {type: string}
+          ownerName: {type: string}
+          event:
+            oneOf:
+              - {type: 'null'}
+              - type: object
+                additionalProperties: false
+                required: [id, title]
+                properties:
+                  id: {$ref: '#/schemas/Uuid'}
+                  title: {type: string}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionAssociationChange:
+    description: Normal attach, replace or unlink intent; omitted optional pairs differ from an explicit empty selection.
+    type: object
+    additionalProperties: false
+    required: [eventId, expectedEventId]
+    properties:
+      eventId:
+        oneOf: [{$ref: '#/schemas/Uuid'}, {type: 'null'}]
+      expectedEventId:
+        oneOf: [{$ref: '#/schemas/Uuid'}, {type: 'null'}]
+      side: {type: string, enum: [child, event]}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+      optionalPairs:
+        type: array
+        uniqueItems: true
+        items:
+          type: object
+          allOf: [{$ref: '#/schemas/NormalizedPermissionPair'}]
+          unevaluatedProperties: false
+  NormalizedPermissionAssociationResult:
+    type: object
+    additionalProperties: false
+    required: [changed, eventId]
+    properties:
+      changed: {type: boolean}
+      eventId: {$ref: '#/schemas/NormalizedPermissionAssociationChange/properties/eventId'}
+  NormalizedPermissionInheritanceBaseline:
+    description: Only optional selections and their comparison evidence; the Event identity remains protected separately.
+    type: object
+    additionalProperties: false
+    required: [optionalPairs, editToken]
+    properties:
+      optionalPairs: {$ref: '#/schemas/NormalizedPermissionAssociationChange/properties/optionalPairs'}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionInheritanceChange:
+    type: object
+    additionalProperties: false
+    required: [optionalPairs]
+    properties:
+      optionalPairs: {$ref: '#/schemas/NormalizedPermissionAssociationChange/properties/optionalPairs'}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionPolicyBaseline:
+    type: object
+    additionalProperties: false
+    required: [target, exists, cells, editToken]
+    properties:
+      target: {$ref: '#/schemas/NormalizedPermissionPolicyTarget'}
+      exists: {type: boolean}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionPolicyEntry:
+    description: AD-qualified local policy presentation; a Group total never includes direct roster identities.
+    type: object
+    additionalProperties: false
+    required: [baseline, name, memberCount]
+    properties:
+      baseline: {$ref: '#/schemas/NormalizedPermissionPolicyBaseline'}
+      name: {type: [string, 'null']}
+      memberCount: {type: [integer, 'null'], minimum: 0}
+  NormalizedPermissionEditorPair:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedPermissionPair'
+      - type: object
+        required: [label, help, editable]
+        properties:
+          label: {type: string}
+          help: {type: string}
+          editable: {type: boolean}
+    unevaluatedProperties: false
+  NormalizedPermissionEffectivePair:
+    type: object
+    description: Current actor outcome only; neither a selected audience's effective result nor upstream attribution.
+    allOf:
+      - $ref: '#/schemas/NormalizedPermissionPair'
+      - type: object
+        required: [value]
+        properties:
+          value: {type: string, enum: [allow, unavailable]}
+    unevaluatedProperties: false
+  NormalizedPermissionAccessEditor:
+    description: One session-admitted local Access snapshot, independent of ordinary resource Read.
+    type: object
+    additionalProperties: false
+    required: [resource, pairs, policies, effective]
+    properties:
+      maintenance:
+        type: object
+        additionalProperties: false
+        required: [personalEntries, createGroup]
+        properties:
+          personalEntries: {type: boolean}
+          createGroup: {type: boolean}
+      resource: {$ref: '#/schemas/NormalizedPermissionResource'}
+      pairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEditorPair'}
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPolicyEntry'}
+      effective:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEffectivePair'}
+  NormalizedPermissionPolicyMutation:
+    description: Sparse existing-policy edits; personal Add/Remove and Group roster maintenance are separate operations.
+    type: object
+    additionalProperties: false
+    required: [target, changes, editToken]
+    properties:
+      target: {$ref: '#/schemas/NormalizedPermissionPolicyTarget'}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionCellSave:
+    description: One atomic cell-only Save through the existing normalized administration command owner.
+    type: object
+    additionalProperties: false
+    required: [policies]
+    properties:
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPolicyMutation'}
+  NormalizedPermissionRecipientEditor:
+    description: Actual selected existing personal header outcomes; protected winning attribution remains limited.
+    type: object
+    additionalProperties: false
+    required: [profile, effective]
+    properties:
+      profile: {$ref: '#/schemas/PublicProfileReference'}
+      effective:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEffectivePair'}
+  NormalizedPermissionPersonalEntryChange:
+    description: Deliberate personal header Add or Remove, independently qualified from cell editing.
+    type: object
+    additionalProperties: false
+    required: [profileId, entry, changes, editToken]
+    properties:
+      profileId: {$ref: '#/schemas/Uuid'}
+      entry: {type: string, enum: [add, remove]}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionGroupCreate:
+    type: object
+    additionalProperties: false
+    required: [operation, name, members, changes]
+    properties:
+      operation: {type: string, const: create}
+      name: {$ref: '#/schemas/NormalizedPermissionGroupName'}
+      members:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionGroupUpdate:
+    type: object
+    additionalProperties: false
+    required: [operation, groupId, editToken]
+    properties:
+      operation: {type: string, const: update}
+      groupId: {$ref: '#/schemas/Uuid'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+      name: {$ref: '#/schemas/NormalizedPermissionGroupName'}
+      members:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionGroupDelete:
+    type: object
+    additionalProperties: false
+    required: [operation, groupId, editToken]
+    properties:
+      operation: {type: string, const: delete}
+      groupId: {$ref: '#/schemas/Uuid'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionGroupMutation:
+    oneOf:
+      - {$ref: '#/schemas/NormalizedPermissionGroupCreate'}
+      - {$ref: '#/schemas/NormalizedPermissionGroupUpdate'}
+      - {$ref: '#/schemas/NormalizedPermissionGroupDelete'}
+  NormalizedPermissionAccessSave:
+    description: One ordinary atomic Save; proposed values never qualify their own submission.
+    type: object
+    additionalProperties: false
+    required: [policies, groups]
+    properties:
+      policies:
+        type: array
+        items:
+          oneOf:
+            - {$ref: '#/schemas/NormalizedPermissionPolicyMutation'}
+            - {$ref: '#/schemas/NormalizedPermissionPersonalEntryChange'}
+      groups:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionGroupMutation'}
+  NormalizedPermissionAccessSaveResult:
+    type: object
+    additionalProperties: false
+    required: [createdGroupIds]
+    properties:
+      createdGroupIds:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+  NormalizedPermissionGroupEditor:
+    description: Whole Group baseline available only through current carried-policy maintenance qualification.
+    type: object
+    additionalProperties: false
+    required: [groupId, name, members, cells, editToken, policyEditToken]
+    properties:
+      groupId: {$ref: '#/schemas/Uuid'}
+      name: {type: string}
+      members:
+        type: array
+        items: {$ref: '#/schemas/PublicProfileReference'}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+      policyEditToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionCandidatePurpose:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind]
+        properties:
+          kind: {type: string, const: personalAdd}
+      - type: object
+        additionalProperties: false
+        required: [kind, changes]
+        properties:
+          kind: {type: string, const: group}
+          groupId: {$ref: '#/schemas/Uuid'}
+          changes:
+            type: array
+            items: {$ref: '#/schemas/NormalizedPermissionCell'}
   ApiRetryPolicy:
     description: Authored operation retry classification. Transport callers retain deliberate manual resubmission and never infer retry safety from HTTP spelling alone.
     type: string

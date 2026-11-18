@@ -1,0 +1,866 @@
+/** Actual shared Save plans/current compiled sources witness read-only consequences and atomic final persistence. */
+import {randomUUID} from 'node:crypto';
+import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
+import type {PermissionCell, PermissionResourceReference, PermissionAdministrationSave} from '../../src/types/server/PermissionTypes';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {ListType} from '../../src/types/server/ListTypes';
+import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {readPermissionPolicyEdit, readPermissionGroupEdit} from '../../src/backend/modules/permissions/management/administration';
+import {savePermissionAdministration, withPreparedPermissionLocalSave} from '../../src/backend/modules/permissions/management/commands';
+import {assessPermissionLocalSave} from '../../src/backend/modules/permissions/review/assessment';
+import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
+import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
+import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
+import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
+import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
+import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
+import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
+import {reviewPermissionAdministrationSave, saveReviewedPermissionAdministration} from '../../src/backend/modules/permissions/review/commands';
+import {readPermissionOwnContributionComponent} from '../../src/backend/modules/permissions/delivery/contributions';
+import {createPermissionLink, replacePermissionAcceptedPairs} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {Event} from '../../src/backend/modules/database/entities/event/Event';
+import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
+import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
+import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
+import {readPermissionGroupPolicyOnManager} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
+import {readPermissionAssociation} from '../../src/backend/modules/event/linkage';
+import {applyPreparedPermissionItemRemedy, inspectPreparedPermissionItemRemedy} from '../../src/backend/controller/entity/access';
+import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {createGuest, getProfileById, removeProfileFromOwner, withMigrationProfileTransaction} from '../../src/backend/modules/database/services/UserService';
+import {issueMigrationToken} from '../../src/backend/modules/identity/profiles/lifecycle';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
+import {reviewPermissionProfileTransfer, saveReviewedPermissionProfileTransfer} from '../../src/backend/modules/permissions/review/transfer';
+import {observeQuery, pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+
+const reading: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
+let profiles: readonly Profile[];
+
+/** Actual persisted controller evidence is admitted again by the production operation. */
+function actor(profile: Profile) { return {profile, auth: {user: profile.user!}}; }
+
+/** Each case owns fresh root state while the real account cohort remains immutable. */
+async function root(type: ListType, owner: Profile, eventId?: string): Promise<PermissionResourceReference> {
+    const id = randomUUID();
+    await getRootRepository(AppDataSource.manager, type).insert({id, owner: {id: owner.id}, title: 'Review source',
+        ...(eventId ? {event: {id: eventId}} : {})});
+    return {resourceType: type, resourceId: id};
+}
+
+/** The actual source writer supplies fixture grants; no evaluator/source result is mocked. */
+async function grant(resource: PermissionResourceReference, subject: Profile, cells: readonly PermissionCell[]): Promise<void> {
+    await withLockedPermissionWrite(resource, [subject.id], manager =>
+        writePermissionDecisions(manager, resource, {kind: 'personal', profileId: subject.id}, cells));
+}
+
+/** Preview consumes exactly the qualified shared plan used by final Save and writes no speculative state. */
+function preview(input: PermissionAdministrationSave) {
+    return withPreparedPermissionLocalSave(input, (manager, context, plan) => assessPermissionLocalSave(manager, context, plan));
+}
+
+describe('prepared permission change assessment', () => {
+    beforeAll(async () => {
+        await withIntegrationDatabaseFixture(async () => {
+            await initializeIntegrationDatabase();
+            profiles = [await persistIntegrationProfile({name: 'Review owner'}),
+                await persistIntegrationProfile({name: 'Committed subject'}), await persistIntegrationProfile({name: 'Known noncontributor'})];
+        })();
+    }, 300_000);
+    afterEach(drainIntegrationDatabaseFixtures);
+    afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+
+    /**
+     * Review the actual Guest-to-account transfer without revealing commitments through the token.
+     * A known Event-only person has a visible inherited Activity change without an Activity contribution.
+     * A hidden assignment with a stable ordinary grant still affects the new controller's retained source.
+     */
+    it('previews and confirms same-UUID transfer with only receiver-visible evidence', withIntegrationDatabaseFixture(async () => {
+        const [owner, hiddenOwner, receiver] = profiles;
+        const source = await createGuest('Profile transfer subject ' + randomUUID().slice(0, 8));
+        const profileId = source.profile.id;
+        const request = await persistIntegrationPermissionSession(receiver!);
+        const admission = captureApiSessionAdmission(request);
+
+        /** Issue or replace the capability through its actual identity owner. */
+        function issue(): Promise<string> {
+            return issueMigrationToken({auth: {guest: source}, profile: source.profile}, ({token}) => token);
+        }
+        const token = await issue();
+        const eventId = randomUUID(), activityId = randomUUID(), hiddenId = randomUUID();
+        const event: PermissionResourceReference = {resourceType: 'event', resourceId: eventId};
+        const activity: PermissionResourceReference = {resourceType: 'activity', resourceId: activityId};
+        const hidden: PermissionResourceReference = {resourceType: 'packing', resourceId: hiddenId};
+        const privateTitle = 'Hidden transfer resource ' + randomUUID();
+        const privateInstructions = 'Hidden instructions ' + randomUUID();
+        await AppDataSource.getRepository(Event).insert({id: eventId, owner: {id: owner!.id}, title: 'Actual transfer Event',
+            startDate: '2027-06-01', endDate: '2027-06-03'});
+        await AppDataSource.getRepository(EventRegistration).save({event: {id: eventId}, profile: {id: profileId},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await AppDataSource.getRepository(ActivityPlan).insert({id: activityId, owner: {id: owner!.id}, event: {id: eventId},
+            title: 'Visible inherited Activity', startDate: '2027-06-01', endDate: '2027-06-03'});
+        await AppDataSource.getRepository(PackingList).insert({id: hiddenId, owner: {id: hiddenOwner!.id}, title: privateTitle});
+
+        // Actual Event registration admits the source identity into this Activity's current participant projection.
+        // The receiver has independently qualified both current information gates on their own Profile only.
+        const participants: PermissionCell = {capability: 'participants.read', responsibility: 'use', value: 'allow'};
+        await grant(event, receiver!, [reading, participants]);
+        await grant(activity, receiver!, [reading, participants]);
+        await withLockedPermissionWrite(event, [], manager =>
+            writePermissionDecisions(manager, event, {kind: 'audience', audience: 'guest'}, [reading]));
+        await withLockedPermissionWrite(activity, [], manager => replacePermissionAcceptedPairs(manager, activity, [reading]));
+
+        // A surviving Group grant is stable across account branches. Its hidden assignment remains transfer material.
+        await savePermissionAdministration({resource: hidden, session: actor(hiddenOwner!), policies: [], groups: [
+            {operation: 'create', name: 'Lasting private assignment grant', members: [profileId], changes: [reading]},
+        ]});
+        const item = await AppDataSource.getRepository(PackingItem).save({
+            id: randomUUID(), entity: {id: hiddenId}, title: privateInstructions,
+        });
+        await AppDataSource.getRepository(PackingAssignment).insert({
+            entity: {id: hiddenId}, item: {id: item.id}, profile: {id: profileId},
+        });
+        const lockTables: string[] = [];
+        const writes: string[] = [];
+        const observer = observeQuery(query => {
+            const table = /\bFROM \x60(session|users|guests|profiles)\x60/u.exec(query)?.[1];
+            if (table && query.includes('FOR UPDATE')) lockTables.push(table);
+            if (/^\s*(UPDATE|DELETE|INSERT|REPLACE)\b/iu.test(query)) writes.push(query);
+            return false;
+        });
+        let review;
+        try {
+            review = await reviewPermissionProfileTransfer(token, admission);
+        } finally {
+            observer.stop();
+        }
+        expect(lockTables.slice(0, 4)).toEqual(['session', 'users', 'guests', 'profiles']);
+        expect(writes).toEqual([]);
+        expect(review.reviewToken).toMatch(/^"edit-[A-Za-z0-9_-]+"$/u);
+
+        const activityChange = review.accessChanges.find(row => row.context.resource?.resourceId === activityId);
+        expect(activityChange).toMatchObject({subjectName: source.profile.name, pairs: expect.arrayContaining([{
+            pair: {capability: 'resource.read', responsibility: 'use'},
+            before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'},
+        }])});
+        expect(review.contributions.some(row => row.context.resource?.resourceId === activityId)).toBe(false);
+        expect(review.disclosure).toBe('limited');
+        expect(review.warnings).toContain('disclosure-limited');
+        for (const privateValue of [hiddenId, privateTitle, privateInstructions, hiddenOwner!.name]) {
+            expect(JSON.stringify(review)).not.toContain(privateValue);
+        }
+        expect(await getProfileById(profileId)).toMatchObject({guestId: source.id, migrationToken: token});
+
+        // Hidden instructions cannot be detected by comparing report tokens or attempting confirmation.
+        await AppDataSource.getRepository(PackingItem).update(item.id, {title: 'Changed private instructions'});
+        expect(await reviewPermissionProfileTransfer(token, admission)).toEqual(review);
+        const acknowledgement = {reviewToken: review.reviewToken, prospectiveGroupIds: []};
+
+        // The actual stored generation and capability must both be current before any projection.
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(reviewPermissionProfileTransfer(token, admission)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+        const refreshed = captureApiSessionAdmission(request);
+        await expect(saveReviewedPermissionProfileTransfer(token, refreshed, acknowledgement, cleanup => cleanup))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        const replacement = await issue();
+        await expect(reviewPermissionProfileTransfer(token, refreshed)).rejects.toMatchObject({cause: 'TOKEN_INVALID'});
+        await expect(saveReviewedPermissionProfileTransfer(replacement, refreshed, acknowledgement, cleanup => cleanup))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        const currentReview = await reviewPermissionProfileTransfer(replacement, refreshed);
+        expect(currentReview.accessChanges).toEqual(review.accessChanges);
+        expect(await getProfileById(profileId)).toMatchObject({id: profileId, guestId: source.id, migrationToken: replacement});
+
+        // A further hidden-only change must also accept the matching receipt already held by the receiver.
+        await AppDataSource.getRepository(PackingItem).update(item.id, {title: 'Newest private instructions'});
+        expect(await saveReviewedPermissionProfileTransfer(replacement, refreshed, {
+            reviewToken: currentReview.reviewToken, prospectiveGroupIds: [],
+        }, cleanup => cleanup)).toBe('guest-deleted');
+        expect(await getProfileById(profileId)).toMatchObject({id: profileId, userId: receiver!.userId, guestId: null, migrationToken: null});
+    }));
+
+    /**
+     * Commit independent permission edits on either side of the final transfer's consistent view.
+     * Earlier changes require the receiver's fresh review. An independent later edit uses its ordinary writer.
+     */
+    it('confirms Profile transfer at the fresh snapshot cutoff and retains the original receipt rollback boundary', withIntegrationDatabaseFixture(async () => {
+        const [owner, , receiver] = profiles;
+        const source = await createGuest('Transfer cutoff ' + randomUUID().slice(0, 8));
+        const profileId = source.profile.id;
+        const request = await persistIntegrationPermissionSession(receiver!);
+        const admission = captureApiSessionAdmission(request);
+        const token = await issueMigrationToken({auth: {guest: source}, profile: source.profile}, value => value.token);
+        const resource = await root('packing', owner!);
+        const item = await AppDataSource.getRepository(PackingItem).save({
+            id: randomUUID(), entity: {id: resource.resourceId}, title: 'Retained cutoff assignment',
+        });
+        const assignment = await AppDataSource.getRepository(PackingAssignment).save({
+            entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: profileId},
+        });
+
+        /** Change the actual Full-account policy independently of the transferred Profile's identity locks. */
+        async function setFullAccountRead(value: PermissionCell['value']): Promise<void> {
+            await withLockedPermissionWrite(resource, [], manager =>
+                writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'fullAccount'}, [{...reading, value}]));
+        }
+        await withLockedPermissionWrite(resource, [], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'guest'}, [reading]));
+        await setFullAccountRead('allow');
+        await grant(resource, receiver!, [reading, {capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
+        const review = await reviewPermissionProfileTransfer(token, admission);
+        const acknowledgement = {reviewToken: review.reviewToken, prospectiveGroupIds: []};
+
+        // Before the view opens, a visible consequence change invalidates confirmation and preserves the capability.
+        await setFullAccountRead('deny');
+        await expect(saveReviewedPermissionProfileTransfer(token, admission, acknowledgement, cleanup => cleanup))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect(await getProfileById(profileId)).toMatchObject({guestId: source.id, migrationToken: token});
+
+        // Restore the original facts. A failed receipt preparation vetoes the database commit on that same transaction.
+        await setFullAccountRead('allow');
+        await expect(saveReviewedPermissionProfileTransfer(token, admission, acknowledgement, () => { throw new Error('Receipt failed'); }))
+            .rejects.toThrow('Receipt failed');
+        expect(await getProfileById(profileId)).toMatchObject({guestId: source.id, migrationToken: token});
+
+        // The configured store's ordinary Session read establishes the consistent view after all identity locks.
+        // Pause after the actual query completes, then let an independent policy edit commit before the move.
+        const snapshot = pauseAfterQuery((query, parameters) => /\bFROM \x60session\x60/u.test(query)
+            && !query.includes('FOR UPDATE') && !!parameters?.includes(admission.sessionId));
+        const saving = saveReviewedPermissionProfileTransfer(token, admission, acknowledgement, cleanup => cleanup);
+        const outcome = Promise.allSettled([saving]);
+        try {
+            await requireQueryAttempt(snapshot.reached, saving);
+            await setFullAccountRead('deny');
+        } finally {
+            snapshot.stop();
+            snapshot.release();
+            await outcome;
+        }
+
+        // The original receipt and same UUID commit once, and the actual assignment does not move or disappear.
+        await expect(saving).resolves.toBe('guest-deleted');
+        expect(await getProfileById(profileId)).toMatchObject({id: profileId, userId: receiver!.userId, guestId: null, migrationToken: null});
+        expect(await AppDataSource.getRepository(PackingAssignment).existsBy({id: assignment.id})).toBe(true);
+    }));
+
+    /**
+     * A dangling Profile has saved source relationships but no current account branch.
+     * The current recipient can see this record solely through its independently permitted roster.
+     */
+    it('reviews a detached Profile’s saved assignment with no invented current controller', withIntegrationDatabaseFixture(async () => {
+        const [owner, , receiver] = profiles;
+        const source = await createGuest('Detached review source ' + randomUUID().slice(0, 8));
+        const profile = source.profile;
+        const token = await issueMigrationToken({auth: {guest: source}, profile}, value => value.token);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(receiver!));
+        const resource = await root('packing', owner!);
+        await grant(resource, profile, [reading]);
+        await grant(resource, receiver!, [reading, {capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
+        const item = await AppDataSource.getRepository(PackingItem).save({
+            id: randomUUID(), entity: {id: resource.resourceId}, title: 'Saved through detachment',
+        });
+        await AppDataSource.getRepository(PackingAssignment).save({
+            entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: profile.id},
+        });
+
+        // Use the existing detach writer with its actual Profile/Guest scope; the capability is still saved.
+        await withMigrationProfileTransaction(profile.id, manager => removeProfileFromOwner(profile.id, manager), {guestId: source.id});
+        expect(await getProfileById(profile.id)).toMatchObject({userId: null, guestId: null, migrationToken: token});
+
+        const report = await reviewPermissionProfileTransfer(token, admission);
+        const contribution = report.contributions.find(row => row.context.resource?.resourceId === resource.resourceId);
+        expect(contribution).toMatchObject({subjectName: profile.name, remedies: [],
+            content: {kind: 'packing-assignment', item: {itemTitle: 'Saved through detachment'}},
+            warnings: expect.arrayContaining(['remaining-contributions', 'no-current-controller']),
+            pairs: expect.arrayContaining([{
+                pair: {capability: 'resource.read', responsibility: 'use'},
+                before: {value: 'unavailable', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'},
+            }])});
+        expect(await getProfileById(profile.id)).toMatchObject({id: profile.id, userId: null, guestId: null, migrationToken: token});
+        expect(await AppDataSource.getRepository(PackingAssignment).existsBy({
+            entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: profile.id},
+        })).toBe(true);
+    }));
+
+    /** Actual source replacement previews no writes and consumes the same guarded relationship/selection effect at final Save. */
+    it('assesses both actual Event sources and commits only the explicitly selected new inheritance with precommit rollback', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject] = profiles;
+        const oldId = randomUUID(), newId = randomUUID();
+        for (const id of [oldId, newId]) await AppDataSource.getRepository(Event).insert({id, owner: {id: owner!.id},
+            title: 'Actual selected Event', startDate: '2027-06-01', endDate: '2027-06-03'});
+        const oldEvent: PermissionResourceReference = {resourceType: 'event', resourceId: oldId};
+        const newEvent: PermissionResourceReference = {resourceType: 'event', resourceId: newId};
+        const resource = await root('packing', owner!, oldId);
+        const description: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+        await grant(oldEvent, subject!, [reading, description]);
+        await grant(newEvent, subject!, [{...reading, value: 'deny'}, description]);
+        await withLockedPermissionWrite(resource, [], manager => replacePermissionAcceptedPairs(manager, resource, [reading, description]));
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId}, title: 'Surviving assignment'});
+        await AppDataSource.getRepository(PackingAssignment).save({entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: subject!.id}});
+        const baseline = await readPermissionAssociation(resource, actor(owner!));
+        const input: PermissionAdministrationSave = {resource, session: actor(owner!), policies: [], groups: [], association: {
+            eventId: newId, expectedEventId: oldId, optionalPairs: [reading], editToken: baseline.editToken}};
+        const observed: string[] = [];
+        const observer = observeQuery(query => { observed.push(query); return false; });
+        let report;
+        try { report = await reviewPermissionAdministrationSave(input); } finally { observer.stop(); }
+        expect(observed.some(query => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/iu.test(query))).toBe(false);
+        const entry = report.accessChanges.find(row => row.subjectName === subject!.name)!;
+        expect(entry.pairs).toEqual(expect.arrayContaining([expect.objectContaining({pair: {capability: 'resource.read', responsibility: 'use'},
+            before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'}})]));
+        await expect(saveReviewedPermissionAdministration({...input, prepare: () => { throw new Error('Association receipt rejected'); }},
+            {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds})).rejects.toThrow('Association receipt rejected');
+        expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: resource.resourceId})).eventId).toBe(oldId);
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(2);
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds});
+        expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: resource.resourceId})).eventId).toBe(newId);
+        const accepted = await AppDataSource.getRepository(PermissionAcceptance).findBy(resource);
+        expect(accepted.map(row => [row.capability, row.responsibility])).toEqual([['resource.read', 'use']]);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id: resource.resourceId}})).toBe(1);
+    }));
+
+    /** Renaming an equal-winning Group changes metadata only, even if transient source transport ordering changes. */
+    it('does not manufacture an access delta for a metadata-only rename between two equal-Allow Groups', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject] = profiles;
+        const resource = await root('packing', owner!);
+        await savePermissionAdministration({resource, session: actor(owner!), policies: [], groups: [
+            {operation: 'create', name: 'First equal winner', members: [subject!.id], changes: [reading]},
+            {operation: 'create', name: 'Second equal winner', members: [subject!.id], changes: [reading]}]});
+        const current = await preview({resource, session: actor(owner!), policies: [], groups: []});
+        const winners = current.subjects.find(row => row.profileId === subject!.id)!.access[0]!.before!
+            .find(row => row.capability === 'resource.read' && row.responsibility === 'use')!.winners;
+        expect(winners).toHaveLength(2);
+        const selected = winners[0]!.policy;
+        if (selected.kind !== 'group') throw new Error('Fixture expected an actual Group source');
+        const baseline = await readPermissionGroupEdit(resource, selected.groupId, actor(owner!));
+        const input: PermissionAdministrationSave = {resource, session: actor(owner!), policies: [], groups: [
+            {operation: 'update', groupId: selected.groupId, name: 'Actual renamed metadata', editToken: baseline.editToken}]};
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report).toMatchObject({status: 'no-affected-contributions', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []});
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds});
+        expect((await readPermissionGroupEdit(resource, selected.groupId, actor(owner!))).name).toBe('Actual renamed metadata');
+    }));
+
+    /** The issued prospective identity and complete current material are rechecked without a preview store or automatic replay. */
+    it('binds the actual creation intent and material consequences before committing the issued Group once', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject] = profiles;
+        const resource = await root('packing', owner!);
+        const input: PermissionAdministrationSave = {resource, session: actor(owner!), policies: [],
+            groups: [{operation: 'create', name: 'Reviewed new Group', members: [subject!.id], changes: [reading]},
+                {operation: 'create', name: 'Second reviewed Group', members: [], changes: []}]};
+
+        // A current named entry admits its own inspection context without shadowing the proposed Group grant.
+        await grant(resource, subject!, []);
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.status).toBe('review');
+        const issued = report.prospectiveGroupIds;
+        expect(issued).toEqual([expect.any(String), expect.any(String)]);
+        expect(report.reviewToken).toMatch(/^"edit-[A-Za-z0-9_-]+"$/u);
+        expect(JSON.stringify(issued)).not.toContain(subject!.id);
+        await expect(saveReviewedPermissionAdministration({...input, groups: [{...input.groups[0]!, name: 'Changed unreviewed intent'}, input.groups[1]!]},
+            {reviewToken: report.reviewToken, prospectiveGroupIds: issued})).rejects.toMatchObject({status: 412});
+        await expect(saveReviewedPermissionAdministration(input,
+            {reviewToken: report.reviewToken, prospectiveGroupIds: [randomUUID(), issued[1]!]})).rejects.toMatchObject({status: 412});
+        await expect(saveReviewedPermissionAdministration(input,
+            {reviewToken: report.reviewToken, prospectiveGroupIds: [...issued].reverse()})).rejects.toMatchObject({status: 412});
+
+        // Invalid ID sets fail synchronously before the held material comparison can run.
+        expect(() => saveReviewedPermissionAdministration(input,
+            {reviewToken: report.reviewToken, prospectiveGroupIds: [issued[0]!, issued[0]!]}))
+            .toThrow(expect.objectContaining({code: 'PRECONDITION_FAILED', status: 412}));
+        expect(() => saveReviewedPermissionAdministration(input,
+            {reviewToken: report.reviewToken, prospectiveGroupIds: []}))
+            .toThrow(expect.objectContaining({code: 'PRECONDITION_FAILED', status: 412}));
+
+        const saved = await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: issued});
+        expect(saved.createdGroupIds).toEqual(issued);
+        expect((await readPermissionGroupEdit(resource, saved.createdGroupIds[0]!, actor(owner!))).name).toBe('Reviewed new Group');
+        expect((await readPermissionGroupEdit(resource, saved.createdGroupIds[1]!, actor(owner!))).name).toBe('Second reviewed Group');
+    }));
+
+    /** One atomic mixed Save compares admitted effects for the selected Profile, independently of a shared display name. */
+    it('keeps general effects informational while confirming directly affected Personal effects in a mixed Access save', withIntegrationDatabaseFixture(async () => {
+        const [owner, directed] = profiles;
+        const general = await persistIntegrationProfile({name: directed!.name});
+        const resource = await root('packing', owner!);
+        const audience = {kind: 'audience', audience: 'everyone'} as const;
+        const personal = {kind: 'personal', profileId: directed!.id} as const;
+        const denied = {...reading, value: 'deny'} as const;
+
+        // Both Profiles start with ordinary Read and have visible assignments. Only one has a Personal edit.
+        await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, audience, [reading]));
+        await grant(resource, directed!, [reading]);
+        const [directedItem, generalItem] = await AppDataSource.getRepository(PackingItem).save([
+            {id: randomUUID(), entity: {id: resource.resourceId}, title: 'Directed obligation', description: 'Original directed instructions'},
+            {id: randomUUID(), entity: {id: resource.resourceId}, title: 'General obligation', description: 'Original general instructions'},
+        ]);
+        await AppDataSource.getRepository(PackingAssignment).save([
+            {entity: {id: resource.resourceId}, item: {id: directedItem!.id}, profile: {id: directed!.id}},
+            {entity: {id: resource.resourceId}, item: {id: generalItem!.id}, profile: {id: general.id}},
+        ]);
+        const session = actor(owner!);
+        const generalBaseline = await readPermissionPolicyEdit(resource, audience, session);
+        const directedBaseline = await readPermissionPolicyEdit(resource, personal, session);
+        const input: PermissionAdministrationSave = {resource, session, policies: [
+            {target: audience, changes: [denied], editToken: generalBaseline.editToken},
+            {target: personal, changes: [denied], editToken: directedBaseline.editToken},
+        ], groups: []};
+
+        /** Change only one actual retained source while leaving the submitted permission draft intact. */
+        async function editInstructions(itemId: string, description: string): Promise<void> {
+            await withLockedPermissionWrite(resource, [], async manager => {
+                await manager.getRepository(PackingItem).update(itemId, {description});
+            });
+        }
+
+        // Qualification admits both records under the same displayed name. Private comparison identities stay internal.
+        const initial = await reviewPermissionAdministrationSave(input);
+        expect(initial.contributions).toEqual(expect.arrayContaining([
+            expect.objectContaining({subjectName: directed!.name,
+                content: expect.objectContaining({item: expect.objectContaining({itemDescription: 'Original directed instructions'})})}),
+            expect.objectContaining({subjectName: general.name,
+                content: expect.objectContaining({item: expect.objectContaining({itemDescription: 'Original general instructions'})})}),
+        ]));
+        expect(JSON.stringify(initial)).not.toContain(directed!.id);
+        expect(JSON.stringify(initial)).not.toContain(general.id);
+        const acknowledgement = {reviewToken: initial.reviewToken, prospectiveGroupIds: initial.prospectiveGroupIds};
+
+        // The general report can refresh with new information without invalidating this confirmed operation.
+        await editInstructions(generalItem!.id, 'Revised general instructions');
+        const generalReport = await reviewPermissionAdministrationSave(input);
+        expect(JSON.stringify(generalReport.contributions)).toContain('Revised general instructions');
+        expect(generalReport.reviewToken).toBe(initial.reviewToken);
+
+        // A materially different directed assignment refuses the entire Save. Restoring it accepts despite general drift.
+        await editInstructions(directedItem!.id, 'Revised directed instructions');
+        await expect(saveReviewedPermissionAdministration(input, acknowledgement)).rejects.toMatchObject({status: 412});
+        expect((await readPermissionPolicyEdit(resource, audience, session)).cells).toContainEqual(reading);
+        expect((await readPermissionPolicyEdit(resource, personal, session)).cells).toContainEqual(reading);
+        await editInstructions(directedItem!.id, 'Original directed instructions');
+        await saveReviewedPermissionAdministration(input, acknowledgement);
+        expect((await readPermissionPolicyEdit(resource, audience, session)).cells).toContainEqual(denied);
+        expect((await readPermissionPolicyEdit(resource, personal, session)).cells).toContainEqual(denied);
+    }));
+
+    /** Current permission and saved instructions are rechecked, and exact restored values remain valid without a history revision. */
+    it('refuses changed authority or instructions and accepts restored current values without vetoing a retained commitment', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject, viewer] = profiles;
+        const resource = await root('packing', owner!);
+        const sharing: PermissionCell = {...reading, responsibility: 'share'};
+        await grant(resource, viewer!, [reading, sharing, {capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
+        await grant(resource, subject!, [reading]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Retained obligation', description: 'Original complete instructions'});
+        await AppDataSource.getRepository(PackingAssignment).save({entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: subject!.id}});
+        const target = {kind: 'personal' as const, profileId: subject!.id};
+        const baseline = await readPermissionPolicyEdit(resource, target, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
+            {target, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.contributions[0]).toMatchObject({warnings: ['remaining-contributions'], content: {kind: 'packing-assignment'}});
+        await grant(resource, viewer!, [{...sharing, value: 'inherit'}]);
+        await expect(saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds})).rejects.toMatchObject({status: 403});
+        await grant(resource, viewer!, [sharing]);
+        await withLockedPermissionWrite(resource, [], async manager => {
+            await manager.getRepository(PackingItem).update(item.id, {description: 'Changed material instructions'});
+        });
+        await expect(saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds})).rejects.toMatchObject({status: 412});
+        expect((await readPermissionPolicyEdit(resource, target, actor(owner!))).cells).toContainEqual(reading);
+        await withLockedPermissionWrite(resource, [], async manager => {
+            await manager.getRepository(PackingItem).update(item.id, {description: 'Original complete instructions'});
+        });
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds});
+        const retained = await readPermissionOwnContributionComponent(actor(subject!), undefined, [resource]);
+        expect(retained.records).toEqual([expect.objectContaining({kind: 'packing-assignment', mayOpen: false,
+            itemDescription: 'Original complete instructions'})]);
+    }));
+
+    /** Driver counterparts and actual slot owners retain only their source-scoped people; coassignment reveals no peer record. */
+    it('projects real Drivers and Activity counterpart contexts without borrowing the subjects own roster', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject, viewer] = profiles;
+        const peer = await persistIntegrationProfile({name: 'Hidden unrelated passenger'});
+        const drivers = await root('drivers', owner!);
+        const offer = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: drivers.resourceId},
+            profile: {id: subject!.id}, title: 'Known provider instructions', description: 'Actual offer context'});
+        await AppDataSource.getRepository(DriversAssignment).save([viewer!, peer].map(profile =>
+            ({entity: {id: drivers.resourceId}, item: {id: offer.id}, profile: {id: profile.id}})));
+        const managerCells: PermissionCell[] = [reading, {...reading, responsibility: 'share'},
+            {capability: 'participants.read', responsibility: 'use', value: 'deny'}];
+        await grant(drivers, viewer!, managerCells);
+        await grant(drivers, subject!, [reading]);
+        const target = {kind: 'personal' as const, profileId: subject!.id};
+        const baseline = await readPermissionPolicyEdit(drivers, target, actor(viewer!));
+        const report = await reviewPermissionAdministrationSave({resource: drivers, session: actor(viewer!), policies: [
+            {target, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []});
+        const provider = report.contributions.find(row => row.content.kind === 'drivers-offer')!;
+        expect(provider.subjectName).toBe(subject!.name);
+        expect(provider.content).toMatchObject({kind: 'drivers-offer', passengers: [viewer!.name]});
+        expect(JSON.stringify(report)).not.toContain(peer.name);
+        const id = randomUUID();
+        await AppDataSource.getRepository(ActivityPlan).insert({id, owner: {id: owner!.id}, title: 'Actual work source',
+            startDate: '2027-06-01', endDate: '2027-06-03'});
+        const activity: PermissionResourceReference = {resourceType: 'activity', resourceId: id};
+        for (const [profile, title] of [[viewer!, 'Owned slot instructions'], [owner!, 'Hidden coassignment instructions']] as const) {
+            const slot = await AppDataSource.getRepository(ActivitySlot).save({id: randomUUID(), entity: {id}, profile: {id: profile.id}, title, day: '2027-06-02'});
+            await AppDataSource.getRepository(ActivityAssignment).save({entity: {id}, item: {id: slot.id}, profile: {id: subject!.id}});
+            if (profile === owner) await AppDataSource.getRepository(ActivityAssignment).save({entity: {id}, item: {id: slot.id}, profile: {id: viewer!.id}});
+        }
+        await grant(activity, viewer!, managerCells);
+        await grant(activity, subject!, [reading]);
+        const initial = await readPermissionPolicyEdit(activity, target, actor(viewer!));
+        const work = await reviewPermissionAdministrationSave({resource: activity, session: actor(viewer!), policies: [
+            {target, changes: [{...reading, value: 'deny'}], editToken: initial.editToken}], groups: []});
+        expect(work.contributions.filter(row => row.content.kind === 'activity-assignment')).toHaveLength(1);
+        expect(JSON.stringify(work)).toContain('Owned slot instructions');
+        expect(JSON.stringify(work)).not.toContain('Hidden coassignment instructions');
+        expect(work.disclosure).toBe('limited');
+    }));
+
+    /** Removing a Group source preserves an independent personal Allow and the actual commitment, with zero preview DML. */
+    it('retains surviving sources and full saved instructions without preview writes, and prepares final Save before commit', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject] = profiles;
+        const resource = await root('packing', owner!);
+        await grant(resource, subject!, [reading]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Actual obligation', description: 'Complete saved instructions'});
+        await AppDataSource.getRepository(PackingAssignment).save({entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: subject!.id}});
+        const created = await savePermissionAdministration({resource, session: actor(owner!), policies: [],
+            groups: [{operation: 'create', name: 'Selected source', members: [subject!.id], changes: [reading]}]});
+        const groupId = created.createdGroupIds[0]!;
+        const baseline = await readPermissionPolicyEdit(resource, {kind: 'group', groupId}, actor(owner!));
+        const input: PermissionAdministrationSave = {resource, session: actor(owner!), policies: [{target: {kind: 'group', groupId},
+            changes: [{...reading, value: 'inherit'}], editToken: baseline.editToken}], groups: []};
+        const queries: string[] = [];
+        const observer = observeQuery(query => { queries.push(query); return false; });
+        let assessed;
+        try { assessed = await preview(input); } finally { observer.stop(); }
+        expect(queries.some(query => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/iu.test(query))).toBe(false);
+        const affected = assessed.subjects.find(row => row.profileId === subject!.id)!;
+        const read = affected.access[0]!.proposed.find(row => row.capability === 'resource.read' && row.responsibility === 'use')!;
+        expect(read.effectiveValue).toBe('allow');
+        expect(read.winners.some(source => source.policy.kind === 'personal')).toBe(true);
+        expect(affected.contributions!.records).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'packing-assignment', itemDescription: 'Complete saved instructions'})]));
+        await expect(savePermissionAdministration({...input, prepare: () => { throw new Error('Receipt rejected'); }})).rejects.toThrow('Receipt rejected');
+        expect((await readPermissionPolicyEdit(resource, {kind: 'group', groupId}, actor(owner!))).cells).toContainEqual(reading);
+        await savePermissionAdministration(input);
+        expect((await readPermissionPolicyEdit(resource, {kind: 'group', groupId}, actor(owner!))).cells).toEqual([]);
+    }));
+
+    /** Newly relevant membership uses the existing raw Group frame and includes known subjects with no contributions. */
+    it('assesses a new Group member and a backend-issued new Group identity through the actual final writers', withIntegrationDatabaseFixture(async () => {
+        const [owner, , subject] = profiles;
+        const resource = await root('packing', owner!);
+        const created = await savePermissionAdministration({resource, session: actor(owner!), policies: [],
+            groups: [{operation: 'create', name: 'Empty roster', members: [], changes: [reading]}]});
+        const groupId = created.createdGroupIds[0]!;
+        const baseline = await readPermissionGroupEdit(resource, groupId, actor(owner!));
+        const input: PermissionAdministrationSave = {resource, session: actor(owner!), policies: [],
+            groups: [{operation: 'update', groupId, editToken: baseline.editToken, members: [subject!.id]}]};
+        const assessed = await preview(input);
+        const selected = assessed.subjects.find(row => row.profileId === subject!.id)!;
+        expect(selected.contributions!.records).toEqual([]);
+        expect(selected.access[0]!.before?.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
+            .toMatchObject({effectiveValue: 'unavailable', winningValue: null});
+        expect(selected.access[0]!.proposed.find(row => row.capability === 'resource.read' && row.responsibility === 'use')!.effectiveValue).toBe('allow');
+        await savePermissionAdministration(input);
+        expect((await readPermissionGroupEdit(resource, groupId, actor(owner!))).memberProfileIds).toEqual([subject!.id]);
+        const prospective = randomUUID();
+        const newGroup = await savePermissionAdministration({resource, session: actor(owner!), policies: [],
+            groups: [{operation: 'create', groupId: prospective, name: 'Reviewed prospective identity', members: [], changes: []}]});
+        expect(newGroup.createdGroupIds).toEqual([prospective]);
+    }));
+
+    /** Actual Event children and registration qualifications participate even when no ordinary overview would enumerate them. */
+    it('assesses Event policy effects on every real descendant and retains broad-registration qualification', withIntegrationDatabaseFixture(async () => {
+        const [owner, registrant, outsider] = profiles;
+        const eventId = randomUUID();
+        await AppDataSource.getRepository(Event).insert({id: eventId, owner: {id: owner!.id}, title: 'Actual parent', startDate: '2027-06-01', endDate: '2027-06-03'});
+        const event: PermissionResourceReference = {resourceType: 'event', resourceId: eventId};
+        const children = [await root('packing', owner!, eventId), await root('drivers', owner!, eventId)];
+        await AppDataSource.getRepository(EventRegistration).save({event: {id: eventId}, profile: {id: registrant!.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await withLockedPermissionWrite(event, [], manager => writePermissionDecisions(manager, event, {kind: 'audience', audience: 'everyone'}, [reading]));
+        for (const child of children) await withLockedPermissionWrite(child, [], manager => replacePermissionAcceptedPairs(manager, child, [reading]));
+        // An empty actual personal header makes the nonregistrant a known subject without granting anything.
+        const target = {kind: 'personal' as const, profileId: outsider!.id};
+        const empty = await readPermissionPolicyEdit(event, target, actor(owner!));
+        await savePermissionAdministration({resource: event, session: actor(owner!), policies: [{target, entry: 'add', changes: [], editToken: empty.editToken}], groups: []});
+        const baseline = await readPermissionPolicyEdit(event, {kind: 'audience', audience: 'everyone'}, actor(owner!));
+        const assessed = await preview({resource: event, session: actor(owner!), policies: [{target: {kind: 'audience', audience: 'everyone'},
+            changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []});
+        expect(assessed.scope).toHaveLength(3);
+        for (const child of children) {
+            const registered = assessed.subjects.find(row => row.profileId === registrant!.id)!.access.find(row => row.resource.resourceId === child.resourceId)!;
+            const unregistered = assessed.subjects.find(row => row.profileId === outsider!.id)!.access.find(row => row.resource.resourceId === child.resourceId)!;
+            expect(registered.before?.find(row => row.capability === 'resource.read' && row.responsibility === 'use')?.effectiveValue).toBe('allow');
+            expect(registered.proposed.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
+                .toMatchObject({effectiveValue: 'unavailable', winningValue: 'deny'});
+            expect(unregistered.before?.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
+                .toMatchObject({effectiveValue: 'unavailable', winningValue: null});
+        }
+    }));
+
+    /** Issuance alone affects no access-change assessment; corrupt actual commitments still refuse. */
+    it('ignores issuer-only attribution and refuses a physically valid foreign-item commitment', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject] = profiles;
+        const resource = await root('packing', owner!);
+        const foreign = await root('packing', owner!);
+        const input = {resource, session: actor(owner!), policies: [], groups: []};
+        const before = await reviewPermissionAdministrationSave(input);
+        const issuer = await persistIntegrationProfile();
+        await withLockedPermissionWrite(resource, [], manager => createPermissionLink(manager, {resource, issuerProfileId: issuer.id, pairs: [reading]}));
+        expect(await reviewPermissionAdministrationSave(input)).toEqual(before);
+        expect(before).toMatchObject({status: 'no-affected-contributions', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []});
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: foreign.resourceId}, title: 'Foreign item'});
+        await AppDataSource.getRepository(PackingAssignment).save({entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: subject!.id}});
+        await expect(preview({resource, session: actor(owner!), policies: [], groups: []})).rejects.toMatchObject({status: 503});
+        await expect(inspectPreparedPermissionItemRemedy({operation: 'packing-unassign', resource, itemId: item.id}, actor(subject!)))
+            .rejects.toMatchObject({status: 503});
+    }));
+
+    /** The same restricted review cannot signal whether a hidden access change has appeared. */
+    it('reports the same limited coverage before and after a hidden consequence appears', withIntegrationDatabaseFixture(async () => {
+        const [owner, , viewer] = profiles;
+        const resource = await root('packing', owner!);
+        const target = {kind: 'audience', audience: 'everyone'} as const;
+        const description: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+        await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, target, [description]));
+
+        // The editor can change description policy without ordinary list or roster access and keeps a personal Allow.
+        await grant(resource, viewer!, [description, {...description, responsibility: 'share'}]);
+        const baseline = await readPermissionPolicyEdit(resource, target, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), groups: [],
+            policies: [{target, editToken: baseline.editToken, changes: [{...description, value: 'deny'}]}]};
+        const before = await reviewPermissionAdministrationSave(input);
+        expect(before).toMatchObject({status: 'limited', disclosure: 'limited', accessChanges: [], contributions: [],
+            warnings: ['disclosure-limited']});
+
+        // A new privately discovered participant does lose description access. The underlying assessment still sees it.
+        const hidden = await persistIntegrationProfile({name: 'Restricted new participant'});
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Private packing item'});
+        await AppDataSource.getRepository(PackingAssignment).insert({entity: {id: resource.resourceId}, item: {id: item.id},
+            profile: {id: hidden.id}});
+        const assessment = await preview(input);
+        const change = assessment.subjects.find(subject => subject.profileId === hidden.id)?.access[0];
+        expect(change?.before?.find(pair => pair.capability === 'description.read' && pair.responsibility === 'use')?.effectiveValue).toBe('allow');
+        expect(change?.proposed.find(pair => pair.capability === 'description.read' && pair.responsibility === 'use')?.effectiveValue).toBe('unavailable');
+        expect(await reviewPermissionAdministrationSave(input)).toEqual(before);
+    }));
+
+    /** Participant information discloses real source rows, not every privately discovered subject or an Everyone assignment. */
+    it('limits names to actual Packing participants or current independently qualified policy and Group contexts', withIntegrationDatabaseFixture(async () => {
+        const [owner, participant, viewer] = profiles;
+        const groupOnly = await persistIntegrationProfile({name: 'Private Group-only subject'});
+        const creator = await persistIntegrationProfile({name: 'Private unassigned item author'});
+        const everyone = await persistIntegrationProfile({name: 'Private Everyone assignment'});
+        const resource = await root('packing', owner!);
+        const audience = {kind: 'audience' as const, audience: 'everyone' as const};
+        await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, audience, [reading]));
+        await grant(resource, viewer!, [reading, {...reading, responsibility: 'share'},
+            {capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
+        await savePermissionAdministration({resource, session: actor(owner!), policies: [], groups: [
+            {operation: 'create', name: 'Count-only Group for this viewer', members: [groupOnly.id], changes: [
+                {capability: 'description.read', responsibility: 'use', value: 'deny'}]}]});
+        const ordinary = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            profile: {id: creator.id}, title: 'Actual participant instructions'});
+        const common = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Everyone instructions', requiredByAll: true});
+        await AppDataSource.getRepository(PackingAssignment).save([
+            {entity: {id: resource.resourceId}, item: {id: ordinary.id}, profile: {id: participant!.id}},
+            {entity: {id: resource.resourceId}, item: {id: common.id}, profile: {id: everyone.id}}]);
+        const baseline = await readPermissionPolicyEdit(resource, audience, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
+            {target: audience, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+        const privateAssessment = await preview(input);
+        for (const profile of [groupOnly, creator, everyone]) expect(privateAssessment.subjects.some(row => row.profileId === profile.id)).toBe(true);
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.accessChanges.some(row => row.subjectName === participant!.name)).toBe(true);
+        expect(report.contributions.some(row => row.subjectName === participant!.name && row.content.kind === 'packing-assignment')).toBe(true);
+        expect(report.disclosure).toBe('limited');
+        for (const profile of [groupOnly, creator, everyone]) {
+            expect(JSON.stringify(report)).not.toContain(profile.id);
+            expect(JSON.stringify(report)).not.toContain(profile.name);
+        }
+        expect(report.contributions.some(row => row.content.kind === 'packing-assignment' && row.content.item.itemTitle === 'Everyone instructions')).toBe(false);
+        const ownerBaseline = await readPermissionPolicyEdit(resource, audience, actor(owner!));
+        const qualified = await reviewPermissionAdministrationSave({...input, session: actor(owner!),
+            policies: [{...input.policies[0]!, editToken: ownerBaseline.editToken}]});
+        expect(qualified.accessChanges.some(row => row.subjectName === groupOnly.name)).toBe(true);
+        expect(qualified.accessChanges.some(row => row.subjectName === creator.name)).toBe(false);
+
+        // A report and its confirmation must not distinguish a change to instructions outside the viewer's authority.
+        await AppDataSource.getRepository(PackingItem).update(common.id, {title: 'Revised private Everyone instructions'});
+        expect(await reviewPermissionAdministrationSave(input)).toEqual(report);
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: []});
+    }));
+
+    /** A child participant bit never becomes authority to publish an Event-only registrant or unassigned slot author. */
+    it('retains Activity source qualification for Event-only registrants and actual slot participants', withIntegrationDatabaseFixture(async () => {
+        const [owner, participant, viewer] = profiles;
+        const registrant = await persistIntegrationProfile({name: 'Private Event-only candidate'});
+        const creator = await persistIntegrationProfile({name: 'Private unassigned slot author'});
+        const eventId = randomUUID(), id = randomUUID();
+        await AppDataSource.getRepository(Event).insert({id: eventId, owner: {id: owner!.id}, title: 'Private participant source',
+            startDate: '2027-06-01', endDate: '2027-06-03'});
+        await AppDataSource.getRepository(EventRegistration).save({event: {id: eventId}, profile: {id: registrant.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await AppDataSource.getRepository(ActivityPlan).insert({id, owner: {id: owner!.id}, event: {id: eventId},
+            title: 'Current Activity source', startDate: '2027-06-01', endDate: '2027-06-03'});
+        const resource: PermissionResourceReference = {resourceType: 'activity', resourceId: id};
+        const audience = {kind: 'audience' as const, audience: 'everyone' as const};
+        await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, audience, [reading]));
+        await grant(resource, viewer!, [reading, {...reading, responsibility: 'share'},
+            {capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
+        const slot = await AppDataSource.getRepository(ActivitySlot).save({id: randomUUID(), entity: {id}, profile: {id: creator.id},
+            title: 'Actual assigned work', day: '2027-06-02'});
+        await AppDataSource.getRepository(ActivityAssignment).save({entity: {id}, item: {id: slot.id}, profile: {id: participant!.id}});
+        const baseline = await readPermissionPolicyEdit(resource, audience, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
+            {target: audience, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+        const privateAssessment = await preview(input);
+        expect(privateAssessment.subjects.some(row => row.profileId === registrant.id)).toBe(true);
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.accessChanges.some(row => row.subjectName === participant!.name)).toBe(true);
+        expect(report.contributions.some(row => row.subjectName === participant!.name && row.content.kind === 'activity-assignment')).toBe(true);
+        for (const profile of [registrant, creator]) {
+            expect(JSON.stringify(report)).not.toContain(profile.id);
+            expect(JSON.stringify(report)).not.toContain(profile.name);
+        }
+        expect(report.disclosure).toBe('limited');
+    }));
+
+    /** A confirmed source remedy commits independently, and its changed consequences invalidate the abandoned policy preview. */
+    it('offers only currently permitted own Packing removal and rechecks the original source command independently', withIntegrationDatabaseFixture(async () => {
+        const [owner, peer, viewer] = profiles;
+        const resource = await root('packing', owner!);
+        await grant(resource, viewer!, [reading, {...reading, responsibility: 'share'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'}]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId}, title: 'Own current obligation'});
+        await AppDataSource.getRepository(PackingAssignment).save([viewer!, peer!].map(profile =>
+            ({entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: profile.id}})));
+        const target = {kind: 'personal' as const, profileId: viewer!.id};
+        const baseline = await readPermissionPolicyEdit(resource, target, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
+            {target, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+        const report = await reviewPermissionAdministrationSave(input);
+        const remedy = report.contributions.flatMap(row => row.remedies).find(row => row.operation === 'packing-unassign');
+        if (!remedy || !('itemId' in remedy)) throw new Error('Expected the actual own Packing remedy');
+        expect(remedy).toEqual({operation: 'packing-unassign', resource, itemId: item.id});
+        expect(report.contributions.every(row => row.subjectName === viewer!.name)).toBe(true);
+        expect(await inspectPreparedPermissionItemRemedy(remedy, actor(viewer!))).toBe(true);
+        expect(await inspectPreparedPermissionItemRemedy(remedy, actor(owner!))).toBe(false);
+        await expect(inspectPreparedPermissionItemRemedy({...remedy, operation: 'drivers-leave'}, actor(viewer!)))
+            .rejects.toMatchObject({status: 400});
+        await grant(resource, viewer!, [{...reading, value: 'deny'}]);
+        expect(await inspectPreparedPermissionItemRemedy(remedy, actor(viewer!))).toBe(true);
+        await grant(resource, viewer!, [reading]);
+
+        // Reading one's commitment is preserved without mutation Use; an older displayed action supplies no later authority.
+        await grant(resource, viewer!, [{capability: 'self.contribute', responsibility: 'use', value: 'inherit'}]);
+        await expect(applyPreparedPermissionItemRemedy(remedy, actor(viewer!))).rejects.toMatchObject({status: 403});
+        const current = await readPermissionPolicyEdit(resource, target, actor(viewer!));
+        const denied = await reviewPermissionAdministrationSave({...input, policies: [{...input.policies[0]!, editToken: current.editToken}]});
+        expect(denied.contributions.every(row => row.remedies.length === 0)).toBe(true);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: item.id}})).toBe(2);
+        await grant(resource, viewer!, [{capability: 'self.contribute', responsibility: 'use', value: 'allow'}]);
+        expect(await applyPreparedPermissionItemRemedy(remedy, actor(viewer!))).toMatchObject({selfAssigned: false});
+        expect(await inspectPreparedPermissionItemRemedy(remedy, actor(viewer!))).toBe(false);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: item.id}, profile: {id: viewer!.id}})).toBe(0);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: item.id}, profile: {id: peer!.id}})).toBe(1);
+
+        // No initiating Save ran. The separately committed remedy survives abandoning it and forces a deliberate new preview.
+        await expect(saveReviewedPermissionAdministration(input,
+            {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds})).rejects.toMatchObject({status: 412});
+        expect((await readPermissionPolicyEdit(resource, target, actor(owner!))).cells).toContainEqual(reading);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: item.id}})).toBe(1);
+    }));
+
+    /** Own offer deletion remains distinct from broad removal, and passenger removal cannot change another person's place. */
+    it('offers actual own Drivers remedies without turning a manager into the summarized subject', withIntegrationDatabaseFixture(async () => {
+        const [owner, peer, viewer] = profiles;
+        const resource = await root('drivers', owner!);
+        await grant(resource, viewer!, [reading, {...reading, responsibility: 'share'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+            {capability: 'items.remove', responsibility: 'use', value: 'allow'}]);
+        const own = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            profile: {id: viewer!.id}, title: 'Own offer'});
+        const other = await AppDataSource.getRepository(DriversItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            profile: {id: peer!.id}, title: 'Passenger place'});
+        await AppDataSource.getRepository(DriversAssignment).save([
+            {entity: {id: resource.resourceId}, item: {id: own.id}, profile: {id: peer!.id}},
+            {entity: {id: resource.resourceId}, item: {id: other.id}, profile: {id: viewer!.id}},
+            {entity: {id: resource.resourceId}, item: {id: other.id}, profile: {id: owner!.id}}]);
+        const target = {kind: 'personal' as const, profileId: viewer!.id};
+        const baseline = await readPermissionPolicyEdit(resource, target, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
+            {target, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+        const report = await reviewPermissionAdministrationSave(input);
+        const offered = report.contributions.flatMap(row => row.remedies);
+        const remove = offered.find(row => row.operation === 'drivers-remove-offer');
+        const leave = offered.find(row => row.operation === 'drivers-leave');
+        if (!remove || !leave || !('itemId' in remove) || !('itemId' in leave)) throw new Error('Expected both actual own Drivers remedies');
+        expect(remove).toEqual({operation: 'drivers-remove-offer', resource, itemId: own.id});
+        expect(leave).toEqual({operation: 'drivers-leave', resource, itemId: other.id});
+        expect(await inspectPreparedPermissionItemRemedy(remove, actor(viewer!))).toBe(true);
+        expect(await inspectPreparedPermissionItemRemedy(leave, actor(viewer!))).toBe(true);
+        expect(await inspectPreparedPermissionItemRemedy(remove, actor(peer!))).toBe(false);
+        await expect(applyPreparedPermissionItemRemedy({...remove, itemId: other.id}, actor(viewer!))).rejects.toMatchObject({status: 403});
+        expect(await AppDataSource.getRepository(DriversItem).countBy({id: other.id})).toBe(1);
+        await applyPreparedPermissionItemRemedy(remove, actor(viewer!));
+        await applyPreparedPermissionItemRemedy(leave, actor(viewer!));
+        expect(await inspectPreparedPermissionItemRemedy(remove, actor(viewer!))).toBe(false);
+        expect(await inspectPreparedPermissionItemRemedy(leave, actor(viewer!))).toBe(false);
+        expect(await AppDataSource.getRepository(DriversItem).countBy({id: own.id})).toBe(0);
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: own.id}})).toBe(0);
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: other.id}, profile: {id: viewer!.id}})).toBe(0);
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: other.id}, profile: {id: owner!.id}})).toBe(1);
+        expect((await readPermissionPolicyEdit(resource, target, actor(owner!))).cells).toContainEqual(reading);
+    }));
+
+    /** A winning upstream Group requires its own complete policy, without importing unrelated upstream editor prerequisites. */
+    it('reads only the selected upstream Group while retaining complete local Save and selected-source refusal', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject, viewer] = profiles;
+        const eventId = randomUUID();
+        await AppDataSource.getRepository(Event).insert({id: eventId, owner: {id: viewer!.id}, title: 'Current Group source',
+            startDate: '2027-06-01', endDate: '2027-06-03'});
+        const event: PermissionResourceReference = {resourceType: 'event', resourceId: eventId};
+        const resource = await root('packing', owner!, eventId);
+        const created = await savePermissionAdministration({resource: event, session: actor(viewer!), policies: [], groups: [
+            {operation: 'create', name: 'Actual selected source', members: [subject!.id], changes: [reading]}]});
+        const groupId = created.createdGroupIds[0]!;
+        await withLockedPermissionWrite(resource, [], manager => replacePermissionAcceptedPairs(manager, resource, [reading]));
+        const description: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+        await grant(resource, viewer!, [reading, description, {...description, responsibility: 'share'}]);
+        await grant(resource, subject!, [description]);
+        await grant(event, owner!, [reading]);
+        const target = {kind: 'personal' as const, profileId: subject!.id};
+        const baseline = await readPermissionPolicyEdit(resource, target, actor(viewer!));
+        const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
+            {target, changes: [{...description, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+
+        // This unrelated canonical document is invalid while its applicable compiled vectors remain unchanged.
+        const invalid = {version: 1 as const, cells: [['resource.read', 'use', 'allow'], ['resource.read', 'use', 'deny']] as const};
+        await AppDataSource.getRepository(PermissionPersonalPolicy).update({...event, profile: {id: owner!.id}}, {policyData: {canonical: invalid}});
+        const selected = await withLockedPermissionWrite(resource, [], manager =>
+            readPermissionGroupPolicyOnManager(manager, event, groupId.toUpperCase(), PERMISSION_MAX_COMPILED_BYTES));
+        expect(selected.canonical.cells).toEqual([reading]);
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.accessChanges.some(row => row.subjectName === subject!.name)).toBe(true);
+        expect(report.disclosure).toBe('limited');
+        await expect(readPermissionPolicyEdit(event, {kind: 'audience', audience: 'everyone'}, actor(viewer!)))
+            .rejects.toMatchObject({status: 503});
+
+        // Missing or corrupt selected evidence is unavailable; neither preview repairs it nor substitutes an empty policy.
+        await AppDataSource.getRepository(PermissionGroup).update(groupId, {policyData: {canonical: invalid}});
+        await expect(reviewPermissionAdministrationSave(input)).rejects.toMatchObject({status: 503});
+        expect((await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).policyData.canonical).toEqual(invalid);
+        expect((await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({...event, profile: {id: owner!.id}})).policyData.canonical).toEqual(invalid);
+    }));
+});

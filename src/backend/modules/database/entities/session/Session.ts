@@ -24,6 +24,11 @@ export class Session implements ISession {
     @Column('text')
     public json = '';
 
+    // Only prepared claim transactions select and write this value. Ordinary Session creation and saves leave it alone.
+    @Column({type: 'varchar', length: 64, charset: 'utf8mb4', collation: 'utf8mb4_bin',
+        name: 'permission_link_confirmation', nullable: true, select: false, insert: false})
+    public permissionLinkConfirmation!: string | null;
+
     @DeleteDateColumn()
     public destroyedAt?: Date;
 }

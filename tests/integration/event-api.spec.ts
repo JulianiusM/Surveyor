@@ -11,6 +11,7 @@
  */
 
 import type {EventCreateInputContract, EventMetadataContract} from '../../src/types/shared/ApiSchemas';
+import type {PermissionExplicitValue} from '../../src/types/server/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as eventApi from '../../src/backend/controller/eventController';
@@ -23,7 +24,9 @@ import { getEntityPropertyPresentation } from '../../src/backend/controller/enti
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
+import {readEventRegistrationFinanceReview} from '../../src/backend/modules/invoice/reading/contributions';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {prepareValidatedJson} from '../../src/backend/modules/api/transport';
 import type {Request} from 'express';
@@ -32,14 +35,20 @@ import {PERM} from '../../src/backend/modules/lib/permissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {randomUUID} from 'node:crypto';
 import {
-    registerAttendance, canBypassDeadlineWithToken, isEventFull, cancelRegistration,
+    registerAttendance, canBypassDeadlineWithToken, isEventFull, cancelRegistration, prepareEventAttendanceSave, applyEventAttendanceSave,
 } from '../../src/backend/modules/event/participation/registration';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
+import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
-import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import type {EventRegistrationReviewCommand} from '../../src/types/server/EventTypes';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
+import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
@@ -744,6 +753,246 @@ describe('versioned Event projections and native operation adoption', () => {
         expect((await eventService.listDeadlineBypassLinks(id)).find(link => link.id === ordinary.id))
             .toMatchObject({usedCount: 1, profileId: participant.id});
         expect(await eventService.getRegistrationFor(participant.id, id)).toMatchObject(body);
+    }));
+
+    /**
+     * Qualify a real deadline-bypass registration without writing attendance, token use or membership.
+     * Prepare again on a new held transaction, then apply through the existing writer. Inspect the resulting
+     * registration, dietary and default assignment records to prove the preview and write share admission only.
+     */
+    it('prepares attendance without writes before applying the same rules and real default-pool writer', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Prepared attendance', 1);
+        await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
+        const offer = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
+        const poolId = await invoiceService.createPool(id, 'Default attendance pool', undefined, 'EQUAL', true, false, false);
+        const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: ['VEGAN', 'ALLERGIES'], allergyNotes: '  Soy  '};
+
+        // Preview releases the held token without spending it and does not allocate an attendance row.
+        await eventService.withLockedRegistration(id, async (manager, event) => {
+            const plan = await prepareEventAttendanceSave(manager, event!, participant.id, body, offer.token);
+            expect(plan).toMatchObject({profileId: participant.id, priorRegistrationId: null, allergyNotes: 'Soy',
+                deadlineLink: {id: offer.id, maxUses: 1, usedCount: 0}});
+            expect(JSON.stringify(plan)).not.toContain(offer.token);
+
+            // The actual default pool can be projected without inventing a registration, payable share or receipt.
+            const finance = await readEventRegistrationFinanceReview(manager, id, {kind: 'save', profileId: participant.id, registrationId: null});
+            expect(finance).toMatchObject({registrations: [{registrationId: null, profileId: participant.id, before: [], proposed: [
+                {kind: 'financial-participation', pool: {id: poolId}, membership: {factor: 1, isExempt: false}, payer: null},
+            ]}], pools: [{poolId, enrollDefault: true}]});
+        });
+        expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
+        expect(await eventService.getDeadlineBypassToken(id, offer.token)).toMatchObject({usedCount: 0});
+        expect(await invoiceService.listPools(id)).toEqual([expect.objectContaining({id: poolId, assignments: [], calculationRevision: 0})]);
+
+        // Independently qualify the live state again and commit attendance, token use and enrollment together.
+        await eventService.withLockedRegistration(id, async (manager, event) => {
+            const plan = await prepareEventAttendanceSave(manager, event!, participant.id, body, offer.token);
+            await applyEventAttendanceSave(manager, plan, null);
+        });
+        const stored = await eventService.getRegistrationFor(participant.id, id);
+        expect(stored).toMatchObject({arrivalDate: body.arrivalDate, departureDate: body.departureDate, dietaryChoices: expect.arrayContaining([
+            expect.objectContaining({choice: 'VEGAN'}), expect.objectContaining({choice: 'ALLERGIES', additionalInfo: 'Soy'}),
+        ])});
+        expect(await eventService.getDeadlineBypassToken(id, offer.token)).toMatchObject({usedCount: 1, profileId: participant.id});
+        expect(await invoiceService.listPools(id)).toEqual([expect.objectContaining({id: poolId, calculationRevision: 1,
+            assignments: [expect.objectContaining({registrationId: stored!.id})]})]);
+    }));
+
+    /**
+     * Preserve multiple historical rows and their separate numeric scope. An organizer removal declines
+     * a foreign Event row and removes only the selected local row. Own cancellation removes the remaining
+     * local Profile rows. A shared transaction rollback restores attendance and cascaded pool membership.
+     */
+    it('keeps exact registration removal scopes and cascades on a supplied transaction', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Prepared cancellation');
+        const otherId = await createEvent('Foreign registration');
+        const poolId = await invoiceService.createPool(id, 'Cancellation pool', undefined, 'EQUAL', true, false, false);
+        const initial = await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
+        const foreign = await eventService.register(otherId, '2027-06-01', '2027-06-03', participant.id);
+        const registrationRepo = AppDataSource.getRepository(EventRegistration);
+
+        // The current writer reuses an existing registration; persist a valid second row to witness historical multiplicity.
+        const duplicate = await registrationRepo.save(registrationRepo.create({event: {id}, profile: {id: participant.id},
+            arrivalDate: '2027-06-02', departureDate: '2027-06-03'}));
+        const rolledBack = new Error('Controlled cancellation rollback');
+        await expect(eventService.withLockedRegistration(id, async (manager) => {
+            const target = {profileId: participant.id};
+            const selected = await eventService.getEventRegistrationsForRemoval(manager, id, target);
+            expect(selected.map(row => row.id)).toEqual([initial, duplicate.id]);
+            expect(await eventService.deleteRegistration(id, foreign, manager)).toBe(false);
+            expect(await eventService.deleteRegistration(id, duplicate.id, manager)).toBe(true);
+            expect((await eventService.getEventRegistrationsForRemoval(manager, id, target)).map(row => row.id)).toEqual([initial]);
+
+            // Self cancellation deletes the remaining row and the real default assignment on the same held manager.
+            await eventService.deleteRegistrationFor(id, participant.id, manager);
+            expect(await eventService.getEventRegistrationsForRemoval(manager, id, target)).toEqual([]);
+            expect(await invoiceService.listPools(id, manager)).toEqual([expect.objectContaining({id: poolId, assignments: []})]);
+            throw rolledBack;
+        })).rejects.toBe(rolledBack);
+
+        // Rollback restores both local rows and their real dependent assignment, with the foreign row always untouched.
+        expect((await eventService.getRegistrationsForEvent(id)).map(row => row.id).sort((left, right) => left - right)).toEqual([initial, duplicate.id]);
+        expect(await eventService.getRegistrationFor(participant.id, otherId)).toMatchObject({id: foreign});
+        expect(await invoiceService.listPools(id)).toEqual([expect.objectContaining({id: poolId, calculationRevision: 1,
+            assignments: [expect.objectContaining({registrationId: initial})]})]);
+    }));
+
+    /**
+     * Use an actual stored Session and normalized sources through the prepared controller. Preview keeps
+     * proposed hidden child/pool identities private. Compare input and Session changes, rollback and own
+     * cancellation when the initiating Profile's ordinary rights have changed.
+     */
+    it('reviews persisted Event registration sources before spending a token or allowing guarded own cancellation', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Reviewed Event registration', 1);
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const childId = randomUUID();
+        const child = {resourceType: 'packing', resourceId: childId} as const;
+        await packingService.createPackingList(childId, owner.id, 'Private child for genuine participants', '', id);
+        await adminService.withLockedPermissionWrite(child, [], manager => writePermissionDecisions(manager, child,
+            {kind: 'audience', audience: 'participant'}, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
+        await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z', allowRegCancelationAfterDeadline: true});
+        const token = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
+        const poolId = await invoiceService.createPool(id, 'Private finance pool for current attendance', undefined, 'EQUAL', true, false, false);
+
+        /** Change only the selected actor's ordinary rights on this real Event. */
+        function setRegistrationRights(value: PermissionExplicitValue) {
+            return adminService.withLockedPermissionWrite(resource, [participant.id], manager => writePermissionDecisions(manager, resource,
+                {kind: 'personal', profileId: participant.id}, [
+                    {capability: 'resource.read', responsibility: 'use', value}, {capability: 'event.registration.use', responsibility: 'use', value},
+                ]));
+        }
+        await setRegistrationRights('allow');
+        const request = await persistIntegrationPermissionSession(participant);
+        const admission = captureApiSessionAdmission(request);
+        const command = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03',
+            dietary: ['VEGAN'], regToken: token.token}} satisfies EventRegistrationReviewCommand;
+
+        // Proposed authority cannot disclose the linked child or pool, even when actual attendance will grant access.
+        const preview = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+        expect(preview.disclosure).toBe('limited');
+        expect(preview.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'added',
+            content: expect.objectContaining({kind: 'event-registration', arrivalDate: '2027-06-01'})})]));
+        const presented = JSON.stringify(preview);
+        for (const hidden of [token.token, childId, poolId, 'Private child for genuine participants', 'Private finance pool for current attendance']) {
+            expect(presented).not.toContain(hidden);
+        }
+        const ack = {reviewToken: preview.reviewToken, prospectiveGroupIds: []};
+        expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission,
+            {...command, input: {...command.input, arrivalDate: '2027-06-02'}}, ack)).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+
+        // A recalculation-only invalidation must not retire this registration's unchanged enrollment and confirmation.
+        await eventService.withLockedRegistration(id, manager => invoiceService.invalidateEventPools(manager, id));
+        expect(await invoiceService.listPools(id)).toEqual([expect.objectContaining({id: poolId, calculationRevision: 1})]);
+        expect(await eventApi.reviewPreparedEventRegistrationChange(id, admission, command)).toEqual(preview);
+
+        // A failed fallible receipt rolls back attendance, the deadline use and default-pool enrollment together.
+        const failure = new Error('Controlled prepared registration receipt failure');
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command, ack, undefined, () => { throw failure; })).rejects.toBe(failure);
+        expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
+        expect(await eventService.getDeadlineBypassToken(id, token.token)).toMatchObject({usedCount: 0});
+        expect(await eventApi.savePreparedEventRegistrationChange(id, admission, command, ack)).toEqual({changed: true});
+        const stored = await eventService.getRegistrationFor(participant.id, id);
+        expect(stored).toMatchObject({arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        expect(await eventService.getDeadlineBypassToken(id, token.token)).toMatchObject({usedCount: 1});
+
+        // Merely invalidating the invoice editor's revision neither changes this invoice nor removes it on an attendance update.
+        const invoice = await AppDataSource.getRepository(EventInvoice).save({pool: {id: poolId}, registration: {id: stored!.id},
+            amount: '12.34', description: 'Existing registration invoice'});
+        const update = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+        expect(update.contributions.some(record => record.content.kind === 'own-invoice')).toBe(false);
+
+        // Existing own cancellation keeps its independent eligibility even after loss of ordinary registration and Event Read.
+        await setRegistrationRights('deny');
+        const cancel = {kind: 'cancel'} as const;
+        const cancellation = await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel);
+        expect(cancellation.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'event-registration'})}), expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({id: String(invoice.id), amount: '12.34'})})})]));
+        const oldAck = {reviewToken: cancellation.reviewToken, prospectiveGroupIds: []};
+        await eventService.withLockedRegistration(id, manager => invoiceService.invalidateEventPools(manager, id));
+        expect((await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel)).reviewToken).toBe(oldAck.reviewToken);
+
+        // A changed amount is a genuinely different deletion consequence, so the same acknowledgement must now fail.
+        await AppDataSource.getRepository(EventInvoice).update(invoice.id, {amount: '21.00'});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, cancel, oldAck)).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        await AppDataSource.getRepository(EventInvoice).update(invoice.id, {amount: '12.34'});
+        expect((await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel)).reviewToken).toBe(oldAck.reviewToken);
+
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, cancel, oldAck)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+        const current = captureApiSessionAdmission(request);
+        await expect(eventApi.savePreparedEventRegistrationChange(id, current, cancel, oldAck)).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        const reviewed = await eventApi.reviewPreparedEventRegistrationChange(id, current, cancel);
+        expect(await eventApi.savePreparedEventRegistrationChange(id, current, cancel,
+            {reviewToken: reviewed.reviewToken, prospectiveGroupIds: []})).toEqual({changed: true});
+        expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
+        expect(await AppDataSource.getRepository(EventInvoice).existsBy({id: invoice.id})).toBe(false);
+        expect(await eventService.getDeadlineBypassToken(id, token.token)).toMatchObject({usedCount: 1});
+    }));
+
+    /** Exercise the same removal with a registration-only organizer and with finance-qualified reviewers. */
+    it('protects concealed finance dependencies without discarding visible organizer removal effects', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Organizer removal with protected finance');
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const poolId = await invoiceService.createPool(id, 'Protected removal pool', undefined, 'EQUAL', false, false, false);
+        const registrationId = await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource,
+            {kind: 'personal', profileId: editor.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+                {capability: 'event.attendance.read', responsibility: 'use', value: 'allow'},
+                {capability: 'event.registration.manage', responsibility: 'use', value: 'allow'},
+            ]));
+        const limited = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const qualified = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const command = {kind: 'remove', registrationId: String(registrationId)} as const;
+        const before = await eventApi.reviewPreparedEventRegistrationChange(id, limited, command);
+        expect(before.warnings).toContain('registration-removal-finance');
+        expect(before.contributions).toEqual(expect.arrayContaining([expect.objectContaining({subjectName: participant.name,
+            sourceEffect: 'removed', content: expect.objectContaining({kind: 'event-registration'})})]));
+        const acknowledgement = {reviewToken: before.reviewToken, prospectiveGroupIds: []};
+
+        // A new finance dependency changes neither the report nor the receipt of the registration-only organizer.
+        const invoices = AppDataSource.getRepository(EventInvoice);
+        const privateInvoice = await invoices.save({pool: {id: poolId}, registration: {id: registrationId},
+            amount: '34.56', description: 'Concealed attachment added after registration review'});
+        expect(await eventApi.reviewPreparedEventRegistrationChange(id, limited, command)).toEqual(before);
+
+        // The Event owner's independently qualified finance review still compares the actual deletion effect.
+        const visible = await eventApi.reviewPreparedEventRegistrationChange(id, qualified, command);
+        expect(visible.warnings).not.toContain('registration-removal-finance');
+        expect(visible.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({amount: '34.56'})})})]));
+        await invoices.update(privateInvoice.id, {amount: '67.89'});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, qualified, command,
+            {reviewToken: visible.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+
+        // A changed attendance record still requires new confirmation, independently of concealed finance.
+        const registrations = AppDataSource.getRepository(EventRegistration);
+        await registrations.update(registrationId, {arrivalDate: '2027-06-02'});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, limited, command, acknowledgement))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        await registrations.update(registrationId, {arrivalDate: '2027-06-01'});
+        expect(await eventApi.reviewPreparedEventRegistrationChange(id, limited, command)).toEqual(before);
+        expect(await eventApi.savePreparedEventRegistrationChange(id, limited, command, acknowledgement)).toEqual({changed: true});
+        expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
+        expect(await invoices.existsBy({id: privateInvoice.id})).toBe(false);
+
+        // A removal submitted through the organizer path can still carry the same viewer's retained finance records.
+        const ownRegistrationId = await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
+        const ownInvoice = await invoices.save({pool: {id: poolId}, registration: {id: ownRegistrationId},
+            amount: '12.34', description: 'Organizer’s own finance evidence'});
+        const own = {kind: 'remove', registrationId: String(ownRegistrationId)} as const;
+        const ownReport = await eventApi.reviewPreparedEventRegistrationChange(id, limited, own);
+        expect(ownReport.warnings).toContain('registration-removal-finance');
+        expect(ownReport.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({amount: '12.34'})})})]));
+        await invoices.update(ownInvoice.id, {amount: '23.45'});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, limited, own,
+            {reviewToken: ownReport.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect(await invoices.existsBy({id: ownInvoice.id})).toBe(true);
     }));
 
     /**

@@ -19,7 +19,7 @@
 import type {EntityManager} from 'typeorm';
 import type {
     ActivityRequirementPreparationInputs, RequirementConfiguration, ActivityRequirementUpdate,
-    AutoAssignmentSlotRow, AutoAssignmentMember,
+    AutoAssignmentSlotRow, AutoAssignmentMember, ActivityNonpersonalRequirementUpdate,
 } from '../../../../types/server/ActivityTypes';
 import type {ParticipantRow} from '../../../../types/server/EventTypes';
 import type {ParticipantAttendance, RequirementOverrideInput} from '../../../../types/shared/ActivityRequirementTypes';
@@ -208,6 +208,66 @@ async function mergeRequirementOverrides(
     return result;
 }
 
+/** Validate role and stay requirements on the held plan, preserving the existing error order and range. */
+async function validateRequirementInputs(manager: EntityManager, plan: ActivityPlan, input: ActivityNonpersonalRequirementUpdate,
+    overrides: readonly RequirementOverrideInput[] = []): Promise<number> {
+    const {roleRequirements, stayRequirements, assignmentMode} = input;
+
+    // Both general role requirements and individual overrides must name
+    // roles owned by this current plan, regardless of submitted ID spelling.
+    const allowedRoleIds = new Set((await activityService.getAllRoles(plan.id, manager)).map((role) => role.id));
+    const invalidRoleRequirement = roleRequirements.find((requirement) => !allowedRoleIds.has(requirement.roleId));
+    const invalidOverrideRole = overrides.find(
+        (override) => override.roleId != null && !allowedRoleIds.has(Number(override.roleId)),
+    );
+    if (invalidRoleRequirement || invalidOverrideRole) {
+        throw new APIError(
+            'Requirement roles must belong to this activity plan',
+            invalidRoleRequirement ?? invalidOverrideRole,
+            400,
+            {cause: 'ACTIVITY_REQUIREMENT_ROLE_INVALID'},
+        );
+    }
+
+    // REQUIRED mode needs one saved row for every inclusive stay duration;
+    // validate the complete table before settings or overrides can be written.
+    const planDays = countInclusiveDays(plan.startDate, plan.endDate);
+    const invalidStayRequirement = stayRequirements.find((requirement) => requirement.stayDays > planDays);
+    if (invalidStayRequirement) {
+        throw new APIError('Stay duration cannot exceed the activity plan duration', invalidStayRequirement, 400, {cause: 'ACTIVITY_STAY_DURATION_INVALID'});
+    }
+    const targetAssignmentMode = assignmentMode ?? plan.assignmentMode;
+    const savedStayDays = new Set(stayRequirements.map((requirement) => requirement.stayDays));
+    if (
+        targetAssignmentMode === "REQUIRED"
+        && (stayRequirements.length !== planDays
+            || Array.from({length: planDays}, (_, index) => index + 1).some((day) => !savedStayDays.has(day)))
+    ) {
+        throw new APIError(
+            `Required mode needs exactly one saved requirement for every stay duration from 1 to ${planDays} days`,
+            {stayRequirements, planDays},
+            400,
+            {cause: 'ACTIVITY_STAY_REQUIREMENTS_INCOMPLETE'},
+        );
+    }
+
+    return planDays;
+}
+
+/** Save the approved nonpersonal workload fields under the caller's existing Activity graph lock.
+ * The shared validator keeps current role and duration checks. Omitting overrides from the DBAL call
+ * leaves every personal row untouched and does not require any override Profile references. */
+export async function applyActivityNonpersonalRequirements(manager: EntityManager, plan: ActivityPlan,
+    input: ActivityNonpersonalRequirementUpdate): Promise<void> {
+    requireActivityRequirementWork(plan);
+    const planDays = await validateRequirementInputs(manager, plan, input);
+
+    // Only the three nonpersonal plan settings and two validated row sets belong to this save.
+    const {roleRequirements, stayRequirements, assignmentMode, generalRequiredShifts, roundingMode} = input;
+    const planSettings = {assignmentMode, generalRequiredShifts, roundingMode};
+    await requirementService.replaceRequirements(plan.id, roleRequirements, undefined, planSettings, stayRequirements, manager, planDays);
+}
+
 /** Save one coherent requirements configuration under the existing plan lock.
  * Explicit versioned removal IDs supplement the omission-retention rule;
  * permissions, current membership checks and persistence remain with their owners. */
@@ -237,43 +297,7 @@ export async function saveActivityRequirementConfiguration(planId: string, input
         // require current registration. Checking only the posted rows here would reject a
         // harmless settings save after relinking and encourage the browser to drop history.
 
-        // Both general role requirements and individual overrides must name
-        // roles owned by this current plan, regardless of submitted ID spelling.
-        const allowedRoleIds = new Set((await activityService.getAllRoles(plan.id, manager)).map((role) => role.id));
-        const invalidRoleRequirement = roleRequirements.find((requirement) => !allowedRoleIds.has(requirement.roleId));
-        const invalidOverrideRole = overrides.find(
-            (override) => override.roleId != null && !allowedRoleIds.has(Number(override.roleId)),
-        );
-        if (invalidRoleRequirement || invalidOverrideRole) {
-            throw new APIError(
-                'Requirement roles must belong to this activity plan',
-                invalidRoleRequirement ?? invalidOverrideRole,
-                400,
-                {cause: 'ACTIVITY_REQUIREMENT_ROLE_INVALID'},
-            );
-        }
-
-        // REQUIRED mode needs one saved row for every inclusive stay duration;
-        // validate the complete table before settings or overrides can be written.
-        const planDays = countInclusiveDays(plan.startDate, plan.endDate);
-        const invalidStayRequirement = stayRequirements.find((requirement) => requirement.stayDays > planDays);
-        if (invalidStayRequirement) {
-            throw new APIError('Stay duration cannot exceed the activity plan duration', invalidStayRequirement, 400, {cause: 'ACTIVITY_STAY_DURATION_INVALID'});
-        }
-        const targetAssignmentMode = planSettings.assignmentMode ?? plan.assignmentMode;
-        const savedStayDays = new Set(stayRequirements.map((requirement) => requirement.stayDays));
-        if (
-            targetAssignmentMode === "REQUIRED"
-            && (stayRequirements.length !== planDays
-                || Array.from({length: planDays}, (_, index) => index + 1).some((day) => !savedStayDays.has(day)))
-        ) {
-            throw new APIError(
-                `Required mode needs exactly one saved requirement for every stay duration from 1 to ${planDays} days`,
-                {stayRequirements, planDays},
-                400,
-                {cause: 'ACTIVITY_STAY_REQUIREMENTS_INCOMPLETE'},
-            );
-        }
+        const planDays = await validateRequirementInputs(manager, plan, input, overrides);
 
         // Convert bindingDeadline string to Date if present
         const normalizedSettings: Partial<Pick<ActivityPlan, "assignmentMode" | "generalRequiredShifts" | "roundingMode" | "bindingDeadline" | "allowOverfillAfterFull" | "allowExternalAssignees" | "allowArrivalDayEvening" | "allowDepartureDayMorning">> = {

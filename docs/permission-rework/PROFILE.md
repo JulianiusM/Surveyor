@@ -14,6 +14,12 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
+The [reconciliation implementation amendment](AUTHORIZATION.md#operative-amendment-implement-the-p0p5-reconciliation-plan--2026-11-17)
+owns the current concrete P6–P9 implementation, P10 code preparation and applicable P11 verification scope, with
+three prospective verification and three prospective performance opportunities. Preserve its unresolved inputs,
+dependencies and installed-cutover exclusions. Present all important questions/decisions in the final answer;
+the later explicit presentation direction supersedes the earlier summary-only exception below within this task.
+
 The [permission improvement amendment](AUTHORIZATION.md#operative-amendment-permission-performance-improvement-implementation--2026-11-17)
 owns the eight-step implementation and its narrow execution scope. The [plan](IMPLEMENTATION_PLAN.md) owns current
 status; the history owner retains measured limits and outcomes. That authority does not extend to installed-data
@@ -125,7 +131,8 @@ No permission-revision counter, writable state mirror, timestamp-as-revision sub
 permitted. Reuse approved current-value comparison helpers by responsibility and whole-set boundaries, the existing
 frontend draft/command/review mechanisms, atomic ordinary Save and deliberate resubmission. Changing and restoring
 current values remains valid; locks alone do not prove conflict rejection. Preserve generic-link fixed pairs and
-creator-independent lifetime; do not erase a link on creator deletion or invent a fallback issuer.
+creator-independent lifetime. The [issuance decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18)
+checks the issuer's authority only when the offer is created. Profile control changes keep the existing offer intact.
 
 ## Review, execution and evidence
 

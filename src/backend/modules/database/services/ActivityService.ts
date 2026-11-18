@@ -25,7 +25,7 @@ import type {DatabaseManagerAction} from '../../../../types/server/UtilTypes';
  * collections remain with their separate DBAL owners, while this owner supplies their common graph.
  */
 
-import type {AssignmentCandidate, ActivityCreationCompletion, ActivityPropertyPatch, ActivityRoleAssignmentReference, ActivityAssignmentRoleReference, ActivitySlotPosition, ActivityCountString, ActivityParticipantRoleIds, ActivityAssignedQuantityRow, ActivityRoleCapacityRow} from '../../../../types/server/ActivityTypes';
+import type {AssignmentCandidate, ActivityCreationCompletion, ActivityPropertyPatch, ActivityRoleAssignmentReference, ActivityAssignmentRoleReference, ActivitySlotPosition, ActivityCountString, ActivityParticipantRoleIds, ActivityAssignedQuantityRow, ActivityRoleCapacityRow, ActivityAssignmentSourceReference} from '../../../../types/server/ActivityTypes';
 import type {CivilDateWindow} from '../../../../types/shared/CivilDateTypes';
 
 import {Between, EntityManager, Equal, In, Not, Raw} from 'typeorm';
@@ -343,16 +343,16 @@ export async function createActivityPlanTx(
     eventId?: string | null,
     headerImg?: string | null,
     complete?: ActivityCreationCompletion,
+    manager?: EntityManager,
+    id = uuidKey(generateUniqueId()),
 ) {
 
     // This owner previously inserted before any plain RR read. Prepare only the
     // new identity before checkout/BEGIN so an FK wait cannot pin an older view.
-    const id = uuidKey(generateUniqueId());
+    id = canonicalUuid(id);
 
-    return await AppDataSource.transaction(
-
-        /** Persist generated root/slot identities and prepare optional caller output before this transaction commits. */
-        async (manager) => {
+    /** Persist generated root/slot identities and prepare optional caller output on this actual transaction. */
+    async function persist(manager: EntityManager) {
             const planRepo = manager.getRepository(ActivityPlan);
             const slotRepo = manager.getRepository(ActivitySlot);
 
@@ -393,7 +393,8 @@ export async function createActivityPlanTx(
             // can still roll back. Persistence order and direct callers are unchanged.
             complete?.(id);
             return id;
-        });
+    }
+    return manager ? persist(manager) : AppDataSource.transaction(persist);
 }
 
 /** Read the selected plan and optional Event on the caller's manager. */
@@ -491,9 +492,15 @@ export async function getActivityPlanTextFieldById(id: string) {
     });
 }
 
+/** Select and lock only this actual plan's text field after its caller's graph admission, without hydrating a foreign root. */
+export async function getLockedActivityPlanTextField(manager: EntityManager, planId: string, id: string): Promise<ActivityPlanTextField | null> {
+    return manager.getRepository(ActivityPlanTextField).findOne({where: {id, entity: preparedRootReference(planId)},
+        lock: {mode: 'pessimistic_write'}});
+}
+
 /** Allocate and insert one shared text field under the admitted plan, returning its prepared defaults for projection. */
-export async function createActivityPlanTextField(planId: string, title: string, text: string) {
-    const repo = AppDataSource.getRepository(ActivityPlanTextField);
+export async function createActivityPlanTextField(planId: string, title: string, text: string, manager: EntityManager = AppDataSource.manager) {
+    const repo = manager.getRepository(ActivityPlanTextField);
     const field = repo.create({
         id: generateUniqueId(),
         entity: {id: canonicalUuid(planId)},
@@ -507,22 +514,23 @@ export async function createActivityPlanTextField(planId: string, title: string,
     return field;
 }
 
-/** Update text and, only when supplied, title; omission preserves the current title and actor policy remains caller-owned. */
-export async function updateActivityPlanTextField(id: string, text: string, title?: string) {
-    const repo = AppDataSource.getRepository(ActivityPlanTextField);
-    const updates: Partial<ActivityPlanTextField> = {text};
+/** Persist only supplied text/title columns on the selected manager; omission preserves physical saved values and actor policy remains caller-owned. */
+export async function updateActivityPlanTextField(id: string, text: string | undefined, title?: string, manager: EntityManager = AppDataSource.manager) {
+    const repo = manager.getRepository(ActivityPlanTextField);
+    const updates: Partial<ActivityPlanTextField> = {};
+    if (text !== undefined) updates.text = text;
     if (title !== undefined) updates.title = title;
     await repo.update(canonicalUuid(id), updates);
 }
 
 /** Delete the already admitted shared field without changing any other plan content. */
-export async function deleteActivityPlanTextField(id: string) {
-    await AppDataSource.getRepository(ActivityPlanTextField).delete(canonicalUuid(id));
+export async function deleteActivityPlanTextField(id: string, manager: EntityManager = AppDataSource.manager) {
+    await manager.getRepository(ActivityPlanTextField).delete(canonicalUuid(id));
 }
 
 /** Persist only the selected header reference; upload validation and filesystem cleanup belong to the image operation. */
-export async function updateHeaderImage(id: string, headerImg?: string | null) {
-    await AppDataSource.getRepository(ActivityPlan).update(canonicalUuid(id), {headerImg});
+export async function updateHeaderImage(id: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager): Promise<void> {
+    await manager.getRepository(ActivityPlan).update(canonicalUuid(id), {headerImg});
 }
 
 /** Discover plans through the shared ownership/administrator predicate, independently of effective action grants. */
@@ -633,6 +641,11 @@ export async function getActivitySlotById(slotId: string, manager: EntityManager
     return await manager.getRepository(ActivitySlot).findOneBy({id: slotId});
 }
 
+/** Read one slot only inside its actual plan on the caller's held context manager; no foreign content is selected. */
+export async function getActivityPlanSlot(manager: EntityManager, planId: string, slotId: string): Promise<ActivitySlot | null> {
+    return manager.getRepository(ActivitySlot).findOneBy({id: slotId, entity: preparedRootReference(planId)});
+}
+
 /** Persist admitted scalar fields, distinguishing a missing slot from an unchanged save.
  * Role-only commands still confirm existence on their supplied transaction manager. */
 export async function updateActivitySlot(slotId: string, fields: Partial<ActivitySlot>, manager: EntityManager = AppDataSource.manager): Promise<boolean> {
@@ -660,21 +673,21 @@ export async function updateActivitySlot(slotId: string, fields: Partial<Activit
     return result.affected === 1 || repo.existsBy({id: slotId});
 }
 
-/** Delete the admitted slot through the default manager, retaining its existing foreign-key dependent cleanup. */
-export async function deleteActivitySlot(slotId: string) {
-    await AppDataSource.getRepository(ActivitySlot).delete(canonicalUuid(slotId));
+/** Delete the admitted slot through the supplied/default manager, retaining its existing foreign-key dependent cleanup. */
+export async function deleteActivitySlot(slotId: string, manager: EntityManager = AppDataSource.manager) {
+    await manager.getRepository(ActivitySlot).delete(canonicalUuid(slotId));
 }
 
 /** Write the supplied positions for slots still belonging to this plan.
  * Preserve concurrent update dispatch and existing partial-failure behavior;
  * validation and any surrounding operation guarantees remain with the caller. */
-export async function reorderActivitySlots(planId: string, order: ActivitySlotPosition[]) {
+export async function reorderActivitySlots(planId: string, order: ActivitySlotPosition[], manager: EntityManager = AppDataSource.manager) {
 
     // UUID admission completes before any concurrent position update is started.
     order = order.map(entry => ({...entry, slotId: canonicalUuid(entry.slotId)}));
 
     // Each existing update retains both item and plan predicates before dispatch.
-    const repo = AppDataSource.getRepository(ActivitySlot);
+    const repo = manager.getRepository(ActivitySlot);
     await Promise.all(
         order.map((o) =>
             repo.update({id: canonicalUuid(o.slotId), entity: preparedRootReference(planId)}, {pos: o.pos})
@@ -683,8 +696,8 @@ export async function reorderActivitySlots(planId: string, order: ActivitySlotPo
 }
 
 /** Read the maximum stored position for this plan/day, using zero only when no position exists. */
-export async function getLastActivitySlotNumber(planId: string, date: string) {
-    return (await AppDataSource.getRepository(ActivitySlot).maximum("pos", {
+export async function getLastActivitySlotNumber(planId: string, date: string, manager: EntityManager = AppDataSource.manager) {
+    return (await manager.getRepository(ActivitySlot).maximum("pos", {
         entity: preparedRootReference(planId),
         day: date
     })) ?? 0;
@@ -756,6 +769,23 @@ export async function getActivitySlotAssignmentById(assignId: number) {
     // The joined slot cannot substitute its Root for the assignment's raw FK.
     assertActivityAssignmentReferences(assignment);
     return assignment;
+}
+
+/**
+ * Read one numeric assignment only inside the requested plan and its actual item's matching plan FK.
+ * Prepared removal selects this bounded identity evidence after current root admission. Return null for
+ * absent/foreign handles without loading Profile facts, slot content, namespaces or another root's roster.
+ * The existing held graph supplies locks and the feature owns finite authority and nondisclosing failure.
+ */
+export async function getActivityResourceAssignment(manager: EntityManager, planId: string,
+    assignmentId: number): Promise<ActivityAssignmentSourceReference | null> {
+    const row = await manager.getRepository(ActivityAssignment).createQueryBuilder('assignment')
+        .innerJoin('assignment.item', 'item').select('assignment.id', 'id')
+        .addSelect('assignment.entity_id', 'entityId').addSelect('assignment.item_id', 'itemId')
+        .addSelect('item.id', 'joinedItemId').addSelect('item.entity_id', 'itemEntityId')
+        .where({id: assignmentId, entity: preparedRootReference(planId), item: {entity: preparedRootReference(planId)}})
+        .getRawOne<ActivityAssignmentSourceReference>();
+    return row ?? null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -869,21 +899,31 @@ export async function deleteActivitySlotAssignment(assignId: number, manager: En
 
 /** Read configured slot-role quotas and their distinct named-role assignment counts.
  * The two queries retain their independent read scope; returned rows preserve the
- * quota query's order and the existing zero fallback for absent quantities/counts. */
+ * quota query's order and the existing zero fallback for absent quantities/counts.
+ * Prepared normalized readers request complete actual item-scoped offers and reject
+ * foreign-plan roles; omitted complete mode preserves the existing legacy filter. */
 export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>,
-    manager: EntityManager = AppDataSource.manager) {
+    manager: EntityManager = AppDataSource.manager, requireComplete = false) {
 
     // Avoid TypeORM's DISTINCT subquery on MySQL/MariaDB that can mis-alias primary keys
     // when using Repository.find with nested relations. Use an explicit QueryBuilder instead.
     const qb = manager.getRepository(ActivitySlotRole)
         .createQueryBuilder('sr')
-        .innerJoinAndSelect('sr.item', 'slot')
-        .innerJoinAndSelect('sr.role', 'role')
-        .innerJoin('slot.entity', 'plan')
-        .where({item: {entity: preparedRootReference(planId)}, role: {entity: preparedRootReference(planId)}});
+        .innerJoinAndSelect('sr.item', 'slot');
+
+    // Complete projections retain a dangling offered-role row so source validation can refuse it.
+    // Existing legacy callers retain their inner join and established filtered result.
+    if (requireComplete) qb.leftJoinAndSelect('sr.role', 'role');
+    else qb.innerJoinAndSelect('sr.role', 'role');
+    qb.innerJoin('slot.entity', 'plan')
+        .where({item: {entity: preparedRootReference(planId)}, ...(!requireComplete ? {role: {entity: preparedRootReference(planId)}} : {})});
 
     if (window) qb.andWhere({item: {day: Between(window.startDate, window.endDate)}});
     const slotRoles = await qb.getMany();
+
+    // A complete normalized projection must refuse actual foreign-role evidence, not hide it through a filter.
+    // Legacy callers retain their established selection; this adds no Profile qualification or query.
+    if (requireComplete && slotRoles.some(row => !row.role || !sameUuid(row.role.entityId, planId))) throw new RootIdentityScopeError();
 
     // Count distinct assignments per slot/nondefault role separately from quota
     // rows, so repeated role links do not multiply a slot's displayed occupancy.
@@ -928,57 +968,60 @@ export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDa
 /** Save the supplied role links with the existing initial quantity of one.
  * This persistence helper does not replace old links or decide role admission;
  * the caller owns the operation's surrounding authorization and validation. */
-export async function addActivitySlotRoles(slotId: string, roles: number[]) {
+export async function addActivitySlotRoles(slotId: string, roles: number[], manager: EntityManager = AppDataSource.manager) {
 
     // Materialize only this slot's supplied role relationships before saving.
-    const repo = AppDataSource.getRepository(ActivitySlotRole);
+    const repo = manager.getRepository(ActivitySlotRole);
     const entries = roles.map((roleId) =>
         repo.create({item: {id: canonicalUuid(slotId)}, role: {id: roleId}, maxQty: 1})
     );
     await repo.save(entries);
 }
 
-/** Replace this slot's selected role links in one transaction; callers own plan-role admission.
+/** Replace this slot's selected role links on the supplied transaction or its existing default transaction; callers own plan-role admission.
  * Retained mappings keep their identity and quota, an empty selection removes all
  * mappings, and new links start with the existing quantity of one. */
-export async function updateActivitySlotRoles(slotId: string, roles: number[]) {
-    await AppDataSource.transaction(
+export async function updateActivitySlotRoles(slotId: string, roles: number[], manager?: EntityManager): Promise<void> {
 
-        /** Compare related role identities for both sides of the replacement. */
-        async (manager) => {
-            const repo = manager.getRepository(ActivitySlotRole);
+    /** Compare related role identities for both sides of the replacement on one selected manager. */
+    async function replaceRoles(selectedManager: EntityManager): Promise<void> {
+        const repo = selectedManager.getRepository(ActivitySlotRole);
 
-            // Read this slot's current mapping rows and related role IDs before
-            // calculating either side of the existing replacement operation.
-            const currentRoles = await repo.find({
+        // Read this slot's current mapping rows and related role IDs before
+        // calculating either side of the existing replacement operation.
+        const currentRoles = await repo.find({
 
-                // The normal mapping read includes the role foreign key required by
-                // @RelationId. A partial relation selection omits that identity.
-                where: {item: {id: slotId}},
-            });
-
-            // The submitted identities name plan roles, never slot-role mapping rows.
-            // In particular, an empty selected set deliberately removes every link.
-            const selectedRoleIds = new Set(roles);
-            const currentRoleIds = new Set(currentRoles.map(row => row.roleId));
-            const toDelete = currentRoles.filter(row => !selectedRoleIds.has(row.roleId));
-            const toCreate = [...selectedRoleIds].filter(id => !currentRoleIds.has(id));
-
-            // Remove selected mapping rows before creating missing role links on
-            // the same manager, retaining the operation's original write order.
-            if (toDelete.length > 0) {
-                await repo.remove(toDelete);
-            }
-
-            // Each new relationship retains its initial quota. Saving the batch
-            // completes this transaction without changing existing retained quotas.
-            const newRoles: ActivitySlotRole[] = [];
-            for (const roleId of toCreate) {
-                newRoles.push(repo.create({item: {id: canonicalUuid(slotId)}, role: {id: roleId}, maxQty: 1}));
-            }
-
-            await repo.save(newRoles);
+            // The normal mapping read includes the role foreign key required by
+            // @RelationId. A partial relation selection omits that identity.
+            where: {item: {id: slotId}},
         });
+
+        // The submitted identities name plan roles, never slot-role mapping rows.
+        // In particular, an empty selected set deliberately removes every link.
+        const selectedRoleIds = new Set(roles);
+        const currentRoleIds = new Set(currentRoles.map(row => row.roleId));
+        const toDelete = currentRoles.filter(row => !selectedRoleIds.has(row.roleId));
+        const toCreate = [...selectedRoleIds].filter(id => !currentRoleIds.has(id));
+
+        // Remove selected mapping rows before creating missing role links on
+        // the same manager, retaining the operation's original write order.
+        if (toDelete.length > 0) {
+            await repo.remove(toDelete);
+        }
+
+        // Each new relationship retains its initial quota. Saving the batch
+        // completes this transaction without changing existing retained quotas.
+        const newRoles: ActivitySlotRole[] = [];
+        for (const roleId of toCreate) {
+            newRoles.push(repo.create({item: {id: canonicalUuid(slotId)}, role: {id: roleId}, maxQty: 1}));
+        }
+
+        await repo.save(newRoles);
+    }
+
+    // Legacy callers retain their own transaction; an admitted atomic editor reuses its already held manager.
+    if (manager) await replaceRoles(manager);
+    else await AppDataSource.transaction(replaceRoles);
 }
 
 /** Delete one already selected role link without deciding whether its signup should survive. */

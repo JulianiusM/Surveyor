@@ -1,7 +1,7 @@
 /**
  * Owns selected normalized permission starters for creation and new Event associations.
  * Packing, Drivers and Activity recipes state their chosen local audience cells explicitly; Event
- * creation retains its partial selection and unresolved cells instead of inferring missing defaults.
+ * creation maps the current legacy defaults and retains unresolved cells for the Event rework.
  * Separate inheritance starters distinguish optional accepted pairs from mandatory positive floors.
  * These pure fresh drafts support creation/recovery/Duplicate preparation without evaluating an
  * actor, saving policy or resetting an existing resource/association.
@@ -23,6 +23,7 @@ import type {
 import {getPermissionPairs, isPermissionPairApplicable} from './catalogue';
 import {PERMISSION_AUDIENCES} from './values';
 import {isMandatoryPermissionPair} from '../evaluation/resolution';
+import {getInitialPerms, hasPerm, PERM} from '../../lib/permissions';
 
 // This explicit starter snapshot preserves the selected coordinator defaults and
 // finite common coverage. Reading future catalogue entries must not expand these choices.
@@ -62,17 +63,37 @@ const profileActivityActions: readonly PermissionCapabilityId[] = [
     'activity.assignments.ownSlots.manage',
 ];
 
+// TODO(PERMISSION-EVENT-REWORK-DEFAULTS): replace this provisional mapping when the Event rework selects the
+// initial policy and catalogue. Legacy ACCESS_CREATE is retained only in the native mask because it guards no
+// Event operation. Attachment-card Use grants neither the child's own Read nor connection authority.
+const eventCreationUseByLegacyBit: ReadonlyMap<number, readonly PermissionCapabilityId[]> = new Map([
+    [PERM.ACCESS_VIEW, ['resource.read']],
+    [PERM.ACCESS_REGISTRATION, ['event.registration.use']],
+    [PERM.ACCESS_ITEMS, ['event.attachments.read']],
+    [PERM.ACCESS_PARTICIPANTS, ['participants.read', 'event.attendance.read', 'event.contacts.read', 'event.dietary.read']],
+]);
+const selectedEventCreationUses = new Set<PermissionCapabilityId>([
+    'resource.header.edit', 'connections.read', 'connections.manage',
+    ...[...eventCreationUseByLegacyBit.values()].flat(),
+]);
+
 /**
  * Select the explicitly authored audience Allow recipe for a creation host already admitted by the caller.
- * Event returns no inferred Allow recipe. Other selected list/plan hosts share description/profile
+ * Event translates actual initial masks. Other selected list/plan hosts share description/profile
  * reading and add only their finite feature-specific actions. Returned capability selections are
  * local initializer inputs rather than effective rights or accepted upstream Event sources.
  */
 function creationAllows(resourceType: PermissionResourceType): readonly PermissionAudienceInitializer[] {
 
-    // No complete Event initializer has been selected. Its separately known Inherit inputs
-    // are represented below without borrowing other modules' audience defaults.
-    if (resourceType === 'event') return [];
+    // Legacy Public permissions reached visitors using a Profile. Keep Participation on its own source
+    // and read both native defaults from the existing owner so another numeric mask cannot drift here.
+    if (resourceType === 'event') {
+        const legacy = getInitialPerms('event');
+        const sources = [{audience: 'profile', mask: legacy.public}, {audience: 'participant', mask: legacy.participant}] as const;
+        return sources.map(({audience, mask}) => ({audience,
+            allowedCapabilities: [...eventCreationUseByLegacyBit].flatMap(([bit, capabilities]) => hasPerm(mask ?? 0, bit) ? capabilities : []),
+        }));
+    }
 
     // Build a fresh Profile selection so feature-specific additions cannot change the shared starter arrays.
     const profile = [...profileReading];
@@ -88,15 +109,14 @@ function creationAllows(resourceType: PermissionResourceType): readonly Permissi
 
 /**
  * Check whether a host/pair has an explicitly selected creation value in the finite starter recipe.
- * Only the original independent responsibilities participate. Event recognizes its separately
- * selected Use cells; list/plan hosts distinguish shared/feature management coverage from Use
+ * Only the original independent responsibilities participate. Event uses the provisional mapping
+ * and separately selected Inherit cells; list/plan hosts distinguish shared/feature management coverage from Use
  * coverage. False means unresolved, never an implicit Inherit inferred from broader policy validity.
  */
 function knownCreationStarter(resourceType: PermissionResourceType, pair: PermissionPair): boolean {
     if (!selectedStarterResponsibilities.includes(pair.responsibility)) return false;
     if (resourceType === 'event') {
-        return pair.responsibility === 'use' && (pair.capability === 'resource.header.edit'
-            || pair.capability === 'connections.read' || pair.capability === 'connections.manage');
+        return pair.responsibility === 'use' && selectedEventCreationUses.has(pair.capability);
     }
 
     const moduleCapabilities = moduleCreationCapabilities[resourceType];
@@ -118,8 +138,8 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
 
 /**
  * Build fresh audience-policy initialization drafts for the supplied resource type.
- * Packing/Drivers/Activity use explicit settled recipes; Event exposes only selected values and
- * reports unresolved pairs. Unsupported hosts throw RangeError. Each applicable selected cell
+ * Packing/Drivers/Activity use explicit settled recipes; Event combines its current default mapping,
+ * selected Inherit values and unresolved pairs. Unsupported hosts throw RangeError. Each applicable selected cell
  * gets Allow or deliberate Inherit, with omissions tracked separately rather than silently
  * defaulted. The result supports creation/recovery/Duplicate without evaluating or writing policy,
  * and must never reset an existing root's authority.

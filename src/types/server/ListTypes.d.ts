@@ -16,7 +16,13 @@ import type {
     MutationResultContract,
     PackingListViewContract,
     PackingMetadataContract,
+    PackingItemPatchContract,
+    DriversItemPatchContract,
+    PackingNewItemContract,
+    DriversNewItemContract,
 } from '../shared/ApiSchemas';
+import type {DirectPackingAssignment} from './PackingTypes';
+import type {DirectDriversAssignment} from './DriversTypes';
 import type {EntityBase} from './UserTypes';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {PermView, SessionLike, PermissionListContent} from './PermissionTypes';
@@ -110,6 +116,20 @@ export interface ListContentPresentation {
 }
 
 /**
+ * Retain the actual list rows alongside their permitted content only inside the held read callback.
+ * The normalized action projector checks finite item ownership and matches visible assignment handles
+ * against these same-snapshot rows. This private bundle is never itself serialized or retained as
+ * command authority; later writes must re-admit their actor, resource and current permission sources.
+ */
+export interface ListPermissionPresentation<Type extends ListType> extends ListContentPresentation {
+    root: ListRootRows[Type];
+    source: {
+        items: readonly ListItemRows[Type][];
+        assignments: readonly ListAssignmentRows[Type][];
+    };
+}
+
+/**
  * Constrain a shared list read's actual root to common metadata plus optional archive and loaded Event facts.
  * Concrete Packing/Drivers read adapters supply their real ORM row under the existing read snapshot.
  * The optional relation is source data for independently admitted settings/lifecycle presentation, not proof of parent Read or command permission.
@@ -185,6 +205,12 @@ export interface ListMetadataViews {
 export interface ListMetadataPatches {
     packing: BasicEntityMetadataPatchContract;
     drivers: DriversMetadataPatchContract;
+}
+
+/** Bounded normalized editor values and existing field comparison, without parent or archive disclosure. */
+export interface PermissionListMetadataBaseline {
+    readonly values: BasicEntityMetadataPatchContract;
+    readonly editToken: string;
 }
 
 /**
@@ -304,6 +330,41 @@ export interface ListItemRows {packing: PackingItem; drivers: DriversItem}
  * This selection performs no eager relation load, personal membership check or permission decision.
  */
 export interface ListAssignmentRows {packing: PackingAssignment; drivers: DriversAssignment}
+
+/**
+ * Bound scalar evidence for one requested-root assignment and its real joined item.
+ * Held command lookup needs no item content, roster, tracking or target Profile/account data.
+ * Actual stored FKs remain distinct from the joined item's identity for mechanical source validation.
+ */
+export interface ListAssignmentSourceReference extends Pick<PackingAssignment, 'id' | 'entityId' | 'itemId'> {
+    readonly joinedItemId: PackingItem['id'];
+    readonly itemEntityId: PackingItem['entityId'];
+}
+
+/** Existing finite generated sparse item inputs, without a second numeric or field vocabulary. */
+export interface ListItemPatches {packing: PackingItemPatchContract; drivers: DriversItemPatchContract}
+
+/** Existing generated complete initial payloads; Add has its own admission rather than every later edit permission. */
+export interface ListNewItems {packing: PackingNewItemContract; drivers: DriversNewItemContract}
+
+/** Only actual item creation columns cross the shared writer boundary; ORM relationships are not copied. */
+export interface ListItemCreationFields {
+    packing: Partial<Pick<PackingItem, 'id' | 'title' | 'description' | 'maxAssignees' | 'pos' | 'requiredByAll'>>;
+    drivers: Partial<Pick<DriversItem, 'id' | 'title' | 'description' | 'maxAssignees' | 'pos'>>;
+}
+
+/** Preserve the established direct/ordered creation position variants on an optional caller-owned transaction. */
+export interface ListItemCreationOptions {
+    readonly transport: ListMembershipTransport;
+    readonly manager?: EntityManager;
+    readonly position?: number;
+}
+
+/** Existing direct collector contracts retain Packing's distinct vanished-flag acknowledgement. */
+export interface ListDirectItemContexts {packing: DirectPackingAssignment; drivers: DirectDriversAssignment}
+
+/** Direct transport and held-item versioned writers share persistence while retaining their actual completion contracts. */
+export type ListItemPatchContext<Type extends ListType> = ListDirectItemContexts[Type] | VersionedListItemContext<Type>;
 
 /**
  * Run a supplied operation with the existing manager and current selected root, which may be absent.

@@ -160,6 +160,11 @@ describe('permission storage ORM UUID metadata', () => {
         const token = source.getMetadata('invoice_proof_files').findColumnWithDatabaseName('owner_token')!;
         expect(token.type).toBe('char');
         expect(token.charset).toBeUndefined();
+
+        // Private Session confirmation is opaque comparison evidence omitted by ordinary ORM selection and insertion.
+        const confirmation = source.getMetadata('session').findColumnWithDatabaseName('permission_link_confirmation');
+        expect(confirmation).toMatchObject({type: 'varchar', length: '64', charset: 'utf8mb4', collation: 'utf8mb4_bin',
+            isNullable: true, isSelect: false, isInsert: false, isUpdate: true});
     });
 
     /** Scalar and explicit composite-key references use the same width as their ordinary string parents. */

@@ -83,7 +83,7 @@ export function withLockedPermissionWrite<T>(reference: PermissionResourceRefere
     async function enter(manager: EntityManager, acquireRootLocks: DeferredDatabaseAction<T>): Promise<T> {
         if (options?.session) {
             const stored = await lockIdentitySession(manager, options.session.id);
-            await options.session.validate(stored);
+            await options.session.validate(stored, manager);
         }
         return withProfileReferenceLocks(manager, profileIds,
 

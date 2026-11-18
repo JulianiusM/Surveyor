@@ -8,7 +8,11 @@
 
 import type {EmailDeliveryContract, IdentityResultContract, ProfileWorkflowCompletionContract} from '../shared/ApiSchemas';
 import type {ApiProblemCode} from '../shared/ApiTypes';
-import type {OidcClaims} from './UserTypes';
+import type {OidcClaims, ProfileReferenceFact} from './UserTypes';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
+import type {Profile} from '../../backend/modules/database/entities/user/Profile';
+import type {Guest} from '../../backend/modules/database/entities/user/Guest';
+import type {User} from '../../backend/modules/database/entities/user/User';
 import type {TokenEndpointResponse} from 'openid-client';
 
 import type {PreparedIdentityEmail} from './EmailTypes';
@@ -16,6 +20,12 @@ import type {Request, Response} from 'express';
 import type {EntityManager} from 'typeorm';
 import type {MemoryStore, RateLimitRequestHandler} from 'express-rate-limit';
 import type {Settings} from './SettingsTypes';
+import type {SessionLike} from './PermissionTypes';
+import type {SessionData} from 'express-session';
+
+/** Detached original-spelling server identity/generation scalars; comparison does not establish current control. */
+export type FrontendSessionIdentityEvidence = SessionLike & Pick<Partial<SessionData>,
+    'frontendContext' | 'frontendCsrfToken'>;
 
 /** One newly issued opaque capability passed to the caller's result preparation before issuance commits. */
 
@@ -41,6 +51,35 @@ export type IdentityTokenPreparation<Result> = (result: IdentityTokenRow) => Res
 
 /** Prepare transfer completion from the actual former-owner cleanup outcome before the common transaction commits. */
 export type ProfileCleanupPreparation<Result> = (cleanup: ProfileOwnerCleanup) => Result | Promise<Result>;
+
+/** Complete an admitted transfer after preparing the result inside the identity transaction. */
+export type ProfileTransferExecution<Result> = (prepare: ProfileCleanupPreparation<Result>) => Promise<Result>;
+
+/**
+ * Inspect the actual current capability source and destination on the existing transfer transaction.
+ * Identity keeps the prior owner and mail/cleanup inputs private from the permission review.
+ */
+export type CurrentProfileMigrationAction<Result> = (manager: EntityManager, profile: Profile,
+    previousOwner: User | Guest | null, recipient: User) => Promise<Result>;
+
+/**
+ * Current source and proposed controller preserve a single Profile UUID. The independently controlled
+ * receiver Profile remains separate and supplies the only retained-own basis usable before transfer.
+ */
+export interface ProfileMigrationReview {
+    readonly profile: Readonly<Pick<Profile, 'id'>>;
+    readonly current: ProfileReferenceFact;
+    readonly proposed: ProfileReferenceFact;
+    readonly admission: ApiSessionAdmissionEvidence;
+    readonly viewer: {readonly accountKind: 'fullAccount'; readonly profileId: string};
+}
+
+/** Prepare or verify the same private review on the original, currently locked transfer transaction. */
+export type ProfileMigrationReviewAction<Result> = (manager: EntityManager, review: ProfileMigrationReview) => Promise<Result>;
+
+/** Continue a reviewed transfer with the identity owner's actual locked source, recipient and cleanup inputs. */
+export type ReviewedProfileMigrationAction<Result> = (manager: EntityManager, review: ProfileMigrationReview, profile: Profile,
+    previousOwner: User | Guest | null, recipient: User) => Promise<Result>;
 
 /** Existing shared rejection causes for a correct credential whose account still requires activation. */
 export type InactiveAccountCause = Extract<ApiProblemCode, 'ACCOUNT_INACTIVE' | 'ACTIVATION_RESENT'>;

@@ -127,9 +127,9 @@ rechecks and rollback. Archive/restore preserves records/files. Orphan cleanup u
 fence and preserves unknown resource evidence. Cleanup effects do not authorize a second domain deletion map,
 plugin registry or generic DBAL permission behavior. Source-ended selections cannot revive across reassociation.
 
-Generic permission links retain their fixed pairs and creator-independent stored lifetime after creator deletion.
-Application-time issuer authority remains separately required at its actual later phase; no replacement issuer,
-accepted-grant clawback or detached-Profile audience rule is invented here.
+Generic permission links retain their fixed pairs and creator-independent lifetime when the issuer's Profile is
+detached from login control. The [later decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18)
+checks the issuer's authority only at creation. Control changes do not replace the issuer or affect accepted grants.
 
 The single unpublished direct migration preserves frozen definitions, historical identities, statement order,
 physical attributes, tracking, FKs, triggers, retry guards and rollback refusals. Share migration mechanics without

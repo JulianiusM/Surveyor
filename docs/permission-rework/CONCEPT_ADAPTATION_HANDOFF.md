@@ -16,7 +16,8 @@ next-review: returned-concept-reconciliation-and-approved-foundation-implementat
 **Required fields, 6 November 2026:** apply the maintainer's explicit required-field instruction to the four
 canonical/compiled fields on each policy row and the personal policy's Profile subject. Empty policies already
 have empty canonical cells and zero-length vectors, written atomically; they require no NULL placeholder state.
-Profile erasure cascades the personal policy. Keep raw transport/projection NULLs and failure checks: outer joins
+The required subject foreign key cascades a physical Profile row removal. The application detaches login control
+and retains the Profile and its policy. Keep raw transport/projection NULLs and failure checks: outer joins
 and bounded SQL deliberately use them. Shared legacy bases, optional attribution and malformed legacy conversion
 evidence retain their separate contracts. Independent/root model review precedes this constraint correction and
 recreation of the same unpublished migration; no additional staged or installed conversion is introduced.
@@ -286,9 +287,10 @@ protected provenance remain distinct. Full mask reuse is an optimization of thes
 
 Retain [all P4–P11 obligations](FUTURE_PHASE_CONTRACTS.md), including guarded administration, finite domain rules,
 Access drafts, atomic creation/Duplicate, generic links, retained contributions, complete access-change review,
-RF01/PN01, lossless conversion and coherent activation. Do not invent prior-read history, notice retention,
-creator-deletion behavior or a fallback issuer. The existing recorded P8 issuer-lifetime interpretation boundary
-is not resolved by this performance/storage amendment and no P8 implementation is authorized by G1.
+RF01/PN01, lossless conversion and coherent activation. Do not invent prior-read history, notice retention or a
+fallback issuer. G1 did not resolve issuer authority at application or authorize P8 implementation. The separate
+[18 November decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18)
+now resolves that question for issuance only.
 
 ## Exact concept editing map and return package
 

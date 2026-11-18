@@ -8,6 +8,7 @@
  */
 
 import type {EntityManager} from 'typeorm';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {
     CapturedPermissionReader,
     CapturedPermissionResourceRead,
@@ -20,8 +21,11 @@ import type {
     PermissionRecipient,
     PermissionResourceReference
 } from '../../../../types/server/PermissionTypes';
+import type {PermissionCapabilityId} from '../../../../types/server/PermissionTypes';
 
 import {APIError} from '../../lib/errors';
+import {requireCurrentApiSession} from '../../api/session';
+import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
 import {archiveKey} from '../../archive/policy';
 import {getArchiveSnapshot, getPreparedRootHeader} from '../../database/services/EntityLifecycleService';
 import {RootIdentityScopeError} from '../../database/errors';
@@ -34,7 +38,7 @@ import {
     assertPermissionAdministrationControl, capturePermissionAdministrationSession,
     permissionAdministrationRecipient,
 } from '../management/administration';
-import {getPermissionPairs} from '../catalogue/catalogue';
+import {getPermissionOperation, getPermissionPairs} from '../catalogue/catalogue';
 import {getPreparedPermissionsOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {sameUuid} from '../../../../common/lib/uuid';
@@ -82,6 +86,24 @@ export function permissionReadAllows(context: PermissionReadContext, pair: Permi
 }
 
 /**
+ * Apply an identified ordinary host operation's Use, declared Reads and saved-relationship prerequisite.
+ * Consume complete admitted pairs without resolving another source or imposing business Reads on
+ * management. The caller supplies actual saved ownership where the catalogue requires it; an absent
+ * operation binding cannot borrow another host's action or authorize an anonymous contribution.
+ */
+export function permissionOperationAllowed(context: PermissionReadContext, capability: PermissionCapabilityId, owned = false): boolean {
+    const operation = getPermissionOperation(context.resource.resourceType, capability);
+    if (!context.recipient.profileId || !operation?.contexts.includes('ordinary')
+        || operation.requiredRelationship && !owned) return false;
+
+    // Host prerequisites remain authored once in the catalogue, separately from the action's effective Use.
+    return permissionReadAllows(context, {capability, responsibility: 'use'})
+        && operation.requiredReads.filter(requirement => requirement.context === 'ordinary')
+            .every(requirement => requirement.capabilities.every(read =>
+                permissionReadAllows(context, {capability: read, responsibility: 'use'})));
+}
+
+/**
  * Recheck captured reader control and resolve current ordinary resource access on the held manager.
  * Both steps complete before any source-content callback receives a context. Preserve deliberate API
  * denials/not-found results; wrap other admission/source defects as unavailable with their cause so
@@ -90,7 +112,7 @@ export function permissionReadAllows(context: PermissionReadContext, pair: Permi
 async function readContext(manager: EntityManager, captured: CapturedPermissionResourceRead): Promise<PermissionReadContext> {
     try {
         await assertReaderControl(manager, captured);
-        return await readSourceContext(manager, captured.resource, captured.recipient);
+        return await readPermissionSourceContext(manager, captured.resource, captured.recipient);
     } catch (error) {
         if (error instanceof APIError) throw error;
         throw new APIError('Resource read source unavailable', {}, 503, {cause: error});
@@ -116,20 +138,31 @@ async function assertReaderControl(manager: EntityManager, captured: CapturedPer
 /**
  * Admit the supplied reader on one fresh snapshot before invoking a discovery-query callback.
  * Capture session scalars before waiting, recheck current Profile control, and pass the held manager and
- * recipient to action without inventing a containing resource. Callback business errors remain theirs;
+ * recipient to action without inventing a containing resource. A prepared request additionally checks its
+ * original stored Session before any Profile or source read. Callback business errors remain theirs;
  * known snapshot/source infrastructure failures are translated through the shared unavailable boundary.
  */
-export function withPermissionActorRead<Result>(session: SessionLike, action: PermissionActorReadAction<Result>): Promise<Result> {
-    return withPermissionReadSnapshot(async (manager, captured) => {
+export function withPermissionActorRead<Result>(session: SessionLike | ApiSessionAdmissionEvidence,
+    action: PermissionActorReadAction<Result>): Promise<Result> {
+    return withPermissionReadSnapshot(async (manager, {reader, admission}) => {
+
+        // Check the original generation before a consistent Profile read pins the snapshot.
+        if (admission) await requireCurrentApiSession(manager, admission);
 
         // Discovery has no single containing resource; current Profile control still precedes every query callback.
-        try { await assertReaderControl(manager, captured); }
+        try { await assertReaderControl(manager, reader); }
         catch (error) {
             if (error instanceof APIError) throw error;
             throw new APIError('Resource read source unavailable', {}, 503, {cause: error});
         }
-        return action(manager, captured.recipient);
-    }, () => captureReader(session)).catch(resourceReadFailure);
+        return action(manager, reader.recipient);
+    }, () => {
+        if ('sessionId' in session) {
+            const admission = {...session, identity: captureFrontendSessionIdentity(session.identity)};
+            return {reader: captureReader(admission.identity), admission};
+        }
+        return {reader: captureReader(session), admission: undefined};
+    }).catch(resourceReadFailure);
 }
 
 /**
@@ -138,7 +171,7 @@ export function withPermissionActorRead<Result>(session: SessionLike, action: Pe
  * same manager. Missing roots are 404, incomplete sources are 503 and absent ordinary Read is 403.
  * Return frozen independent allowed pairs; child access does not acquire a new prerequisite for parent Read.
  */
-async function readSourceContext(manager: EntityManager, resource: PermissionResourceReference,
+export async function readPermissionSourceContext(manager: EntityManager, resource: PermissionResourceReference,
     recipient: PermissionRecipient): Promise<PermissionReadContext> {
     try {
 
@@ -261,7 +294,7 @@ export function withPermissionEventAttachmentRead<Result>(eventRequest: Permissi
         await requireEventAttachment(manager, eventContext.resource, resource);
 
         // Registration is source evidence, never another card prerequisite. The child's own Read is still mandatory.
-        const childContext = await readSourceContext(manager, resource, eventContext.recipient);
+        const childContext = await readPermissionSourceContext(manager, resource, eventContext.recipient);
         return action(manager, childContext);
     }).catch(resourceReadFailure);
 }

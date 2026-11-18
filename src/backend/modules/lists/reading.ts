@@ -8,7 +8,7 @@
  * authorized coherent cutover; these functions neither activate that path nor mutate list membership.
  */
 
-import type {ListType, ListContentPresentation, ListViewFor} from '../../../types/server/ListTypes';
+import type {ListType, ListPermissionPresentation, ListViewFor, ListViewWithActions} from '../../../types/server/ListTypes';
 import type {EntityManager} from 'typeorm';
 
 import type {PermissionListContent, PermissionListItemContent, PermissionLocalParticipant, PermissionParticipantSource, PermissionReadContext, SessionLike} from '../../../types/server/PermissionTypes';
@@ -23,6 +23,7 @@ import * as drivers from '../database/services/DriverService';
 import {permissionReadAllows, withPermissionResourceRead} from '../permissions/reading/reading';
 import {projectPermissionDescription, projectPermissionParticipants} from '../permissions/delivery/information';
 import {presentListView} from './presentation';
+import {preparePermissionListActions} from './management/actions';
 
 /**
  * Project the supplied loaded Profile into one source-verified local list relationship.
@@ -40,6 +41,13 @@ function participant(profile: Profile | null | undefined,
     return {profileId: profile.id, value: {profileId: profile.id, name: profile.name, role}};
 }
 
+/** Select only actual Driver/passenger counterparts, shared with contribution review; coassignment grants no peers. */
+export function permissionDriversCounterparts(viewerProfileId: string | null, driverProfileId: string | null | undefined,
+    passengerProfileIds: readonly string[]): readonly string[] {
+    return sameUuid(driverProfileId, viewerProfileId) ? passengerProfileIds
+        : passengerProfileIds.some(id => sameUuid(id, viewerProfileId)) && driverProfileId ? [driverProfileId] : [];
+}
+
 /**
  * Read one already admitted Packing root and its complete item/assignment rows on manager's held snapshot.
  * Missing root yields 404. Group actual memberships by UUID, preserve full occupancy/self-membership and
@@ -47,7 +55,7 @@ function participant(profile: Profile | null | undefined,
  * context and stay outside list-wide arithmetic. Return appearance plus source-projected content using
  * the shared counter/header/description owners; hidden identities never reduce actual capacity counts.
  */
-async function packingContent(manager: EntityManager, context: PermissionReadContext): Promise<ListContentPresentation> {
+export async function preparePermissionPackingContent(manager: EntityManager, context: PermissionReadContext): Promise<ListPermissionPresentation<'packing'>> {
 
     // Load the already admitted physical root and complete saved items/assignments on the same held snapshot.
     const root = await packing.getPackingSnapshotRoot(manager, context.resource.resourceId);
@@ -70,7 +78,7 @@ async function packingContent(manager: EntityManager, context: PermissionReadCon
     // Canonical arithmetic uses every actual assignment, independently of its human projection.
     // Packing Everyone rows retain their approved exclusion from list-wide counters.
     const totals = countListItems(items.filter(item => !item.requiredByAll), assignments);
-    return {appearance: {...projectEntityHeader('packing', root), archived: Boolean(root.archivedAt)},
+    return {root, source, appearance: {...projectEntityHeader('packing', root), archived: Boolean(root.archivedAt)},
         content: {resource: {...context.resource, resourceType: 'packing'}, title: root.title,
         ...projectPermissionDescription(context, root.description), items,
         counters: {open: totals.open, empty: totals.empty, ...(mayReadAll ? {participants: totals.participants} : {})}}};
@@ -84,7 +92,7 @@ async function packingContent(manager: EntityManager, context: PermissionReadCon
  * the full-roster participant total independently and return shared appearance/description projection.
  * This reader changes no ride, relationship or permission and reads no private parent content.
  */
-async function driversContent(manager: EntityManager, context: PermissionReadContext): Promise<ListContentPresentation> {
+export async function preparePermissionDriversContent(manager: EntityManager, context: PermissionReadContext): Promise<ListPermissionPresentation<'drivers'>> {
 
     // Load complete saved offers/passengers from the already admitted root before deriving any counterpart exception.
     const root = await drivers.getDriversSnapshotRoot(manager, context.resource.resourceId);
@@ -99,12 +107,11 @@ async function driversContent(manager: EntityManager, context: PermissionReadCon
         const assigned = assignments.get(uuidKey(item.id)) ?? [];
         const driver = participant(item.profile, 'driver', item.profileId);
         const passengers = assigned.map(assignment => participant(assignment.profile, 'passenger', assignment.profileId));
-        const ownOffer = sameUuid(item.profileId, context.recipient.profileId);
         const ownPassenger = assigned.some(row => sameUuid(row.profileId, context.recipient.profileId));
 
         // A driver sees their actual passengers. A passenger sees their actual driver, never peers merely
         // through coassignment. Root ownership is already resolved by the shared permission source.
-        const additional = ownOffer ? passengers.map(row => row.profileId) : ownPassenger ? [driver.profileId] : [];
+        const additional = permissionDriversCounterparts(context.recipient.profileId, driver.profileId, passengers.map(row => row.profileId));
         items.push({id: item.id, title: item.title, description: item.description ?? null, position: item.pos,
             maxAssignees: item.maxAssignees ?? null, assignedCount: assigned.length, selfAssigned: ownPassenger,
             participants: projectPermissionParticipants([driver, ...passengers], context.recipient.profileId, mayReadAll, additional)});
@@ -112,7 +119,7 @@ async function driversContent(manager: EntityManager, context: PermissionReadCon
 
     // Capacity/open-item arithmetic still consumes all saved assignments; only the whole-roster identity total is protected.
     const totals = countListItems(items, assignments);
-    return {appearance: {...projectEntityHeader('drivers', root), archived: Boolean(root.archivedAt)},
+    return {root, source, appearance: {...projectEntityHeader('drivers', root), archived: Boolean(root.archivedAt)},
         content: {resource: {...context.resource, resourceType: 'drivers'}, title: root.title,
         ...projectPermissionDescription(context, root.description), items,
         counters: {open: totals.open, empty: totals.empty, ...(mayReadAll ? {participants: totals.participants} : {})}}};
@@ -136,7 +143,7 @@ export function readPermissionListContent(type: ListType, id: string,
          * Return only its protected content while retaining full occupancy and relationship-qualified identity projection.
          * This callback acquires no second snapshot and performs no membership or permission write.
          */
-        async (manager, context) => (await (type === 'packing' ? packingContent : driversContent)(manager, context)).content);
+        async (manager, context) => (await (type === 'packing' ? preparePermissionPackingContent : preparePermissionDriversContent)(manager, context)).content);
 }
 
 /**
@@ -160,7 +167,44 @@ export function readPermissionListView<Type extends ListType>(type: Type, id: st
         async (manager, context) => {
 
             // Same-root appearance and protected content come from one source snapshot; private parent state stays absent.
-            const source = await (type === 'packing' ? packingContent : driversContent)(manager, context);
+            const source = await (type === 'packing' ? preparePermissionPackingContent : preparePermissionDriversContent)(manager, context);
             return presentListView<Type>(source.content, source.appearance);
+        });
+}
+
+/**
+ * Prepare the generated list command surface using the same admitted content and saved source snapshot.
+ * Unlike the ordinary content entry, this explicit prepared workflow supplies finite current action
+ * controls, permitted comparison values and only visible authorized removal handles to the existing
+ * presenter. Active routes retain their current owner until coherent cutover; these controls are not
+ * later write authority, and this read changes no membership, item, policy or Session state.
+ */
+export function readPermissionListActionView<Type extends ListType>(type: Type, id: string,
+    session: SessionLike): Promise<ListViewWithActions<Type>>;
+
+/**
+ * Dispatch one finite list family to its concrete source and same-snapshot action presenter.
+ * Preserve each generated feature result while sharing actor/ordinary-Read admission; no caller
+ * supplies an action grant, raw source bundle or permission-mode selector to this staged entry.
+ */
+export function readPermissionListActionView(type: ListType, id: string,
+    session: SessionLike): Promise<ListViewWithActions<ListType>> {
+    if (type !== 'packing' && type !== 'drivers') throw new TypeError('Unsupported list content source');
+    return withPermissionResourceRead({resource: {resourceType: type, resourceId: id}, session},
+
+        /**
+         * Build content and finite command presentation from the admitted source cohort on this manager.
+         * The finite branch retains each feature's concrete row types; no second source load or legacy
+         * permission lookup contributes authority to the normalized action context.
+         */
+        async (manager, context) => {
+            if (type === 'packing') {
+                const source = await preparePermissionPackingContent(manager, context);
+                return presentListView<'packing'>(source.content, source.appearance,
+                    preparePermissionListActions('packing', context, source));
+            }
+            const source = await preparePermissionDriversContent(manager, context);
+            return presentListView<'drivers'>(source.content, source.appearance,
+                preparePermissionListActions('drivers', context, source));
         });
 }

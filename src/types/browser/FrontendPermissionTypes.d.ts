@@ -1,0 +1,245 @@
+/** Browser-only composition for prepared normalized Access controls; generated schemas own every wire shape. */
+import type {
+    NormalizedPermissionAccessEditorContract, NormalizedPermissionAudienceContract,
+    NormalizedPermissionCellSaveContract, NormalizedPermissionEffectivePairContract,
+    NormalizedPermissionLocalValueContract, NormalizedPermissionPolicyEntryContract,
+    NormalizedPermissionResponsibilityContract,
+    NormalizedPermissionCreationContextContract, NormalizedPermissionCreationSettingsContract,
+    NormalizedPermissionAccessSaveContract, NormalizedPermissionGroupEditorContract,
+    NormalizedPermissionPolicyBaselineContract, NormalizedPermissionCandidatePurposeContract,
+    NormalizedPermissionRecipientEditorContract, EntityAdministratorProfileOptionsContract,
+    NormalizedPermissionAccessSaveResultContract,
+    NormalizedPermissionPersonalEntryChangeContract,
+    NormalizedPermissionChangeReviewContract, NormalizedPermissionReviewAcknowledgementContract,
+    NormalizedPermissionOwnContributionsContract, NormalizedPermissionOwnInvoiceProofReferenceContract,
+    NormalizedPermissionPairContract, NormalizedPermissionReviewContextContract, NormalizedPermissionReviewContributionContentContract,
+    NormalizedPermissionReviewItemRemedyContract, MutationResultContract, ListAssignmentResultContract, ProfileWorkflowCompletionContract,
+} from '../shared/ApiSchemas';
+import type {ProfileWorkflowPresentation} from '../shared/IdentityPresentationTypes';
+import type {FrontendMetadataSnapshot, FrontendRequestScope, FrontendValueGetter} from './FrontendUiTypes';
+import type {MetadataDraft} from '../../frontend/composables/entity/metadataDraft';
+import type {useCommand} from '../../frontend/composables/commands/command';
+import type {FrontendCreationCollector, FrontendCreationOptions} from './FrontendComponentTypes';
+import type {PermissionCreationDrafts} from '../../frontend/composables/entity/permissionCreationDraft';
+import type {Ref, UnwrapNestedRefs} from 'vue';
+import type {PublicProfileReferenceContract} from '../shared/ApiSchemas';
+
+/** Undefined means no selected starter, distinct from an explicit local Inherit. No existing resource/token is manufactured. */
+export type PermissionCreationDraftValues = Record<string, NormalizedPermissionLocalValueContract | undefined>;
+export type PermissionCreationDraftSnapshot = FrontendMetadataSnapshot<PermissionCreationDraftValues>;
+export type PermissionCreationPairValues = Record<string, boolean>;
+export type PermissionCreationPairSnapshot = FrontendMetadataSnapshot<PermissionCreationPairValues>;
+
+/** One newly born audience draft has no current-root comparison token to adopt or send. */
+export interface PermissionCreationAudienceDraft {
+    audience: NormalizedPermissionAudienceContract;
+    draft: MetadataDraft<PermissionCreationDraftValues, PermissionCreationDraftSnapshot, undefined>;
+}
+
+/** The actual root/collection collector captures its fields/File only after the existing creation admission succeeds. */
+export type PermissionCreationCollector<Result> = (settings: NormalizedPermissionCreationSettingsContract) => ReturnType<FrontendCreationCollector<Result>>;
+
+/** Compose the admitted initial context with the same root/collection eligibility, destination and single creation command. */
+export interface PermissionCreationSource<Result> extends FrontendCreationOptions<Result> {
+    context: NormalizedPermissionCreationContextContract;
+    eventId(): string | null;
+    collect: PermissionCreationCollector<Result>;
+    /** Actual admitted full-account creation lookup; the single creation command owns its read lifetime. */
+    searchProfiles?(query: string, scope: FrontendRequestScope): Promise<EntityAdministratorProfileOptionsContract>;
+}
+
+/** An explicit newborn personal header has no old-root comparison or copied source policy. */
+export interface PermissionCreationPersonalDraft {
+    profile: PublicProfileReferenceContract;
+    draft: MetadataDraft<PermissionCreationDraftValues, PermissionCreationDraftSnapshot, undefined>;
+}
+
+/** Local keys identify unfinished forms only; the backend allocates real Group UUIDs during atomic birth. */
+export interface PermissionCreationGroupDraft {
+    draft: MetadataDraft<PermissionAccessGroupValues, FrontendMetadataSnapshot<PermissionAccessGroupValues>, undefined>;
+    policy: MetadataDraft<PermissionCreationDraftValues, PermissionCreationDraftSnapshot, undefined>;
+    members: PublicProfileReferenceContract[];
+}
+
+/** Stable choices are actual admitted account results; free text supplies no identity. */
+export interface PermissionCreationIdentityController {
+    query: Ref<string>;
+    selected: Ref<string>;
+    options: Ref<EntityAdministratorProfileOptionsContract>;
+    search(isCurrentPresentation: FrontendValueGetter<boolean>): Promise<void>;
+    addPersonal(): string | undefined;
+    addMember(groupKey: string): void;
+}
+
+/** The caller supplies current localized wording; server capability labels remain presentation from the admitted context. */
+export type PermissionCreationLabels = Pick<PermissionAccessEditorLabels, 'policies' | 'local' | 'values' | 'audiences' | 'responsibilities'> & {
+    unselected: string;
+    incomplete: string;
+    inheritance: string;
+    mandatory: string;
+    incompatible: string;
+};
+
+/** The prepared caller owns root/collection/File and command lifetime; this panel edits only its actual audience/association draft. */
+export interface PermissionCreationEditorProps {
+    state: UnwrapNestedRefs<PermissionCreationDrafts>;
+    labels: PermissionCreationLabels;
+    connected: boolean;
+    blocked: boolean;
+    identity?: PermissionCreationIdentityController;
+    identityLabels?: PermissionAccessMaintenanceLabels;
+}
+
+/** Each exact tuple is one scalar field in the existing metadata draft, including explicit Inherit. */
+export type PermissionAccessDraftValues = Record<string, NormalizedPermissionLocalValueContract>;
+export type PermissionAccessDraftSnapshot = FrontendMetadataSnapshot<PermissionAccessDraftValues>;
+export type PermissionAccessSubmittedValues = Record<string, PermissionAccessDraftValues>;
+export type PermissionAccessEntryIntent = NormalizedPermissionPersonalEntryChangeContract['entry'];
+export type PermissionAccessCandidatePurposeKind = NormalizedPermissionCandidatePurposeContract['kind'];
+
+/** Whole-Group name and canonical UUID-set strings stay scalar fields in the existing review owner. */
+export type PermissionAccessGroupValues = {name: string; members: string};
+export type PermissionAccessGroupSnapshot = FrontendMetadataSnapshot<PermissionAccessGroupValues>;
+export interface PermissionAccessGroupDraftState {
+    qualified: boolean;
+    baseline: NormalizedPermissionGroupEditorContract | null;
+    draft: MetadataDraft<PermissionAccessGroupValues, PermissionAccessGroupSnapshot, string | undefined>;
+    /** Only an unborn Group owns a separate policy draft; existing Group cells remain in their actual policy row. */
+    policy?: MetadataDraft<PermissionAccessDraftValues, PermissionAccessDraftSnapshot, undefined>;
+    members: NormalizedPermissionGroupEditorContract['members'];
+    remove: boolean;
+}
+
+/** Values captured before the sole command starts; confirmation supplies presentation, never renewed authority. */
+export interface PermissionAccessMaintenanceSubmitted {
+    policies: PermissionAccessSubmittedValues;
+    entries: Record<string, 'add' | 'remove'>;
+    groups: Record<string, {values: PermissionAccessGroupValues; cells?: PermissionAccessDraftValues; remove: boolean; created: boolean}>;
+}
+export interface PermissionAccessMaintenanceConfirmation {
+    submitted: PermissionAccessMaintenanceSubmitted;
+    result: NormalizedPermissionAccessSaveResultContract;
+}
+
+/** One admitted consequence read bound to the exact submitted input and its original localized scope. */
+export interface PermissionConsequenceReview {
+    report: NormalizedPermissionChangeReviewContract;
+    input: string;
+    scope: FrontendRequestScope;
+    informational?: boolean;
+    mixedPersonal?: boolean;
+}
+
+/** The host presents the applicable catalogue label and normal Open destination for admitted review contexts. */
+export interface PermissionConsequencePresentation {
+    capabilityLabel(pair: NormalizedPermissionPairContract): string;
+    openUrl(resource: NonNullable<NormalizedPermissionReviewContextContract['resource']>): string;
+}
+
+/** Render the server's admitted facts without repeating its authorization or exposing comparison material. */
+export interface PermissionChangeReviewProps {
+    report: Omit<NormalizedPermissionChangeReviewContract, 'reviewToken' | 'prospectiveGroupIds'>;
+    presentation: PermissionConsequencePresentation;
+    effectiveLabels: PermissionAccessEditorLabels['effective'];
+    responsibilityLabels: PermissionAccessEditorLabels['responsibilities'];
+    informational?: boolean;
+    mixedPersonal?: boolean;
+}
+
+/** Bind the mounted Profile workflow to the prepared transport and shared consequence presentation. */
+export interface ProfileTransferReviewOperations extends Pick<PermissionChangeReviewProps, 'presentation' | 'effectiveLabels' | 'responsibilityLabels'> {
+    review(token: string, scope: FrontendRequestScope, signal: AbortSignal): Promise<NormalizedPermissionChangeReviewContract>;
+    confirm(token: string, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract>;
+}
+
+/** A prepared host supplies the approved review operations when the corresponding routes are adopted. */
+export interface ProfileWorkflowPermissionProps {
+    transferReview?: ProfileTransferReviewOperations;
+}
+
+/** The mounted reviewed branch holds the submitted token locally and obtains details only from the admitted report. */
+export type PreparedProfileWorkflowPresentation = ProfileWorkflowPresentation | {kind: 'transfer-review'};
+
+/** Render admitted source evidence, optionally offering the current own proof action in a self-view. */
+export interface PermissionContributionDetailsProps {
+    content: NormalizedPermissionReviewContributionContentContract;
+    proofUrl?: (reference: NormalizedPermissionOwnInvoiceProofReferenceContract) => string;
+}
+
+/** Display one admitted retained-own response with separately guarded opening and proof navigation. */
+export interface PermissionOwnContributionsProps {
+    contributions: NormalizedPermissionOwnContributionsContract;
+    openUrl: PermissionConsequencePresentation['openUrl'];
+    proofUrl: NonNullable<PermissionContributionDetailsProps['proofUrl']>;
+}
+
+/** The source owner's independent command and current own-state reader share the same finite descriptor. */
+export interface PermissionItemRemedyOperations {
+    apply(input: NormalizedPermissionReviewItemRemedyContract, scope: FrontendRequestScope):
+        Promise<MutationResultContract | ListAssignmentResultContract>;
+    inspect(input: NormalizedPermissionReviewItemRemedyContract, scope: FrontendRequestScope): Promise<boolean>;
+}
+
+/** Prepared host operations reuse actual qualified readers and one complete ordinary Save. No client recipient branch is accepted. */
+export interface PermissionAccessMaintenanceOperations {
+    readPolicy(target: NormalizedPermissionPolicyBaselineContract['target'], scope: FrontendRequestScope): Promise<NormalizedPermissionPolicyBaselineContract>;
+    readGroup(groupId: string, scope: FrontendRequestScope): Promise<NormalizedPermissionGroupEditorContract>;
+    readRecipient(profileId: string, scope: FrontendRequestScope): Promise<NormalizedPermissionRecipientEditorContract>;
+    candidates(purpose: NormalizedPermissionCandidatePurposeContract, query: string, scope: FrontendRequestScope): Promise<EntityAdministratorProfileOptionsContract>;
+    review(input: NormalizedPermissionAccessSaveContract, scope: FrontendRequestScope): Promise<NormalizedPermissionChangeReviewContract>;
+    save(input: NormalizedPermissionAccessSaveContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<NormalizedPermissionAccessSaveResultContract>;
+}
+
+/** Caller-localized maintenance wording contains no transport or implementation labels. */
+export interface PermissionAccessMaintenanceLabels {
+    addPerson: string; removePerson: string; search: string; selectPerson: string;
+    group: string; createGroup: string; editGroup: string; deleteGroup: string;
+    name: string; members: string; addMember: string; removeMember: string; cancel: string;
+    selectedEffective: string;
+    acknowledge: string;
+}
+
+/** Retain a removed policy's unsaved values without treating its old comparison as permission to recreate it. */
+export interface PermissionAccessPolicyDraftState {
+    entry: NormalizedPermissionPolicyEntryContract;
+    draft: MetadataDraft<PermissionAccessDraftValues, PermissionAccessDraftSnapshot>;
+    present: boolean;
+}
+
+/** Callers supply their current locale wording; static wire identities and server labels never select a locale. */
+export interface PermissionAccessEditorLabels {
+    policies: string;
+    local: string;
+    yourEffective: string;
+    sourceLimited: string;
+    review: string;
+    save: string;
+    removed: string;
+    discard: string;
+    refresh: string;
+    values: Record<NormalizedPermissionLocalValueContract, string>;
+    audiences: Record<NormalizedPermissionAudienceContract, string>;
+    responsibilities: Record<NormalizedPermissionResponsibilityContract, string>;
+    effective: Record<NormalizedPermissionEffectivePairContract['value'], string>;
+    memberCount(count: number): string;
+}
+
+/** The real prepared caller supplies one admitted projection and its existing command/recovery owner; this creates no endpoint. */
+export interface PermissionAccessEditorProps {
+    snapshot: NormalizedPermissionAccessEditorContract;
+    command: ReturnType<typeof useCommand>;
+    labels: PermissionAccessEditorLabels;
+    /** Additional write/edit barrier; the existing read recovery owner independently admits fresh authority reads. */
+    blocked: boolean;
+    review(input: NormalizedPermissionCellSaveContract, scope: FrontendRequestScope): Promise<NormalizedPermissionChangeReviewContract>;
+    save(input: NormalizedPermissionCellSaveContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<NormalizedPermissionAccessSaveResultContract>;
+    consequences: PermissionConsequencePresentation;
+    remedies?: PermissionItemRemedyOperations;
+    /** Execute an actual fresh read after confirmation or deliberate recovery, bypassing previously started observers. */
+    read(scope: FrontendRequestScope): Promise<NormalizedPermissionAccessEditorContract>;
+    maintenance?: PermissionAccessMaintenanceOperations;
+    maintenanceLabels?: PermissionAccessMaintenanceLabels;
+}
