@@ -17,6 +17,8 @@ servers:
 security:
   - sessionCookie: []
 paths:
+  /access/{resourceType}/{resourceId}:
+    $ref: ./access.yaml#/paths/~1access~1{resourceType}~1{resourceId}
   /events/{eventId}/finance/pools/{poolId}/preview:
     $ref: ./finance.yaml#/paths/~1events~1{eventId}~1finance~1pools~1{poolId}~1preview
   /events/{eventId}/finance/pools/{poolId}/close:
@@ -351,10 +353,14 @@ paths:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1settings
   /events/{eventId}/registration:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1registration
+  /events/{eventId}/registration/review:
+    $ref: ./events.yaml#/paths/~1events~1{eventId}~1registration~1review
   /events/{eventId}/participants:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1participants
   /events/{eventId}/registrations/{registrationId}:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1registrations~1{registrationId}
+  /events/{eventId}/registrations/{registrationId}/dates:
+    $ref: ./events.yaml#/paths/~1events~1{eventId}~1registrations~1{registrationId}~1dates
   /events/{eventId}/links:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1links
   /events/{eventId}/links/{linkId}:
@@ -788,6 +794,12 @@ components:
       $ref: ./events.yaml#/schemas/EventRegistrationInput
     EventRegistrationDates:
       $ref: ./events.yaml#/schemas/EventRegistrationDates
+    EventRegistrationDateBaseline:
+      $ref: ./events.yaml#/schemas/EventRegistrationDateBaseline
+    EventRegistrationReviewCommand:
+      $ref: ./events.yaml#/schemas/EventRegistrationReviewCommand
+    EventRegistrationReviewedInput:
+      $ref: ./events.yaml#/schemas/EventRegistrationReviewedInput
     EventView:
       $ref: ./events.yaml#/schemas/EventView
     EventSettings:
@@ -800,6 +812,12 @@ components:
       $ref: ./events.yaml#/schemas/EventRegistrationLink
     EventRegistrationLinks:
       $ref: ./events.yaml#/schemas/EventRegistrationLinks
+    EventRegistrationLinkStatus:
+      $ref: ./events.yaml#/schemas/EventRegistrationLinkStatus
+    PreparedEventRegistrationLinks:
+      $ref: ./events.yaml#/schemas/PreparedEventRegistrationLinks
+    EventRegistrationLinksResponse:
+      $ref: ./events.yaml#/schemas/EventRegistrationLinksResponse
     EventRegistrationLinkInput:
       $ref: ./events.yaml#/schemas/EventRegistrationLinkInput
     EventThingsToDo:
@@ -882,6 +900,8 @@ components:
       $ref: ./common.yaml#/schemas/ComparisonToken
     FieldComparisonToken:
       $ref: ./common.yaml#/schemas/FieldComparisonToken
+    PermissionOperationBlockedReason:
+      $ref: ./common.yaml#/schemas/PermissionOperationBlockedReason
     NullableUuid:
       $ref: ./common.yaml#/schemas/NullableUuid
     LocaleTag:
@@ -1062,6 +1082,10 @@ components:
       $ref: ./common.yaml#/schemas/NormalizedPermissionResource
     NormalizedPermissionAssociationBaseline:
       $ref: ./common.yaml#/schemas/NormalizedPermissionAssociationBaseline
+    NormalizedPermissionEventConnectionInventoryQuery:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionEventConnectionInventoryQuery
+    NormalizedPermissionEventConnectionInventory:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionEventConnectionInventory
     NormalizedPermissionAssociationChange:
       $ref: ./common.yaml#/schemas/NormalizedPermissionAssociationChange
     NormalizedPermissionAssociationResult:
@@ -1080,6 +1104,18 @@ components:
       $ref: ./common.yaml#/schemas/NormalizedPermissionEffectivePair
     NormalizedPermissionAccessEditor:
       $ref: ./common.yaml#/schemas/NormalizedPermissionAccessEditor
+    NormalizedPermissionAccessSelection:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAccessSelection
+    NormalizedPermissionAccessRead:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAccessRead
+    NormalizedPermissionAccessCandidateSearch:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAccessCandidateSearch
+    NormalizedPermissionAccessReviewInput:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAccessReviewInput
+    NormalizedPermissionAccessReviewOutput:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAccessReviewOutput
+    NormalizedPermissionAccessConfirmation:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAccessConfirmation
     NormalizedPermissionPolicyMutation:
       $ref: ./common.yaml#/schemas/NormalizedPermissionPolicyMutation
     NormalizedPermissionCellSave:
@@ -1204,6 +1240,16 @@ components:
       $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewContributionContent
     NormalizedPermissionOwnContributions:
       $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnContributions
+    NormalizedPermissionContributionRecord:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionContributionRecord
+    NormalizedPermissionOwnContributionQuery:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnContributionQuery
+    NormalizedPermissionOwnContributionCursor:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnContributionCursor
+    NormalizedPermissionOwnContributionPage:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnContributionPage
+    NormalizedPermissionParticipantContributions:
+      $ref: ./permission-review.yaml#/schemas/NormalizedPermissionParticipantContributions
     NormalizedPermissionOwnInvoiceProofReference:
       $ref: ./permission-review.yaml#/schemas/NormalizedPermissionOwnInvoiceProofReference
     NormalizedPermissionReviewItemRemedy:

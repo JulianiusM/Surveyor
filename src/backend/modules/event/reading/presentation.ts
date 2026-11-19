@@ -16,10 +16,22 @@ import type {
     EventViewContract,
     NormalizedEventDuplicateContract,
 } from '../../../../types/shared/ApiSchemas';
-import type {EventOrdinaryFacts, EventViewContent, EventViewAppearance, EventViewActions, EventParticipantsViewSource} from '../../../../types/server/EventTypes';
+import type {EventInformationCapabilityCheck, EventOrdinaryFacts, EventViewContent, EventViewAppearance, EventViewActions, EventParticipantsViewSource} from '../../../../types/server/EventTypes';
+import type {PermissionEventInformationSource} from '../../../../types/server/PermissionTypes';
 
 import type {EventRegistration} from '../../database/entities/event/EventRegistration';
 import type {Event} from '../../database/entities/event/Event';
+
+/** Select the independent information families for this already admitted Event read. */
+export function eventInformationAccess(allows: EventInformationCapabilityCheck): PermissionEventInformationSource['access'] {
+    return {participants: allows('participants.read'), attendance: allows('event.attendance.read'),
+        contacts: allows('event.contacts.read'), dietary: allows('event.dietary.read'), description: allows('description.read')};
+}
+
+/** An admitted roster or any complete contextual information family supplies its names. */
+export function hasCompleteEventPeopleAccess(access: PermissionEventInformationSource['access']): boolean {
+    return access.participants || access.attendance || access.contacts || access.dietary;
+}
 
 /**
  * Select only the supplied admitted Event picker option's declared wire fields.
@@ -126,6 +138,8 @@ export function presentEventView(content: EventViewContent, appearance: EventVie
         isFull: content.isFull, registration: content.registration, ...appearance,
         ...(content.information !== undefined ? {information: {...content.information}} : {}),
         ...(content.hasInvoicePools !== undefined ? {hasInvoicePools: content.hasInvoicePools} : {}),
+        ...(content.ownCancellationClosed ? {ownCancellationClosed: content.ownCancellationClosed} : {}),
+        ...(actions?.participationActions ? {participationActions: actions.participationActions} : {}),
         ...(actions?.capabilities ? {capabilities: actions.capabilities} : {})};
 }
 

@@ -3,6 +3,23 @@
 # Shared metadata/admission shapes reference common.yaml; finite Activity choices also generate persisted vocabularies.
 # Server feature operations retain authorization, containment, calculation, stale-input and transaction decisions.
 schemas:
+  ActivityBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      selfAssign: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      addSlot: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+  ActivitySlotBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      remove: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editTitle: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editDescription: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editCapacity: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editMeta: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
   ActivityCreateContext:
     "$ref": "./common.yaml#/schemas/EntityCreationContext"
   ActivityCreateEntry:
@@ -327,6 +344,8 @@ schemas:
         description: Distinct omitted Profiles in this actual slot roster after permitted own and slot-owner rows.
       editToken:
         type: "string"
+      blockedActions:
+        $ref: '#/schemas/ActivitySlotBlockedActions'
       capabilities:
         type: "object"
         additionalProperties: false
@@ -499,6 +518,10 @@ schemas:
         const: "activity"
       id:
         "$ref": "./common.yaml#/schemas/Uuid"
+      preparedAccess:
+        type: boolean
+        const: true
+        description: The current controlled Profile qualifies for the prepared Access Settings drawer.
       title:
         type: "string"
       description:
@@ -533,6 +556,8 @@ schemas:
         $ref: "#/schemas/ActivityAssignmentMode"
       canSelfAssign:
         type: "boolean"
+      blockedActions:
+        $ref: '#/schemas/ActivityBlockedActions'
       allowOverfillAfterFull:
         type: "boolean"
       bindingDeadline:
@@ -751,6 +776,7 @@ schemas:
           linkEvent: {type: boolean}
           managePermissions: {type: boolean}
           duplicate: {type: boolean}
+          duplicateRequiresAccount: {type: boolean, const: true}
           remove: {type: boolean}
           archive: {type: boolean}
           restore: {type: boolean}

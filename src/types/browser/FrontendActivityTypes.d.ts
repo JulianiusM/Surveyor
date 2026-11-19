@@ -167,7 +167,7 @@ assign: [slot: ActivitySlotViewContract, assigned: boolean, role?: string]; remo
 /**
  * Identify the Activity Settings dialog's plan/title and optional independently admitted metadata availability.
  */
-export type ActivitySettingsProps = {planId: string; planTitle?: string; metadataAvailable?: boolean};
+export type ActivitySettingsProps = {planId: string; planTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean};
 
 /**
  * Supply the selected day, optional admitted slot/role options and current creation/disabled state to a slot draft.

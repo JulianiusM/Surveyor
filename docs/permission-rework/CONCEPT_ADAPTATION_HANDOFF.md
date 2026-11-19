@@ -16,8 +16,8 @@ next-review: returned-concept-reconciliation-and-approved-foundation-implementat
 **Required fields, 6 November 2026:** apply the maintainer's explicit required-field instruction to the four
 canonical/compiled fields on each policy row and the personal policy's Profile subject. Empty policies already
 have empty canonical cells and zero-length vectors, written atomically; they require no NULL placeholder state.
-The required subject foreign key cascades a physical Profile row removal. The application detaches login control
-and retains the Profile and its policy. Keep raw transport/projection NULLs and failure checks: outer joins
+The required subject foreign key references the retained Profile. The application detaches login control
+and preserves the Profile and its policy. Keep raw transport/projection NULLs and failure checks: outer joins
 and bounded SQL deliberately use them. Shared legacy bases, optional attribution and malformed legacy conversion
 evidence retain their separate contracts. Independent/root model review precedes this constraint correction and
 recreation of the same unpublished migration; no additional staged or installed conversion is introduced.
@@ -85,15 +85,16 @@ owns execution order. Consult source inventories by affected responsibility rath
 The original audited archive remains unchanged: `Surveyor_Handover_Audited_2026_10_27.zip`, 49,103,069 bytes,
 SHA-256 `7a2a8aa524d4e163d88473564b7f0b01ccb56f1d84d32530ce2c0e4cc580a5a4`.
 Its original location is `C:/Users/jmal/Downloads/Surveyor_Handover_Audited_2026_10_27.zip`; that machine path is not
-a portable dependency. The handoff includes exact frozen concept/decision inputs under `concept-input/`:
+a portable dependency. The handoff includes local historical concept and decision copies under `concept-input/`.
+The maintainer directed redaction of RF01 passages from those copies on 19 November 2026.
 
-| Original archive member | SHA-256 | Portable input |
+| Original archive member | Original member SHA-256 | Redacted portable input |
 |---|---|---|
-| `Surveyor_Permission_Handover/SURVEYOR_PERMISSION_CONCEPT.md` | `3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8` | [Original concept](concept-input/SURVEYOR_PERMISSION_CONCEPT_2026_10_27.txt) |
-| `Surveyor_Permission_Handover/DECISIONS.json` | `c662297e07cc8b5f63792303d391995452257e0e1fab00e47dffee9ffa7db1f3` | [Original decisions](concept-input/DECISIONS_2026_10_27.json) |
+| `Surveyor_Permission_Handover/SURVEYOR_PERMISSION_CONCEPT.md` | `3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8` | [Concept copy](concept-input/SURVEYOR_PERMISSION_CONCEPT_2026_10_27.txt) |
+| `Surveyor_Permission_Handover/DECISIONS.json` | `c662297e07cc8b5f63792303d391995452257e0e1fab00e47dffee9ffa7db1f3` | [Decision copy](concept-input/DECISIONS_2026_10_27.json) |
 
-[The input manifest](concept-input/MANIFEST.json) identifies exact source bytes. These are immutable inputs, not
-new current authorities. The later explicit maintainer decisions in authorization and this handoff govern their
+[The input manifest](concept-input/MANIFEST.json) records separate checksums for archived members and local copies.
+The later explicit maintainer decisions in authorization and this handoff govern their
 actual scope. The new synthesis preserves the original source notation and identifies archive-relative recovery
 paths; those archived sources are evidence, not missing local production dependencies. If a separately maintained concept has changed, reconcile its
 actual identity before editing; do not overwrite an unknown version or manufacture a replacement audited ZIP.
@@ -251,7 +252,7 @@ for the exact captured actor and context, with the explicitly accepted short eve
 
 Keep fresh on the existing held manager: mutation authorization, before/proposed policy comparisons, Group
 maintenance and roster qualification, association changes, creation/Duplicate checks, link issuer/grant/claim/
-budget checks, asynchronous persistence authorization and access-change/consequence/notice assessments.
+budget checks, asynchronous persistence authorization, access-change assessment and notice eligibility.
 Credential delivery such as authorized link Copy is a current secret operation even when transported by GET.
 Draft/local-policy previews, editor projections, local/upstream policy explanations and protected identity/roster
 inspection keep their separately qualified fresh
@@ -306,7 +307,7 @@ Use section titles as stable anchors; line numbers describe the frozen 749-line 
 | Part I sections 7–9, around lines 141–175, 190 and 220–222 | State fresh inspection/roster/issuer/credential/grant checks; replace personal-Deny row wording; preserve qualifications and unresolved external P8 boundary. |
 | Part I section 10, around lines 226–234 | Define inline authority/projection split, no separate payload/header, no cell tracking, row-only automatic TypeORM timestamps, unsigned SQL words/layout, writer-only compilation, immutable/coherent getter, TTL/settings/bypasses, query ordering and migration scope. |
 | Part I section 11, around lines 240–244 | Apply existing approved current-value comparison scopes, current locked delta merge and atomic canonical/compiled commit; no timestamps/counters as conflict history. |
-| Part I section 13, around lines 281–289 | Preserve fresh complete before/after consequence/notice evidence and existing prerequisites; no read ledger. |
+| Part I section 13, around lines 281–289 | Preserve fresh consequence evidence for the original access-change review. Use the approved notice scope. No read ledger. |
 | Part I section 14, around lines 295–299 | Cover actual consumer/writer adoption and measured cold/warm/query/memory acceptance, preserving phase/module ownership. |
 | Part II section 2.1, around line 345; section 11 owner matrix, around line 715 | Replace normalized-cell implementation wording consistently; retain finite/common semantic validity and feature/DBAL/domain ownership. |
 

@@ -2102,7 +2102,7 @@ existing image/PDF validation and size limit when provided. The optional `regist
 who paid. Leave it absent for the existing shared-expense default; selecting it must not create pool membership.
 Validate the selected registration's event and pool eligibility inside the named invoice operation under the service's
 pool-root lock. Persist APPROVED with the selected registration or null, independently recording `recordedByProfile`
-and a `recordedByName` snapshot. Profile deletion sets the audit relation to null while keeping the name snapshot.
+and a `recordedByName` snapshot. Detaching Profile control preserves both the audit relation and the saved name.
 Participant submissions keep their registration and required-proof contract. Organizer creation remains available in
 all pool states and sends no creation email.
 

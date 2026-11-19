@@ -29,7 +29,7 @@ export function isOrganizerInvoice(invoice: Pick<EventInvoice, 'registrationId' 
     | 'recordedByProfileId' | 'recordedByProfile'>): boolean {
 
     // Optional participant attribution must not turn an organizer's optional proof or recorder audit
-    // into participant-submission behavior. The saved name still proves origin after profile deletion.
+    // into participant-submission behavior. The saved name retains attribution independently of account control.
     return invoice.registrationId == null || !!(invoice.recordedByName || invoice.recordedByProfileId || invoice.recordedByProfile);
 }
 

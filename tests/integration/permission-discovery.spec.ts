@@ -342,7 +342,19 @@ describe('staged normalized overview discovery',
                 && !Object.hasOwn(item, 'inheritedArchived') && !Object.hasOwn(item, 'archived'))).toBe(true);
             expect(JSON.stringify(ordinaryRegion)).not.toContain(event.resourceId);
 
+            // Only the private parent's lifecycle changes. Independently readable children must retain their placement and counts.
+            await getRootRepository(AppDataSource.manager, 'event').update(event.resourceId, {archivedAt: new Date()});
+            const [privateArchiveMain, privateArchiveHidden] = await readPermissionOverviewViews({session,
+                queries: [navigation(), navigation({region: 'hidden'})]});
+            expect(privateArchiveMain).toMatchObject({totalEntities: 2, hiddenEntities: 0, totalCards: 2});
+            expect(privateArchiveMain!.items.map(item => item.id).sort()).toEqual([first.resourceId, second.resourceId].sort());
+            expect(privateArchiveHidden).toMatchObject({totalCards: 0, items: []});
+
+            // Once the parent becomes readable, the ordinary inherited placement is visible again.
             await personal(event, reader, [reading]);
+            const [readableArchive] = await readPermissionOverviewViews({session, queries: [navigation({region: 'hidden'})]});
+            expect(readableArchive).toMatchObject({hiddenEntities: 3, totalCards: 1});
+            await getRootRepository(AppDataSource.manager, 'event').update(event.resourceId, {archivedAt: null});
 
             // Read the independently admitted Event as the single representative of its two eligible children.
             const [grouped] = await readPermissionOverview({session, queries: [navigation()]});
@@ -357,6 +369,78 @@ describe('staged normalized overview discovery',
             expect(children.items.every(item => item.eventContext?.title === 'Private Event title')).toBe(true);
             expect(children.items.every(item => !Object.hasOwn(item, 'description'))).toBe(true);
         }), 10_000);
+
+        /**
+         * Show Access-only navigation for a genuine Group manager without ordinary Read. A Group without
+         * management qualifies for neither this entry nor an ordinary card. Ordinary search and counts
+         * must remain independent, and the title-only entry supplies no other saved content.
+         */
+        it('prepares bounded Access-only Overview entries without widening ordinary cards', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const manager = await persistIntegrationProfile();
+            const managementOnly = await root(owner, 'Qualified permission manager');
+            const ordinary = await root(owner, 'Ordinary content');
+            const unqualified = await root(owner, 'Empty group');
+            const sharing = {...description, responsibility: 'share', value: 'allow'} as const;
+            await group(managementOnly, manager, [sharing]);
+            await group(ordinary, manager, [reading, sharing]);
+            await group(unqualified, manager, []);
+            const session = actor(manager);
+
+            // The ordinary result contains only the readable card. The Access panel has the exact manager candidate.
+            const [overview] = await readPermissionOverviewViews({session, queries: [navigation()]});
+            expect(contractValidator('OverviewRegion')(overview)).toBe(true);
+            expect(overview).toMatchObject({totalEntities: 1, totalCards: 1,
+                accessPagination: {page: 1, hasPrevious: false, hasNext: false},
+                accessEntries: [{resource: managementOnly, title: 'Qualified permission manager'}]});
+            expect(overview!.items.map(item => item.id)).toEqual([ordinary.resourceId]);
+            expect(JSON.stringify(overview)).not.toContain(unqualified.resourceId);
+
+            // Unreadable descriptions do not grant a search hit in either result.
+            const [hiddenSearch] = await readPermissionOverviewViews({session, queries: [navigation({q: 'concealed-needle'})]});
+            expect(hiddenSearch).toMatchObject({totalCards: 0, accessEntries: []});
+        }));
+
+        /**
+         * Traverse repeated titles on an independent bounded Access pager. A literal exact-title search
+         * cannot separate these fixtures. Public ordinary Read and a named management Deny exclude
+         * their respective control roots before the Access page offset and one-row lookahead.
+         */
+        it('pages Access-only entries across duplicate titles without counting ordinary or denied roots', withIntegrationDatabaseFixture(async () => {
+            const owner = await persistIntegrationProfile();
+            const manager = await persistIntegrationProfile();
+            const title = 'An identical title';
+            const eligible = Array.from({length: 26}, () => randomUUID()).sort();
+            const denied = randomUUID();
+            const publicRoot = randomUUID();
+
+            // Batch fixture writes retain real personal policies, public audience Read and stable physical rows.
+            await getRootRepository(AppDataSource.manager, 'packing').insert([...eligible, denied, publicRoot]
+                .map(id => ({id, title, owner: {id: owner.id}})));
+            const share = {capability: 'resource.read', responsibility: 'share'} as const;
+            await AppDataSource.getRepository(PermissionPersonalPolicy).insert([...eligible, denied, publicRoot].map(resourceId => ({
+                resourceType: 'packing', resourceId, profile: {id: manager.id},
+                policyData: inlinePolicyData('packing', [{...share, value: resourceId === denied ? 'deny' : 'allow'}]),
+            })));
+            await AppDataSource.getRepository(PermissionAudiencePolicy).insert({resourceType: 'packing', resourceId: publicRoot,
+                audience: 'everyone', policyData: inlinePolicyData('packing', [reading])});
+
+            // Ordinary cards independently clamp at one page. Access changes only its own offset, entries and navigation facts.
+            const session = actor(manager);
+            const queries = [navigation({type: 'packing', q: title})];
+            const [first] = await readPermissionOverviewViews({session, queries});
+            const [second] = await readPermissionOverviewViews({session, queries, accessPage: 2});
+            expect(contractValidator('OverviewRegion')(first)).toBe(true);
+            expect(contractValidator('OverviewRegion')(second)).toBe(true);
+            expect(first).toMatchObject({page: 1, totalEntities: 1, totalCards: 1, hasNext: false,
+                accessPagination: {page: 1, hasPrevious: false, hasNext: true}});
+            expect(second).toMatchObject({page: 1, totalEntities: 1, totalCards: 1, hasNext: false,
+                accessPagination: {page: 2, hasPrevious: true, hasNext: false}});
+            expect(first!.items.map(item => item.id)).toEqual([publicRoot]);
+            expect(second!.items).toEqual(first!.items);
+            expect(first!.accessEntries!.map(entry => entry.resource.resourceId)).toEqual(eligible.slice(0, 24));
+            expect(second!.accessEntries!.map(entry => entry.resource.resourceId)).toEqual(eligible.slice(24));
+        }));
 
         /**
          * Register the actual reader for an Event and persist that Profile's HIDDEN preference before any participant Read exists.

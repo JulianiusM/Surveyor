@@ -104,6 +104,9 @@ import type {MessageKey} from '../../types/shared/LocalizationTypes';
 import {ApiProblem} from '../modules/api/errors';
 import {captureApiSessionAdmission} from '../modules/api/session';
 import {reviewPermissionProfileTransfer, saveReviewedPermissionProfileTransfer} from '../modules/permissions/review/transfer';
+import {preparePermissionAccountDeletionConfirmation, preparePermissionProfileDeactivationConfirmation,
+    reviewPermissionAccountDeletion, reviewPermissionProfileDeactivation} from '../modules/permissions/review/controlRemoval';
+import type {IdentityReviewFence, ProfileDeactivationExecution, ProfileRemovalReviewAction} from '../../types/server/IdentityTypes';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {buildGuestLink} from '../modules/lib/util';
 import {uuidKey} from '../../common/lib/uuid';
@@ -918,7 +921,7 @@ async function settleIdentityDelivery(receipt: PreparedIdentityEmail): Promise<b
  */
 async function commitIdentityCompletion<Result>(req: Request, context: string | null,
     prepare: IdentityCompletionPreparation<Result>,
-    persistSessionState: boolean, superseded?: IdentityCompletionFallback<Result>): Promise<IdentityCompletionReceipt<Result>> {
+    persistSessionState: boolean, superseded?: IdentityCompletionFallback<Result>, reviewFence?: IdentityReviewFence): Promise<IdentityCompletionReceipt<Result>> {
     const sessionId = req.sessionID;
 
     /** Feedback may be omitted, but its old request must never autosave over a newer identity. */
@@ -932,6 +935,9 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
 
     /** Keep every prepared write and optional completion session on the locked connection. */
     async function prepareLocked(manager: EntityManager, lockedSession: Session | null) {
+
+        // Prepared account review holds the same owner fence before opening the consistent view.
+        if (reviewFence && lockedSession) await reviewFence(manager);
 
         // The library remains the owner of expiry, destroyed-row and JSON
         // semantics. Recognized sessions must retain their captured authority;
@@ -970,7 +976,7 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
 
     // Serialization, SQL and ambiguous commit errors propagate unchanged. Only
     // an actually completed transaction may acknowledge registration success.
-    return userService.withIdentitySessionTransaction(sessionId, prepareLocked);
+    return userService.withIdentitySessionTransaction(sessionId, prepareLocked, !!reviewFence);
 }
 
 /**
@@ -1305,11 +1311,31 @@ async function completeProfileTransfer<Result>(req: Request, execute: ProfileTra
 export async function deactivateIdentityProfile(req: Request, body: ProfileDeactivationInputContract):
     Promise<ProfileWorkflowCompletionContract> {
     requireProfileWorkflow(req.apiActor!, true);
+    return completeProfileDeactivation(req, () => deactivateProfile(body, req.session, 'facts'));
+}
+
+/** Preview the exact selected Profile's guarded deactivation for the prepared workflow. */
+export function reviewPreparedIdentityProfileDeactivation(req: Request, body: ProfileDeactivationInputContract, locale?: string):
+    Promise<NormalizedPermissionChangeReviewContract> {
+    requireProfileWorkflow(req.apiActor!, true);
+    return reviewPermissionProfileDeactivation(body, captureApiSessionAdmission(req), locale);
+}
+
+/** Bind confirmed consequences before detachment, retaining the original separate Session completion. */
+export function deactivatePreparedIdentityProfile(req: Request, body: ProfileDeactivationInputContract,
+    acknowledgement: NormalizedPermissionReviewAcknowledgementContract, locale?: string): Promise<ProfileWorkflowCompletionContract> {
+    requireProfileWorkflow(req.apiActor!, true);
+    const review = preparePermissionProfileDeactivationConfirmation(body, captureApiSessionAdmission(req), acknowledgement, locale);
+    return completeProfileDeactivation(req, () => identityDeactivateProfile({name: body.name}, req.session, review));
+}
+
+/** Complete either admitted detach using the existing postcommit selection and delivery behavior. */
+async function completeProfileDeactivation(req: Request, detach: ProfileDeactivationExecution): Promise<ProfileWorkflowCompletionContract> {
     try {
 
         // Confirmation validation is the shared operation's first step. Its
         // existing separate deactivation and selection commits remain unchanged.
-        const cleanup = await deactivateProfile(body, req.session, 'facts');
+        const cleanup = await detach();
         if (cleanup === 'account-deleted') {
 
             // The final User no longer exists. Retain the detached Profile and
@@ -1345,6 +1371,28 @@ export function deleteIdentityAccount<Result>(req: Request, body: AccountDeletio
 export async function deleteIdentityAccount<Result>(req: Request, body: AccountDeletionInputContract,
     prepareResult?: ProfileWorkflowPreparation<Result>): Promise<Result | ProfileWorkflowCompletionContract> {
     requireProfileWorkflow(req.apiActor!, false);
+    return completeIdentityAccountDeletion(req, body, prepareResult);
+}
+
+/** Preview deletion through the account's real owner and exact current controlled Profile roster. */
+export function reviewPreparedIdentityAccountDeletion(req: Request, body: AccountDeletionInputContract, locale?: string):
+    Promise<NormalizedPermissionChangeReviewContract> {
+    requireProfileWorkflow(req.apiActor!, false);
+    return reviewPermissionAccountDeletion(body, captureApiSessionAdmission(req), locale);
+}
+
+/** Confirm the prepared deletion before handing completion to the existing identity operation. */
+export function deletePreparedIdentityAccount<Result>(req: Request, body: AccountDeletionInputContract,
+    acknowledgement: NormalizedPermissionReviewAcknowledgementContract, prepareResult: ProfileWorkflowPreparation<Result>,
+    locale?: string): Promise<Result> {
+    requireProfileWorkflow(req.apiActor!, false);
+    const confirm = preparePermissionAccountDeletionConfirmation(body, captureApiSessionAdmission(req), acknowledgement, locale);
+    return completeIdentityAccountDeletion(req, {username: body.username}, prepareResult, confirm) as Promise<Result>;
+}
+
+/** Coordinate original account and Session writes, current optional review, and external delivery after commit. */
+async function completeIdentityAccountDeletion<Result>(req: Request, body: AccountDeletionInputContract,
+    prepareResult?: ProfileWorkflowPreparation<Result>, confirm?: ProfileRemovalReviewAction<void>): Promise<Result | ProfileWorkflowCompletionContract> {
     try {
 
         /** Actual adapters only validate/serialize this scalar receipt; they do
@@ -1360,7 +1408,7 @@ export async function deleteIdentityAccount<Result>(req: Request, body: AccountD
             // Fresh stored tokens choose external delivery only. They never bypass
             // deletion confirmation or select another account/profile to remove.
             const providerEvidence = session.tokens ? {idTokenHint: session.tokens.id_token} : null;
-            const emails = await prepareAccountDeletion(body, session, manager);
+            const emails = await prepareAccountDeletion(body, session, manager, confirm);
             await oidc.logoutLocal(session);
             const completion = profileWorkflowCompletion(req, '/', 'profile.accountDeleted', null, session);
             const result = await prepareCompletion(completion);
@@ -1374,7 +1422,16 @@ export async function deleteIdentityAccount<Result>(req: Request, body: AccountD
                 notice: {kind: 'info', messageKey: 'profile.accountDeletedDeliveryUnconfirmed'}}) : result;
             return {result, completion, providerWarning, deliveryWarning, emails, providerEvidence};
         }
-        const committed = await commitIdentityCompletion(req, req.apiActor!.context, prepareDeletion, true);
+
+        /** Retain the original Account/Guest row before opening the prepared consistent permission view. */
+        async function lockReviewOwner(manager: EntityManager): Promise<void> {
+            const auth = req.session.auth;
+            if (!await userService.lockIdentityOwner({userId: auth?.user?.id, guestId: auth?.guest?.id}, manager)) {
+                throw new ApiProblem('AUTH_REQUIRED');
+            }
+        }
+        const committed = await commitIdentityCompletion(req, req.apiActor!.context, prepareDeletion, true, undefined,
+            confirm ? lockReviewOwner : undefined);
         req.session = committed.session;
         const delivered = await deliverPreparedIdentityEmails(committed.result.emails);
         if (!committed.result.providerEvidence) return committed.result.result;

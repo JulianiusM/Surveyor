@@ -162,22 +162,23 @@ Exact H `history/05_previous/APPROVAL_REQUESTS_AS_PRESENTED.md`, line 59, histor
 
 The same line assigns self-initiated changes to their confirmation/result. Member: 15,002 bytes; SHA-256
 `39ae14e748b6ac8830a8aed05628825bf85e24911426bc3efb22c409fc10b9da`.
-This historical proposal was not itself approved there. Later RF01/PN01 govern its current conditional scope;
-the old actor/resource snapshots and until-dismissal retention are not revived.
+The quoted historical proposal had no approval there. Later RF01/PN01 govern present notice scope and exclude
+the old actor/resource snapshots and until-dismissal retention.
 
 Exact H `history/32_previous/reviews/NEXT_SHARED_REVIEW_SCOPE.md`, line 106:
 
-> A broad audience change affects potential future visitors as well as current known Profiles; the system has no approved per-resource read history or permission-link claimant ledger. Complete contribution assessment is not authority to create such a ledger or notify every possible audience member. The existing known source relationships and exact affected subjects can ground concrete recipients, but choosing which changes and Profiles generate a notice must be explained if the old broad phrase is refined.
+A broad audience change affects potential future visitors and current known Profiles. The historical evidence
+provides no per-resource visit ledger or permission-link claimant ledger. Existing source relationships and
+actual effects can establish individual recipients.
 
 Member: 25,742 bytes; SHA-256 `318f405b29bb82cf94169c6dbbd77af204f32a72d11289106bac0a2a5bef8fc8`.
 This is historical scope analysis, not a later new approval; it explains the absent tracking authority.
 
-V U016 line 171 conditionally approves RF01 under the stringent privacy condition; V U017 line 181 approves PN01.
-B-P line 25 supplies the attributed reduced scope. C I §13, lines 289–291, makes the operative distinction explicit:
-generic minimal notice, no historical actor/title snapshot, justified finite lifetime and appropriate deletion on
-dismissal, expiry, erasure or controller change. Purpose/basis/any actual sensitive-data condition/minimization/security/
-rights handling must be established for the actual processing. The synthesis chooses no numeric duration and
-prohibits notice-specific discovery/storage/sending when its prerequisites are absent. RF02 remains rejected.
+The RF01 passage of V U016 line 171 is redacted by maintainer direction dated 19 November 2026. V U017 line 181
+approves PN01. B-P line 25 supplies its attributed reduced scope, also recorded in C I §13: a minimal generic
+notice without historical actor/title snapshots, a finite lifetime and deletion on dismissal, expiry, erasure or
+controller change. The historical synthesis chose no numeric duration. The current default and notice enablement
+scope are recorded in [authorization](AUTHORIZATION.md). RF02 remains rejected.
 
 **Correction:** cover known affected noncontributors as well as contributors; do not equate lack of contribution
 or visit evidence with never having interacted. Use actual known source relationships and exact affected subjects
@@ -187,8 +188,8 @@ The new current-task D3 requirement remains part of the target, not a reason to 
 
 Withdraw the proposed Profile×resource interest ledger, first successful detail-GET write, indefinite active-interest
 lifetime, 30-day notice duration, proposed anonymous tracking scheme, blanket automatic Read-loss trigger and
-invented regrant/cleanup architecture. They are not recorded approvals. Finite lifecycle implementation and the actual
-RF01 assessment belong in the future notice work, without removing the feature or treating generic wording as proof.
+invented regrant/cleanup architecture. They are not recorded approvals. Preserve the notice requirement and finite
+lifecycle in the future work.
 The user's “Better” for R4 does not select those unapproved details.
 
 ## Original 50-key dormant draft classification

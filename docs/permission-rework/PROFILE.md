@@ -4,15 +4,64 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-17
+last-verified: 2026-11-19
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current UUID and permission improvement boundaries; remaining performance objectives and permission-phase authority retained
+verification-scope: current Event permission preparation and Personal notification scope; remaining performance and conversion authority
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
 ## Current authorized work
+
+The [verified legacy orphan cleanup amendment](AUTHORIZATION.md#operative-amendment-verified-legacy-orphan-cleanup--2026-11-19)
+defines O1's exception to original-row retention. With writers stopped, cleanup applies only to rows in the two
+legacy permission tables whose supported typed target is proved absent. Registered and installed migration work
+and activation retain separate authority.
+
+The [fixed conversion rules](AUTHORIZATION.md#operative-amendment-fixed-permission-conversion-rules--2026-11-19)
+preserve D03 and resolve the approved Event, optional inheritance, and item-only dispositions. A missing
+object receives no target row. Exact continuation and original data retention outside O1 apply.
+
+The [Public conversion correction](AUTHORIZATION.md#operative-correction-public-conversion-and-temporary-finance--2026-11-19)
+applies the approved Profile mapping to both old Public and broad Guest. Everyone stays Inherit. Temporary
+Finance uses Event Read and Configure Event. Any identified conversion gap is evaluated within its mapped scope.
+
+The [command prerequisites amendment](AUTHORIZATION.md#operative-amendment-separate-command-prerequisites--2026-11-19)
+governs the prepared command audit, shared permission evaluation and disabled actions. Apply an identity
+or relationship prerequisite only where the command needs it. Conversion and live activation remain separate.
+
+The [shared Access and temporary Finance amendment](AUTHORIZATION.md#operative-amendment-shared-access-and-temporary-finance--2026-11-19)
+authorizes the current prepared Access transport and existing organizer Finance under Configure Event. Keep direct
+Event metadata Save. Capacity preview and separate connection inventory remain with the Event redesign.
+
+The [conversion dispositions and current Event hosts amendment](AUTHORIZATION.md#operative-amendment-conversion-dispositions-and-current-event-hosts--2026-11-19)
+governs CV1–CV5, prepared organizer Finance GET, retained Event Finance deletion, and deferral of both Event
+link choices. Profile removal means control detachment. RF01 reuses the common owners across applicable entity
+types. Existing measurements suffice for this phase. Use narrowly scoped verification and reuse its existing cases.
+
+The [Event preparation and Personal change amendment](AUTHORIZATION.md#operative-amendment-event-preparation-and-personal-change-notifications--2026-11-19)
+governs the current Event caller bindings, approved same-source conversion rules and the interim organizer Finance
+gate. It replaces the earlier RF01 notice designs with email for actual Personal policy changes and inline guidance
+for a current own commitment on an ordinarily unreadable resource. Existing source actions remain guarded.
+Unresolved conversion choices, permanent Finance authorization, live adoption and further broad execution retain
+their separate authority.
+
+The [Event permission readiness and RF01 restart amendment](AUTHORIZATION.md#operative-amendment-event-permission-readiness-and-rf01-restart--2026-11-19)
+directs current Event permission wiring, keeps future Event operations with their owners, and requires a
+decision for each conversion gap. The amendment owns the exact PF1 and VF1 scopes.
+
+The [Event v054 and contribution amendment](AUTHORIZATION.md#operative-amendment-contribution-hosts-event-permission-v054-and-commitment-notifications--2026-11-19)
+selects the Event permission design, the prepared contribution hosts and a serving-path performance case.
+
+The [current ordinary-access and audience amendment](AUTHORIZATION.md#operative-amendment-common-ordinary-access-and-audience-review--2026-11-19)
+governs common prepared entity admission and scoped confirmation. Separate authorization
+still governs conversion, live adoption and additional broad execution.
+
+The [current reconciliation amendment](AUTHORIZATION.md#operative-amendment-implement-the-current-reconciliation-and-establish-rf01-proposal--2026-11-18)
+authorizes reviewed implementation through cutover preparation. R1 is the single
+comparable run on the audited source. Invocation failures before the workload starts do not consume it.
+Separate decisions still govern material production adoption and installed operations.
 
 The [reconciliation implementation amendment](AUTHORIZATION.md#operative-amendment-implement-the-p0p5-reconciliation-plan--2026-11-17)
 owns the current concrete P6–P9 implementation, P10 code preparation and applicable P11 verification scope, with
@@ -169,8 +218,9 @@ the final answer without repeating the whole saved plan. Every outstanding quest
 the final answer, with individual required explanations and independent/root review under the general policies.
 A genuine concept conflict is not resolved by directory order, a newer phrase, a passing check or silence.
 
-P10 must preserve needed values, original identity/lineage and recoverable source facts before legacy retirement;
-refuse unrepresentable or destructive transitions. Never reset installed/shared databases, rewrite applied records,
+P10 must preserve needed values, original identity/lineage and recoverable source facts before legacy retirement.
+Refuse unresolved transitions and destructive changes outside the approved scope. Never reset installed/shared
+databases, rewrite applied records,
 discard unknown/item evidence, restore an old backup over later writes or deploy under this task. Later activation,
 P11 guide publication and profile retirement require their actual scoped authority. Classify unique material before
 any approved retirement; this task does not retire the profile or create a documentation delivery gate.

@@ -620,8 +620,12 @@ function capturePermissionQuery(input: PermissionQuerySelection | readonly Permi
         assertPermissionRecipient(selection.recipient);
         assertPermissionPairs(selection.resourceType, selection.requiredPairs);
         if (!selection.requiredPairs.length || selection.resourceType !== type) throw new TypeError('Permission query selections require pairs on one root kind');
+        if (selection.match !== undefined && selection.match !== 'all' && selection.match !== 'any') {
+            throw new TypeError('Unknown permission query match');
+        }
     }
     const selections = requested.map(selection => ({resourceType: selection.resourceType, context: selection.context,
+        match: selection.match,
         recipient: capturePermissionRecipient(selection.recipient),
         requiredPairs: selection.requiredPairs.map(pair => ({capability: pair.capability, responsibility: pair.responsibility}))}));
     return {selections, candidates: createPermissionQuery(type, scope)};

@@ -18,10 +18,12 @@ import type {BasicEntityMetadataPatchContract, EventMetadataContract, MutationRe
 import type {EntityType} from '../shared/UtilityTypes';
 import type {ArchiveTarget, ArchivePresentation} from './ArchiveTypes';
 import type {EntityManager} from 'typeorm';
+import type {Request} from 'express';
 
 import type {EntityAdministratorReviewOrder, SessionLike} from './PermissionTypes';
 
 import type {ApiOperationId} from '../shared/ApiTypes';
+import type {ApiActor, ApiSessionAdmissionEvidence} from './ApiServerTypes';
 
 import type {BaseEntity} from '../../backend/modules/database/entities/abstract/resources';
 import type {BaseEntityItem} from '../../backend/modules/database/entities/abstract/tracking';
@@ -64,6 +66,7 @@ export interface EntityPropertyPresentation {
     canLinkEvent: boolean;
     canEditHeader: boolean;
     canDuplicate: boolean;
+    duplicateRequiresAccount?: true;
     canDelete: boolean;
     canManagePermissions: boolean;
 
@@ -186,6 +189,7 @@ export interface EntityHeaderCommandInput {
     actor: SessionLike;
     file: Express.Multer.File | undefined;
     ifMatch: string | undefined;
+    originalSession?: ApiSessionAdmissionEvidence;
 }
 
 /**
@@ -233,13 +237,14 @@ export interface EntityHeaderUpdateConfig {
     uploadOperation: EntityHeaderUploadOperation;
     deleteOperation: EntityHeaderDeleteOperation;
     requireProfile: boolean;
+    captureOriginalSession?: true;
 
     /**
      * Check the feature's existing upload prerequisite for the matched id and captured actor before receiving bytes.
      * The actual adapter supplies its independently authorized header baseline or Survey-specific write preflight and may reject normally.
      * The later command retains current authority and comparison checks; this preflight neither grants image Read nor performs the mutation.
      */
-    admitUpload(id: string, actor: SessionLike): Promise<unknown>;
+    admitUpload(id: string, actor: SessionLike, originalSession?: ApiSessionAdmissionEvidence): Promise<unknown>;
     command: EntityHeaderCommand;
 }
 
@@ -248,7 +253,10 @@ export interface EntityHeaderUpdateConfig {
  * The injected live feature or prepared normalized reader owns resource Read admission and its actual missing/denied outcome.
  * Binary middleware later applies its lexical storage guard and delivery checks; this callback returns no public DTO and proves no physical file containment.
  */
-export type EntityHeaderPathReader = (id: string, session: SessionLike) => Promise<string>;
+export type EntityHeaderPathReader = (id: string, actor: ApiActor) => Promise<string>;
+
+/** Admit a request-specific actor or original Session before returning an internal header path for the shared transport. */
+export type EntityHeaderRequestPathReader = (id: string, request: Request) => Promise<string>;
 
 /**
  * Mark transfer of this request upload after the selected feature command has completed successfully.

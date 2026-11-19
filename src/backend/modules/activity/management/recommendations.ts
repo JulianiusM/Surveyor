@@ -42,7 +42,7 @@ import {withPermissionActivityAction} from './authority';
  * visible person. Sibling warning details use the same current normalized reader and exact person/slot basis;
  * malformed source evidence rejects the whole output rather than becoming a hidden or empty roster.
  */
-async function recommendationVisibility(manager: EntityManager, context: PermissionActivityContext,
+export async function recommendationVisibility(manager: EntityManager, context: PermissionActivityContext,
     source?: ActivityContentPresentation): Promise<PermissionActivityRecommendationVisibility> {
     const prepared = source ?? await preparePermissionActivityContent(manager, context.read);
     const global = new Set(prepared.content.participants.rows.map(row => uuidKey(row.profileId)));

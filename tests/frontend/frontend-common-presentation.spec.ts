@@ -314,7 +314,8 @@ describe('common frontend presentation', () => {
     });
 
     it('keeps native availability and pending focus restoration for a standalone action without application context', async () => {
-        const wrapper = mount(ActionButton, {attachTo: document.body, slots: {default: 'Standalone action'}});
+        const click = vi.fn();
+        const wrapper = mount(ActionButton, {attachTo: document.body, attrs: {onClick: click}, slots: {default: 'Standalone action'}});
         cleanups.push(() => wrapper.unmount());
         const button = wrapper.get<HTMLButtonElement>('button').element;
         expect(button.disabled).toBe(false);
@@ -326,6 +327,20 @@ describe('common frontend presentation', () => {
         await flushPromises();
         expect(document.activeElement).toBe(button);
         expect(button.disabled).toBe(false);
+
+        // Keep the same action discoverable while its missing actor prerequisite blocks click and form submission.
+        await wrapper.setProps({type: 'submit', unavailableReason: 'This action requires an active profile.'});
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+        expect(button.type).toBe('button');
+        expect(button.title).toBe('This action requires an active profile.');
+        expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe(button.title);
+        button.click();
+        expect(click).not.toHaveBeenCalled();
+        await wrapper.setProps({unavailableReason: undefined});
+        expect(button.type).toBe('submit');
+        expect(button.getAttribute('aria-disabled')).toBeNull();
+        button.click();
+        expect(click).toHaveBeenCalledOnce();
     });
 
     it.each([

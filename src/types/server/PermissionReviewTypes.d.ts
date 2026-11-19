@@ -133,9 +133,12 @@ export interface PermissionLocalSaveDraft {
 export interface PermissionSubjectResourceChange {
     readonly resource: PermissionResourceReference;
 
-    /** The subject can have no controller before a same-UUID transfer. */
+    /** The subject can have no controller before a transfer or after detachment. */
     readonly before: readonly PermissionPairResult[] | null;
-    readonly proposed: readonly PermissionPairResult[];
+    readonly proposed: readonly PermissionPairResult[] | null;
+
+    /** Qualification through a separately intended effect in a combined audience draft. */
+    readonly reviewPairs?: ReadonlySet<string>;
 }
 
 /** No-current-controller is factual absence, not an invented anonymous/Guest Session. */

@@ -216,32 +216,39 @@ export async function readAdmittedFinanceView(manager: EntityManager, eventId: s
     // All audience, roster and financial values belong to this held read snapshot.
     if (!manager.queryRunner?.isTransactionActive) throw new APIError('Finance read snapshot unavailable', {}, 503);
     const {event, registration} = await admitFinance(eventId, session, audience, manager);
+    return readFinanceViewForAudience(manager, event.id, registration?.id, audience, locale);
+}
+
+/** Assemble saved Finance information for the independently admitted audience on its original snapshot. */
+export async function readFinanceViewForAudience(manager: EntityManager, eventId: string, registrationId: number | undefined,
+    audience: FinanceViewContract['audience'], locale?: string): Promise<FinanceViewContract> {
+    if (!manager.queryRunner?.isTransactionActive) throw new APIError('Finance read snapshot unavailable', {}, 503);
+    if (audience === 'participant' && registrationId === undefined) throw new ApiProblem('FORBIDDEN');
     const text = financeFormatter(locale);
     const [pools, participants] = await Promise.all([
-        invoiceService.listPools(event.id, manager), eventService.getEventParticipantRows(event.id, manager).then(projectEventParticipants),
+        invoiceService.listPools(eventId, manager), eventService.getEventParticipantRows(eventId, manager).then(projectEventParticipants),
     ]);
 
     // Eligibility and displayed pool values use this request's same hydrated
     // snapshot. Keep only eligible IDs, without copying or loading another graph.
     const eligiblePoolIds = new Set<string>();
-    if (registration) {
+    if (registrationId !== undefined) {
         for (const pool of pools) {
-            if (isParticipantSubmissionPool(pool, registration.id)) eligiblePoolIds.add(pool.id);
+            if (isParticipantSubmissionPool(pool, registrationId)) eligiblePoolIds.add(pool.id);
         }
     }
 
     // Organizers receive the existing accounting view; participants receive own invoices and own payer rows only.
     const invoices = pools.flatMap(pool => pool.invoices.filter(invoice => audience === 'organizer'
-        || invoice.registrationId === registration!.id).map(invoice => projectFinanceInvoice(event.id, pool, invoice, participants, audience, registration?.id)));
+        || invoice.registrationId === registrationId).map(invoice => projectFinanceInvoice(eventId, pool, invoice, participants, audience, registrationId)));
     const shares = pools.flatMap(pool => pool.shares.filter(share => audience === 'organizer'
-        || share.registrationId === registration!.id).map(share => projectFinanceShare(pool, share, participants, audience, text)));
+        || share.registrationId === registrationId).map(share => projectFinanceShare(pool, share, participants, audience, text)));
     invoices.sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? '') || Number(right.id) - Number(left.id));
 
     // The participant projection uses other pool metadata only to name an own invoice/share; unrelated pools stay private.
     const visiblePools = audience === 'organizer' ? pools : pools.filter(pool => eligiblePoolIds.has(pool.id)
         || invoices.some(invoice => invoice.poolId === pool.id) || shares.some(share => share.poolId === pool.id));
-    return {audience, registrationId: registration ? String(registration.id) : null, invoices, shares,
+    return {audience, registrationId: registrationId === undefined ? null : String(registrationId), invoices, shares,
         participants: audience === 'organizer' ? participants.map(projectFinanceParticipant) : [],
         pools: visiblePools.map(pool => projectFinancePool(pool, participants, audience, eligiblePoolIds.has(pool.id), text))};
 }
-

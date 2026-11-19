@@ -9,15 +9,16 @@ import type {ProfileMigrationReview} from '../../../../types/server/IdentityType
 import type {ProfileReferenceFact, ProfileContributionSources} from '../../../../types/server/UserTypes';
 import type {
     CompiledPermissionFrame, PermissionAuthorityContext, PermissionCompiledInputStorage,
-    PermissionCompiledPolicySource, PermissionCompiledSourceStorage, PermissionPairResult,
+    PermissionCompiledPolicySource, PermissionCompiledSourceStorage, PermissionPair, PermissionPairResult,
     PermissionPolicyTarget, PermissionRecipient, PermissionResourceReference,
 } from '../../../../types/server/PermissionTypes';
 import type {
-    PermissionLocalChangeAssessment, PermissionPreparedLocalSave, PermissionPreparedPolicyEffect,
+    PermissionDirectedReviewEvidence, PermissionLocalChangeAssessment, PermissionPreparedLocalSave, PermissionPreparedPolicyEffect,
     PermissionSubjectAssessment, PermissionSubjectResourceChange,
     PermissionAssessmentFinancialSources, PermissionEventRegistrationChange, PermissionRegistrationContributionEffect,
 } from '../../../../types/server/PermissionReviewTypes';
 import {sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {APIError} from '../../lib/errors';
 import {forEachLockedEventChild} from '../../database/services/EntityLifecycleService';
 import {getPermissionReviewSubjects, getProfileReferences, getProfileContributionSources, readProfileTransferReviewScope} from '../../database/services/UserService';
@@ -81,11 +82,11 @@ function proposedInput(input: PermissionCompiledInputStorage, recipient: Permiss
 }
 
 /**
- * Evaluate all finite pairs against the supplied complete actual or proposed graph. The recipient's source
+ * Evaluate selected finite pairs against the supplied complete actual or proposed graph. The recipient's source
  * branch is explicit, and unavailable source data refuses rather than becoming a closed permission result.
  */
-function evaluateSource(source: PermissionCompiledSourceStorage, recipient: PermissionRecipient): readonly PermissionPairResult[] {
-    const pairs = getPermissionPairs(source.input.resource.resourceType);
+function evaluateSource(source: PermissionCompiledSourceStorage, recipient: PermissionRecipient,
+    pairs: readonly PermissionPair[] = getPermissionPairs(source.input.resource.resourceType)): readonly PermissionPairResult[] {
     const request = {resource: source.input.resource, recipient, context: 'ordinary' as const, pairs};
     const result = evaluatePermissionFacts(request, {status: 'complete', facts: materializeCompiledPermissionPackage(source, recipient, pairs)});
     if (result.status !== 'complete') throw new APIError('Contribution assessment source unavailable', {}, 503);
@@ -99,10 +100,10 @@ function profileRecipient(fact: ProfileReferenceFact): PermissionRecipient | nul
     return fact.guestId !== null ? {accountKind: 'guest', profileId: fact.id} : null;
 }
 
-/** Resolve before/proposed through the same complete detailed evaluator, retaining surviving source evidence. */
-function outcomes(source: PermissionCompiledSourceStorage, recipient: PermissionRecipient,
+/** Evaluate the exact planned source replacement against the already selected current package. */
+function proposedOutcomes(source: PermissionCompiledSourceStorage, recipient: PermissionRecipient,
     plan: PermissionPreparedLocalSave, frames: ReadonlyMap<string, CompiledPermissionFrame>,
-    destination: PermissionCompiledSourceStorage | null): PermissionSubjectResourceChange {
+    destination: PermissionCompiledSourceStorage | null, pairs?: readonly PermissionPair[]): readonly PermissionPairResult[] {
     let proposed = {...source, input: proposedInput(source.input, recipient, plan, frames),
         eventSource: source.eventSource ? {...source.eventSource,
             input: proposedInput(source.eventSource.input, recipient, plan, frames)} : null};
@@ -110,7 +111,7 @@ function outcomes(source: PermissionCompiledSourceStorage, recipient: Permission
         input: {...proposed.input, eventId: plan.association.eventId, acceptedPairs: plan.association.acceptedPairs},
         participant: destination?.participant ?? false,
         eventSource: destination ? {input: destination.input, participant: destination.participant} : null};
-    return {resource: source.input.resource, before: evaluateSource(source, recipient), proposed: evaluateSource(proposed, recipient)};
+    return evaluateSource(proposed, recipient, pairs);
 }
 
 /**
@@ -131,16 +132,26 @@ export async function getLockedPermissionReviewScope(manager: EntityManager,
 /**
  * Assess a qualified local policy/Group Save on its existing held identity/Event/root transaction.
  * Every actual associated child participates when the changed root is an Event. Current subject
- * branches come from minimal persisted owner facts. A claim affects only its receiving Profile,
- * so it can use the same assessment with a single known subject and no wider discovery.
+ * branches come from minimal persisted owner facts. A claim supplies its receiving Profile
+ * and a directed policy review supplies its actual named Profiles. Qualitative audience
+ * review does not enter this owner unless the same draft contains separate detailed work.
  */
 export async function assessPermissionLocalSave(manager: EntityManager, context: PermissionAuthorityContext,
-    plan: PermissionPreparedLocalSave, locale?: string, receivingProfileId?: string): Promise<PermissionLocalChangeAssessment> {
+    plan: PermissionPreparedLocalSave, locale?: string,
+    selectedProfiles?: string | readonly string[],
+    audienceEditTargets?: PermissionDirectedReviewEvidence['targets']): Promise<PermissionLocalChangeAssessment> {
     if (key(context.resource) !== key(plan.resource)) throw new TypeError('Assessment plan resource mismatch');
     const scope = await getLockedPermissionReviewScope(manager, context.resource);
+    const detailedPlan = audienceEditTargets
+        ? {...plan, policies: plan.policies.filter(effect => effect.target.kind !== 'audience')} : plan;
+    const audienceOnlyPlan = audienceEditTargets && selectedProfiles === undefined
+        ? {resource: plan.resource, groups: [], policies: plan.policies.filter(effect => effect.target.kind === 'audience')} : undefined;
+
+    // Only operations without a known bounded recipient set discover current relationships.
     const discovery = plan.association?.eventId ? [...scope, {resourceType: 'event' as const, resourceId: plan.association.eventId}] : scope;
-    const candidates = receivingProfileId === undefined
-        ? (await getPermissionReviewSubjects(manager, discovery)).referencedProfileIds : [receivingProfileId];
+    const candidates = selectedProfiles === undefined
+        ? (await getPermissionReviewSubjects(manager, discovery)).referencedProfileIds
+        : typeof selectedProfiles === 'string' ? [selectedProfiles] : selectedProfiles;
     const submitted = [...plan.policies.flatMap(effect => effect.target.kind === 'personal' ? [effect.target.profileId] : []),
         ...plan.groups.flatMap(effect => effect.operation === 'create' ? effect.group.memberProfileIds
             : effect.operation === 'update' ? effect.members ?? [] : [])];
@@ -156,6 +167,7 @@ export async function assessPermissionLocalSave(manager: EntityManager, context:
     const subjects: PermissionSubjectAssessment[] = [];
     for (const fact of facts) {
         const recipient = profileRecipient(fact);
+        const editedPairs = audienceEditTargets?.get(uuidKey(fact.id));
         const sources = await getProfileContributionSources(manager, fact.id, undefined, scope);
         validatePermissionContributionSources(sources, fact.id);
         const access: PermissionSubjectResourceChange[] = [];
@@ -173,7 +185,44 @@ export async function assessPermissionLocalSave(manager: EntityManager, context:
             for (const reference of scope) {
                 const source = selected.get(key(reference));
                 if (!source) throw new APIError('Contribution assessment scope incomplete', {}, 503);
-                access.push(outcomes(source, recipient, plan, frames, destination ?? null));
+                const before = evaluateSource(source, recipient);
+                const detailed = proposedOutcomes(source, recipient, detailedPlan, frames, destination ?? null);
+                if (!audienceEditTargets) {
+                    access.push({resource: source.input.resource, before, proposed: detailed});
+                    continue;
+                }
+
+                // Qualify each pair by the separate operation in either audience state. A local audience
+                // decision can mask an association or Group effect until both pending changes take effect.
+                // Reuse this already selected subject and source package for both comparisons.
+                const audienceOnly = audienceOnlyPlan ? proposedOutcomes(source, recipient, audienceOnlyPlan, frames, null) : undefined;
+                const combinedOutcomes = audienceOnly ? proposedOutcomes(source, recipient, plan, frames, destination ?? null) : undefined;
+                const editedHere = key(reference) === key(plan.resource) ? editedPairs : undefined;
+                const selectedIndices = detailed.flatMap((pair, index) => {
+                    const {capability, responsibility} = pair;
+                    const independentEffect = permissionReviewPairChanged(before[index]!, pair);
+                    const jointEffect = audienceOnly && combinedOutcomes
+                        && permissionReviewPairChanged(audienceOnly[index]!, combinedOutcomes[index]!);
+                    return editedHere?.has(permissionPairKey(capability, responsibility)) || independentEffect || jointEffect
+                        ? [index] : [];
+                });
+                if (!selectedIndices.length) {
+                    access.push({resource: source.input.resource, before, proposed: detailed});
+                    continue;
+                }
+                const final = combinedOutcomes ?? proposedOutcomes(source, recipient, plan, frames, destination ?? null,
+                    selectedIndices.map(index => {
+                        const {capability, responsibility} = detailed[index]!;
+                        return {capability, responsibility};
+                    }));
+                const proposed = [...detailed];
+                const reviewPairs = new Set<string>();
+                for (const [position, index] of selectedIndices.entries()) {
+                    const pair = final[combinedOutcomes ? index : position]!;
+                    proposed[index] = pair;
+                    reviewPairs.add(permissionPairKey(pair.capability, pair.responsibility));
+                }
+                access.push({resource: source.input.resource, before, proposed, reviewPairs});
             }
         }
         subjects.push(await assessSubjectContributions(manager, fact.id, recipient, sources, context.recipient, access, locale));
@@ -206,48 +255,80 @@ async function assessSubjectContributions(manager: EntityManager, profileId: str
  */
 export async function assessPermissionProfileTransfer(manager: EntityManager, migration: ProfileMigrationReview,
     locale?: string): Promise<PermissionLocalChangeAssessment> {
-    const current = profileRecipient(migration.current);
-    const proposed = profileRecipient(migration.proposed);
-    if (proposed?.accountKind !== 'fullAccount' || !sameUuid(proposed.profileId, migration.profile.id)
+    if (profileRecipient(migration.proposed)?.accountKind !== 'fullAccount' || !sameUuid(migration.proposed.id, migration.profile.id)
         || !sameUuid(migration.current.id, migration.profile.id)) throw new TypeError('Transfer assessment requires one Profile identity');
+
+    const subject = await assessProfileControlChange(manager, migration.current, migration.proposed, migration.viewer, locale);
+    return {scope: subject.access.map(change => change.resource), subjects: [subject]};
+}
+
+/**
+ * Assess each Profile that the held identity operation will detach. The same Profile rows and
+ * contributions remain. The viewer uses only their currently selected Profile's disclosure.
+ */
+export async function assessPermissionProfileRemoval(manager: EntityManager, affected: readonly ProfileReferenceFact[],
+    viewer: PermissionRecipient, locale?: string): Promise<PermissionLocalChangeAssessment> {
+    const subjects: PermissionSubjectAssessment[] = [];
+    const scope = new Map<string, PermissionResourceReference>();
+
+    // One connection holds all identity and source reads. Deduplicate scope when affected Profiles share a root.
+    for (const profile of affected) {
+        const subject = await assessProfileControlChange(manager, profile, null, viewer, locale);
+        subjects.push(subject);
+        for (const change of subject.access) scope.set(key(change.resource), change.resource);
+    }
+    return {scope: [...scope.values()], subjects};
+}
+
+/**
+ * Evaluate the same retained Profile under the actual current controller and its proposed controller or detachment.
+ * Include commitments whose governing Profile changes even when the permission winners do not.
+ */
+async function assessProfileControlChange(manager: EntityManager, currentFact: ProfileReferenceFact,
+    proposedFact: ProfileReferenceFact | null, viewer: PermissionRecipient, locale?: string): Promise<PermissionSubjectAssessment> {
+    const current = profileRecipient(currentFact);
+    const proposed = proposedFact && profileRecipient(proposedFact);
+    const profileId = currentFact.id;
 
     // Fixed audience branch changes use the evaluator's qualification. Participant is discovered from actual registrations.
     const audiences = PERMISSION_AUDIENCES.filter(audience =>
         (current !== null && permissionAudienceQualification(audience, current) === 'always')
-        !== (permissionAudienceQualification(audience, proposed) === 'always'));
-    const scope = await readProfileTransferReviewScope(manager, migration.profile.id, audiences);
+        !== (proposed !== null && permissionAudienceQualification(audience, proposed) === 'always'));
+    const scope = await readProfileTransferReviewScope(manager, profileId, audiences);
 
     // Discover this subject's actual saved contribution rows directly, even when its audience scope spans many roots.
-    const sources = await getProfileContributionSources(manager, migration.profile.id);
-    validatePermissionContributionSources(sources, migration.profile.id);
+    const sources = await getProfileContributionSources(manager, profileId);
+    validatePermissionContributionSources(sources, profileId);
     const commitments = new Set<string>();
     for (const row of sources.packing) commitments.add(key({resourceType: 'packing', resourceId: row.entity.id}));
     for (const row of sources.drivers) commitments.add(key({resourceType: 'drivers', resourceId: row.entity.id}));
     for (const row of sources.activity) commitments.add(key({resourceType: 'activity', resourceId: row.entity.id}));
     for (const row of sources.registrations) commitments.add(key({resourceType: 'event', resourceId: row.eventId}));
-    const packages = await readCompiledPermissionSources(manager, scope, migration.profile.id, PERMISSION_MAX_COMPILED_BYTES);
+    const packages = await readCompiledPermissionSources(manager, scope, profileId, PERMISSION_MAX_COMPILED_BYTES);
     const byRoot = new Map(packages.map(source => [key(source.input.resource), source]));
     if (byRoot.size !== scope.length || [...commitments].some(id => !byRoot.has(id))) {
         throw new APIError('Contribution assessment scope incomplete', {}, 503);
     }
 
     // Load and present identifying context only for actual changed access or a retained commitment changing hands.
-    const controllerChanged = migration.current.userId !== migration.proposed.userId || migration.current.guestId !== migration.proposed.guestId;
+    const controllerChanged = currentFact.userId !== (proposedFact?.userId ?? null)
+        || currentFact.guestId !== (proposedFact?.guestId ?? null);
     const access = scope.flatMap(reference => {
 
         // Compare the same actual source under each control branch before selecting its identifying context.
         const source = byRoot.get(key(reference));
         if (!source) throw new APIError('Contribution assessment scope incomplete', {}, 503);
         const before = current ? evaluateSource(source, current) : null;
-        const next = evaluateSource(source, proposed);
-        const changed = next.some((value, index) => permissionReviewPairChanged(before?.[index] ?? null, value));
+        const next = proposed ? evaluateSource(source, proposed) : null;
+        const changed = next ? next.some((value, index) => permissionReviewPairChanged(before?.[index] ?? null, value))
+            : before?.some(value => value.effectiveValue === 'allow');
         return changed || controllerChanged && commitments.has(key(reference))
             ? [{resource: source.input.resource, before, proposed: next}] : [];
     });
 
     // Full-account to full-account transfer can change the controller of an unchanged retained record.
-    const subject = await assessSubjectContributions(manager, migration.profile.id, current, sources, migration.viewer, access, locale);
-    return {scope: access.map(change => change.resource), subjects: [controllerChanged ? {...subject, controllerChanged: true} : subject]};
+    const subject = await assessSubjectContributions(manager, profileId, current, sources, viewer, access, locale);
+    return controllerChanged ? {...subject, controllerChanged: true} : subject;
 }
 
 /** Compare exact current/saved finance records within this registration's actual pool scopes. */

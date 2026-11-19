@@ -12,6 +12,7 @@
 import type {EntityDescriptionBaselineContract, EntityDescriptionPatchContract} from '../../../types/shared/ApiSchemas';
 import type {ListType, DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext, ListMetadataContext, ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot, PermissionListMetadataBaseline} from '../../../types/server/ListTypes';
 import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
 import type {EntityManager} from 'typeorm';
 import type {EntityBase} from '../../../types/server/UserTypes';
 
@@ -31,7 +32,7 @@ import {withLockedArchiveTarget} from '../database/services/EntityLifecycleServi
 import {getPackingSnapshotRoot, updatePackingListProperties} from '../database/services/PackingService';
 import {getDriversSnapshotRoot, updateDriversListProperties} from '../database/services/DriverService';
 import {contractValidator} from '../api/contracts';
-import {permissionAuthorityReadContext, withPermissionAuthority} from '../permissions/management/administration';
+import {permissionAuthorityReadContext, withPermissionOperationAuthority} from '../permissions/management/administration';
 import {permissionOperationAllowed} from '../permissions/reading/reading';
 
 const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRoot};
@@ -52,12 +53,13 @@ function permissionListMetadataBaseline(context: PermissionAuthorityContext, roo
 }
 
 /**
- * Read a staged normalized list metadata baseline after current controlled-actor and coordinated root admission.
+ * Read a staged normalized list metadata baseline after current actor and coordinated root admission.
  * Exact finite field authority controls both values and comparison material; ordinary Read alone cannot
  * expose an editor, and a description editor without description Read receives no description value.
  */
-export function readPermissionListMetadata(type: ListType, id: string, session: SessionLike): Promise<PermissionListMetadataBaseline> {
-    return withPermissionAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
+export function readPermissionListMetadata(type: ListType, id: string,
+    session: SessionLike | ApiSessionAdmissionEvidence): Promise<PermissionListMetadataBaseline> {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
 
         // Reuse the actual family snapshot owner only after fresh current admission, without returning its parent graph.
         const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
@@ -72,11 +74,11 @@ export function readPermissionListMetadata(type: ListType, id: string, session: 
  * writer/presenter source. Fallible reply preparation finishes before this same transaction commits.
  */
 export function savePermissionListMetadata(type: ListType, id: string, input: BasicEntityPropertyPatch,
-    editToken: string | undefined, session: SessionLike,
+    editToken: string | undefined, session: SessionLike | ApiSessionAdmissionEvidence,
     prepare?: ApiCommandPreparation<PermissionListMetadataBaseline>): Promise<PermissionListMetadataBaseline> {
     const patch = {...input};
     if (!contractValidator('BasicEntityMetadataPatch')(patch)) throw new ApiProblem('VALIDATION_FAILED');
-    return withPermissionAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
 
         // Whole submitted-field authority and current comparison precede any sparse persistence.
         const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));

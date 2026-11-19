@@ -19,6 +19,7 @@ import Joi from 'joi';
 import {basicEntityPropertyRules} from '../../modules/entityProperties';
 import type {EntityBase} from '../../../types/server/UserTypes';
 import {projectCurrentEntityEvent} from '../../modules/event/linkage';
+import {deadlineInputValue} from '../../modules/lib/calendar';
 import type {EntityManager} from 'typeorm';
 import * as eventService from '../../modules/database/services/EventService';
 import {APIError} from '../../modules/lib/errors';
@@ -31,6 +32,12 @@ import {
 import {evaluateSubject, isOwner} from '../../modules/permissions/legacy/evaluation';
 import type {SessionLike} from '../../../types/server/PermissionTypes';
 import type {EntityType} from '../../../types/shared/UtilityTypes';
+
+/** Preserve the current Duplicate grant while explaining its independent full-account creation prerequisite. */
+export function entityDuplicateAvailability(granted: boolean, session: SessionLike) {
+    const fullAccount = Boolean(session.auth?.user);
+    return {duplicate: granted && fullAccount, ...(granted && !fullAccount ? {duplicateRequiresAccount: true as const} : {})};
+}
 
 /**
  * Prepare a possible JSON list metadata patch for the generated validator without deciding its field vocabulary.
@@ -53,45 +60,6 @@ export function normalizeListMetadataPatch(body: unknown): unknown {
     if (typeof fields.title === 'string') fields.title = fields.title.trim();
     if (fields.description === '') fields.description = null;
     return fields;
-}
-
-/**
- * Format a possibly stored deadline instant as the seconds-bearing datetime-local value expected by the edit
- * parser. Falsy or invalid value yields null. For a valid Date/string conversion, use the supplied timezone when
- * Intl accepts it, otherwise format in UTC, including the existing fallback for absent zones. Assemble named
- * year/month/day/time parts without locale punctuation; this is a display conversion only and neither validates an
- * edit nor changes saved deadlines.
- */
-export function deadlineInputValue(value: unknown, timezone: unknown): string | null {
-
-    // Missing/invalid instants have no edit value. Formatting never turns them
-    // into a default date or rewrites the persisted deadline.
-    if (!value) return null;
-    const date = new Date(value as string | Date);
-    if (!Number.isFinite(date.getTime())) return null;
-
-    // Use the selected zone when Intl accepts it; the existing UTC fallback
-    // keeps a valid instant editable even if its stored zone is unsupported.
-    let formatter: Intl.DateTimeFormat;
-    try {
-        formatter = new Intl.DateTimeFormat('en-CA', {timeZone: String(timezone || 'UTC'), hourCycle: 'h23',
-            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'});
-    } catch {
-        formatter = new Intl.DateTimeFormat('en-CA', {timeZone: 'UTC', hourCycle: 'h23',
-            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'});
-    }
-
-    // Build the datetime-local wall value from named parts, independent of
-    // locale punctuation or the server's own display zone.
-    const parts = new Map(formatter.formatToParts(date).map(
-
-        /**
-         * Index one Intl date/time part by its semantic type for punctuation-independent wall-time assembly. Retain
-         * the formatter's value exactly; timezone selection and invalid-instant handling occur before this
-         * conversion.
-         */
-        part => [part.type, part.value]));
-    return `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}T${parts.get('hour')}:${parts.get('minute')}:${parts.get('second')}`;
 }
 
 /**
@@ -197,6 +165,8 @@ export async function getEntityPropertyPresentation(type: EntityType, entity: En
         exportUrl = `/event/${entity.id}/export/participants`;
     }
 
+    const {duplicate, duplicateRequiresAccount} = entityDuplicateAvailability(permissions.has(entityMethodPermission('duplicate')), session);
+
     // Capabilities retain their distinct actor/method requirements; having one
     // editable value does not imply export, deletion, duplication or ACL authority.
     return {
@@ -206,7 +176,7 @@ export async function getEntityPropertyPresentation(type: EntityType, entity: En
         exportLabel: type === 'activity' ? 'Export schedule' : 'Export participants',
         values, editableFields, canEditProperties: editableFields.length > 0, canLinkEvent,
         canEditHeader: !!session.profile && permissions.has(entityMethodPermission('editHeader')),
-        canDuplicate: !!session.auth?.user && permissions.has(entityMethodPermission('duplicate')),
+        canDuplicate: duplicate, duplicateRequiresAccount,
         canDelete: owner, canManagePermissions: type !== 'survey' && !!session.profile && permissions.has(entityMethodPermission('managePermissions')), currentEvent,
     };
 }

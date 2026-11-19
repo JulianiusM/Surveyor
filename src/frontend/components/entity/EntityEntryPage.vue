@@ -34,6 +34,8 @@ const route = useRoute();
 const admission = usePageEntry({key: computed(() => props.queryKey), initial: props.initial,
     read: props.read, onDenied: retireDeniedProjections});
 const admissionError = computed(admissionErrorText);
+const commitment = computed(() => admission.outcome.value?.kind === 'denied' && admission.outcome.value.status === 403
+    ? admission.outcome.value.commitment : undefined);
 const recoverableRead = computed(() => !!admission.error.value && admission.outcome.value?.kind !== 'denied');
 const retryAt = useReadRetryAt(() => admission.error.value, admission.retryAvailable);
 usePageTitle(() => admissionError.value ? context.messages.value.t('common.errorTitle') : undefined);
@@ -78,7 +80,15 @@ function admissionErrorText(): string | undefined {
         :transient="admission.outcome.value?.kind === 'denied'" :retry-at="recoverableRead ? retryAt : undefined"
         :read-error="recoverableRead ? admission.error.value : undefined"
         :action="recoverableRead ? {state: admission.retryAction, label: context.messages.value.t('common.retry')} : undefined"
-        @action="admission.retry" />
+        @action="admission.retry">
+        <div v-if="commitment">
+            <p>{{ context.messages.value.t('permissions.ownContributions.deniedCommitment') }}</p>
+            <p v-if="commitment.ownerName" class="mb-0">
+                {{ context.messages.value.t('permissions.ownContributions.contactOwner', {owner: commitment.ownerName}) }}
+            </p>
+            <p v-else class="mb-0">{{ context.messages.value.t('permissions.ownContributions.contactOrganizer') }}</p>
+        </div>
+    </PageMessage>
     <template v-else-if="admission.outcome.value?.kind === 'render'">
         <StatusNotice v-if="recoverableRead" kind="warning" :last-updated-at="admission.admittedAt.value"
             :retry-at="retryAt" :read-error="admission.error.value"

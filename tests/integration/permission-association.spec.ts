@@ -26,7 +26,8 @@ import {withLockedPermissionWrite} from '../../src/backend/modules/database/serv
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {evaluatePermissions} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {
-    readPreparedPermissionAssociation, readPreparedPermissionInheritance, reviewPreparedPermissionAssociation,
+    readPreparedPermissionAssociation, readPreparedPermissionEventConnectionInventory, readPreparedPermissionEventUnlinkBaseline,
+    readPreparedPermissionInheritance, reviewPreparedPermissionAssociation,
     reviewPreparedPermissionInheritance, savePreparedPermissionAssociation, savePreparedPermissionInheritance,
 } from '../../src/backend/controller/entity/access';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
@@ -137,6 +138,80 @@ describe('dormant guarded permission associations', () => {
             await drainIntegrationDatabaseFixtures();
             await closeIntegrationDatabase();
         });
+
+    /** Read one Event's bounded connection fields, then use only Event authority to unlink the selected child. */
+    it('reads bounded Event connections without ordinary Read and unlinks through the existing review', withIntegrationDatabaseFixture(async function eventInventory() {
+        const eventOwner = await persistIntegrationProfile();
+        const childOwner = await persistIntegrationProfile();
+        const coordinator = await persistIntegrationProfile();
+        const reader = await persistIntegrationProfile();
+        const event = await resource('event', eventOwner.id);
+        const other = await resource('event', eventOwner.id);
+        const child = await resource('packing', childOwner.id, event.resourceId);
+        const readable = await resource('drivers', childOwner.id, event.resourceId);
+        const foreign = await resource('packing', childOwner.id, other.resourceId);
+        await getRootRepository(AppDataSource.manager, 'packing').insert(Array.from({length: 23}, () => ({
+            id: randomUUID(), owner: {id: childOwner.id}, event: {id: event.resourceId}, title: 'Additional connection',
+        })));
+        await grant(event, coordinator.id);
+        await grant(other, coordinator.id);
+        await grant(event, reader.id, [connectionUses[0]!]);
+        await grant(readable, coordinator.id, [reading]);
+        await withLockedPermissionWrite(event, [], manager => writePermissionDecisions(manager, event,
+            {kind: 'audience', audience: 'everyone'}, [{...connectionUses[0]!, value: 'allow'}]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(coordinator));
+        const observer = captureApiSessionAdmission(await persistIntegrationPermissionSession(reader));
+
+        // A broad Event grant is real, but only a controlled Profile receives its mandatory child connection input.
+        expect(await evaluatePermissions({resource: event, recipient: {accountKind: 'anonymous', profileId: null},
+            context: 'connection', pairs: [connectionUses[0]!]})).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+        await expect(readPreparedPermissionEventConnectionInventory(event.resourceId, {},
+            {...observer, identity: {}, recognized: false, cookiePresent: false})).rejects.toMatchObject({status: 401});
+        const accountOnly = await persistIntegrationPermissionSession(reader);
+        delete accountOnly.session.profile;
+        await persistSession(accountOnly.session);
+        await expect(readPreparedPermissionEventConnectionInventory(event.resourceId, {}, captureApiSessionAdmission(accountOnly)))
+            .rejects.toMatchObject({status: 401});
+
+        // The Event's connection qualification exposes linked titles, including children the actor cannot open.
+        const first = await readPreparedPermissionEventConnectionInventory(event.resourceId, {}, admission);
+        expect(first.connections).toHaveLength(24);
+        expect(first).toMatchObject({mayUnlink: true, nextCursor: expect.any(String)});
+        const later = await readPreparedPermissionEventConnectionInventory(event.resourceId, {cursor: first.nextCursor!}, admission);
+        expect(later.connections).toHaveLength(1);
+        expect(later.nextCursor).toBeNull();
+        const visible = [...first.connections, ...later.connections];
+        expect(new Set(visible.map(row => row.connection.resource.resourceId)).size).toBe(25);
+        expect(visible.filter(row => row.mayOpen).map(row => row.connection.resource)).toEqual([readable]);
+        expect(visible.find(row => row.connection.resource.resourceId === child.resourceId)).toEqual({mayOpen: false,
+            connection: {resource: child, title: 'packing confidential title', ownerName: childOwner.name,
+                event: {id: event.resourceId, title: 'event confidential title'}}});
+        expect(JSON.stringify(visible)).not.toContain('Protected business content');
+        expect(JSON.stringify(visible)).not.toContain(foreign.resourceId);
+        await expect(readPreparedPermissionEventConnectionInventory(other.resourceId, {cursor: first.nextCursor!}, admission))
+            .rejects.toMatchObject({status: 400});
+
+        // Selecting the exact linked child requires both Event Uses, independently from the inventory read.
+        expect((await readPreparedPermissionEventConnectionInventory(event.resourceId, {}, observer)).mayUnlink).toBe(false);
+        await expect(readPreparedPermissionEventUnlinkBaseline(event.resourceId, child, observer)).rejects.toMatchObject({status: 403});
+        await expect(readPreparedPermissionEventUnlinkBaseline(event.resourceId, foreign, admission)).rejects.toMatchObject({status: 409});
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: child.resourceId},
+            title: 'Surviving assigned item'});
+        const assignment = await AppDataSource.getRepository(PackingAssignment).save({entity: {id: child.resourceId}, item: {id: item.id},
+            profile: {id: childOwner.id}});
+        await AppDataSource.getRepository(PermissionAcceptance).insert({...child, ...reading});
+        const unlink = await readPreparedPermissionEventUnlinkBaseline(event.resourceId, child, admission);
+        expect(unlink).toEqual({eventId: null, expectedEventId: event.resourceId, side: 'event', editToken: expect.any(String)});
+        const review = await reviewPreparedPermissionAssociation(child, admission, unlink);
+        expect(await eventReference(child)).toBe(event.resourceId);
+        expect(await savePreparedPermissionAssociation(child, admission, unlink,
+            {reviewToken: review.reviewToken, prospectiveGroupIds: review.prospectiveGroupIds})).toEqual({changed: true, eventId: null});
+        expect(await eventReference(child)).toBeNull();
+        expect(await AppDataSource.getRepository(PackingAssignment).existsBy({id: assignment.id})).toBe(true);
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child)).toBe(0);
+        await expect(readPreparedPermissionEventUnlinkBaseline(event.resourceId, child, admission)).rejects.toMatchObject({status: 409});
+        await expect(reviewPreparedPermissionAssociation(child, admission, unlink)).rejects.toMatchObject({status: 409});
+    }));
 
     /**
      * Compare actual Event ownership with the independent consent required by a separately owned child.

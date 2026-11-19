@@ -112,6 +112,7 @@ export interface FinanceHistoryProps {
     invoices: FinanceInvoiceContract[];
     admin?: boolean;
     disabled?: boolean;
+    retroactiveUnavailable?: string;
     readOnly?: boolean;
     refreshing?: boolean;
     eventId?: string;
@@ -383,6 +384,7 @@ export type FinancePoolActionsProps = {
     eventId: string;
     pool: FinancePoolContract;
     active: boolean;
+    expenseUnavailable?: string;
 
     /**
      * Refresh the actual parent Finance projection after a confirmed submission-access transition.

@@ -412,7 +412,8 @@ export async function readSurveySettings(id: string, session: SessionLike): Prom
         settingsToken: comparisonToken('survey-settings', id, session, {header: survey.headerImg ?? null}),
         editableFields: ['title', 'description'], currentEvent: null, access: null,
         capabilities: {editHeader: properties.canEditHeader, linkEvent: false, managePermissions: false,
-            duplicate: properties.canDuplicate, remove: true, manageArchive: archive.canManage,
+            duplicate: properties.canDuplicate, duplicateRequiresAccount: properties.duplicateRequiresAccount,
+            remove: true, manageArchive: archive.canManage,
             archive: archive.canArchive, restore: archive.canRestore},
         archive: {direct: archive.directArchived, inherited: false, archivedAt: survey.archivedAt?.toISOString() ?? null,
             autoArchivePaused: false, eventUrl: null}};

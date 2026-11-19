@@ -198,12 +198,13 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         }
     }));
 
-    it('stages the native Event inputs and provisional audience policy in one prepared creation transaction', withIntegrationDatabaseFixture(async () => {
+    it('stages the native Event inputs and v054 audience policy in one prepared creation transaction', withIntegrationDatabaseFixture(async () => {
         const [owner, viewer] = profiles;
         const request = await persistIntegrationPermissionSession(owner);
         const admission = captureApiSessionAdmission(request);
         const context = readPreparedCreationContext('event', request.session);
-        expect(context).toMatchObject({resourceType: 'event', completeness: 'partial', optionalPairs: [], mandatoryPairs: []});
+        expect(context).toMatchObject({resourceType: 'event', completeness: 'complete', unresolved: [], optionalPairs: [], mandatoryPairs: []});
+        expect(context.pairs).toHaveLength(84);
         const body: NormalizedEventCreateInputContract = {title: 'Prepared Event', description: 'Private Event description',
             startDate: '2027-05-01', endDate: '2027-05-03', bindingDeadline: '2027-04-30T21:00', deadlineTz: 'Europe/Berlin',
             maxParticipants: 17, requireDietaryInfo: true, permissions: {policies: [], groups: []}};
@@ -235,14 +236,23 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         }
         expect(saved.accepted).toEqual([]);
         expect(saved.legacyAudience).toEqual([]);
+        expect(readPreparedCreationContext('event', request.session)).toEqual(context);
         expect(() => createPreparedEvent({...body, permissions: {...body.permissions, optionalPairs: []}}, undefined,
             admission, () => undefined)).toThrow('Event creation cannot accept parent Event pairs');
 
         // Source Duplicate Use is separate from description Read and never turns source policy into destination defaults.
         const viewerSession = (await persistIntegrationPermissionSession(viewer)).session;
         const source: PermissionResourceReference = {resourceType: 'event', resourceId: id};
+        const unbound = {capability: 'items.own.manage', responsibility: 'use', value: 'allow'} as const;
+        await grant(source, viewer, [unbound]);
+        const editor = await readPreparedEntityAccess(source, admission);
+        expect(editor.pairs).toHaveLength(84);
+        expect(editor.effective).toHaveLength(84);
+        const viewerPolicy = editor.policies.find(({baseline: {target}}) => target.kind === 'personal' && target.profileId === viewer.id)!;
+        expect(viewerPolicy.baseline.cells).toEqual([]);
+        expect(permissionCanonicalDocument((await retainedState(source)).personal[0]!.policyData.canonical).cells).toContainEqual(unbound);
         await expect(readPreparedDuplicate('event', id, viewerSession)).rejects.toMatchObject({status: 403});
-        await grant(source, viewer, [duplicate]);
+        await grant(source, viewer, [duplicate, {capability: 'description.read', responsibility: 'use', value: 'deny'}]);
         const hidden = await readPreparedDuplicate('event', id, viewerSession);
         expect(hidden.values).toMatchObject({title: body.title, startDate: body.startDate, endDate: body.endDate,
             deadlineTz: 'Europe/Berlin', bindingDeadline: '', requireDietaryInfo: true});
@@ -252,6 +262,13 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         expect(hidden.formContext).toEqual(context);
         await grant(source, viewer, [{capability: 'description.read', responsibility: 'use', value: 'allow'}]);
         expect((await readPreparedDuplicate('event', id, viewerSession)).values.description).toBe('Private Event description');
+
+        const {id: destinationId} = await createPreparedEvent({...body, permissions: {groups: [], policies: [
+            {target: {kind: 'audience', audience: 'everyone'}, cells: [{capability: 'description.read', responsibility: 'use', value: 'inherit'}]},
+        ]}}, undefined, admission, () => undefined);
+        const destination = await retainedState({resourceType: 'event', resourceId: destinationId});
+        expect(destination.personal).toEqual([]);
+        expect(permissionCanonicalDocument(destination.audiences.find(row => row.audience === 'everyone')!.policyData.canonical).cells).toEqual([]);
     }));
 
     it('rolls back root, children and every submitted policy component when precommit receipt preparation fails', withIntegrationDatabaseFixture(async () => {
@@ -403,10 +420,11 @@ describe('prepared normalized atomic creation and Duplicate', () => {
 
         // Source authority does not travel with edited content into actual account-only
         // creation; the destination receives the ordinary starter from the same owner.
+        const readerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(reader));
         const destination = await createPreparedPacking({...packingInput(), title: copied.title, items: copied.items.map(item =>
             ({...item, maxAssignees: item.maxAssignees ?? 1})), permissions: {policies: [], groups: []}}, undefined,
-        captureApiSessionAdmission(await persistIntegrationPermissionSession(reader)), () => undefined);
-        const destinationAccess = await readPreparedEntityAccess({resourceType: 'packing', resourceId: destination.id}, actor);
+        readerAdmission, () => undefined);
+        const destinationAccess = await readPreparedEntityAccess({resourceType: 'packing', resourceId: destination.id}, readerAdmission);
         expect(destinationAccess.policies.filter(policy => policy.baseline.target.kind !== 'audience')).toEqual([]);
         await grant(resource, reader, [{...duplicate, value: 'deny'}]);
         await expect(readPreparedDuplicate('packing', source.id, actor)).rejects.toMatchObject({status: 403});

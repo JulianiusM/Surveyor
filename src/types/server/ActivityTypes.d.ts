@@ -74,14 +74,15 @@ import type {EntityManager} from 'typeorm';
  * Live and staged presentation reuse the generated view fields, while a separately supplied action context owns capabilities, orderToken and canSelfAssign.
  * Removing those fields from the type does not itself admit content; the source/read owner still qualifies each information family.
  */
-export type ActivityViewContent = Omit<ActivityViewContract, 'capabilities' | 'orderToken' | 'canSelfAssign'>;
+export type ActivityViewContent = Omit<ActivityViewContract, 'capabilities' | 'orderToken' | 'canSelfAssign' | 'blockedActions'>;
 
 /**
  * Select the generated slot's command capabilities and edit comparison token as required action inputs.
  * The view presenter accepts these only through its separate same-snapshot action map, not from ordinary slot content.
  * This projection adds no field disclosure, assignment handle or independent command authority.
  */
-export type ActivitySlotViewActions = Required<Pick<ActivitySlotViewContract, 'capabilities' | 'editToken'>>;
+export type ActivitySlotViewActions = Required<Pick<ActivitySlotViewContract, 'capabilities' | 'editToken'>>
+    & Partial<Pick<ActivitySlotViewContract, 'blockedActions'>>;
 
 /**
  * Select the generated shared-text row's required capability and edit-token action fields.
@@ -124,6 +125,7 @@ export interface ActivityViewActions {
     capabilities: NonNullable<ActivityViewContract['capabilities']>;
     orderToken: string;
     canSelfAssign: boolean;
+    blockedActions?: ActivityViewContract['blockedActions'];
     slots: ReadonlyMap<string, ActivitySlotViewActions>;
     textFields: ReadonlyMap<string, ActivityTextViewActions>;
 }
@@ -134,7 +136,8 @@ export interface ActivityViewActions {
  * context. Slot coordination stays absent until its own workflow is implemented; full live contexts retain
  * their existing complete controls and use the same presenter.
  */
-export type ActivitySlotActionContext = Pick<ActivityViewActions, 'slots'> & Partial<Pick<ActivityViewActions, 'orderToken'>>;
+export type ActivitySlotActionContext = Pick<ActivityViewActions, 'slots' | 'blockedActions'>
+    & Partial<Pick<ActivityViewActions, 'orderToken' | 'canSelfAssign'>>;
 
 /**
  * Pair the permission-filtered Activity information projection with its private complete source cohort.
@@ -1188,6 +1191,10 @@ export interface PermissionActivitySlotContext extends PermissionActivityContext
 
 /** Consume the existing Activity manager after current Session, actor control, ordinary Read and exact slot containment. */
 export type PermissionActivitySlotAction<Result> = (manager: EntityManager, context: PermissionActivitySlotContext) => Promise<Result>;
+
+/** Act on one contained Activity slot after current own-assignment authority and the native deadline check. */
+export type PermissionActivityOwnAssignmentAction<Result> =
+    (manager: EntityManager, context: PermissionActivityContext & {readonly slot: ActivitySlot}) => Promise<Result>;
 
 /** Carry the existing Quick Add's validated slot projection and selected existing plan roles before its caller chooses persistence stages. */
 export interface ActivitySlotDraft {

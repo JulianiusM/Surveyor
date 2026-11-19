@@ -5,9 +5,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-18
+last-verified: 2026-11-19
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: exact permission and UUID decisions, including issuance-only link authority and provisional Event defaults
+verification-scope: current Event permission preparation, exact conversion dispositions and replacement Personal notifications
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
 next-review: authority-change-or-independent-reconciliation
 -->
@@ -16,6 +16,234 @@ This record identifies actual maintainer decisions and their current scope. Date
 original conversation, not another answer with the same identifier. An agent's interpretation, source change or passing
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+
+## Operative amendment: verified legacy orphan cleanup — 2026-11-19
+
+The maintainer explicitly approved O1. With competing writers stopped, the system migration may remove a row
+from either original permission table when a direct lookup by canonical UUID proves that the typed object itself
+is absent. The scope is Event, Packing, Drivers and Activity roots, Packing and Drivers items, and Activity slots.
+No normalized policy is created for an absent object. An existing item with a broken parent link, an inconsistent
+identity, an unknown type or an out-of-scope type remains subject to the existing integrity checks.
+
+This is a narrow exception to R2 and P10 source retention. A deleted row's ID, mask, attribution and timestamps
+are unavailable to normal rollback. Other original policy rows and business records remain intact. The migration
+adds no marker to a business object. Migration registration, installed execution and activation retain separate
+authority.
+
+## Operative amendment: fixed permission conversion rules — 2026-11-19
+
+The maintainer retains D03 by rejecting M1. Old Guest and Public continue to map to Profile and
+Everyone starts at Inherit. M2 explicitly extends CV1 to all incomplete Event Configure bundles:
+only all three bits on one original row yield Configure and separately mapped grants are retained.
+M3 extends CV5 so old Admin contributes no organizer entry beyond the mapped Read and Coordination.
+M4 extends CV4 so converted Read and Configure settle old organizer Finance views. M5 uses that same
+temporary gate for commands while preserving separately mapped connection rights. These four decisions
+replace only the earlier source-by-source approval steps for those cases.
+
+M6 extends the existing linked-resource preservation rules. Preserve local Participant settings and
+the mandatory connection authority. Initialize only finite optional pairs whose recipients can be
+preserved without expansion. Do not infer authority to merge independent target policies from this
+choice. M7 resolves the PC01 conversion gap for actual item-only grants: retain their original rows
+through migration, preserve the item and its saved ownership, and derive no normalized policy from
+that item-only grant. The target has no generic item permission layer.
+
+Conversion is system-owned and adds no markers to migrated objects. The maintainer's M8 direction
+rules out a target permission row for an absent object. The no-data-loss rule for original rows
+and the designed exact-continuation boundary are retained. M9 supplied no change to that boundary.
+
+## Operative correction: Public conversion and temporary Finance — 2026-11-19
+
+Old Public and broad Guest both map to Profile. Everyone is a distinct normalized audience and stays
+Inherit on migrated resources. FC1 and FC3 incorrectly reopened this settled mapping and are withdrawn.
+The signed-out legacy method examples describe old behavior; their loss outside the mapped Profile
+audience is an intended effect of conversion. It requires no separate confirmation.
+
+Keep temporary organizer Finance on the existing Event Read and Configure Event grant. FC2 did not
+approve discarding identified delegates' unrepresented authority or adding a new permission. The private
+preflight compares only the mapped Profile or narrower identified scope. CV4 retains its exact read-loss
+scope. The Finance rework owns permanent permissions.
+
+## Operative amendment: separate command prerequisites — 2026-11-19
+
+The maintainer directs the prepared hosts to check effective permissions independently of each command's
+actual identity, attribution and saved-relationship requirements. An Everyone grant may authorize an
+operation without a selected Profile. Self-service, commands that store the acting Profile, controlled
+ownership and the existing full-account operations retain their own source checks. Where the applicable
+grant permits a command that still lacks a prerequisite, show the action disabled with the reason.
+The earlier blanket Profile requirement for temporary organizer Finance was an implementation interpretation.
+The Configure Event and ordinary Read approval applies separately from recorder, retroactive review and
+participant identity requirements. This direction supplies no conversion decision or prepared-route activation.
+
+## Operative amendment: shared Access and temporary Finance — 2026-11-19
+
+**AC1** approves the shared prepared resource Access route and existing Settings drawer for Activity, Event,
+Packing and Drivers. Reuse one original Session admission, reviewed Save and postcommit Personal email owner.
+Access authority remains independent of ordinary Read. Keep prepared and active route adoption separate.
+
+**ST1** capacity preview and **CN1** new connection inventory are Event redesign scope. Apply normalized permissions
+to the existing Event form, retain its direct metadata Save, and avoid introducing Event workflow changes.
+The maintainer supersedes **CF1**, **CF2** and **CV6** with one temporary organizer Finance permission for
+read and write. Use the existing Configure Event Use with its ordinary Read. The later command-prerequisite
+amendment governs each operation's independent identity requirements.
+Show the current section when that permission can operate it. Keep existing calculations, review, lifecycle,
+participant and proof guards. Finance follows Event deletion. The separate Finance rework owns permanent authority.
+An existing Configure delegate's temporary Finance access follows this choice. Preserve the CV4 scope for exact
+old read losses and identify old Finance command rights that the selected target cannot represent.
+
+## Operative amendment: conversion dispositions and current Event hosts — 2026-11-19
+
+- **CV1** approves omitting an individually confirmed capacity-only grant where the old source has no
+  equivalent narrow target. Retain every other mapped grant. Complete same-row Configure mappings retain E1.
+- **CV2** approves keeping linked Packing Participant Self locally and leaving the optional Event-side Self
+  pair unset for the identified old owner-path conflict.
+- **CV3** approves keeping the local Participant title grant and leaving the optional Event-side pair unset
+  where the exact comparison proves that accepting it would give an additional delegate usable child title edit.
+- **CV4** approves the individually confirmed loss of organizer Finance Read under the interim Event rule.
+  Preserve independently qualifying Read and nonfinancial grants. Finance command authority is a separate comparison.
+- **CV5** approves the individually confirmed loss of organizer entry based solely on the old Admin grant.
+  Keep independent target grants and the separate organizer Finance disposition.
+
+**FW1** authorizes the existing prepared organizer Finance GET on its canonical path, with held original Session
+admission and Event Read, Coordination and Configure Event. **FW2** is rejected. Finance follows current Event
+deletion until the Finance rework. The E8 checks for independently owned linked tools still apply.
+**DL1** and **DL2** are deferred until the Event rework and are reconsidered only if the issue remains then.
+
+RF01 uses the same normalized Personal Save and protected denied-entry owners across all applicable entity
+types, including Activity. Profile removal detaches account or guest control. The Profile and its ownership,
+commitments, links and attribution remain. The maintainer directs current Event host reconciliation and closes
+additional performance measurement for now. Keep exact focused verification small and avoid duplicate cases.
+Installed conversion and active route switching retain separate authority.
+
+## Operative amendment: Event preparation and Personal change notifications — 2026-11-19
+
+- **E1** approves Configure Event Use where the same original audience or Personal row contains all three
+  legacy grants for metadata, capacity and requirements. Preserve the separate approved header and archive
+  mappings. Report a partial source for explicit resolution without combining it with another source.
+- **E2** approves mapping `MANAGE_REGISTRATIONS` to Coordination Use at its original source. An old
+  `ACCESS_ADMIN` grant alone supplies no automatic Coordination. **E3** approves mapping `ACCESS_REGISTRATION`
+  to Self Use at its original source. Current Read, Profile control and applicable information and business
+  checks still apply. These maps grant no delegation, Overbooking or automatic Finance access.
+- **E6** approves the prepared existing Event organizer entry and detail under Read plus Coordination.
+  Bind the existing controls to exact action authority. Date correction needs Attendance Read, whole
+  registration removal needs Participants or Attendance Read, and self-registration needs Self. Existing
+  own cancellation follows its independent source guards.
+- **E9** approves the prepared existing roster endpoint with independently qualified participant, attendance,
+  contact and dietary outputs. **E10** approves the prepared ordinary Things to do endpoint with Event Read,
+  Cards and independent child Read. Administrative connection inventory retains its own entry and output.
+
+The **E4** interim prepared organizer Finance binding uses Event Read, Coordination and Configure Event.
+Attendance Read and Coordination alone still allow the independently authorized attendance work without access
+to organizer Finance. Finance retains its own admission, actions and output qualification. Keep the participant
+and own-proof paths independent. Prepare a separate Finance-owned permission model as open backlog work. The
+legacy Finance gate uses Event Admin and Manage Assignments, so its source conversion still needs an explicit
+decision. The interim rule supplies neither that mapping nor a permanent Finance disposition.
+
+For **E5**, check the issuer's authority at creation of an Event registration link. Preserve existing link
+identities. The receiving operation still checks the current receiver's own authority and control, link validity
+and native admission. It does not retest the issuer or require reissuance solely to establish an old issuer.
+For **E8**, deleting an Event requires separate protected-owner authority for any dependent child it would
+destroy. Preserve the native child disposition boundary and refuse unresolved dependencies. This decision
+supplies no permanent disposition for Finance records. **E7** existing linked Participant continuations and
+other unresolved legacy grant conversions retain their separate decisions.
+
+The maintainer replaces RF01's earlier notice designs, including RN1–RN3 and the in-app delivery setting.
+Send an email through existing mail delivery after an actual named Personal permission cell change commits.
+The email identifies the acting Profile and change time. General-audience, Group-only and association-only
+changes do not select mail recipients. Preview, rollback, empty header-only operations and unchanged cells do
+not send mail. When ordinary Read is denied, the shared resource entry may show inline guidance for the current
+controlled Profile's exact saved commitment and name the actual resource owner. It supplies no private contact
+details, ordinary Read or new action authority. Preserve saved commitments and the organizer's existing controls
+when the recipient has no usable address or delivery fails. This replacement has no notice job, store or receipts.
+
+This amendment authorizes preparation. Installed conversion, active route switching and future Event workflows
+retain their separate scopes.
+
+## Operative amendment: Event permission readiness and RF01 restart — 2026-11-19
+
+The maintainer directs complete v054 permission preparation for current Event functions. At cutover each
+existing function must use its selected v054 permission and information context. Declarations for future
+Event functions remain unused until their own implementations. This amendment does not authorize Event
+rework business workflows, live activation or automatic substitution for an unresolved legacy grant.
+Each conversion gap requires a separate disposition.
+
+RF1, RF2 and RF3 are rejected. General permission changes must not query commitment holders on the Save
+path. The new design must use existing notification workflows and preserve signed commitments and the
+organizer's actual controls even when Profile control is detached or a recipient is unreachable. Asynchronous
+delivery is permitted for actual ordinary Read losses from every relevant audience. Start over within
+those constraints and preserve the existing finite notice setting.
+
+PF1 approves a single exact MariaDB permission measurement, separated from fixture setup. VF1 approves
+terminating the identified Overview test child if it is still active and requests investigation of its
+failure. Neither grants a wider verification or production authority.
+
+## Operative amendment: contribution hosts, Event permission v054 and commitment notifications — 2026-11-19
+
+A2 approves the on-demand authenticated Overview **My contributions** host with the existing Event filter.
+Apply the filter and page limit during source selection, retire stale responses on Profile change, and
+independently guard ordinary Open and invoice proofs. A3 approves inspection of one currently visible Event
+registration, with each source and field qualified under the actual coordinator's authority and invariant limited
+coverage. These approvals concern the prepared hosts. No production activation is authorized.
+
+A4 rejects the independent three-setting grant proposal. The maintainer directs implementation of the attached
+Event permission design for the existing backlog and TODOs. The source is
+`Surveyor_Event_Permission_Specifications_v054_Verbatim.zip`,
+SHA-256 `867CC1BF3ACB596712FC1C44DCEECEA2DFBE8A4422D9BE21BCF7B2E80FC1A600`.
+Its consolidation uses the Event and deliberate-message owner boundaries included in that archive.
+It authorizes the selected Event permission semantics within the preparation scope. It supplies no inferred
+legacy bit mapping, installed conversion, production route switch or invented Event business workflow.
+
+A1 rejects the earlier single-Personal approach. Everyone with a continuing commitment must be notified
+when ordinary Read is actually revoked, including losses from general audience or Group permission changes.
+The maintainer permits asynchronous delivery and requests a concrete RF01 design for unreachable commitments.
+The prior exclusion of notice triggers from general-audience changes is superseded for these commitments.
+The public and other general-audience editor still explains possible effects without listing affected people.
+Notice mechanics under RF01 remain unresolved. Existing PN01 scope retains its own requirements.
+
+A5 directs design and implementation of typical and stress cases measuring actual permission calls.
+Fixture provisioning is outside the measurement. No new full verification or performance execution allowance
+or latency acceptance threshold was granted.
+
+## Operative amendment: common ordinary access and audience review — 2026-11-19
+
+The maintainer directs the common ordinary Read owner to admit explicit Everyone across all normalized
+entity types without a login or selected Profile prerequisite. Remove Event's separate reader adaptation.
+An identified request continues through the evaluator with its actual applicable permission sources.
+No new normalized conversion, installed-data operation or production activation was authorized.
+
+The maintainer replaces C1/C2/C4's Everyone-only premise. Every fixed general audience edit explains its
+possible effects from the changed settings without discovering or assessing affected people for that edit.
+It supplies no broad automatic notice trigger. Direct Personal changes retain exact effective before and after
+results and qualified consequences for the selected Profile, including a right surviving through another source.
+Mixed drafts preserve that distinction and existing independent Group and association requirements. The existing
+approved personal and Event-filtered contribution views remain the source of requirements for C3.
+
+N2 uses whole minutes and a default of 10,080 minutes. Seven days is the default and carries no product ceiling.
+The earlier ceiling interpretation below is superseded. Notice enablement stays default off and retains its separate
+approval boundary. The maintainer also reported nonfunctional legal links and a server failure
+when sign-in is disabled; the applicable presentation corrections carry no new permission or identity grant.
+
+## Operative amendment: Event Everyone, notice lifetime and full verification — 2026-11-19
+
+The maintainer directed correction of Event's separate Profile prerequisite for an explicit Everyone grant. Keep that
+grant distinct from historical Public-as-Profile conversion and preserve independently guarded Event operations.
+N1 is rejected. A write-triggered marker and generic change notice are not selected. Reconsider what users need to
+act on current commitments, without recreating a ledger. The initial N2 implementation used a seven-day ceiling.
+M1 and P1 were challenged and did not receive approval. Review actual serving performance independently of test setup.
+The manager's review must never list all Event registrations as consequences of a public audience edit.
+V1 authorizes one full frozen verification batch on the corrected source with the admitted native MariaDB and prepared
+MySQL scopes and unchanged framework limits. Material production adoption and installed operations remain separate.
+
+## Operative amendment: implement the current reconciliation and establish RF01 proposal — 2026-11-18
+
+The maintainer directed full implementation of the reviewed reconciliation plan through cutover preparation and
+requested a concrete RF01 proposal. The request did not approve notice operation, a new retention period, a data
+shape or a delivery path.
+
+The maintainer explicitly approved R1, the single comparable MariaDB and MySQL replacement performance run on audited
+source commit `1bb000c`. A failed invocation before the actual workload starts does not consume a run. Count the
+run when workload execution starts. Retain invocation failures and actual command-start evidence, unchanged admission,
+fixtures, assertions and natural completion. The earlier report-directory failure remains evidence and used no run
+under this clarification. Separate production activation and installed-data operations retain their approval boundaries.
 
 ## Operative amendment: directed effects, organizer removal and review coverage — 2026-11-18
 
@@ -51,11 +279,10 @@ information the reviewer may receive at the time of review. Existing frontend re
 stale or uncertain outcomes. Existing identity coordination applies without new permission locks. The original
 same-Profile writer, cleanup and required email delivery remain authoritative.
 
-The maintainer approved R10 for a default-off deployment setting scoped to in-app access-change notices. Enabled
-processing requires the actual deployment's RF01 assessment and justified finite retention. While off, the setting
-disables notice-specific discovery, creation and display, with expiry, deletion and rights handling still applying to
-any stored notices. Required notifications through the email module follow their existing rules. This decision supplies
-no RF01 facts and authorizes no installation, cutover or premature processing.
+The maintainer approved R10 for a default-off deployment setting scoped to in-app access-change notices with
+a finite retention period. While off, the setting disables notice discovery, creation and display. Existing notices
+still expire and can be deleted, including on erasure or controller change. Required notifications through the email
+module follow their existing rules. The setting decision grants no implementation, installation or cutover authority.
 
 ## Recorded decisions: transfer design and permission locking — 2026-11-18
 
@@ -106,8 +333,8 @@ The maintainer directed continued implementation of the presented reconciliation
 changes leading to cutover require separate review and approval. The instruction adds no verification or performance
 opportunity and retains the requirement for explicit decisions on other design deviations.
 
-For R2, the maintainer rejected the premise of Profile deletion. The user-facing action detaches authorization from the
-existing Profile. A Permission Link checks the issuer's authority at creation only. A subsequent change in the issuer's
+For R2, the user-facing action detaches authorization from the existing Profile. A Permission Link checks the issuer's
+authority at creation only. A subsequent change in the issuer's
 authority or control neither changes the link nor enters claim admission. The fixed offer, recipient confirmation and
 personal settings, validity and use accounting, and separately authorized manager operations keep their own rules. This
 supersedes the historical application-time issuer check and selects no replacement issuer.
@@ -147,7 +374,7 @@ be presented in the final answer, not hidden in repository records.
 This authorizes the concrete P6 action, P7 Access/atomic creation, P8 link and P9 contribution/assessment steps through
 the approved existing owners, plus P10 conversion-code preparation and applicable P11 verification/guidance. Retain
 their stated dependencies. It does not authorize installed conversion/cutover, premature normalized activation,
-unselected Event defaults, missing-issuer claim behavior, notice processing before RF01 prerequisites, concept
+unselected Event defaults, missing-issuer claim behavior, RF01 notice operation, concept
 deviations, a storage/query architecture redesign or profile retirement. Trace unresolved inputs and present each actual
 needed decision separately before dependent implementation; continue independent authorized work.
 
@@ -577,9 +804,8 @@ The original handover dispositions retain their scopes: common capabilities are 
 module-owned capabilities do not acquire Event proxies; responsibilities do not form an invented hierarchy. New
 permission records reuse the existing UuidBase/TrackedBase owners; domain roots acquire no permission-revision counters
 or replacement tracking hierarchy. The rejected notice/interaction design supplies no prior-read ledger, first-read
-store, automatic trigger, numeric retention period or processing authority. Apply the real privacy-assessment
-prerequisite and minimal notice scope. Removed-access notices apply after interaction even without a contribution. Known
-affected subjects and existing source relationships remain distinct from inventing interaction tracking.
+store or interaction tracking. The [Personal change amendment](#operative-amendment-event-preparation-and-personal-change-notifications--2026-11-19)
+governs current notifications and commitment guidance.
 
 The original defaults D1, distinct from the later storage D1, selects typical enabled participant/own-action
 configuration and Event-coordinator inheritance. Defaults stay finite and host-owned. Original D2's current-behavior

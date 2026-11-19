@@ -11,7 +11,8 @@
 import type {ListType, ListPermissionPresentation, ListViewFor, ListViewWithActions} from '../../../types/server/ListTypes';
 import type {EntityManager} from 'typeorm';
 
-import type {PermissionListContent, PermissionListItemContent, PermissionLocalParticipant, PermissionParticipantSource, PermissionReadContext, SessionLike} from '../../../types/server/PermissionTypes';
+import type {PermissionListContent, PermissionListItemContent, PermissionLocalParticipant, PermissionParticipantSource,
+    PermissionReadContext, PermissionResourceReadSession, SessionLike} from '../../../types/server/PermissionTypes';
 
 import type {Profile} from '../database/entities/user/Profile';
 import {APIError} from '../lib/errors';
@@ -20,7 +21,7 @@ import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../common/li
 import {projectEntityHeader} from '../lib/presentation/entityCards';
 import * as packing from '../database/services/PackingService';
 import * as drivers from '../database/services/DriverService';
-import {permissionReadAllows, withPermissionResourceRead} from '../permissions/reading/reading';
+import {permissionReadAllows, preparedAccessSettingsHint, withPermissionResourceRead} from '../permissions/reading/reading';
 import {projectPermissionDescription, projectPermissionParticipants} from '../permissions/delivery/information';
 import {presentListView} from './presentation';
 import {preparePermissionListActions} from './management/actions';
@@ -153,7 +154,7 @@ export function readPermissionListContent(type: ListType, id: string,
  * remain absent. This dormant adapter activates no route, copies no legacy authority and changes no row.
  */
 export function readPermissionListView<Type extends ListType>(type: Type, id: string,
-    session: SessionLike): Promise<ListViewFor<Type>> {
+    session: PermissionResourceReadSession): Promise<ListViewFor<Type>> {
 
     // Keep the finite source selection explicit before acquiring normalized read context.
     if (type !== 'packing' && type !== 'drivers') throw new TypeError('Unsupported list content source');
@@ -168,7 +169,7 @@ export function readPermissionListView<Type extends ListType>(type: Type, id: st
 
             // Same-root appearance and protected content come from one source snapshot; private parent state stays absent.
             const source = await (type === 'packing' ? preparePermissionPackingContent : preparePermissionDriversContent)(manager, context);
-            return presentListView<Type>(source.content, source.appearance);
+            return {...presentListView<Type>(source.content, source.appearance), ...preparedAccessSettingsHint(context)};
         });
 }
 
@@ -200,11 +201,11 @@ export function readPermissionListActionView(type: ListType, id: string,
         async (manager, context) => {
             if (type === 'packing') {
                 const source = await preparePermissionPackingContent(manager, context);
-                return presentListView<'packing'>(source.content, source.appearance,
-                    preparePermissionListActions('packing', context, source));
+                return {...presentListView<'packing'>(source.content, source.appearance,
+                    preparePermissionListActions('packing', context, source)), ...preparedAccessSettingsHint(context)};
             }
             const source = await preparePermissionDriversContent(manager, context);
-            return presentListView<'drivers'>(source.content, source.appearance,
-                preparePermissionListActions('drivers', context, source));
+            return {...presentListView<'drivers'>(source.content, source.appearance,
+                preparePermissionListActions('drivers', context, source)), ...preparedAccessSettingsHint(context)};
         });
 }

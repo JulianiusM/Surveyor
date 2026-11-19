@@ -15,7 +15,9 @@
 
 import {uuidKey} from '../../../common/lib/uuid';
 import {listCapacityState} from '../../../common/lib/listCapacity';
+import {actorPrerequisiteLabel} from '../../../common/localization/permissionLabels';
 import type {PackingPageFreshItemTitle, PackingApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, PackingInlineField, PackingPackedKeySnapshot} from '../../../types/browser/FrontendListTypes';
+import type {EntitySettingsOpening} from '../../../types/browser/FrontendEntityTypes';
 import {computed, onBeforeUnmount, onMounted, onUpdated, reactive, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {usePackingApi} from './api';
@@ -53,7 +55,7 @@ const api = usePackingApi(context);
 const {messages} = context;
 const listId = computed(() => uuidKey(String(route.params.listId)));
 const key = computed(() => packingKeys.detail(context.session.value?.context, listId.value));
-const editorOpen = ref(false);
+const editorOpen = ref<EntitySettingsOpening>(false);
 const packed = ref<Record<string, boolean>>({});
 
 // Inventory historical UUID aliases once per admitted scope, independently of item reads and order.
@@ -305,6 +307,11 @@ function retryPackedStorage(event: MouseEvent): void {
     // Reuse the normal reconciliation owner to retire only actual recovered failures.
     loadPacked();
 }
+
+// A still-readable Packing list can independently withdraw Access while its drawer is open.
+watch(() => data.value?.preparedAccess, allowed => {
+    if (allowed !== true && editorOpen.value === 'prepared-access') editorOpen.value = false;
+}, {flush: 'sync'});
 watch(listId, () => {
 
     // The route guard has accepted leaving this resource. An unknown command belongs to
@@ -457,9 +464,9 @@ const reorder = useListReorder({
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="!!data?.capabilities?.manageSettings"
+            :settings-available="data?.preparedAccess === true || !!data?.capabilities?.manageSettings"
             :settings-disabled="blocked"
-            @settings="editorOpen = true"
+            @settings="editorOpen = data?.preparedAccess === true ? 'prepared-access' : 'legacy'"
         >
             <template #actions><RefreshButton :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
@@ -566,6 +573,7 @@ const reorder = useListReorder({
                                     :editable="!!item.editToken && !!item.capabilities?.editTitle"
                                     :write-admission="!!item.capabilities?.editTitle"
                                     :disabled="blocked"
+                                    :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.editTitle, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                     :label="messages.t('packing.title')"
                                     :save="(value, token) => patch(item, 'title', value, token)"
                                     @editing="editing += $event ? 1 : -1"
@@ -576,6 +584,7 @@ const reorder = useListReorder({
                                     :token="item.editToken"
                                     :editable="!!item.editToken && !!item.capabilities?.editDescription"
                                     :disabled="blocked"
+                                    :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.editDescription, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                     :label="messages.t('packing.description')"
                                     :save="(value, token) => patch(item, 'description', value, token)"
                                     @editing="editing += $event ? 1 : -1"
@@ -587,6 +596,7 @@ const reorder = useListReorder({
                                     :editable="!!item.editToken && !!item.capabilities?.editCapacity"
                                     :write-admission="!!item.capabilities?.editCapacity"
                                     :disabled="blocked"
+                                    :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.editCapacity, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                     :label="messages.t('packing.capacity')"
                                     numeric
                                     :save="(value, token) => patch(item, 'maxAssignees', value, token)"
@@ -620,17 +630,19 @@ const reorder = useListReorder({
                                          availability; server admission still owns every
                                          assignment command. Everyone retains its badge. -->
                                     <EntityAssignmentActions :available="!!data.capabilities?.selfAssign"
+                                        :unavailable-reason="actorPrerequisiteLabel(data.blockedActions?.selfAssign, messages.t)"
                                         :assigned="item.selfAssigned" :full="listCapacityState(item.assignedCount, item.maxAssignees).full" :disabled="blocked"
                                         :pending="command.pending.value && pendingControl?.kind === 'assign' && pendingControl.id === item.id"
                                         :everyone="item.requiredByAll ? messages.t('packing.everyone') : undefined"
                                         :assign-label="messages.t('packing.assign')" :remove-label="messages.t('packing.unassign')"
                                         :full-label="messages.t('packing.full')" @toggle="assign(item)" />
                                     <ActionButton
-                                        v-if="item.capabilities?.removeItem"
+                                        v-if="item.capabilities?.removeItem || item.blockedActions?.removeItem"
                                         class="btn-sm ms-1"
                                         variant="outline-danger"
                                         :pending="command.pending.value && pendingControl?.kind === 'delete' && pendingControl.id === item.id"
                                         :disabled="blocked"
+                                        :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.removeItem, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                         :aria-label="messages.t('packing.deleteItem')"
                                         @click="removeItem(item)"
                                         ><i class="bi bi-trash" aria-hidden="true"></i
@@ -642,11 +654,11 @@ const reorder = useListReorder({
                 </template>
             </div>
             <template v-if="data">
-                <template v-if="data.capabilities?.addItem || data.capabilities === undefined && (quickAddDirty || pendingControl?.kind === 'add')">
+                <template v-if="data.capabilities?.addItem || data.blockedActions?.addItem || data.capabilities === undefined && (quickAddDirty || pendingControl?.kind === 'add')">
                     <hr />
                     <EntityQuickAdd v-model:description="freshItem.description" v-model:capacity="freshItem.maxAssignees"
                         :pending="command.pending.value && pendingControl?.kind === 'add'"
-                        :disabled="blocked || !data.capabilities?.addItem" @submit="addItem">
+                        :disabled="blocked || !data.capabilities?.addItem" :unavailable-reason="actorPrerequisiteLabel(data.blockedActions?.addItem, messages.t)" @submit="addItem">
                         <FormField id="quick-title" v-model="freshItem.title" class="col-md-4" :name="null"
                             :pending="command.pending.value && pendingControl?.kind === 'add'"
                             :label="messages.t('packing.title')" :placeholder="messages.t('packing.itemExample')"
@@ -657,10 +669,11 @@ const reorder = useListReorder({
         </div>
     </section>
     <PackingSettings
-        v-if="editorOpen && !denied"
+        v-if="editorOpen && !denied && (editorOpen === 'legacy' || data?.preparedAccess === true)"
         :key="listId"
         :list-id="listId"
         :list-title="data?.title"
+        :prepared-access="editorOpen === 'prepared-access'"
         :metadata-available="!!(data?.capabilities?.editTitle || data?.capabilities?.editDescription)"
         @close="editorOpen = false"
         @saved="refresh"

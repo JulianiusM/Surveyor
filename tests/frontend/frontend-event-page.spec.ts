@@ -8,6 +8,9 @@ import type {
     EventParticipantContract,
     EventRegistrationLinkContract,
     EventViewContract,
+    EventRegistrationReviewCommandContract,
+    EventRegistrationReviewedInputContract,
+    NormalizedPermissionChangeReviewContract,
     OverviewCardContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {TestValueFactory, TestVoidCallback} from '../../src/types/tests/TestTypes';
@@ -56,7 +59,7 @@ async function registrationVisit() {
 }
 
 /** Deliberate submission exercises EventRegistration's actual EventPage follow-up. */
-async function submitRegistration(mounted: Awaited<ReturnType<typeof registrationVisit>>) {
+async function submitRegistration(mounted: Pick<Awaited<ReturnType<typeof registrationVisit>>, 'wrapper'>) {
     await mounted.wrapper.get('#arrivalDate').setValue('2027-06-01');
     await mounted.wrapper.get('#departureDate').setValue('2027-06-03');
     await mounted.wrapper.get('#registrationForm').trigger('submit');
@@ -64,9 +67,77 @@ async function submitRegistration(mounted: Awaited<ReturnType<typeof registratio
 }
 
 describe('Event page read dependencies', () => {
+    /** The ordinary form reaches an existing reviewed allocation only while the prepared server supplies its action hint. */
+    it('shows the existing own registration form at capacity only when prepared Save is admitted', async () => {
+        const view: EventViewContract = createFrontendEventView({requireDietaryInfo: false, isFull: true, maxParticipants: 1});
+        delete view.capabilities;
+        let saved = false;
+        let cutoffClosed = false;
+        view.participationActions = {organizer: false, editAcceptedDates: false, removeRegistration: false,
+            saveOwnRegistration: false, cancelOwnRegistration: false};
+        const report: NormalizedPermissionChangeReviewContract = {reviewToken: '"edit-Y2FwYWNpdHk"', prospectiveGroupIds: [],
+            status: 'review', disclosure: 'limited', accessChanges: [], contributions: [],
+            warnings: ['event-overbooking'], eventCapacity: {limit: 1, currentDemand: 1, proposedDemand: 2}};
+        const proposals: EventRegistrationReviewCommandContract[] = [];
+        const accepted: EventRegistrationReviewedInputContract[] = [];
+        const mounted = await mountFrontendEvent(EventPage, async request => {
+            const path = new URL(request.url).pathname;
+            if (path.endsWith('/registration/review') && request.method === 'POST') {
+                const proposal: EventRegistrationReviewCommandContract = await request.json();
+                proposals.push(proposal);
+                return json(proposal.kind === 'cancel'
+                    ? {...report, reviewToken: '"edit-Y2FuY2Vs"', eventCapacity: undefined, warnings: []} : report);
+            }
+            if (path.endsWith('/registration/review') && request.method === 'PATCH') {
+                const input: EventRegistrationReviewedInputContract = await request.json();
+                accepted.push(input);
+                if (input.command.kind === 'cancel') {
+                    cutoffClosed = true;
+                    return new Response(JSON.stringify({type: 'about:blank', title: 'Cancellation closed', status: 403,
+                        detail: 'Cancellation is not allowed after registration deadline has passed', code: 'EVENT_CANCELLATION_CLOSED',
+                        messageKey: 'api:errors.EVENT_CANCELLATION_CLOSED', params: {}, requestId: 'late-event-cutoff'}),
+                    {status: 403, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': createFrontendEventSession().context}});
+                }
+                saved = true;
+                return json({changed: true});
+            }
+            expect(request.method).toBe('GET');
+            return json(saved ? {...view, participationActions: {...view.participationActions, cancelOwnRegistration: !cutoffClosed},
+                ...(cutoffClosed ? {bindingDeadline: '2000-01-01T12:00:00Z', ownCancellationClosed: {ownerName: 'Actual Event owner'}} : {}),
+                registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
+                    dietary: [], allergyNotes: '', dietComment: ''}} : view);
+        }, {});
+        cleanups.push(mounted.dispose);
+        await vi.waitFor(() => expect(mounted.wrapper.text()).toContain('Event fixture'));
+        expect(mounted.wrapper.find('#registrationForm').exists()).toBe(false);
+        expect(proposals).toHaveLength(0);
+
+        view.participationActions.saveOwnRegistration = true;
+        await mounted.context.queryClient.refetchQueries({queryKey: eventKeys.detail(createFrontendEventSession().context, frontendEventId, false)});
+        await submitRegistration(mounted);
+        expect(proposals).toEqual([{kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: []}}]);
+        expect(accepted).toHaveLength(0);
+        expect(document.querySelector('[data-permission-consequence-review]')?.textContent).toContain('will exceed the Event’s capacity');
+        document.querySelector<HTMLButtonElement>('[data-event-registration-confirm]')!.click();
+        await flushPromises();
+        expect(accepted).toEqual([{command: proposals[0], acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
+
+        // A cutoff reached after opening the review refreshes the still-current owner guidance without replaying Cancel.
+        await mounted.wrapper.get('#cancelRegistrationBtn').trigger('click');
+        await flushPromises();
+        expect(proposals[1]).toEqual({kind: 'cancel'});
+        expect(accepted).toHaveLength(1);
+        document.querySelector<HTMLButtonElement>('[data-event-registration-confirm]')!.click();
+        await vi.waitFor(() => expect(mounted.wrapper.text()).toContain('No cancellation instructions are available.'));
+        expect(accepted.filter(input => input.command.kind === 'cancel')).toHaveLength(1);
+        expect(mounted.wrapper.text()).toContain('Cancellation is not allowed after registration deadline has passed');
+        expect(mounted.wrapper.text()).toContain('Contact the owner, Actual Event owner, through a channel you already know.');
+        expect(mounted.wrapper.find('#cancelRegistrationBtn').exists()).toBe(false);
+    });
+
     it('enters independently admitted participant and attachment reads without command context', async () => {
         const ordinary: EventViewContract = {...createFrontendEventView(),
-            information: {participants: true, attachments: true}};
+            information: {participants: true, attachments: true, exportParticipants: true}};
         delete ordinary.capabilities;
         delete ordinary.hasInvoicePools;
         const paths: string[] = [];
@@ -82,6 +153,7 @@ describe('Event page read dependencies', () => {
         await vi.waitFor(() => expect(paths.some(path => path.endsWith('/things-to-do'))).toBe(true));
         expect(paths.some(path => path.includes('/finance'))).toBe(false);
         expect(mounted.wrapper.find('button[aria-label="Entity settings"]').exists()).toBe(false);
+        expect(mounted.wrapper.get(`a[href="/event/${frontendEventId}/export/participants"]`).attributes('target')).toBe('_blank');
         expect(mounted.wrapper.find('.alert-danger').exists()).toBe(false);
     });
 

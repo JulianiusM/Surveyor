@@ -16,6 +16,7 @@ import type {PackingList} from '../modules/database/entities/packing/PackingList
 import {ApiProblem} from '../modules/api/errors';
 import {ExpectedError} from '../modules/lib/errors';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
+import {readPermissionListView} from '../modules/lists/reading';
 
 /** One configuration binds Packing's existing controller/DBAL hooks to both HTTP surfaces. */
 export const packingFlow = createGuestFlow<'packing', PackingList>({
@@ -33,6 +34,9 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('packing', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
     profiles: {detail: true, duplicate: false, header: true},
+
+    /** Bind the shared list projection to the requested Packing resource. */
+    ordinaryDetail(id, reader) { return readPermissionListView('packing', id, reader); },
     formContext: controller.packingFormContext,
     readCreateContext: controller.readPackingCreateContext,
     requireCreation: controller.requirePackingCreation,

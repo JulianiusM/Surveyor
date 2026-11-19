@@ -7,6 +7,7 @@ import * as controller from '../controller/eventController';
 import * as service from '../modules/database/services/EventService';
 import type {Event} from '../modules/database/entities/event/Event';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
+import {readPermissionEventView} from '../modules/event/reading/reading';
 
 /** Event keeps opaque token navigation separate from attendance and admin authority. */
 export const eventFlow = createGuestFlow<'event', Event>({
@@ -31,6 +32,7 @@ export const eventFlow = createGuestFlow<'event', Event>({
     },
     detailAddress: 'requested', guestAddress: 'stored',
     profiles: {detail: true, duplicate: false, header: false},
+    ordinaryDetail: readPermissionEventView,
     formContext: controller.eventFormContext,
     readCreateContext: controller.readEventCreateContext,
     requireCreation: controller.requireEventCreation,

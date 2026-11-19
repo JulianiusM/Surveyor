@@ -23,7 +23,7 @@ import {withEventTransaction} from '../../database/services/EventService';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import * as storage from '../../database/services/PermissionStorageService';
 import {ensurePermissionPolicy} from '../../database/services/EntityAdminService';
-import {getPermissionCapability, getPermissionPairs} from '../catalogue/catalogue';
+import {getEventPermissionOperationPairs, getPermissionCapability, getPermissionPairs} from '../catalogue/catalogue';
 import {createPermissionCreationDefaults, createPermissionInheritanceDefaults} from '../catalogue/defaults';
 import {PERMISSION_LOCAL_VALUES} from '../catalogue/values';
 import {compilePermissionPolicy} from '../evaluation/compilation';
@@ -36,12 +36,13 @@ import {assertPermissionGroupName, mergePermissionPolicy} from './policies';
 export function permissionCreationContext(resourceType: PermissionCreationResourceType): NormalizedPermissionCreationContextContract {
     const defaults = createPermissionCreationDefaults(resourceType);
     const inheritance = resourceType === 'event' ? null : createPermissionInheritanceDefaults(resourceType);
+    const pairs = resourceType === 'event' ? getEventPermissionOperationPairs() : getPermissionPairs(resourceType);
     return {resourceType, completeness: defaults.completeness,
         policies: defaults.policies.map(policy => ({target: {...policy.target}, cells: policy.cells.map(cell => ({...cell}))})),
         unresolved: defaults.unresolved.map(pair => ({...pair})),
         optionalPairs: inheritance?.optionalPairs.map(pair => ({...pair})) ?? [],
         mandatoryPairs: inheritance?.mandatoryPairs.map(pair => ({...pair})) ?? [],
-        pairs: getPermissionPairs(resourceType).map(pair => ({...pair, label: getPermissionCapability(pair.capability).label,
+        pairs: pairs.map(pair => ({...pair, label: getPermissionCapability(pair.capability).label,
             help: getPermissionCapability(pair.capability).help, editable: true}))};
 }
 

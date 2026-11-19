@@ -14,9 +14,9 @@ import type {PermissionCapabilityId, PermissionPair, PermissionPolicyTarget, Per
 
 import {describe, expect, it} from 'vitest';
 import {
-    createPermissionCatalogue, getPermissionCapabilities, getPermissionCapability, getPermissionOperation,
+    createPermissionCatalogue, getEventPermissionOperationPairs, getPermissionCapabilities, getPermissionCapability, getPermissionOperation,
     getPermissionPairs, isPermissionCapabilityApplicable, isPermissionPairApplicable, PERMISSION_CAPABILITIES,
-    PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS, getPermissionManagementResponsibility,
+    PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS, getPermissionManagementResponsibility, readStoredPermissionPairs,
 } from '../../src/backend/modules/permissions/catalogue/catalogue';
 import {
     PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES,
@@ -38,6 +38,15 @@ import {
 
 const presetIds = ['basic-reading', 'self-contribution', 'own-item-authoring', 'assignment-coordination'] as const;
 const firstFuturePairId = Math.max(...PERMISSION_CATALOGUE.allocatedPairs.map(pair => pair.id)) + 1;
+
+// Independently transcribe the v054 operation declarations rather than deriving the expected recipe from production keys.
+const eventCapabilities = [
+    'resource.read', 'description.read', 'participants.read', 'self.contribute', 'assignments.others.manage',
+    'resource.title.edit', 'resource.description.edit', 'resource.header.edit', 'resource.archive.manage',
+    'resource.duplicate', 'resource.export', 'connections.read', 'connections.manage',
+    'event.attendance.read', 'event.contacts.read', 'event.dietary.read', 'event.attachments.read',
+    'event.configure', 'event.overbooking.allow', 'event.messages.send', 'event.participation.endCollectively',
+] as const;
 
 // Preserve a deliberately sparse allocation without freezing today's catalogue size.
 const sparseFuturePairId = firstFuturePairId + 817;
@@ -285,8 +294,24 @@ describe('finite permission catalogue contracts', () => {
         // catalogue-only information additions from entering the derived Read type.
 
         expect(getPermissionCapability('description.read').kind).toBe('information');
-        expect(getPermissionCapability('event.attachments.read').kind).toBe('action');
-        expect(getPermissionCapability('event.admin.access').kind).toBe('admission');
+        expect(getPermissionCapability('event.attachments.read').kind).toBe('information');
+        expect(getPermissionCapability('resource.read').kind).toBe('admission');
+    });
+
+    it('allocates v054 Event declarations without remapping retired provisional cells', () => {
+        const retired = ['event.location.edit', 'event.dates.edit', 'event.capacity.edit',
+            'event.registration.use', 'event.registration.manage', 'event.admin.access'];
+        for (const [index, capability] of retired.entries()) {
+            for (const [offset, responsibility] of (['use', 'share', 'appoint', 'pass'] as const).entries()) {
+                expect(PERMISSION_CATALOGUE.allocation(capability, responsibility)).toMatchObject({id: 156 + index * 4 + offset, retired: true});
+                expect(PERMISSION_CATALOGUE.pair(capability, responsibility)).toBeUndefined();
+            }
+        }
+        expect(readStoredPermissionPairs('event', retired.map(capability => ({capability, responsibility: 'use'})))).toEqual([]);
+        expect(new Set(getEventPermissionOperationPairs().map(pair => pair.capability))).toEqual(new Set(eventCapabilities));
+        expect(getEventPermissionOperationPairs()).toHaveLength(84);
+        expect(PERMISSION_CATALOGUE.pair('event.configure', 'use')?.id).toBe(184);
+        expect(PERMISSION_CATALOGUE.pair('event.participation.endCollectively', 'pass')?.id).toBe(199);
     });
 
     /** Check the current finite values, audiences and management chain against explicitly authored expectations. */
@@ -312,11 +337,13 @@ describe('finite permission catalogue contracts', () => {
     });
 
     /** Contrast valid common Event policy identities with missing Event and foreign-feature operation bindings. */
-    it('interprets valid Event shared rights without inventing Event item or self-assignment operations', () => {
-        for (const capability of ['items.add', 'items.own.manage', 'self.contribute'] as const) {
+    it('binds Event participation without borrowing item or Activity operations', () => {
+        for (const capability of ['items.add', 'items.own.manage'] as const) {
             expect(isPermissionCapabilityApplicable('event', capability)).toBe(true);
             expect(getPermissionOperation('event', capability)).toBeNull();
         }
+        expect(getPermissionOperation('event', 'self.contribute')).not.toBeNull();
+        expect(getPermissionOperation('event', 'assignments.others.manage')).not.toBeNull();
         for (const capability of ['drivers.assignments.ownOffers.manage', 'activity.assignments.own.manage',
             'activity.sharedText.manage', 'activity.slots.order'] as const) {
             expect(isPermissionCapabilityApplicable('event', capability)).toBe(false);
@@ -442,14 +469,14 @@ describe('information projection and independent reading contexts', () => {
     });
 
     /** Compare information projections and export prerequisite metadata across Event, Activity and Packing. */
-    it('separates Event information outputs and preserves Event-specific participant export prerequisites', () => {
+    it('separates Event information outputs and keeps export admission independent of actual output reads', () => {
         expect(getPermissionOperation('event', 'event.attendance.read')?.informationProjection).toBe('eventAttendance');
         expect(getPermissionOperation('event', 'event.contacts.read')?.informationProjection).toBe('eventContacts');
         expect(getPermissionOperation('event', 'event.dietary.read')?.informationProjection).toBe('eventDietary');
         expect(getPermissionOperation('packing', 'participants.read')?.informationProjection).toBe('participants');
-        expect(getPermissionOperation('event', 'resource.export')?.requiredReads).toContainEqual({
-            context: 'ordinary', capabilities: ['participants.read'],
-        });
+        expect(getPermissionOperation('event', 'resource.export')?.requiredReads).toEqual([
+            {context: 'ordinary', capabilities: ['resource.read']},
+        ]);
         expect(getPermissionOperation('activity', 'resource.export')?.requiredReads).toEqual([
             {context: 'ordinary', capabilities: ['resource.read']},
         ]);
@@ -513,31 +540,42 @@ describe('approved local creation defaults', () => {
         }
     });
 
-    /**
-     * Check the provisional Event mapping against the current native creation choices. Assert exact
-     * audience/Use coverage to catch anonymous publication, wider management grants and lost roster reads.
-     */
-    it('maps current Event defaults at the corresponding audiences and keeps unselected values partial', () => {
+    /** Check every Event declaration and responsibility against the selected registration starter. */
+    it('starts Event with exactly four audience Use Allows and all other declared cells Inherit', () => {
         const result = createPermissionCreationDefaults('event');
-        const profileAllows = ['resource.read', 'event.registration.use', 'event.attachments.read'];
-        const participantAllows = ['participants.read', 'event.attendance.read', 'event.contacts.read', 'event.dietary.read'];
-        const selected = [...profileAllows, ...participantAllows, 'connections.manage', 'connections.read', 'resource.header.edit'];
-
-        // Exact omission coverage preserves unresolved metadata while retaining the previously selected Inherit cells.
-        expect(result.completeness).toBe('partial');
-        expect(result.unresolved).toEqual(getPermissionPairs('event')
-            .filter(pair => pair.responsibility !== 'use' || !selected.includes(pair.capability)));
+        const expectedPairs = eventCapabilities.flatMap(capability =>
+            (['use', 'share', 'appoint', 'pass'] as const).map(responsibility => pairKey({capability, responsibility})));
+        expect(result.completeness).toBe('complete');
+        expect(result.unresolved).toEqual([]);
         expect(result.policies.map(policy => policy.target)).toEqual(PERMISSION_AUDIENCES.map(audience => ({kind: 'audience', audience})));
         for (const policy of result.policies) {
             if (policy.target.kind !== 'audience') throw new Error('An Event creation initializer must select an audience.');
-            const allowed = policy.target.audience === 'profile' ? profileAllows
-                : policy.target.audience === 'participant' ? participantAllows : [];
-            expect(policy.cells.map(cell => cell.capability).sort()).toEqual([...selected].sort());
+            const allowed = policy.target.audience === 'profile' ? ['resource.read', 'self.contribute']
+                : policy.target.audience === 'everyone' ? ['description.read']
+                    : policy.target.audience === 'participant' ? ['event.attachments.read'] : [];
+            expect(policy.cells.map(pairKey).sort()).toEqual([...expectedPairs].sort());
             for (const cell of policy.cells) {
-                expect(cell.responsibility).toBe('use');
-                expect(cell.value).toBe(allowed.includes(cell.capability) ? 'allow' : 'inherit');
+                expect(cell.value).toBe(cell.responsibility === 'use' && allowed.includes(cell.capability) ? 'allow' : 'inherit');
             }
         }
+    });
+
+    it('changes only roster and card Uses when the Event owner explicitly selects the Casual policy draft', () => {
+        const base = createPermissionCreationDefaults('event');
+        const casual = createPermissionCreationDefaults('event', 'casual');
+        const expected = base.policies.map(policy => ({...policy, cells: policy.cells.map(cell => {
+            if (policy.target.kind !== 'audience' || cell.responsibility !== 'use') return cell;
+            if (policy.target.audience === 'profile'
+                && (cell.capability === 'participants.read' || cell.capability === 'event.attachments.read')) {
+                return {...cell, value: 'allow'};
+            }
+            if (policy.target.audience === 'participant' && cell.capability === 'event.attachments.read') {
+                return {...cell, value: 'inherit'};
+            }
+            return cell;
+        })}));
+        expect(casual).toEqual({...base, policies: expected});
+        expect(createPermissionCreationDefaults('event')).toEqual(base);
     });
 
     /**
@@ -576,9 +614,10 @@ describe('enabled finite new-association inheritance defaults', () => {
 
         // This oracle is authored from the finite shared contract and independent
         // responsibility choices, not the production catalogue or initializer recipe.
-        const expected = expectedCommonPermissionCapabilities.flatMap(capability =>
-            (['use', 'share', 'appoint', 'pass'] as const).map(responsibility => ({capability, responsibility})))
-            .filter(pair => !mandatoryKeys.includes(pairKey(pair)));
+        const capabilities = ['resource.read', 'description.read', 'participants.read', 'assignments.others.manage',
+            'resource.title.edit', 'resource.description.edit', 'resource.header.edit', 'resource.archive.manage', 'resource.duplicate',
+            resourceType === 'activity' ? 'resource.export' : 'self.contribute'] as const;
+        const expected = capabilities.map(capability => ({capability, responsibility: 'use'} as const));
 
         expect(defaults.resourceType).toBe(resourceType);
         expect(defaults.sourceResourceType).toBe('event');
@@ -593,8 +632,7 @@ describe('enabled finite new-association inheritance defaults', () => {
             expect(isPermissionCapabilityApplicable(resourceType, pair.capability)).toBe(true);
             expect(pair).not.toHaveProperty('value');
         }
-        expect(defaults.optionalPairs).toContainEqual({capability: 'items.own.manage', responsibility: 'use'});
-        expect(defaults.optionalPairs).toContainEqual({capability: 'assignments.others.manage', responsibility: 'pass'});
+        expect(defaults.optionalPairs.every(pair => pair.responsibility === 'use')).toBe(true);
     });
 
     /**
@@ -677,10 +715,15 @@ describe('finite manual task presets', () => {
         expect(explicitCell(draft, 'resource.read')?.value).toBe('deny');
     });
 
-    /** Reject the retired preset name and an unsupported Event task instead of silently selecting alternatives. */
-    it('does not restore retired or unspecified Event manual presets', () => {
+    /** Event consumes three finite shared tasks, excluding own-item authoring and protected information additions. */
+    it('uses the exact shared Event task presets without expanding their scope', () => {
         expect(() => getPermissionTaskPreset('packing', 'ADMIN' as PermissionTaskPresetId)).toThrow(RangeError);
-        expect(() => getPermissionTaskPreset('event', 'basic-reading')).toThrow(RangeError);
+        expect(getPermissionTaskPreset('event', 'basic-reading').capabilities).toEqual(['resource.read', 'description.read']);
+        expect(getPermissionTaskPreset('event', 'self-contribution').capabilities)
+            .toEqual(['resource.read', 'description.read', 'self.contribute']);
+        expect(getPermissionTaskPreset('event', 'assignment-coordination').capabilities)
+            .toEqual(['resource.read', 'description.read', 'participants.read', 'assignments.others.manage']);
+        expect(() => getPermissionTaskPreset('event', 'own-item-authoring')).toThrow(RangeError);
     });
 });
 

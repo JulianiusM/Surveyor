@@ -10,7 +10,7 @@
 
 
 import type {ActionButtonProps} from '../../../types/browser/FrontendComponentTypes';
-import {ref} from 'vue';
+import {ref, useId} from 'vue';
 import {useActionState} from '../../app/context';
 import {usePendingFocus} from '../../composables/presentation/pendingFocus';
 
@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<ActionButtonProps>(),
 // navigation and Help GET submission retain their own ordinary anchors/buttons.
 const action = useActionState({eligible: isEligible, pending: isPending, blocked: isBlocked});
 const element = ref<HTMLButtonElement | null>(null);
+const reasonId = useId();
 
 // Buttons and retained inline editors share one pending DOM-focus owner; actual
 // availability, operation admission and visual treatment stay with this control.
@@ -50,16 +51,39 @@ function isPending(): boolean { return props.pending || (props.state?.pending.va
  * local state changes are involved. Features can therefore block a still-admitted action during their
  * own review or form condition without rewriting the shared operation's availability.
  */
-function isBlocked(): boolean { return props.disabled; }
+function isBlocked(): boolean { return props.disabled || !!props.unavailableReason; }
+
+/**
+ * Stop both the caller's handler and the native default for an explained unavailable action.
+ * Keep the button focusable so pointer and keyboard users can reach its reason. The template
+ * also removes submit semantics until the prerequisite is met.
+ */
+function preventUnavailable(event: MouseEvent): void {
+    if (!props.unavailableReason) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+}
 </script>
 
 <template>
-    <button ref="element" :type="type" :class="unstyled ? undefined : ['btn', `btn-${variant}`]"
-        :disabled="action.disabled.value" :aria-busy="action.pending.value">
+    <button ref="element" :type="unavailableReason ? 'button' : type"
+        :class="[unstyled ? undefined : ['btn', `btn-${variant}`], unavailableReason && 'disabled frontend-action-prerequisite']"
+        :disabled="action.disabled.value && !unavailableReason" :aria-disabled="unavailableReason ? true : undefined"
+        :aria-busy="action.pending.value" :aria-describedby="unavailableReason ? reasonId : undefined"
+        :title="unavailableReason" @click.capture="preventUnavailable">
 
         <!-- Operation ownership is independent of its visual treatment. Existing
              no-spinner actions still expose busy state and retain pending focus. -->
         <span v-if="action.pending.value && showSpinner" class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
         <slot />
+        <span v-if="unavailableReason" :id="reasonId" class="visually-hidden" aria-hidden="true">{{ unavailableReason }}</span>
     </button>
 </template>
+
+<style scoped>
+.frontend-action-prerequisite.disabled {
+    pointer-events: auto;
+    cursor: not-allowed;
+    opacity: var(--bs-btn-disabled-opacity, .65);
+}
+</style>

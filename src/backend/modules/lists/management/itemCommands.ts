@@ -10,7 +10,7 @@
 import type {EntityCreationResultContract, ListItemOrderInputContract, MutationResultContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 import type {ListItemPatches, ListNewItems, ListType} from '../../../../types/server/ListTypes';
-import type {SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermissionWriteOptions, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {isUuidIdentity, sameUuid, uuidKey, resolveCompleteUuidOrder} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
@@ -18,12 +18,13 @@ import {contractValidator} from '../../api/contracts';
 import {comparisonToken, requireComparisonToken, requireFieldComparison} from '../../api/transport';
 import {getListResourceAssignment, getLockedListAssignment} from '../../database/services/ListService';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import {requireListAssignmentHandle} from '../membership';
 import {permissionOperationAllowed, permissionReadAllows} from '../../permissions/reading/reading';
 import * as packing from '../../database/services/PackingService';
 import * as drivers from '../../database/services/DriverService';
 import {
-    capturePermissionAdministrationSession, permissionAuthorityReadContext, withPermissionAuthority,
+    capturePermissionAdministrationSession, permissionAuthorityReadContext, withPermissionAuthority, withPermissionOperationAuthority,
 } from '../../permissions/management/administration';
 import {
     listOrderComparison, permissionListItemCapabilities, permissionListItemEditValues,
@@ -65,7 +66,7 @@ export function createPermissionListItem<Type extends ListType>(type: Type, list
  * submitted fields, reuse the same writer as existing direct/versioned callers and prepare before commit.
  */
 export function patchPermissionListItem<Type extends ListType>(type: Type, listId: string, itemId: string,
-    input: ListItemPatches[Type], editToken: string | undefined, session: SessionLike,
+    input: ListItemPatches[Type], editToken: string | undefined, session: SessionLike | ApiSessionAdmissionEvidence,
     prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     const fields = {...input};
     if (type !== 'packing' && type !== 'drivers' || !isUuidIdentity(itemId)
@@ -73,8 +74,7 @@ export function patchPermissionListItem<Type extends ListType>(type: Type, listI
         throw new ApiProblem('VALIDATION_FAILED');
     }
     const itemKey = uuidKey(itemId);
-    const actor = capturePermissionAdministrationSession(session);
-    return withPermissionAuthority({resourceType: type, resourceId: listId}, actor, [], async (manager, context) => {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: listId}, session, [], async (manager, context) => {
         const read = permissionAuthorityReadContext(context);
         if (!permissionOperationAllowed(read, 'resource.read')) throw new ApiProblem('FORBIDDEN');
 
@@ -101,12 +101,11 @@ export function patchPermissionListItem<Type extends ListType>(type: Type, listI
  * participant Read for whole deletion. The existing DBAL deletes dependants on this same transaction,
  * and failed receipt preparation restores the item and its assignments through rollback.
  */
-export function deletePermissionListItem(type: ListType, listId: string, itemId: string, session: SessionLike,
+export function deletePermissionListItem(type: ListType, listId: string, itemId: string, session: SessionLike | ApiSessionAdmissionEvidence,
     prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     if (type !== 'packing' && type !== 'drivers' || !isUuidIdentity(itemId)) throw new ApiProblem('VALIDATION_FAILED');
     const itemKey = uuidKey(itemId);
-    const actor = capturePermissionAdministrationSession(session);
-    return removePermissionListItem(type, listId, itemKey, actor, false, prepare);
+    return removePermissionListItem(type, listId, itemKey, session, false, prepare);
 }
 
 /**
@@ -116,11 +115,11 @@ export function deletePermissionListItem(type: ListType, listId: string, itemId:
  * and saved ownership is rechecked under the same item lock as the native dependent deletion.
  */
 export function deletePermissionOwnDriversOffer(listId: string, itemId: string, session: SessionLike,
-    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    prepare?: ApiCommandPreparation<MutationResultContract>, options?: PermissionWriteOptions): Promise<MutationResultContract> {
     if (!isUuidIdentity(itemId)) throw new ApiProblem('VALIDATION_FAILED');
     const itemKey = uuidKey(itemId);
     const actor = capturePermissionAdministrationSession(session);
-    return removePermissionListItem('drivers', listId, itemKey, actor, true, prepare);
+    return removePermissionListItem('drivers', listId, itemKey, actor, true, prepare, options);
 }
 
 /**
@@ -129,9 +128,10 @@ export function deletePermissionOwnDriversOffer(listId: string, itemId: string, 
  * remedy without weakening the ordinary generic command or accepting a submitted predicate/owner assertion.
  * Reply preparation belongs to this original transaction so its failure restores the item and assignments.
  */
-function removePermissionListItem(type: ListType, listId: string, itemKey: string, actor: SessionLike,
-    ownDriversOffer: boolean, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
-    return withPermissionAuthority({resourceType: type, resourceId: listId}, actor, [], async (manager, context) => {
+function removePermissionListItem(type: ListType, listId: string, itemKey: string, actor: SessionLike | ApiSessionAdmissionEvidence,
+    ownDriversOffer: boolean, prepare?: ApiCommandPreparation<MutationResultContract>,
+    options?: PermissionWriteOptions): Promise<MutationResultContract> {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: listId}, actor, [], async (manager, context) => {
         const read = permissionAuthorityReadContext(context);
         if (!permissionOperationAllowed(read, 'resource.read')) throw new ApiProblem('FORBIDDEN');
 
@@ -147,7 +147,7 @@ function removePermissionListItem(type: ListType, listId: string, itemKey: strin
         const result = {changed: true};
         prepare?.(result);
         return result;
-    });
+    }, options);
 }
 
 /**
@@ -158,14 +158,13 @@ function removePermissionListItem(type: ListType, listId: string, itemKey: strin
  * concurrent DBAL dispatch stay intact on this transaction, with reply preparation before commit.
  */
 export function reorderPermissionListItems(type: ListType, listId: string, input: ListItemOrderInputContract,
-    editToken: string | undefined, session: SessionLike,
+    editToken: string | undefined, session: SessionLike | ApiSessionAdmissionEvidence,
     prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     const body = {...input, itemIds: Array.isArray(input?.itemIds) ? [...input.itemIds] : input?.itemIds};
     if (type !== 'packing' && type !== 'drivers' || !contractValidator('ListItemOrderInput')(body)) {
         throw new ApiProblem('VALIDATION_FAILED');
     }
-    const actor = capturePermissionAdministrationSession(session);
-    return withPermissionAuthority({resourceType: type, resourceId: listId}, actor, [], async (manager, context) => {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: listId}, session, [], async (manager, context) => {
         const read = permissionAuthorityReadContext(context);
         if (!permissionOperationAllowed(read, type === 'packing' ? 'packing.items.order' : 'drivers.items.order')) {
             throw new ApiProblem('FORBIDDEN');
@@ -200,18 +199,17 @@ export function reorderPermissionListItems(type: ListType, listId: string, input
  * unmanageable handles share one forbidden result. Existing deletion and receipt preparation stay atomic.
  */
 export async function deletePermissionListAssignment(type: ListType, listId: string, assignmentId: string,
-    session: SessionLike, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    session: SessionLike | ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     if (type !== 'packing' && type !== 'drivers' || typeof assignmentId !== 'string') throw new ApiProblem('VALIDATION_FAILED');
     requireListAssignmentHandle(assignmentId);
     const resource = normalizePermissionResource({resourceType: type, resourceId: listId});
-    const actor = capturePermissionAdministrationSession(session);
-    return withPermissionAuthority(resource, actor, [], async (manager, context) => {
+    return withPermissionOperationAuthority(resource, session, [], async (manager, context) => {
         const read = permissionAuthorityReadContext(context);
         if (!permissionOperationAllowed(read, 'resource.read')) throw new ApiProblem('FORBIDDEN');
 
         // A requester with no applicable coordination grant learns no existence distinction from a guessed handle.
         const common = permissionOperationAllowed(read, 'assignments.others.manage');
-        const mayOwnOffer = type === 'drivers' && permissionReadAllows(read,
+        const mayOwnOffer = type === 'drivers' && read.recipient.profileId !== null && permissionReadAllows(read,
             {capability: 'drivers.assignments.ownOffers.manage', responsibility: 'use'});
         if (!common && !mayOwnOffer) throw new ApiProblem('FORBIDDEN');
         const current = await getListResourceAssignment(type, context.resource.resourceId, Number(assignmentId), manager);

@@ -55,7 +55,9 @@ const operations = {settings: api.settings.bind(api), profiles: api.profiles.bin
 </script>
 
 <template>
-    <EntitySettingsDialog :resource-id="eventId" :resource-title="eventTitle" :metadata-available="metadataAvailable"
+    <EntitySettingsDialog :resource-id="eventId" :resource-title="eventTitle"
+        :metadata-available="preparedSettings ? preparedMetadata : metadataAvailable" :prepared-settings="preparedSettings"
+        :prepared-access="preparedAccess ? 'event' : undefined"
         :metadata-component="MetadataFields" :metadata-props="metadataProps" :operations="operations"
         :settings-key="key" :profile-key="profileKey" :profile-family="profiles"
         :automation-labels="automationLabels" :export-link="exportLink"

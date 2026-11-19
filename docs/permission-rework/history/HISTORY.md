@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-18
+last-verified: 2026-11-19
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: retained decisions and source reviews; completed fourth batch, actual failed verdict and exact repair evidence
+verification-scope: retained decisions and source reviews, frozen V1 verdict and exact repair evidence
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: material-new-history-or-correction
 -->
@@ -17,6 +17,262 @@ This is the single consolidated evidence record for the permission rework. Curre
 [concept](../SURVEYOR_PERMISSION_CONCEPT.md) and [phase contracts](../FUTURE_PHASE_CONTRACTS.md), and actual decision
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
+
+## 19 November verified legacy orphan cleanup
+
+The maintainer approved O1 as the narrow exception to original policy row preservation. Read-only
+preflight now identifies the exact orphan candidates. The system write entry completes source and target
+admission, rechecks direct absence in the owning table, and deletes only the matching original row on the
+caller's held transaction. Existing items with inconsistent identity or parent references still refuse.
+Orphan IDs do not affect the normalized plan or retry.
+
+One focused MariaDB case covered both old tables, all seven typed targets, read-only preview, integrity and
+target-conflict refusal, rollback and committed cleanup. Deletion side-effect and late-drift checks received
+source review. The conversion writer remains unregistered. No installed migration or activation occurred.
+
+## 19 November fixed conversion dispositions and design check
+
+D03 remains operative after M1 was rejected. M2–M5 replace the explicitly described Event
+confirmation cases with fixed rules. M6 extends the prior optional-pair omissions to cases
+whose full recipient scope cannot be preserved and retains matched existing selections.
+M7 resolves the old item-only authority gap without introducing an item policy or changing
+the original rows. M8 produces no new row for a missing resource. M9's proposed merge with
+independent target settings is outside the exact-continuation design.
+
+The reused native MariaDB case verified a pristine relationship plan and exact populated
+targets with empty and nonempty optional selections. Type and source review covered the
+other changed fixtures within their retained focused-attempt limits. The converter still
+prepares a read-only plan. No migration applied or user-visible marker was added.
+
+## 19 November conversion refusal audit
+
+The maintainer directed all permission choices to be resolved before migration execution. Migrated
+objects must carry no migration markers. The current converter is read-only. Neither registered
+permission migration populates converted policies. The Guest concern conflicts with D03's
+recipient-preserving mapping. The live old Guest audience includes both full accounts and guests
+with a Profile. The normalized Guest branch applies only to guests.
+
+The read-only converter now accepts old Event Admin sources whose mapped scope already supplies
+Event Read and Coordination. It adds no authority. This corrects a false refusal without using
+the CV5 disposition for lost entry. The remaining permission choices and technical integrity
+checks have distinct owners. The reused native MariaDB preparation case passed with preserved
+organizer entry across the mapped audience. The case writes no migrated policies.
+
+## 19 November Public conversion correction
+
+The maintainer confirmed the original Public-to-Profile decision. The earlier FC1 and FC3 proposals
+mistook the old signed-out method examples for changes that needed independent approval. Their removal
+from that audience follows the approved mapping. FC2 is withdrawn as proposed. The existing Read and
+Configure Event gate supplies temporary Finance. Preflight now checks an old Public Finance source in
+the same mapped Profile scope as old broad Guest.
+
+## 19 November ordinary command prerequisite correction
+
+The P6+ shared ordinary operation helper began by requiring a selected Profile for every operation.
+The v054 Configure Event contract supplies ordinary Event Read and Configure Use. It supplies no universal
+actor requirement. The temporary Finance amendment inherited the implementation assumption. The maintainer
+directed command-specific checks, supported by current source identity and relationship evidence, and a disabled
+control with an explanation when the effective permission permits the operation. The approved conversion
+rule moves Public grants to Profile. The old method tests demonstrate Finance commands and an Event
+description editor that could be used without a selected Profile. The Public conversion correction above
+resolves that audience consequence.
+
+Focused cases reused the existing Finance HTTP adapter, prepared Event deadline links and shared browser
+button. The Finance case passed after correcting its fixture import. It distinguished permission-only
+commands from recorder attribution and checked proof denial without an existence distinction. Event
+issuance checks the actual User for an account without a selected Profile. Selected Profiles continue
+through the ordered control locks. The browser case checked the accessible reason and disabled click and
+submission. The existing Activity, Packing and Drivers finite action views carry blocked reasons with
+their respective controls. Their ordinary read-only HTTP adapters do not present those commands.
+
+## 19 November shared prepared Access and temporary organizer Finance
+
+AC1 approved the shared prepared Access path and existing Settings drawer for four current editors. The mounted
+Activity case proved that actual Access, review and confirmed Save work while ordinary Read is denied. The four
+prepared drawers use current grants and the same authorization and email owners. Access-only Overview discovery
+still needs host adoption.
+
+The maintainer left capacity preview and separate connection inventory with the Event redesign. The current Event
+metadata endpoint keeps direct Save and its comparison token. Configure Event supplies temporary organizer Finance
+read and command authority. Event permission checks now admit the existing panel, preview, proof and PDF under
+their current operation rules. The focused Event case denied a coordinator without Configure, then used Finance
+read and pool creation with Configure even after Coordination was withheld. It also exercised direct metadata
+Save without the deferred preview. Finance continues to follow Event deletion.
+
+At this point the read-only preflight treated old Public authority without a selected Profile as a remaining
+gap. The Public conversion correction supersedes that interpretation. No new cases, full suite run, or
+performance measurement were added.
+
+## 19 November current Event hosts and conversion dispositions
+
+The maintainer approved CV1–CV5 and the canonical prepared organizer Finance read. Finance continues to follow
+Event deletion. Explicit early link use and link storage changes remain deferred to the Event rework. Profile
+removal is control detachment, and the retained Profile continues to own its records and commitments.
+
+The read-only converter now handles the approved exact dispositions. Focused cases exercised confirmed original
+source scope, linked local policies, Admin and Finance read losses, and refusal when a converted Configure and
+Coordination combination would newly expose organizer Finance. Finance commands remain independently unresolved.
+The final comparison also rejects ambiguous dual account control only when that Profile must be compared. That
+narrow refusal received source and static review after the exact native case reached its attempt limit.
+
+The existing Event HTTP cases covered organizer Finance, constrained metadata, native lifecycle commands and header
+replacement. The Session rotation matrix also covered the new Finance GET. Eight focused invocations of seven
+existing cases passed. The cases were reused and one unsupported identity test variant was removed. Full verification,
+performance measurement, installed writes and route activation did not run.
+
+## 19 November Personal change mail and current Event permission preparation
+
+The maintainer replaced the earlier notice design with email after a committed named Personal change, and
+ordinary denial guidance for a Profile's current saved commitment. The shared entry checks the exact current
+root and actor on one snapshot. Where qualified, it returns only the owning Profile's display name. General
+changes do not discover commitment holders. The SMTP flow uses the acting Profile and actual change time.
+Retired in-app delivery settings are omitted from future settings writes.
+
+Event preflight now maps complete same-row Configure groups, explicit Coordination and Self, and retains the
+exact conflict evidence for partial grants, unsupported old Admin and Finance authority, and linked Participant
+permissions. The exact source or link evidence remains private to conversion diagnostics. No conversion was
+applied. The current Event Delete verifies each affected linked-tool owner before any cleanup. The maintainer
+subsequently confirmed that Finance follows the Event. Issued links remain usable under their recipient and
+credential checks after the issuer loses permission. The prepared late override increments the aggregate
+count without recording another use timestamp or recipient. Historical link storage and optional early use
+were subsequently deferred to the Event rework.
+
+The prepared Event router and browser use organizer entry, qualified roster, ordinary cards, reviewed attendance,
+and bounded registration-link management at its existing URLs. The prepared participant document path uses
+independent Export and exact information authority, including signed-out Everyone where explicitly granted.
+A real stored Session rotation after snapshot start refused 16 prepared HTTP reads before Profile or resource
+queries. Anonymous and Profile-less ordinary reads added no held Session lookup. The interim Finance reader and removal review use Event Read,
+Coordination and Configure Event. Automatic approval review rejected the attempted prepared Finance HTTP
+bindings as outside the E4 authorization for the interim prepared view and review. Those changes did not land.
+The Finance browser host and commands still need adoption under their actual authority.
+
+The focused email case first exposed a fixture lacking its explicit Personal header and then an invalid test
+acknowledgement. Its third attempt passed. A separate real Commit case passed after the acting Profile was
+renamed immediately after Commit, proving the sender uses the action's captured label. The denial tests first
+exposed an omitted Packing item fixture ID and a Profile incorrectly placed under an anonymous browser Session.
+The corrected exact attempts passed. The attendance browser initially retained its exiting dialog's inputs
+after Attendance Read withdrawal. Explicitly retiring the protected inputs independently of the dialog
+transition passed on the third exact attempt. A link browser fixture exceeded its assertion window while the
+production query retried. The fixture disabled retries only for that query and the second attempt passed.
+All 24 selected cases passed on their final focused invocation, across 35 actual invocations. The previously
+exhausted information projection case was not repeated. The new PDF HTTP and browser checks passed.
+API and locale generation, server, browser and test typechecks, scoped policy diagnostics and whitespace checks
+passed. The disposable MariaDB engine and volume were retired. The V1 verdict and the consumed PF1 measurement
+retain their original outcomes and workload scopes.
+
+## 19 November Event permission readiness, PF1 and Overview recovery
+
+The maintainer limited the work to v054 permission readiness for current Event operations and required an explicit
+disposition for each legacy grant gap. Future Event declarations remain available for their own implementations.
+Focused MariaDB cases covered the roster-only information boundary, exact organizer date correction, native
+deadline-link management, independent Event connection inventory with reviewed unlink, and the seven unresolved
+legacy Event uses on a real read-only source. Source review confirmed the prepared paths still lack active routing.
+Automatic approval review rejected staged changes for the current organizer entry and action projection,
+and later rejected the existing roster and ordinary card HTTP bindings.
+
+PF1's first invocation failed during fixture setup. The personal policy entity exposes a read-side relation ID but
+needs its Profile relation on insert. That failure preceded all measured calls. The corrected invocation consumed
+the one approved measurement and passed all 608 calls. MariaDB p95 in milliseconds was 41.88/23.93 for first-use
+points, 0.17/0.20 for warm repeats, 38.94/188.82 for held collections, and 41.02/86.30 for controlled resource reads
+in the typical/stress workloads. Warm reads issued no SQL. The collection sample timed one complete call over
+8 or 128 roots. The fixture-only TTL was ten seconds. The prior baseline remains separate.
+
+The first Overview worker exited on its own after 1,244 seconds with a native JavaScript out-of-memory failure.
+The fixture returned the old context header for ordinary reads after granting a new context from the Session read.
+Transport retired the actor on each mismatch and immediately repeated recovery, so the attempt produced no case
+verdict. The corrected fixture returned the current header for ordinary reads and released only the intended
+late private contribution response. The second attempt passed and no process termination was needed.
+The disposable MariaDB engine and its storage were retired after all admitted work drained.
+
+## 19 November RF01 document redaction
+
+The maintainer directed redaction of RF01 passages from tracked current and historical documentation. The portable
+concept and decision copies record the redaction, with original archive provenance and separate copy checksums
+in their manifest. The maintainer rejected the RF1, RF2 and RF3 proposals. The notice requirement and lifecycle
+remain in the current phase contracts.
+
+## 19 November Event v054, contributions and performance case
+
+The attached Event permission selection superseded the provisional catalogue and starter. Exact focused
+cases checked retired pair identities, Registration creation and Duplicate projection, the separate Casual
+policy draft, fresh capacity confirmations, the attendance offering boundary, attendance-only export and
+read-only conversion. The prepared conversion refuses affected legacy authority without a reviewed exact map.
+
+Prepared own contributions passed source pagination, closed Finance and proof tests. The one-registration
+inspection passed server and mounted client cases, including a same-Profile sibling with different saved
+details. A2's first browser attempt returned the old Session header for ordinary Overview requests after
+an identity switch. The fixture was corrected. The original process still had no verdict at closeout.
+Automatic approval review rejected stopping it while active, and the fixture owner's cleanup remained guarded.
+
+Thirteen distinct focused cases passed in fourteen successful invocations. One mistyped selector ran zero
+tests. Server, browser and SSR, test contracts and the scoped development checker passed. API and locale
+generation passed. The typical and stress evaluator case was authored and did not run. No broad verification,
+performance allowance, production activation, notice processing or installed-data operation was used.
+
+## 19 November common Everyone entry and review of audience changes
+
+Prepared HTTP tests exercised all five entity types through one ordinary route owner. Signed-out and Profile-less
+accounts needed explicit Everyone Read, while an identified Personal Deny did not retry as anonymous. The five
+fixed-audience settings produced changed values and qualitative explanations. The observed Event review and Save
+kept requesting-Profile qualification and avoided affected-person, child contribution and finance queries.
+The first two exact attempts failed on the Group setup location and an overbroad SQL match. The corrected third
+attempt kept the actual cohort assertions and passed.
+
+Named tests covered equal effective results, surviving grants, authorized instructions and confirmation changes,
+and hidden records that did not affect the permitted report. Mixed tests covered direct and Group effects,
+an audience edit and relink that jointly lost Read, and an unrelated upstream Group whose canonical data
+still needed validation. Frontend tests covered the qualitative display, visible inert legal labels, and
+unavailable Login and Register with both methods disabled. Settings cases covered the seven-day minutes
+default, longer values, legacy conversion and invalid settings. Server, browser/SSR and test contracts passed.
+This was focused verification, preserving earlier run verdicts. There was no new broad run, performance
+measurement, production activation or installed-data operation.
+
+## 19 November V1 frozen verification and focused repairs
+
+The approved three-child batch completed in 2,603,693 ms with matching frozen inputs. Native MariaDB passed
+2,134 database-free and 1,117 integration cases, with four integration failures. The 69 client-browser and
+165 main end-to-end cases, additional browser stages, build, test contracts and application tooling passed.
+The advisory verdict was clean. Tagged MySQL passed 55 selected cases in nine files. The full 18-file MySQL
+compatibility child passed 139 and reproduced the same four failures. V1 retained its failed verdict.
+
+After V1, test-only corrections aligned the Activity self-assignment assertion with its admitted control,
+both Access fixtures with the snapshot reader, and the retained invoice fixture with the private source and
+prepared response boundaries. The exact MariaDB cases passed on attempts two, three, three and one,
+respectively. A separate first-attempt MariaDB case mounted the prepared Event entry and detail with a real
+Session store. It proved explicit Everyone access for signed-out and Profile-less account requests, privacy
+of own registration and finance, and denial of identified Personal Deny and ordinary admin access. Test
+contracts passed. The trigger fixture account, both database containers and their volumes were retired.
+This work did not activate production routes, apply a conversion or measure serving latency.
+
+## 19 November prepared reconciliation verification
+
+Server, browser/SSR and test contracts passed. The final scoped development check reported zero findings across
+49 changed executable owners and the repository-wide ownership inventory. There were 14 exact focused invocations,
+11 passing and three failed. The foreground refresh case passed on its third invocation after aligning its DOM and
+actual request-dispatch evidence. The incompatible confirmation column refused on its passing second invocation,
+with the earlier wrong test-message oracle retained. The remaining selected MariaDB preparation cases passed for
+manager-only pagination, Access read and Save, generic links, Activity Take/Leave, identity removal, and conversion
+mapping and refusal. The previous exact private-parent case has three retained attempts and was not repeated.
+The focused MariaDB container and its volume were retired. These repairs preceded the V1 batch above.
+
+Automatic approval review rejected adding the callable, unregistered conversion writer on the stated no-write
+boundary. Only source/target preflight and payload preparation were retained. Live routes and installed data were
+outside execution. Decision support records the RF01 proposal as historical evidence. Notice operation was inactive.
+
+## 18 November comparable R1 performance baseline
+
+The maintainer approved one comparable performance run on `1bb000c` and clarified that invocation failure before
+the workload starts does not consume a run. The earlier copied report path failed before either workload and remains
+an actual failure with zero runs consumed under that clarification. The replacement used the original dashboard,
+compiled-read and UUID diagnostics with fresh reports inside the retained harness output owner.
+
+The two admitted disposable engine children completed in 73.774 seconds. Each completed five waves of 1,000
+requests without a refusal or mismatch. MariaDB/MySQL p99 in milliseconds was 325.77/305.87 cold, 7.54/9.57
+immediate repeat, 134.14/144.85 for twenty checks, 254.66/394.14 expired and 287.40/236.85 with writer overlap.
+The 5,000-row-per-table UUID preflight took 30.954/0.597 seconds. Each fixture preserved all 30,000 rows.
+The report includes source-query explanations and disposable UUID apply/preservation. It does not measure live
+HTTP or large P9 consequence reviews. The few-millisecond mixed objective remains unmet. Frozen inputs matched,
+and both containers and volumes were retired. The run ledger is retained in the task's ignored R1 artifacts.
 
 ## 18 November directed review, organizer removal and coverage
 
@@ -262,8 +518,8 @@ later additions; it must be re-investigated, reviewed, frozen and admitted befor
 
 Remaining work includes finite caller/host adoption, P8 application's unresolved issuer branch, P9 remedies and
 controller/browser/coordinator/transfer/registration integration, lossless P10 code preparation and applicable final
-verification. Event creation starters, Activity timed-self binding and RF01 processing context retain their existing
-unselected/input boundaries. Source-owned finance/deadline behavior is already required to be preserved; its lossless
+verification. Event creation starters, Activity timed-self binding and RF01 delivery design remain open. Source-owned
+finance/deadline behavior is already required to be preserved; its lossless
 retirement representation is a code-preparation obligation, not authority to invent a finance capability or reopen a
 settled feature decision. No whole P6–P11 completion, live activation or installed cutover is accepted.
 
@@ -273,7 +529,7 @@ The maintainer subsequently directed full implementation of the preceding plan, 
 explicit individual decisions for concept deviations, and three prospective verification plus three prospective
 performance opportunities. All important findings, decisions and questions must be delivered in the final answer. The
 authorization amendment records that actual scope; it does not permit live cutover, installed conversion, unselected
-Event defaults, missing-issuer claim interpretation or notice processing without prerequisites. The root receipt and
+Event defaults, missing-issuer claim interpretation or notice operation. The root receipt and
 ignored execution ledger are under `artifacts/permission-next/`; earlier ledgers remain intact.
 
 ### Staged implementation and material review corrections
@@ -1934,7 +2190,7 @@ ordinary primary-key readback. Pairing-known and swap-group values remain omitte
 defaults and both complete migration/refusal/review/application oracles. The password-reset fixture now allocates its
 new Profile through the same generator and uses INSERT without a needless return DTO. The second Profile-workflow
 creator also uses a scalar allocated ID and INSERT, acquiring cleanup ownership only after successful creation;
-collision refusal cannot delete a preexisting Profile. User/Guest creation, credentials, default flags, callbacks and
+collision refusal preserves the preexisting Profile. User/Guest creation, credentials, default flags, callbacks and
 cleanup order remain unchanged. No production or published migration source changed. These actual edits received fresh
 independent/root review rather than retaining the earlier missed adoption claim.
 

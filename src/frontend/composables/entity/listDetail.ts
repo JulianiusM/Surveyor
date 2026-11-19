@@ -125,7 +125,7 @@ export function useListDetail<T>(source: FrontendListSource<T>) {
         source.denied(failure);
     }, {flush: 'sync'});
 
-    return {list, data, denied, refresh, 
+    return {list, data, denied, refresh,
 
     /**
      * Expose whether this mounted detail owner has not yet retired.

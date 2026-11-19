@@ -14,7 +14,8 @@
 
 
 import type {EventRegistrationContract, EventRegistrationInputContract} from '../../../../types/shared/ApiSchemas';
-import type {EventRegistrationProps, FrontendEventDietary as Dietary, EventRegistrationPendingAction} from '../../../../types/browser/FrontendEventTypes';
+import type {EventRegistrationProps, EventRegistrationReviewCapture, FrontendEventDietary as Dietary,
+    EventRegistrationPendingAction} from '../../../../types/browser/FrontendEventTypes';
 
 import type {FrontendCheckboxChoice, FrontendRequestScope} from '../../../../types/browser/FrontendUiTypes';
 import {
@@ -26,12 +27,14 @@ import {eventDietaryGroups} from '../../../../common/generated/domainChoices';
 import {useActionState, useFrontend} from '../../../app/context';
 import {useCommand} from '../../../composables/commands/command';
 import {useEventApi} from '../api';
+import {useEventRegistrationReview} from './useEventRegistrationReview';
 import {formatEventCivilDate} from '../presentation';
 import FormField from '../../../components/forms/FormField.vue';
 import ActionButton from '../../../components/feedback/ActionButton.vue';
 import CommandFeedback from '../../../components/feedback/CommandFeedback.vue';
 import StatusNotice from '../../../components/feedback/StatusNotice.vue';
 import ChoiceCheckboxes from '../../../components/forms/ChoiceCheckboxes.vue';
+import EventRegistrationReview from './EventRegistrationReview.vue';
 
 const props = defineProps<EventRegistrationProps>();
 const context = useFrontend();
@@ -62,19 +65,27 @@ let ownerId: string | null = null;
 // buttons retain separate pending/focus and existing spinner presentation.
 const pendingControl = ref<EventRegistrationPendingAction | null>(null);
 const command = useCommand(props.refresh, false, {dirty: isDirty, unknownMessage: 'draft.leaveUnknown'});
+const review = useEventRegistrationReview(() => props.event.id, command, () => props.refresh());
 
-// Only a produced action context renders the existing registration form.
-// Its deliberate writes still own their current server-side admission checks.
-const saveAction = useActionState({eligible: () => !!props.event.capabilities && command.action.isAvailable(),
+// A prepared view can retain the participant's cancellation control after losing ordinary contribution.
+const maySave = computed(() => props.event.participationActions?.saveOwnRegistration ?? !!props.event.capabilities);
+const saveUnavailable = computed(() => props.event.participationActions?.blockedActions?.saveOwnRegistration === 'profile'
+    ? messages.value.t('common.actorPrerequisite.profile') : undefined);
+const mayCancel = computed(() => props.event.participationActions?.cancelOwnRegistration
+    ?? (!!props.event.capabilities && !!props.event.registration));
+const prepared = computed(() => !!props.event.participationActions);
+const saveAction = useActionState({eligible: () => maySave.value && command.action.isAvailable(),
     pending: () => command.pending.value && pendingControl.value === 'save'});
 
 // Cancellation follows its own participant admission; losing registration-write
 // permission must not silently remove the participant cancellation action.
-const cancelAction = useActionState({eligible: () => !!props.event.capabilities && !!props.event.registration && command.action.isAvailable(),
+const cancelAction = useActionState({eligible: () => mayCancel.value && command.action.isAvailable(),
     pending: () => command.pending.value && pendingControl.value === 'cancel'});
 const blocked = computed(() => command.action.disabled.value);
 watch(() => [props.event.id, props.event.registration], receiveRegistration, {immediate: true});
 watch(() => context.epoch.value, retireActor, {flush: 'sync'});
+watch([snapshot, () => props.event.id, () => props.event.registration?.id, () => route.query.regToken, maySave, mayCancel, prepared],
+    review.clear, {flush: 'sync'});
 
 /**
  * Serialize this local date/diet/comment draft for dirty comparison with dietary order normalized.
@@ -187,7 +198,6 @@ async function save(): Promise<void> {
     }
 
     // Capture identity and opt-in token once; reactive route/form changes cannot alter this submitted command.
-    const eventId = props.event.id;
     const regToken = typeof route.query.regToken === 'string' ? route.query.regToken : undefined;
     const input: EventRegistrationInputContract = {arrivalDate: fields.arrivalDate,
         departureDate: fields.departureDate, dietary: props.event.requireDietaryInfo
@@ -195,6 +205,18 @@ async function save(): Promise<void> {
         ...(props.event.requireDietaryInfo ? {allergyNotes: fields.allergyNotes,
             ...(props.event.allowDietComment ? {dietComment: fields.dietComment} : {})} : {}),
         ...(regToken ? {regToken} : {})};
+
+    if (prepared.value) {
+        const draft = snapshot();
+        await review.open({kind: 'save', input}, () => prepared.value && maySave.value && draft === snapshot());
+        return;
+    }
+    await submitSave(input);
+}
+
+/** Apply the already captured draft via the current host's generated command after any required human review. */
+async function submitSave(input: EventRegistrationInputContract, reviewed?: EventRegistrationReviewCapture): Promise<void> {
+    const eventId = props.event.id;
 
     // Confirmation acknowledges these captured values even if the following GET
     // fails. Only a fresh read can supply a changed registration or current grants.
@@ -218,7 +240,9 @@ async function save(): Promise<void> {
      * query values after dispatch. This closure performs no follow-up read, draft reset or
      * automatic token retry; those lifetimes remain with its enclosing command handling.
      */
-    function writeRegistration(scope: FrontendRequestScope) { return api.saveRegistration(eventId, input, scope); }
+    function writeRegistration(scope: FrontendRequestScope) {
+        return reviewed ? review.confirm(reviewed, scope) : api.saveRegistration(eventId, input, scope);
+    }
 }
 
 /**
@@ -228,7 +252,16 @@ async function save(): Promise<void> {
  * failure/uncertainty preserves them, while server deadline/authority policy remains independent of Save.
  */
 async function cancel(): Promise<void> {
-    if (!cancelAction.isAvailable() || !window.confirm(messages.value.t('event.registration.cancelConfirm'))) return;
+    if (!cancelAction.isAvailable()) return;
+    if (prepared.value) {
+        await review.open({kind: 'cancel'}, () => prepared.value && mayCancel.value);
+        return;
+    }
+    if (window.confirm(messages.value.t('event.registration.cancelConfirm'))) await submitCancellation();
+}
+
+/** Apply a reviewed self-cancellation or the existing legacy confirmation through the same command lifetime. */
+async function submitCancellation(reviewed?: EventRegistrationReviewCapture): Promise<void> {
     const eventId = props.event.id;
 
     // Retain the cancellation initiator until its whole confirmed-save/read
@@ -246,7 +279,17 @@ async function cancel(): Promise<void> {
      * mutable draft. This closure performs no local reset or retry; enclosing command handling
      * retains finality, follow-up reads and uncertain-delivery recovery.
      */
-    function removeRegistration(scope: FrontendRequestScope) { return api.cancelRegistration(eventId, scope); }
+    function removeRegistration(scope: FrontendRequestScope) {
+        return reviewed ? review.confirm(reviewed, scope) : api.cancelRegistration(eventId, scope);
+    }
+}
+
+/** Consume the one current report after its explicit confirming click, retaining the action's own permission. */
+async function confirmReview(): Promise<void> {
+    const reviewed = review.take();
+    if (!reviewed || !prepared.value) return;
+    if (reviewed.command.kind === 'save' && saveAction.isAvailable()) await submitSave(reviewed.command.input, reviewed);
+    if (reviewed.command.kind === 'cancel' && cancelAction.isAvailable()) await submitCancellation(reviewed);
 }
 </script>
 
@@ -255,9 +298,10 @@ async function cancel(): Promise<void> {
     <!-- The feature owns one date/diet draft; reads never submit it or spend a
          token. Deadline exceptions remain independent server-side decisions. -->
 
-    <StatusNotice v-if="!event.registration && event.isFull" kind="danger">{{ messages.t('event.full') }}</StatusNotice>
+    <StatusNotice v-if="!event.registration && event.isFull && !event.participationActions?.saveOwnRegistration"
+        kind="danger">{{ messages.t('event.full') }}</StatusNotice>
 
-    <section v-else-if="event.registration || event.capabilities" class="card mb-3 bg-dark text-white border-secondary-subtle">
+    <section v-else-if="event.registration || maySave || mayCancel || saveUnavailable" class="card mb-3 bg-dark text-white border-secondary-subtle">
         <div class="card-header py-2"><i :class="event.registration ? 'bi bi-person-check me-2' : 'bi bi-person-plus me-2'" aria-hidden="true"></i>{{ messages.t(event.registration ? 'event.registration.yours' : 'event.registration.join') }}</div>
         <div class="card-body">
             <CommandFeedback :feedback="command.feedback" :part="command.uncertain.value ? 'error' : 'all'" />
@@ -275,9 +319,17 @@ async function cancel(): Promise<void> {
                     <p id="departure">{{ formatEventCivilDate(event.registration.departureDate, messages.locale) }}</p>
                 </div>
             </div>
-            <hr v-if="event.registration && event.capabilities" />
+            <hr v-if="event.registration && (maySave || mayCancel)" />
 
-            <form v-if="event.capabilities" id="registrationForm" class="row g-3" @submit.prevent="save">
+            <StatusNotice v-if="event.ownCancellationClosed" kind="warning">
+                <p class="mb-1">{{ messages.t('api:errors.EVENT_CANCELLATION_CLOSED') }}</p>
+                <p class="mb-1">{{ messages.t('event.registration.noCancellationInstructions') }}</p>
+                <p v-if="event.ownCancellationClosed.ownerName" class="mb-0">{{ messages.t('permissions.ownContributions.contactOwner',
+                    {owner: event.ownCancellationClosed.ownerName}) }}</p>
+                <p v-else class="mb-0">{{ messages.t('permissions.ownContributions.contactOrganizer') }}</p>
+            </StatusNotice>
+
+            <form v-if="maySave" id="registrationForm" class="row g-3" @submit.prevent="save">
                 <FormField id="arrivalDate" name="arrivalDate" v-model="fields.arrivalDate" class="col-md-6"
                     type="date" required label-class="" :required-marker="!event.registration" :min="event.startDate"
                     :max="event.endDate" :disabled="blocked"
@@ -326,15 +378,19 @@ async function cancel(): Promise<void> {
                     </template>
                 </div>
 
-                <!-- Cancellation has separate server policy from saving changes.
-                     Both controls reflect their existing shared command lifetime. -->
-                <div class="col-12 frontend-action-row justify-content-end">
-                    <ActionButton type="submit" :variant="event.registration ? 'primary' : 'success'"
-                        :state="saveAction"><i class="bi me-1" :class="event.registration ? 'bi-save' : 'bi-check2-circle'" aria-hidden="true"></i>{{ messages.t(event.registration ? 'event.registration.update' : 'event.registration.save') }}</ActionButton>
-                    <ActionButton v-if="event.registration" id="cancelRegistrationBtn" variant="outline-danger"
-                        :state="cancelAction" @click="cancel"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>{{ messages.t('event.registration.cancel') }}</ActionButton>
-                </div>
             </form>
+            <!-- Both controls use the existing shared command lifetime. -->
+            <div v-if="maySave || mayCancel || saveUnavailable" class="frontend-action-row justify-content-end" :class="{'mt-3': maySave}">
+                <ActionButton v-if="maySave || saveUnavailable" type="submit" :form="maySave ? 'registrationForm' : undefined"
+                    :variant="event.registration ? 'primary' : 'success'" :state="saveAction" :unavailable-reason="saveUnavailable"
+                    ><i class="bi me-1" :class="event.registration ? 'bi-save' : 'bi-check2-circle'" aria-hidden="true"></i>{{ messages.t(event.registration ? 'event.registration.update' : 'event.registration.save') }}</ActionButton>
+                <ActionButton v-if="mayCancel" id="cancelRegistrationBtn" variant="outline-danger"
+                    :state="cancelAction" @click="cancel"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>{{ messages.t('event.registration.cancel') }}</ActionButton>
+            </div>
+            <EventRegistrationReview v-if="review.current.value" :report="review.current.value.report"
+                :label="messages.t(review.current.value.command.kind === 'cancel' ? 'event.registration.cancel'
+                    : event.registration ? 'event.registration.update' : 'event.registration.save')"
+                @close="review.clear" @confirm="confirmReview" />
         </div>
     </section>
 </template>

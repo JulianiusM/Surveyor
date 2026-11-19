@@ -45,14 +45,21 @@ const revokingId = ref<string | null>(null);
 
 // Initial reads admit the count before disclosure. Recurring reads follow the
 // expanded/visible lifetime without clearing an in-progress creation draft.
-const key = computed(() => eventKeys.links(context.session.value?.context, props.eventId));
+const key = computed(() => {
+    const family = eventKeys.links(context.session.value?.context, props.eventId);
+    return props.prepared ? [...family, 'management'] : family;
+});
 const section = useEventSection(key, readLinks, computed(() => props.active !== false), computed(() => expanded.value));
 const command = useCommand(section.refresh, true, {dirty: () => creating.value && (!!expiry.value || String(uses.value) !== '1'), unknownMessage: 'draft.leaveUnknown'});
 const clipboard = useEventClipboard();
 const available = useActionState({eligible: mayUseLinks, blocked: () => command.action.disabled.value});
+const mayIssue = computed(() => !props.prepared || context.session.value?.kind === 'account');
+const issuanceUnavailable = computed(() => mayUseLinks() && !mayIssue.value
+    ? messages.value.t('common.actorPrerequisite.fullAccount') : undefined);
+const creation = useActionState({eligible: () => mayIssue.value && mayUseLinks(), blocked: () => command.action.disabled.value});
 const refreshAction = useActionState({eligible: () => section.readAction.isAvailable(),
     blocked: () => command.recoveryAction.disabled.value, pending: () => section.query.isFetching.value || command.recovering.value});
-watch([() => props.eventId, context.epoch, () => context.session.value?.context], retireLocalState);
+watch([() => props.eventId, () => props.prepared, context.epoch, () => context.session.value?.context], retireLocalState, {flush: 'sync'});
 watch(section.denied, denied => { if (denied) retireLocalState(); });
 
 /**
@@ -61,7 +68,9 @@ watch(section.denied, denied => { if (denied) retireLocalState(); });
  * registration. Section admission/cancellation and transport validation remain with shared
  * owners; this adapter keeps no parallel saved token list.
  */
-function readLinks(scope: Parameters<typeof api.links>[1], signal: AbortSignal) { return api.links(props.eventId, scope, signal); }
+function readLinks(scope: Parameters<typeof api.links>[1], signal: AbortSignal) {
+    return api.links(props.eventId, scope, signal, props.prepared);
+}
 
 /**
  * Report local control admission for an active section with delivered link data and no read denial.
@@ -90,7 +99,7 @@ function retireLocalState(): void {
  * Actual server management permission remains checked on creation, and merely opening
  * this form neither allocates a token nor consumes registration eligibility.
  */
-function openCreate(): void { if (available.isAvailable()) creating.value = true; }
+function openCreate(): void { if (creation.isAvailable()) creating.value = true; }
 
 /**
  * Dismiss link creation only when no pending/recovering command blocks the shared departure decision.
@@ -117,7 +126,7 @@ function registrationUrl(token: string): string {
  * the server still determines actual token eligibility on later registration.
  */
 async function copyLink(link: Link): Promise<void> {
-    if (available.isAvailable() && link.status === 'active') await clipboard.copy(link.id, registrationUrl(link.token));
+    if (available.isAvailable() && link.status === 'active' && link.token) await clipboard.copy(link.id, registrationUrl(link.token));
 }
 
 /**
@@ -128,7 +137,7 @@ async function copyLink(link: Link): Promise<void> {
  * for deliberate list inspection rather than automatic creation replay.
  */
 async function createLink(event: Event): Promise<void> {
-    if (!available.isAvailable()) return;
+    if (!creation.isAvailable()) return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
 
@@ -227,7 +236,8 @@ function statusClass(status: Link['status']): string {
                         <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
                             <small class="text-secondary">{{ messages.t('event.organizer.linksHelp') }}</small>
                             <div class="frontend-action-row">
-                                <ActionButton class="btn-sm" variant="outline-light" :state="available"
+                                <ActionButton v-if="mayIssue || issuanceUnavailable" class="btn-sm" variant="outline-light" :state="creation"
+                                    :unavailable-reason="issuanceUnavailable"
                                     @click="openCreate"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>{{ messages.t('event.organizer.createLink') }}</ActionButton>
                             </div>
                         </div>
@@ -237,7 +247,7 @@ function statusClass(status: Link['status']): string {
                                 <thead>
                                     <tr>
                                         <th>{{ messages.t('event.organizer.token') }}</th>
-                                        <th>{{ messages.t('event.organizer.created') }}</th>
+                                        <th>{{ messages.t(prepared ? 'event.organizer.remainingUses' : 'event.organizer.created') }}</th>
                                         <th>{{ messages.t('event.organizer.expires') }}</th>
                                         <th>{{ messages.t('event.organizer.status') }}</th>
                                         <th class="text-end">{{ messages.t('event.organizer.actions') }}</th>
@@ -247,9 +257,9 @@ function statusClass(status: Link['status']): string {
                                     <tr v-for="link in section.data.value.items" :key="link.id"
                                         :data-link-id="link.id">
                                         <td>
-                                            <code class="text-wrap">{{ link.token }}</code>
+                                            <code v-if="link.token" class="text-wrap">{{ link.token }}</code>
                                         </td>
-                                        <td>{{ formatEventTimestamp(link.createdAt, messages.locale) }}</td>
+                                        <td>{{ 'remainingUses' in link ? link.remainingUses : formatEventTimestamp(link.createdAt, messages.locale) }}</td>
                                         <td>{{ formatEventTimestamp(link.expiresAt, messages.locale) }}</td>
                                         <td>
                                             <span class="badge text-uppercase" :class="statusClass(link.status)">{{ messages.t(`event.organizer.${link.status}`) }}</span>
@@ -258,7 +268,7 @@ function statusClass(status: Link['status']): string {
                                             <div class="btn-group btn-group-sm">
                                                 <ActionButton variant="outline-light" :state="available"
                                                     :pending="clipboard.pending.has(link.id)"
-                                                    :disabled="link.status !== 'active' || clipboard.pending.has(link.id)"
+                                                    :disabled="link.status !== 'active' || !link.token || clipboard.pending.has(link.id)"
                                                     @click="copyLink(link)"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>{{ messages.t('event.organizer.copy') }}</ActionButton>
                                                 <ActionButton variant="outline-danger" :state="available"
                                                     :pending="command.pending.value && revokingId === link.id"
@@ -325,7 +335,7 @@ function statusClass(status: Link['status']): string {
 
                 <!-- Creation and revocation share command admission, while only
                      this form's operation owns its original pending spinner. -->
-                <ActionButton type="submit" :form="`${id}-create-form`" :disabled="command.action.disabled.value"
+                <ActionButton type="submit" :form="`${id}-create-form`" :state="creation"
                     :pending="command.pending.value && !revokingId">{{ messages.t('event.organizer.create') }}</ActionButton>
             </template>
         </AppDialog>

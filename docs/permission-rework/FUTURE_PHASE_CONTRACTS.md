@@ -67,7 +67,7 @@ D01-M uses current underlying Use plus Share to change Use, Appoint to change Sh
 explicit Pass delegation. No management hierarchy or owner-example prerequisite is invented. PA01 separately
 qualifies personal-header Add/Remove: protected owner, or positive current Use plus matching management for at
 least one applicable capability there. Every explicit affected decision additionally needs its cell authority.
-Whole-header removal is all-or-nothing and may increase access by removing Deny. It never deletes a Profile,
+Whole-header removal is all-or-nothing and may increase access by removing Deny. It retains the Profile,
 membership or business record. Selecting an existing Profile opens its existing header and preserves omissions.
 
 AD01 permits qualified actual owner or any effective Share/Appoint/Pass manager to inspect all local policies across
@@ -178,6 +178,25 @@ registration/bypass-link, finance/proof and deadline owners while adapting appro
 cover actual routes and finite alternatives, role/text payload changes, asynchronous revocation, dependencies and
 the deliberate exceptions listed in the audit.
 
+The [Event preparation amendment](AUTHORIZATION.md#operative-amendment-event-preparation-and-personal-change-notifications--2026-11-19)
+qualifies the existing organizer entry by Read and Coordination. Date correction also needs Attendance Read.
+Whole removal needs Participants or Attendance Read and keeps its existing source consequences. The existing roster
+endpoint selects each information family independently. Ordinary Event cards require Read, Cards and each child's
+own Read. Keep administrative connection inventory independent of those cards.
+
+Registration links retain their existing identities. Issuance checks current issuer authority at creation. Receiving
+checks the current holder and applicable link and registration guards. A linked child's protected ownership remains
+independent of Event ownership when removal would destroy that child. Preserve unresolved dependencies for their
+native owners. Interim organizer Finance uses Configure Event for its existing reads and writes with ordinary Read.
+Check the actual controlled Profile separately for recording and retroactive review. Attendance remains independently
+admitted. Participant Finance, own proofs and protected information keep
+their source checks. Permanent Finance permissions and legacy Finance conversion remain separate.
+
+Ordinary prepared commands check their own current effective Use and additional Reads. Commands that act on
+the current Profile, store attribution, require a full account, or use an own-record alternative check that
+condition independently on the held source. Use the corresponding missing-prerequisite reason to disable an
+otherwise granted action. Keep resource and protected-field disclosure qualified on their own sources.
+
 ## P7 — common Access, creation and Duplicate
 
 Build one common Access selection/draft/presentation contract consumed by current Vue feature pages and shared
@@ -260,11 +279,13 @@ description/Activity shared text and qualified GC02 Event whole description stil
 Read. Broad Event attendance/dietary permission must not suppress independently guaranteed own saved facts.
 Do not invent retained access to owned-but-unassigned Activity slots or raw financial calculation inputs.
 
-Every human operation that can change access uses complete common assessment, including actual effective
-before/after outcomes and surviving sources. Cover policy/header/group/membership/association and relevant
-registration/ownership/Profile-control changes, generic-link application and other inventoried human sources.
-An explicit no-affected-contributions result follows complete assessment. No contribution is not proof of no
-affected person or no notice need.
+The common review explains possible effects of actual general-audience changes from Everyone, Profile, Guest,
+Full account and Participant settings. This part reads no affected cohort and makes no claim about actual effects.
+Direct Personal changes assess each submitted changed Profile's actual before/after rights and surviving sources,
+including an effective right that stays the same through another grant. Mixed drafts preserve both forms of review.
+Group, membership, association, registration, ownership, Profile-control, generic-link and other inventoried
+operations retain their applicable assessment and confirmation boundaries. An exact no-effect claim requires
+assessment of its stated scope.
 
 Display only what the actual reviewer may receive. Managers/prospective receivers cannot borrow the subject's
 own-reading basis. No hidden-resource identities, placeholders, counts or owner referrals leak through review.
@@ -276,33 +297,21 @@ commit immediately and survive abandonment of the later policy/transfer flow. Re
 produce confirmable warnings, never a veto of an otherwise valid initiating action. Refresh and recheck material
 consequences/authority before that final commit. No acknowledgement bypasses permissions/deadlines.
 
-For notices, implement the actual RF01/PN01 contract rather than the rejected prior-interaction design. The history
-ties receipt creation to successful human access changes and grounds recipients in existing known source
-relationships and exact affected subjects. Include known affected noncontributors; do not use contribution
-presence as eligibility or claim missing visit evidence proves no interaction. A notice supplements own-record
-reading and initiating confirmation; neither replaces it.
+RF01 email follows a committed change to actual named Personal permission cells, including when another source
+preserves the recipient's effective rights. The existing mail transport sends the affected Profile's current
+controller the acting Profile's name and the change time. Preview, rollback, empty headers, unchanged cells and
+purely general changes produce no mail. Audience, Group and association effects never select additional recipients.
+Delivery stays independent of Save success and adds no notice job, store or receipts.
 
-PN01's operative B-qualified scope is generic minimal content without historical actor/title snapshots, justified
-finite lifetime and appropriate dismissal/expiry/erasure/controller-change deletion. RF01's actual processing
-assessment must address purpose, necessity, basis, any real sensitive-data context, minimization, access control,
-security and rights handling for the chosen operation. Establish it as part of this implementation work; do not
-use the absence of a pre-existing assessment as permission to remove required notices. Its conditions are not
-satisfied merely by a generic string or user approval.
+On an ordinary denied entry, the shared page may show guidance for a current controlled Profile's exact saved
+commitment on that resource. Show the actual resource owner's display name when available, without exposing
+addresses, unrelated source records or ordinary content. Other denied contexts retain their ordinary outcome.
+Recorded commitments and the organizer's existing controls survive loss of access, lack of an address and delivery
+failure. Use source-owned operations for remedies. RF02 and the superseded in-app design grant no implementation authority.
 
-Until the actual RF01 prerequisites are established, perform no notice-specific discovery, storage or sending.
-This processing boundary does not veto unrelated otherwise-authorized changes or remove the required notice
-work from the implementation plan.
-
-Do not add a Profile×resource read-interest ledger, first-detail-GET write, indefinite interaction record, invented
-30-day TTL, anonymous tracking scheme, blanket automatic Read-loss trigger or RF02 intervention workflow.
-Finite deletion must actually be implemented, but a particular scheduler is not selected by the concept.
-No universal retrospective delivery to arbitrary former visitors is promised. Distinguish required behavior,
-source evidence and unselected implementation mechanics; only a demonstrated internal concept contradiction
-justifies a new product question.
-
-Verify retained fields after ordinary denial, known affected noncontributors, surviving grants, no-effect assessment,
-hidden manager/receiver views, independently committed remedies, nonveto continuation, actual notice minimization/
-lifetime/deletion and same-UUID control transfer. Use source-owned finance/proof records, not historic snapshots.
+Verify retained fields after denial, correct current-controller routing, actor/time attribution, exact source
+containment, absence of audience-triggered recipient discovery, nonveto continuation and same-UUID control changes.
+Use the existing guarded finance/proof records and keep manager/receiver review disclosure independent.
 
 ## P10 — normal TypeORM conversion and coherent activation with no data loss
 
@@ -320,6 +329,11 @@ targets from C II §5 and [the conversion inventory](CONVERSION_BASELINE.md). In
   Read, AR01 own assignments and AT01 existing shared-text content edit.
 - Actual Event participant sources supply local roster plus separate attendance/contacts/dietary Read at that
   same source. Existing description/shared-text Read initialization is separately targeted Profile Allow, never Read.
+- Map Event metadata, capacity and requirements to Configure Event Use only when all three legacy bits coexist on
+  the same original row. M2 leaves Configure unset for partial combinations. Map registration management to Coordination Use
+  and personal registration to Self Use at the original source. These mappings grant no delegation or Overbooking.
+  Preserve separately mapped header/archive and connection behavior. Old Admin creates no organizer grant under M3.
+  M4/M5 use the existing Read and Configure gate for organizer Finance views and commands.
 - Actual ITEM_EDIT/description/meta/add/delete sources split into the exact host title/description/capacity/order/
   flag/times/offered-role actions. Activity requirements/assignment sources split only into the approved text,
   requirements, role and common coordination mappings. Root title/description/header/archive/Activity dates,
@@ -327,8 +341,9 @@ targets from C II §5 and [the conversion inventory](CONVERSION_BASELINE.md). In
 - Actual permission-management sources supply only independently mapped finite Share/Appoint/Pass, without
   Use/Read or future/unmapped wildcard. Own-item/own-coordination initializers use live Profile/ownership facts.
 - Apply GC01/GC02/CN02 only at their attributed scope. Every qualifying actual Event association receives CN01's
-  mandatory connection floor; optional selection initialization follows D2's actual behavior-preserving mapping,
-  independently from new D1 starters. Do not manufacture grants from absent rows or rejected owner/entry shortcuts.
+  mandatory connection floor. M6 initializes optional pairs only where the finite map preserves current and future
+  authority without expansion, independently from new D1 starters. Preserve matched existing optional sets.
+  Do not manufacture grants from absent rows or rejected owner/entry shortcuts.
 
 Honor the explicit AE/MC01, AT02, D01/D02/AM01, INFO/PV03, AR01/AR02, EC03, OI01 and FD04 exceptions listed in the audit.
 Do not restore a bug for whole old/new boolean equality. Preserve future audience members/owned entries dynamically,
@@ -336,10 +351,13 @@ not just people qualifying on migration day. Universal common validity does not 
 bits or a Packing participant bit without an actual approved source/consumer map.
 
 Preflight every policy header/row/mask/target and relationship class. Preserve raw identities, masks including
-reserved/unknown bits, empty/zero rows, stale targets and legacy item policies. PC01 forbids implementing a new
-generic item policy layer; do not promote item grants to roots, fabricate owners, delete them or claim their absence.
-An actual unrepresentable state causes a descriptive controlled refusal before dependent conversion/activation,
-with original state unchanged. Resolve an observed substantive contradiction using its exact evidence only.
+reserved/unknown bits, empty/zero rows and stale source targets outside the
+[O1 exception](AUTHORIZATION.md#operative-amendment-verified-legacy-orphan-cleanup--2026-11-19).
+O1 permits system-owned predecessor cleanup only for the specified missing typed objects, verified by direct
+canonical UUID lookup with writers stopped. An item with a broken parent link is outside that scope.
+M7 retains grants for proven existing legacy items outside active target policy. PC01 forbids a generic item policy
+layer, promoting item grants to roots or fabricating owners. Other unresolved source states require controlled
+refusal with their original data intact. Absent objects produce no target rows.
 
 Preserve all business records, assignments, registrations, roles/text, recommendations/overrides, invoices/proofs,
 files, timestamps and relevant references, including later writes. Add reconciliation counts/identities and finite

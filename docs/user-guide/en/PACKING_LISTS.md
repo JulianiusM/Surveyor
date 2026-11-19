@@ -229,7 +229,7 @@ A profile with **Item Edit** can drag rows into a new order. Surveyor stores the
 
 ### Remove another participant
 
-A profile with **Manage Assignments** sees a small **×** beside each assigned name. Select it to remove that profile’s assignment. This does not delete the profile or remove the person from a linked event.
+A profile with **Manage Assignments** sees a small **×** beside each assigned name. Select it to remove that profile’s assignment. The person keeps their profile and any linked event registration.
 
 ### Delete an item
 

@@ -39,7 +39,7 @@ export abstract class UuidProfileBase extends UuidBase {
 
 /**
  * Attributes a described numeric item to its owning Profile.
- * The relation preserves the common item metadata and deletes dependent items when that Profile is deleted.
+ * The relation retains ownership and item metadata when account or guest control is detached.
  */
 export abstract class NumericProfileEntityItem extends NumericDescriptionEntityItem {
     @RelationId((a: NumericProfileEntityItem) => a.profile)
@@ -52,7 +52,7 @@ export abstract class NumericProfileEntityItem extends NumericDescriptionEntityI
 
 /**
  * Attributes a described UUID item to its owning Profile.
- * The relation preserves the common item metadata and deletes dependent items when that Profile is deleted.
+ * The relation retains ownership and item metadata when account or guest control is detached.
  */
 export abstract class UuidProfileEntityItem extends UuidDescriptionEntityItem {
     @RelationId((a: UuidProfileEntityItem) => a.profile)

@@ -6,6 +6,7 @@
  */
 
 import {permissionMessageKeys} from './generated/permissions';
+import type {PermissionOperationBlockedReasonContract} from '../../types/shared/ApiSchemas';
 import type {Translator} from '../../types/shared/LocalizationTypes';
 
 /**
@@ -17,4 +18,11 @@ import type {Translator} from '../../types/shared/LocalizationTypes';
 export function permissionLabel(key: string, translate: Translator): string {
     if (!Object.hasOwn(permissionMessageKeys, key)) return translate('common.error');
     return translate(permissionMessageKeys[key as keyof typeof permissionMessageKeys]);
+}
+
+/** Translate a reported actor prerequisite, with the current operation's more precise relationship wording when supplied. */
+export function actorPrerequisiteLabel(reason: PermissionOperationBlockedReasonContract | undefined, translate: Translator,
+    relationshipExplanation?: string): string | undefined {
+    if (reason === 'relationship' && relationshipExplanation) return relationshipExplanation;
+    return reason && translate(`common.actorPrerequisite.${reason}`);
 }

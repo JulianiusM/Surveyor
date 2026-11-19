@@ -18,6 +18,7 @@ import type {PermissionDefaultsContract, NormalizedPermissionResponsibilityContr
     NormalizedPermissionReviewActivityContract, NormalizedPermissionReviewRegistrationContract} from '../shared/ApiSchemas';
 import type {ListType} from './ListTypes';
 import type {ApiCommandPreparation} from '../shared/ApiTypes';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -434,11 +435,17 @@ export interface PermissionOperationDefinition {
     readonly requiredReads: readonly PermissionReadRequirement[];
     readonly informationProjection?: PermissionInformationProjection;
 
+    /** Identity used by the command itself, independent of who can hold its permission. */
+    readonly requiredActor?: 'profile' | 'fullAccount';
+
     /** Constrains a concrete operation alternative, not root effective Use or permission-administration authority.
      * Holding an own-item capability does not require owning an item; using it on an item does.
      * It never synthesizes Use of an independently configured ordinary action. */
     readonly requiredRelationship?: 'itemOwner' | 'offerOwner' | 'slotOwner';
 }
+
+/** A granted operation can still lack the identity or saved relationship it acts on. */
+export type PermissionOperationBlock = NonNullable<PermissionOperationDefinition['requiredActor']> | 'relationship';
 
 /** Common identities are policy-valid on every application root; specialized identities stay at their owner.
  * A missing host operation does not invalidate a shared setting or create a new business operation. */
@@ -606,6 +613,7 @@ export type PermissionBatchEvaluationResult = {readonly status: 'complete'; read
 
 /** Relational selection requires all requested pairs before matching, counts and pagination. */
 export interface PermissionQuerySelection {
+    readonly match?: 'all' | 'any';
     readonly resourceType: PermissionResourceType;
     readonly recipient: PermissionRecipient;
     readonly context: PermissionContext;
@@ -669,6 +677,9 @@ export interface PermissionCreationDefaults {
     /** Pairs whose audience inputs were not selected; they are omitted from every returned policy. */
     readonly unresolved: readonly PermissionPair[];
 }
+
+/** Explicit Event permission-only starter selection for the Event-owned setup draft. */
+export type PermissionEventPolicyStarter = 'registration' | 'casual';
 
 /** Currently adopted list/plan hosts; neither Event parenting nor Survey adoption is inferred. */
 export type PermissionListPlanResourceType = 'packing' | 'drivers' | 'activity';
@@ -753,6 +764,10 @@ export type PermissionAssociationAction<Result> = (manager: EntityManager, conte
 /** Run feature-owned administration on the supplied locked manager and current callback-local authority; rejection aborts that operation. */
 export type PermissionAdministrationAction<Result> = (manager: EntityManager, context: PermissionAdministrationContext) => Promise<Result>;
 
+/** Consume current Access evidence on an admitted read snapshot without write locks or mutation bindings. */
+export type PermissionAccessReadContext = Omit<PermissionAdministrationContext, 'write'>;
+export type PermissionAccessReadAction<Result> = (manager: EntityManager, context: PermissionAccessReadContext) => Promise<Result>;
+
 /** A submitted local policy patch with current-value comparison evidence and optional explicit personal-header Add/Remove intent. */
 export interface PermissionPolicyMutation {
     readonly target: PermissionPolicyTarget;
@@ -784,6 +799,7 @@ export type PermissionGroupMutation = {
 export interface PermissionAdministrationSave {
     readonly resource: PermissionResourceReference;
     readonly session: SessionLike;
+    readonly sessionEntry?: NonNullable<PermissionWriteOptions['session']>;
     readonly policies: readonly PermissionPolicyMutation[];
     readonly groups: readonly PermissionGroupMutation[];
     /** Synchronous projection/validation on the held transaction before its commit. */
@@ -1124,12 +1140,14 @@ export interface StoredCompiledPermissionFrame {
 export interface PermissionOverviewRelations {
     readonly read: Readonly<Record<EntityType, SelectQueryBuilder<ObjectLiteral>>>;
     readonly description: Readonly<Record<EntityType, SelectQueryBuilder<ObjectLiteral>>>;
+    readonly access: Readonly<Record<EntityType, SelectQueryBuilder<ObjectLiteral>>>;
 }
 
 /** Captured navigation is independent of permission identity and never supplies an authorization result. */
 export interface PermissionDiscoveryRequest {
     readonly session: SessionLike;
     readonly queries: readonly OverviewQuery[];
+    readonly accessPage?: number;
 }
 
 /** Raw lifecycle/parent sources stay inside the snapshot; omitted protected fields are not false empty values. */
@@ -1336,7 +1354,10 @@ export interface PermissionEventContent extends PermissionRootMetadata, EventOrd
 }
 
 /** The same source Event supplies ordinary export metadata and separately protected participant information. */
-export interface PermissionEventParticipantExport extends PermissionEventInformation, EventOrdinaryFacts {}
+export interface PermissionEventParticipantExport extends Omit<PermissionEventInformation, 'participants'>, EventOrdinaryFacts {
+    readonly participants: Pick<PermissionEventInformation['participants'], 'rows'>;
+    readonly participantCoverageComplete: boolean;
+}
 
 /** One saved Survey combination using the shared weekday/ordinal vocabulary; this row supplies no response or ballot identity. */
 export interface PermissionSurveyCombination {
@@ -1395,6 +1416,7 @@ export interface PermissionAccessInspection {
 /** The selected personal header's actual current account branch determines its effective results. */
 export interface PermissionRecipientInspection extends PermissionInspectionIdentity {
     readonly effective: readonly PermissionExplanation[];
+    readonly controlled: boolean;
 }
 
 /** The exact roster of one separately authorized local Group; ordinary policy inspection does not itself grant this output. */
@@ -1523,10 +1545,13 @@ export type PermissionQuerySourceState = 'complete' | PermissionReadFailureReaso
 
 /** Captured actor/resource scope and snapshot-local read callbacks; structural capture is not current actor control. */
 
+/** Prepared HTTP sources carry original stored Session evidence; direct feature reads keep their existing actor shape. */
+export type PermissionResourceReadSession = SessionLike | ApiSessionAdmissionEvidence;
+
 /** Source-read requests receive admitted application identity, never a caller-selected permission branch. */
 export interface PermissionResourceReadRequest {
     readonly resource: PermissionResourceReference;
-    readonly session: SessionLike;
+    readonly session: PermissionResourceReadSession;
 }
 
 /** Callback-local boolean authority; no upstream settings, membership or winning-source identity is disclosed. */
@@ -1548,10 +1573,14 @@ export interface CapturedPermissionReader {
 /** The captured actor/recipient plus exact resource scope; current control and resource Read still require the held source snapshot. */
 export interface CapturedPermissionResourceRead extends CapturedPermissionReader {
     readonly resource: PermissionResourceReference;
+    readonly admission?: ApiSessionAdmissionEvidence;
 }
 
 /** Discovery admits actual identity without requiring any one resource to be readable in advance. */
-export type PermissionActorReadAction<Result> = (manager: EntityManager, recipient: PermissionRecipient) => Promise<Result>;
+export type PermissionActorReadAction<Result> = (manager: EntityManager, recipient: PermissionRecipient, session: SessionLike) => Promise<Result>;
+
+/** Existing read adapters can retain locked admission while read-only Access observes one coherent snapshot. */
+export type PermissionActorSessionRead = 'locked' | 'snapshot';
 
 /** Invocation-local detailed-index bookkeeping and the representation-independent precedence algebra. */
 
@@ -1712,6 +1741,11 @@ export interface PermissionWriteOptions {
     };
 }
 
+/** Extend current Session admission only for a source operation that persists the actual issuing account. */
+export interface PermissionOperationWriteOptions extends PermissionWriteOptions {
+    readonly requireFullAccount?: boolean;
+}
+
 /** Run feature-owned decisions on the coordinated manager and current locked facts; this callback supplies no independent lock marker. */
 export type PermissionWriteAction<T> = (manager: EntityManager, context: PermissionWriteContext) => Promise<T>;
 
@@ -1818,6 +1852,7 @@ export type PermissionLinkSavedMetadata = Pick<PermissionStoredLink, 'remainingU
 export interface PermissionLinkManagementRequest {
     readonly resource: PermissionResourceReference;
     readonly session: SessionLike;
+    readonly sessionEntry?: NonNullable<PermissionWriteOptions['session']>;
 }
 
 /** Finite immutable offer creation; omission selects one use and no expiry, never copied issuer identity. */

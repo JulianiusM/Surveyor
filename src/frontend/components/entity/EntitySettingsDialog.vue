@@ -41,6 +41,7 @@ import EntityEventEditor from './EntityEventEditor.vue';
 import EntityLifecycleActions from './EntityLifecycleActions.vue';
 import EntityAccessEditor from './EntityAccessEditor.vue';
 import PermissionAccessEditor from './PermissionAccessEditor.vue';
+import {usePreparedAccessSettings} from './usePreparedAccessSettings';
 
 // The detail's metadata capability schedules its independent read early. It never
 // grants fields or commands; each metadata response supplies its own authority/token.
@@ -49,6 +50,10 @@ const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const api = props.operations;
 const {messages} = context;
+const preparedOnly = computed(() => props.preparedSettings === true || props.preparedAccess !== undefined);
+const access = usePreparedAccessSettings(() => props.preparedAccess
+    ? {resourceType: props.preparedAccess, resourceId: props.resourceId} : undefined);
+const normalizedAccess = computed(() => preparedOnly.value ? access.editor.value : props.normalizedAccess);
 
 // Shared panels receive catalog wording and admitted presentation. This dialog and
 // its section editors own drafts, tokens and commands for root features;
@@ -112,13 +117,14 @@ const pendingAction = ref<EntitySettingsPendingAction | null>(null);
 const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
 const settingsKey = computed(() => props.settingsKey);
 const settingsAdmission = useQueryAdmission(context, settingsKey,
-    computed(() => context.hydrated.value && context.visible.value));
+    computed(() => !preparedOnly.value && context.hydrated.value && context.visible.value));
 const settings = useQuery({
     queryKey: settingsKey,
     ...settingsAdmission,
     queryFn: ({signal}) => api.settings(props.resourceId, context.capture(), signal),
     refetchInterval: (query) =>
-        context.mayRead() && context.visible.value ? refreshInterval(query.state.error, query.state.fetchFailureCount, jitter) : false,
+        !preparedOnly.value && context.mayRead() && context.visible.value
+            ? refreshInterval(query.state.error, query.state.fetchFailureCount, jitter) : false,
 });
 
 // Retain draft owners through same-key language refreshes, but remove authority immediately on a confirmed
@@ -135,7 +141,7 @@ let relinkingMetadata = false;
  * so a concurrent relationship change remains visible rather than silently replacing the dirty baseline.
  */
 function receiveSettings(value: EntitySettingsProjection | undefined, fresh = false): void {
-    if (!value) return;
+    if (preparedOnly.value || !value) return;
     last.value = value;
 
     // A canceled warm refetch can expose retained data as a successful observer
@@ -169,17 +175,28 @@ function awaitingSettingsAuthority(): boolean {
     return !!accessEditor.value?.awaitingAuthority || !!normalizedAccessEditor.value?.awaitingAuthority || event.value?.confirmed !== undefined;
 }
 
-watch(settings.error, (failure) => {
+const data = computed(() => preparedOnly.value ? null : settings.data.value ?? last.value);
+const metadataDenied = ref(false);
+const showMetadata = computed(() => preparedOnly.value
+    ? props.preparedSettings === true && props.metadataAvailable === true && !metadataDenied.value
+    : data.value ? !!data.value.editableFields.length : props.metadataAvailable === true);
+const readError = computed(() => {
+    if (!preparedOnly.value) return settings.error.value;
+    const failure = access.query.error.value;
+    return showMetadata.value && isReadDenial(failure) ? null : failure;
+});
+const hasReadData = computed(() => preparedOnly.value ? !!access.query.data.value : !!settings.data.value);
+const lastReadAt = computed(() => preparedOnly.value ? access.query.dataUpdatedAt.value : settings.dataUpdatedAt.value);
+watch(readError, (failure) => {
     if (isReadDenial(failure)) emit('accessLost');
 });
-const data = computed(() => settings.data.value ?? last.value);
-const initialLoading = computed(() => !data.value && settings.isPending.value);
-const showMetadata = computed(() => data.value ? !!data.value.editableFields.length : props.metadataAvailable === true);
+const initialLoading = computed(() => preparedOnly.value ? !!props.preparedAccess && !readError.value && access.query.isPending.value
+    : !data.value && settings.isPending.value);
 
 // A write-grant change must not destroy the child that owns an unsaved draft or
 // admitted command/recovery. Its current projection still controls visibility,
 // writes and automatic reads; full read denial retires the dialog as before.
-const retainedMetadata = computed(() => !!fields.value && (fields.value.dirty || fields.value.unknown
+const retainedMetadata = computed(() => (!preparedOnly.value || showMetadata.value) && !!fields.value && (fields.value.dirty || fields.value.unknown
     || fields.value.pending || fields.value.refreshing || fields.value.awaitingAuthority));
 
 /**
@@ -193,6 +210,10 @@ const retainedMetadata = computed(() => !!fields.value && (fields.value.dirty ||
 const panels = computed(() => {
 
     // Missing settings are unknown admission, so do not invent an available tab.
+    if (preparedOnly.value) return [
+        {key: 'general', label: 'packing.general' as const, enabled: showMetadata.value},
+        {key: 'access', label: 'packing.access' as const, enabled: !!normalizedAccess.value},
+    ].filter(tab => tab.enabled);
     const state = data.value;
     if (!state) return [];
     return [
@@ -219,7 +240,7 @@ const panels = computed(() => {
             label: 'packing.actions' as const,
             icon: 'bi-three-dots',
             enabled:
-                state.capabilities.manageArchive || state.capabilities.duplicate || state.capabilities.remove
+                state.capabilities.manageArchive || state.capabilities.duplicate || state.capabilities.duplicateRequiresAccount || state.capabilities.remove
                 || state.capabilities.export && props.exportLink,
         },
     ].filter((candidate) => candidate.enabled);
@@ -234,7 +255,7 @@ watch(
 
         // Keep the known metadata panel usable while unrelated settings are still
         // loading. Actual settings authority controls all panels once it arrives.
-        if (!data.value) return;
+        if (!data.value && !preparedOnly.value) return;
         if (!values.some((value) => value.key === panel.value)) panel.value = values[0]?.key ?? '';
     },
     {immediate: true},
@@ -251,8 +272,12 @@ async function refreshAfterCommand(): Promise<void> {
 
     // An explicit observer refetch bypasses query enabled state. The shared command
     // still settles normally, while a retired private editor cannot recreate its cache.
-    if (!active || isReadDenial(settings.error.value)) return;
+    if (!active || isReadDenial(readError.value)) return;
     const scope = context.capture();
+    if (preparedOnly.value) {
+        if (props.preparedAccess) await access.read(scope);
+        return;
+    }
     const resource = props.resourceId;
     const result = await refetchFreshQuery<EntitySettingsProjection>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
     if (!active || resource !== props.resourceId || !context.isCurrent(scope)) return;
@@ -300,7 +325,7 @@ onBeforeUnmount(stopSettingsReads);
  * cache alias, cancelled warm result or local confirmation as renewed server authority.
  */
 function receiveSettingsRead(value: EntitySettingsProjection): void {
-    if (active && !command.pending.value && !command.recovering.value) receiveSettings(value, true);
+    if (active && !preparedOnly.value && !command.pending.value && !command.recovering.value) receiveSettings(value, true);
 }
 
 /**
@@ -313,8 +338,8 @@ function refetchSettings(): Promise<unknown> {
     return settings.refetch({throwOnError: true});
 }
 
-const settingsRetryAvailable = useReadRetry(() => settings.error.value);
-const retryAt = useReadRetryAt(() => settings.error.value, settingsRetryAvailable);
+const settingsRetryAvailable = useReadRetry(() => readError.value);
+const retryAt = useReadRetryAt(() => readError.value, settingsRetryAvailable);
 
 // Refresh spans settings and the related metadata authority. Its visible control
 // must honor either owner's server deadline, just as their transports do.
@@ -352,6 +377,12 @@ function mayRefreshSettings(): boolean { return active && context.mayRead() && r
  */
 async function metadataSaved(): Promise<void> {
 
+    // The prepared metadata owner already refreshes its exact field snapshot.
+    if (preparedOnly.value) {
+        emit('saved');
+        return;
+    }
+
     // Complete the current-value read before another panel sends a command.
     refreshingSettings.value = true;
     try {
@@ -375,6 +406,12 @@ async function metadataSaved(): Promise<void> {
         refreshingSettings.value = false;
         emit('saved');
     }
+}
+
+/** Retire denied Event fields without removing an independently admitted Access panel. */
+function metadataAccessLost(): void {
+    if (preparedOnly.value && props.preparedAccess) metadataDenied.value = true;
+    else emit('accessLost');
 }
 const eventConflict = computed(() => !!event.value && event.value.original !== (data.value?.currentEvent?.id ?? null));
 const headerConflict = computed(() => !!image.value && imageOriginal.value !== (data.value?.headerVersion ?? null));
@@ -630,7 +667,7 @@ async function automate(paused: boolean): Promise<void> {
  * pending tag rather than discarding an uncertain receipt or replaying DELETE.
  */
 async function remove(): Promise<void> {
-    if (blocked.value) return;
+    if (blocked.value || !data.value?.capabilities.remove) return;
     const scope = context.capture();
     pendingAction.value = 'remove';
     try {
@@ -685,10 +722,10 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
         <div aria-live="polite">
             <CommandFeedback :feedback="command.feedback" :disabled="controlsPending" />
         </div>
-        <StatusNotice v-if="settings.error.value" kind="warning"
-            :last-updated-at="settings.data.value && !isReadDenial(settings.error.value) ? settings.dataUpdatedAt.value : undefined"
-            :retry-at="retryAt" :read-error="settings.error.value">{{
-            messages.t(settings.data.value ? 'state.stale' : 'state.loadFailed')
+        <StatusNotice v-if="readError" kind="warning"
+            :last-updated-at="hasReadData && !isReadDenial(readError) ? lastReadAt : undefined"
+            :retry-at="retryAt" :read-error="readError">{{
+            messages.t(hasReadData ? 'state.stale' : 'state.loadFailed')
         }}</StatusNotice>
 
         <!-- Metadata can finish before settings (or vice versa). Neither read waits
@@ -699,8 +736,8 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
             v-if="showGeneral || image || retainedMetadata"
             v-show="showGeneral && panel === 'general'"
             id="frontend-settings-general"
-            :role="data ? 'tabpanel' : undefined"
-            :aria-labelledby="data ? 'frontend-settings-tab-general' : undefined"
+            :role="data || preparedOnly ? 'tabpanel' : undefined"
+            :aria-labelledby="data || preparedOnly ? 'frontend-settings-tab-general' : undefined"
         >
             <section v-if="showMetadata || retainedMetadata" v-show="showMetadata" class="mb-4">
                 <component :is="metadataComponent"
@@ -710,7 +747,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :busy="controlsPending"
                     :active="showMetadata && panel === 'general'"
                     @saved="metadataSaved"
-                    @access-lost="emit('accessLost')"
+                    @access-lost="metadataAccessLost"
                 />
             </section>
 
@@ -727,6 +764,9 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                 @choose="chooseImage" @review="reviewHeader" @upload="upload" @remove="removeImage" />
         </div>
         <LoadingSkeleton v-if="initialLoading" variant="form" :rows="3" />
+        <PermissionAccessEditor v-if="normalizedAccess && (data || preparedOnly)" ref="normalizedAccessEditor" v-show="panel === 'access'"
+            :key="normalizedAccess.snapshot.resource.resourceType + ':' + normalizedAccess.snapshot.resource.resourceId"
+            v-bind="normalizedAccess" :command="command" :blocked="!!blocked" />
         <template v-if="data">
             <section
                 v-if="data.capabilities.linkEvent && event && api.eventPicker"
@@ -745,10 +785,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :conflict="eventConflict" :disabled="!!blocked" :pending="pendingAction === 'event' && command.pending.value"
                     @review="reviewEvent" @save="saveEvent" />
             </section>
-            <PermissionAccessEditor v-if="normalizedAccess" ref="normalizedAccessEditor" v-show="panel === 'access'"
-                :key="normalizedAccess.snapshot.resource.resourceType + ':' + normalizedAccess.snapshot.resource.resourceId"
-                v-bind="normalizedAccess" :command="command" :blocked="!!blocked" />
-            <EntityAccessEditor v-else-if="data.access && accessSetup" ref="accessEditor" v-show="panel === 'access'"
+            <EntityAccessEditor v-if="!normalizedAccess && data.access && accessSetup" ref="accessEditor" v-show="panel === 'access'"
                 :settings="data" :resource-id="resourceId" :command="command" :operations="accessSetup.operations"
                 :profile-key="accessSetup.profileKey" :profile-family="accessSetup.profileFamily" :blocked="!!blocked"
                 :controls-pending="!!controlsPending" />
@@ -763,6 +800,9 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :manage-archive="data.capabilities.manageArchive" :can-archive="data.capabilities.archive"
                     :can-restore="data.capabilities.restore" :can-duplicate="data.capabilities.duplicate"
                     :can-remove="data.capabilities.remove" :duplicate-to="duplicateTo"
+                    :duplicate-unavailable-reason="data.capabilities.duplicateRequiresAccount ? messages.t('common.actorPrerequisite.fullAccount') : undefined"
+                    :remove-unavailable-reason="panel === 'actions' && data.capabilities.remove === false
+                        ? messages.t('common.actorPrerequisite.resourceOwner') : undefined"
                     :context-hint="data.currentEvent ? linkedEventArchiveHint : undefined"
                     :export-link="data.capabilities.export ? exportLink : undefined"
                     :automation="data.capabilities.manageAutomation && api.automate && automationLabels ? {paused: data.archive.autoArchivePaused,
@@ -777,7 +817,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
         </template>
         <template #footer
             ><ActionButton
-                v-if="settings.error.value || command.uncertain.value || fields?.unknown || awaitingAuthority || command.notice.value === 'state.savedRefreshFailed'"
+                v-if="readError || command.uncertain.value || fields?.unknown || awaitingAuthority || command.notice.value === 'state.savedRefreshFailed'"
                 variant="outline-secondary"
                 :state="refreshAction"
                 @click="refreshSettings"

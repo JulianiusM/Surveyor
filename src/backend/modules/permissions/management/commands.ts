@@ -59,6 +59,7 @@ export function capturePermissionAdministrationSave(input: PermissionAdministrat
     const resource = storage.normalizePermissionResource(input.resource);
     const prepare = input.prepare;
     const session = capturePermissionAdministrationSession(input.session);
+    const sessionEntry = input.sessionEntry && {...input.sessionEntry};
     const association = input.association ? capturePermissionAssociationChange(resource, input.association) : undefined;
     const policies = input.policies.map(mutation => ({...mutation, target: capturePolicyTarget(mutation.target), changes: mutation.changes.map(cell => ({...cell}))}));
     const groups = input.groups.map(mutation => ({...mutation,
@@ -90,7 +91,7 @@ export function capturePermissionAdministrationSave(input: PermissionAdministrat
             groupIds.add(id);
         }
     }
-    return {resource, session, policies, groups, ...(association ? {association} : {}), ...(prepare ? {prepare} : {})};
+    return {resource, session, sessionEntry, policies, groups, ...(association ? {association} : {}), ...(prepare ? {prepare} : {})};
 }
 
 /** Discover only actual FK references needed by local writes before entering the existing root coordinator. */
@@ -111,14 +112,15 @@ export async function discoverPermissionSaveProfileReferences(input: PermissionA
 export async function withPreparedPermissionLocalSave<Result>(input: PermissionAdministrationSave,
     action: PermissionPreparedLocalSaveAction<Result>): Promise<Result> {
     const captured = capturePermissionAdministrationSave(input);
-    const {resource, session, policies, groups, association} = captured;
+    const {resource, session, sessionEntry, policies, groups, association} = captured;
     const profileIds = await discoverPermissionSaveProfileReferences(captured);
+    const additionalEventIds = association && [association.expectedEventId, association.eventId].filter((id): id is string => id !== null);
     return withPermissionAdministration(resource, session, profileIds, async (manager, context) => {
         const local = preparePermissionLocalSave(context, {policies, groups});
         const plan = association ? Object.freeze({...local,
             association: await preparePermissionAssociation(manager, context, association)}) : local;
         return action(manager, context, plan, captured);
-    }, association ? {additionalEventIds: [association.expectedEventId, association.eventId].filter((id): id is string => id !== null)} : undefined);
+    }, {session: sessionEntry, additionalEventIds});
 }
 
 /** Commit the captured draft using one qualified plan and precommit result preparation. */
@@ -132,4 +134,3 @@ export function savePermissionAdministration(input: PermissionAdministrationSave
         return result;
     });
 }
-

@@ -4,27 +4,21 @@ documentation-metadata
 audience: permission implementation agents; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-18
+last-verified: 2026-11-19
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: qualified Profile transfer and audience review, default-off notice settings and completed post-R5 verification
+verification-scope: common prepared admission, current Event cutover scope and Personal notification replacement
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
 next-review: all-runner-review-outcomes-or-authorized-phase-change
 -->
 
 ## Current status
 
-The [18 November decision](AUTHORIZATION.md#operative-amendment-link-issuance-and-provisional-event-creation--2026-11-18)
-governs prepared link claims and provisional Event starters. Cutover and material production changes leading to it
-require separate review and approval. P5 activation still depends on P6, P7, P9 and P10.
-
-Scoped source review and exact repair evidence apply to the examined responsibilities. The earlier fourth aggregate
-verification failed. The [one-use confirmation amendment](AUTHORIZATION.md#operative-amendment-one-use-claim-confirmation-and-renewed-passes--2026-11-18)
-authorizes prepared R4 and renewed passes. Three verification opportunities and one performance opportunity were used.
-The final broad verdict remains failed. Exact R4 repair checks pass on current source. Mixed latency, MariaDB
-preflight scaling and hosted-workload timing remain open.
-The final post-R5 batch passed prepared audience and Profile-transfer confirmation on both engines and passed
-the in-app notice settings and mounted Profile workflow. The three post-R5 verification opportunities are used.
-[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements and [history](history/HISTORY.md) owns findings and verdicts.
+The [current amendments](AUTHORIZATION.md) govern preparation through cutover. Event, Activity, Packing, Drivers
+and Survey share prepared ordinary entry and detail for explicit Everyone access without a Profile. Personal
+change email and own-commitment denial guidance are part of the prepared adoption scope. Live P5 adoption
+depends on P6, P7, P9 and P10 and separate production approval. Existing performance evidence suffices for this phase.
+[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements, and
+[history](history/HISTORY.md) preserves verdicts and consumed opportunities.
 
 ## Planned phases
 
@@ -35,21 +29,18 @@ Retain P0's recorded baseline rather than calling its historical counts current 
 refresh its route, output, business owner, target action/information mapping and actual proof in the existing inventories.
 Keep earlier failures and withdrawn acceptance in consolidated history; unchanged passing source evidence needs no routine rerun.
 
-### Step 20 — Resolve remaining performance evidence within separate authorization
+### Step 20 — Retain existing performance evidence
 
-Status: approved disposable measurement executed on both engines; general mixed latency, MariaDB migration preparation
-scaling and complete hosted-workload timing remain open. Preserve measured queue/query/projection and individual
-preflight evidence; justify a concrete optimization separately before changing production probes or architecture. Retain approved
-storage, TTL and one-statement source chunks. These objectives do not become a new routine delivery or documentation gate.
+Status: existing measurement accepted for now. Preserve the prior engine and phase evidence. Further measurement
+remains deferred. Retain approved storage, TTL and one-statement source chunks.
 
 ### Step 21 — Prepare the next independently authorized phase
 
 Status: bounded staged implementation authorized by the later amendment. Use the retained P6–P11 sections and phase contracts
-below as the actual remaining work. P6 action mapping and P7 draft/atomic-creation preparation consume the reviewed foundations;
-use the provisional mapping of current Event defaults until the Event rework supplies the final choices.
-P8 links and P9 contribution/assessment work retain their own scope. Complete applicable P9 processing prerequisites before
-notice-specific work, and all adoption/conversion prerequisites before P10 activation. Review actual changed owners and callers,
-then admit exact verification commands under new scoped authority with existing attempt/run history retained.
+below as the actual remaining work. P6 action mapping and P7 draft/atomic-creation preparation use the reviewed
+foundations and the selected Event v054 defaults. P8 generic links and P9 contribution review retain their own scope.
+Complete guarded adoption of current Event callers and resolve the remaining conversion choices before activation.
+Review the changed owners and callers, then admit exact verification under the applicable scoped authority.
 
 ### Step 11 — Permission improvement: baseline failures
 
@@ -265,7 +256,8 @@ activation; browser draft/recovery adoption remains with P7.
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 
-Status: authorized shared source, actual wire and caller preparation assembled and functionally verified at the recorded scopes.
+Status: prepared ordinary and Access-only discovery includes separate bounded pagination and private-parent placement.
+Prepared discovery and qualified inspection have scoped evidence. Host adoption remains pending.
 Preserve the [P5 contract](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery),
 independent children, canonical calculations and separate Survey/finance contexts. Live normalized activation remains
 dependent on P6/P7 action/Access integration, P9 assessment and P10 lossless conversion/coherent cutover; prepared
@@ -273,22 +265,24 @@ responses and callers do not establish complete live P5 adoption.
 
 ### P6 — [Finite domain actions](FUTURE_PHASE_CONTRACTS.md#p6--finite-domain-action-adoption)
 
-Status: staged Packing/Drivers finite actions and Activity slot/text/role/coordination/root-metadata owners authored;
-recommendation and finite Event metadata have bounded source review. Prepared Activity requirements cover the
-five nonpersonal inputs. Prepared header and archival commands
-use the existing Session, field-admission, feature and file/lifecycle writers. Whole-phase caller coverage and runtime
-acceptance remain pending.
-Complete remaining Activity/root/source operations and actual consumer adoption, preserving finite alternatives,
-containment, business constraints, asynchronous freshness and deliberate domain exceptions. The transferred
-Activity deadline owner retains late self-action admission. Keep it at the native source until that work resolves it.
+Status: prepared Packing/Drivers actions, Activity slots, roles, text and coordination, and Event settings and capacity.
+Prepared organizer entry, filtered roster, cards, dates, own registration and whole removal use v054. Retain creation-only
+link issuer checks and independent linked-child deletion authority. Finance follows Event deletion. The prepared
+organizer section and existing commands use Configure Event. Current metadata retains direct Save. Leave the capacity
+preview, separate connection inventory, early link use and historical link storage with the Event rework.
+
+Complete remaining Activity actions and guarded caller adoption. Preserve native Take and Leave timing and separate late
+self-action admission. Verify separate command prerequisites and their disabled controls at adopting callers.
 
 ### P7 — [Access, drafts, creation and Duplicate](FUTURE_PHASE_CONTRACTS.md#p7--common-access-creation-and-duplicate)
 
 Status: staged common Access and atomic creation/Duplicate source includes qualified personal/Group drafts and
-prepared Settings composition. Both prepared Access forms use explicit consequence review and existing causal
+prepared Settings composition. Access read and command admission retain current stored-Session evidence.
+Both prepared Access forms use explicit consequence review and existing causal
 recovery. Complete actual guarded host admission and runtime verification. Preserve submitted values
-and valid recovery, and save resources/settings atomically. Prepared Event creation and Duplicate use the mapped
-current defaults. The final Event-specific catalogue and starter remain with the Event rework.
+and valid recovery, and save resources/settings atomically. Prepared Event creation and Duplicate use the
+Registration starter selected in v054. The explicit Casual policy draft is available to its future native
+mode owner. Existing-association conversion remains separate.
 
 ### P8 — [Generic permission links](FUTURE_PHASE_CONTRACTS.md#p8--generic-permission-link-workflow)
 
@@ -300,27 +294,22 @@ unknown delivery. Route adoption remains pending.
 
 ### P9 — [Contributions, access-change assessment and notices](FUTURE_PHASE_CONTRACTS.md#p9--contributions-human-access-change-review-and-actual-notice-scope)
 
-Status: earlier retained-own readers have scoped two-engine evidence. Prepared local and joint association Save
-review use current source disclosure, the existing comparison envelope and generated contracts. The prepared browser
-confirms Access explicitly and the three list remedies use their original commands and exact own-source inspection.
-Prepared standalone association, optional inheritance and link claims use the shared review. Prepared own-source
-display uses one validated contract and guarded finance proof navigation. Prepared registration review binds exact
-attendance and qualified finance effects and uses the existing writer after confirmation. Mixed Access reviews bind
-the approved directed effects and actual Event. The shared coverage is based on what the reviewer can inspect.
-Prepared Profile transfer preview and
-confirmation use the receiver's current authority and one held read snapshot per operation. A changed permitted
-report requires fresh confirmation through existing browser reconciliation. Audience and transfer reports are
-point-in-time information. The deployment settings for in-app notices default off and require explicit finite
-retention to enable. Complete guarded host adoption and remaining source remedies before relevant access-changing
-activation. The identified deployment's public privacy notice confirms its controller and general privacy information.
-Establish notice-specific RF01 prerequisites before implementing notice processing and finite deletion.
+Status: prepared Access distinguishes qualitative general-audience edits from exact named effects. Association,
+claims, registration and Profile-control review keep their own scope and guarded writers. Wire the prepared
+Overview and one-registration contribution hosts into the adopted caller set at cutover. Use existing mail delivery
+after actual Personal cell changes, and show the current Profile's saved-commitment guidance at ordinary denial.
+All applicable entity types share the same commands and guidance. The shared prepared Access transport serves the
+four existing editors. General-only edits perform no mail recipient discovery.
+Keep commitments and source actions independent of delivery. [Decision support](DECISION_SUPPORT.md) records the replaced proposals.
 
 ### P10 — [Lossless conversion and coherent activation](FUTURE_PHASE_CONTRACTS.md#p10--normal-typeorm-conversion-and-coherent-activation-with-no-data-loss)
 
-Status: pending reviewed maps, caller adoption and explicit cutover authorization. Convert actual legacy sources
-through normal guarded migrations, preserve unknown/stale/item evidence and all business data/files, reconcile
-identities and intended decisions, and refuse unrepresentable/destructive transitions. Prevent competing writers
-and old-client authority at activation.
+Status: read-only preparation implements E1–E3 and the fixed M2–M7 conversion rules. Public and Guest become Profile
+and Everyone stays Inherit. Event Finance uses the approved interim gate. O1 settles source cleanup for verified
+orphaned rows in its seven-host scope. Prepare the exact cleanup before any separately authorized conversion
+writer is registered. Installed occurrences are unknown.
+Use normal guarded migrations. Preserve exact continuation, business data, files and original evidence outside O1.
+Reconcile authority and prevent competing writers or old-client authority at activation.
 
 ### P11 — [Integrated acceptance, retirement and guidance](FUTURE_PHASE_CONTRACTS.md#p11--integrated-verification-legacy-retirement-and-guidance)
 

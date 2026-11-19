@@ -344,7 +344,6 @@ async function assertGuestContactProjectionScopes(owner: Profile): Promise<void>
         }
     } finally {
         await eventService.deleteEvent(eventId);
-        await profiles.delete(profileId);
         await AppDataSource.getRepository(Guest).delete(guestId);
     }
 }
@@ -1751,12 +1750,8 @@ describe('canonical permission persistence with historical text identities', () 
                 const deletingChildId = randomUUID();
                 await lists.update(id.toUpperCase(), {id: deletingChildId});
                 await migratePermissionIdentityFixture(runner);
-                let entered = false;
-                await deleteRootWithPermissionState({type: 'event', id: deleting.id}, async manager => {
-                    entered = true;
-                    await deleteEvent(deleting.id, manager);
-                });
-                expect(entered).toBe(true);
+                await expect(eventController.removeEvent(deleting.id, {profile: owner, auth: {user: owner.user!}}))
+                    .resolves.toEqual({changed: true});
                 expect(await lists.findOneBy({id: deletingChildId})).toBeNull();
                 expect(await lists.findOneByOrFail({id})).toMatchObject({eventId: surviving.id});
                 expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({resourceType: 'packing', resourceId: id})).not.toBeNull();
@@ -2647,14 +2642,12 @@ describe('minimal historical permission migration predecessors', () => {
             .toEqual([{id: 7, profileId: nextProfileId, createdBy: 42}]);
         expect(await runner.query('SELECT profile_id AS profileId FROM permission_group_members'))
             .toEqual([{profileId: nextProfileId}]);
-        await runner.query('DELETE FROM profiles WHERE id = ?', [nextProfileId]);
-        expect(await runner.query('SELECT id FROM permission_personal_policies')).toEqual([]);
         expect(await runner.hasTable('permission_personal_decisions')).toBe(false);
-        expect(await runner.query('SELECT group_id FROM permission_group_members')).toEqual([]);
         expect(await runner.query('SELECT id FROM permission_groups')).toEqual([{id: groupId}]);
 
         // R4 refuses reversal even after fixture rows are empty: original spelling/schema cannot be
         // reconstructed. Preserve a parent sentinel and every empty table rather than dropping them.
+        await runner.query('DELETE FROM permission_personal_policies WHERE id = 7');
         await runner.query('DELETE FROM permission_groups WHERE id = ?', [groupId]);
         await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?)', [profileId, 'Retained through empty down']);
         const sourceBeforeDown = await snapshotMigrationDatabase(runner);

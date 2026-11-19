@@ -16,10 +16,7 @@ import {withActivityTransaction} from '../../database/services/ActivityService';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
-import {
-    assertPermissionAdministrationControl, capturePermissionAdministrationSession, loadPermissionAuthority,
-    permissionAdministrationRecipient,
-} from '../../permissions/management/administration';
+import {assertPermissionOperationActorControl, capturePermissionOperationActor, loadPermissionAuthority} from '../../permissions/management/administration';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';
 import {requireRecommendationContext} from '../participation/context';
 
@@ -34,8 +31,8 @@ export function withPermissionActivityAction<Result>(planId: string, input: ApiS
     action: PermissionActivityAction<Result>, referencedProfileIds: readonly string[] = []): Promise<Result> {
     const resource = normalizePermissionResource({resourceType: 'activity', resourceId: planId});
     const evidence = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
-    const session = capturePermissionAdministrationSession(evidence.identity);
-    const recipient = permissionAdministrationRecipient(session);
+    const actor = capturePermissionOperationActor(evidence);
+    const {session, recipient} = actor;
     const references = [...referencedProfileIds];
 
     /** Recheck Session before entering the existing actor and Activity graph lock owners. */
@@ -46,7 +43,7 @@ export function withPermissionActivityAction<Result>(planId: string, input: ApiS
 
         /** Hold current actor control while the existing Activity graph and fresh finite authority are consumed. */
         async function admitAction(facts: readonly ProfileReferenceFact[]): Promise<Result> {
-            assertPermissionAdministrationControl(session, facts);
+            assertPermissionOperationActorControl(actor, facts);
             const plan = await requireRecommendationContext(manager, resource.resourceId);
             const current = {...resource, resourceId: plan.id};
             const authority = await loadPermissionAuthority(manager, current, recipient);
@@ -56,7 +53,8 @@ export function withPermissionActivityAction<Result>(planId: string, input: ApiS
             if (!permissionOperationAllowed(read, 'resource.read')) throw new ApiProblem('FORBIDDEN');
             return action(manager, {session, read, plan});
         }
-        return withProfileReferenceLocks(manager, [recipient.profileId!, ...references], admitAction);
+        const profileIds = recipient.profileId === null ? references : [recipient.profileId, ...references];
+        return withProfileReferenceLocks(manager, profileIds, admitAction);
     }
     return withActivityTransaction(runAction);
 }

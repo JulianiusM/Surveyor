@@ -34,9 +34,7 @@ import type {EntityDescriptor, PermView, SessionLike, PermissionAuthorityAction}
 import type {EntityMutationCompletion, EntityMutationOutcome} from '../../types/server/EntityTypes';
 import type {Entity} from '../../types/server/UserTypes';
 import settings from './settings';
-import {requireLockedApiSessionGeneration} from './api/session';
-import {captureFrontendSessionIdentity} from './lib/identity/frontendSession';
-import {permissionAuthorityReadContext, withPermissionAuthority} from './permissions/management/administration';
+import {permissionAuthorityReadContext, withPermissionOperationAuthority} from './permissions/management/administration';
 import {permissionOperationAllowed} from './permissions/reading/reading';
 
 // These guards are local to this application process. Database eligibility checks
@@ -420,16 +418,10 @@ export async function setAutomaticArchival<Result>(reference: ArchiveReference, 
 function withArchiveAuthority<Result>(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
     action: PermissionAuthorityAction<Result>): Promise<Result> {
     const resource = {resourceType: reference.type, resourceId: reference.id};
-    const evidence = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
-    return withPermissionAuthority(resource, evidence.identity, [], async (manager, context) => {
+    return withPermissionOperationAuthority(resource, input, [], async (manager, context) => {
         if (!permissionOperationAllowed(permissionAuthorityReadContext(context), 'resource.archive.manage')) throw new ApiProblem('FORBIDDEN');
         return action(manager, context);
-    }, {session: {id: evidence.sessionId, validate: validateSession}});
-
-    /** Reuse actual configured Session decoding/verdict after the shared coordinator holds its existing Session row. */
-    function validateSession(_stored: unknown, manager: EntityManager): Promise<void> {
-        return requireLockedApiSessionGeneration(manager, evidence);
-    }
+    });
 }
 
 /**

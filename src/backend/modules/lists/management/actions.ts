@@ -18,7 +18,7 @@ import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {comparisonActor, comparisonToken, entityTag} from '../../api/transport';
 import {APIError} from '../../lib/errors';
 import {isPermissionManagementResponsibility} from '../../permissions/catalogue/values';
-import {permissionOperationAllowed, permissionReadAllows} from '../../permissions/reading/reading';
+import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted, permissionReadAllows} from '../../permissions/reading/reading';
 
 /**
  * Select the permitted edit values for one actual saved list item from its independently allowed fields.
@@ -64,6 +64,30 @@ export function permissionListItemCapabilities<Type extends ListType>(type: Type
             editRequired: permissionOperationAllowed(context, 'packing.requiredByAll.edit')} : {})};
 }
 
+/** Report list authoring and self-contribution prerequisites only when both underlying grants and Reads qualify. */
+function permissionListRootBlockedActions(context: PermissionReadContext): ListViewActions<ListType>['blockedActions'] {
+    const selfAssign = permissionOperationGranted(context, 'self.contribute') ? permissionOperationBlockedReason(context, 'self.contribute') : undefined;
+    const addItem = permissionOperationGranted(context, 'items.add') ? permissionOperationBlockedReason(context, 'items.add') : undefined;
+    return selfAssign || addItem ? {...(selfAssign ? {selfAssign} : {}), ...(addItem ? {addItem} : {})} : undefined;
+}
+
+/** Prepare controls shared by nonowned list items once, without exposing owner identities or assignment handles. */
+function permissionListNonownedItemBlockers(type: ListType, context: PermissionReadContext): ListItemViewActions<ListType>['blockedActions'] {
+    const itemReason = permissionOperationGranted(context, 'items.own.manage')
+        ? permissionOperationBlockedReason(context, 'items.own.manage') : undefined;
+    const assignmentsReason = type === 'drivers' && !permissionOperationAllowed(context, 'assignments.others.manage')
+        && permissionOperationGranted(context, 'drivers.assignments.ownOffers.manage')
+        ? permissionOperationBlockedReason(context, 'drivers.assignments.ownOffers.manage') : undefined;
+    if (!itemReason && !assignmentsReason) return undefined;
+    const editCapacity = type === 'packing' ? 'packing.items.capacity' : 'drivers.items.capacity';
+    const blocked = {...(itemReason && !permissionOperationAllowed(context, 'items.remove') ? {removeItem: itemReason} : {}),
+        ...(itemReason && type === 'packing' && !permissionOperationAllowed(context, 'items.title.edit') ? {editTitle: itemReason} : {}),
+        ...(itemReason && !permissionOperationAllowed(context, 'items.description.edit') ? {editDescription: itemReason} : {}),
+        ...(itemReason && !permissionOperationAllowed(context, editCapacity) ? {editCapacity: itemReason} : {}),
+        ...(assignmentsReason ? {removeAssignments: assignmentsReason} : {})};
+    return Object.keys(blocked).length ? blocked : undefined;
+}
+
 /**
  * Bind a complete saved list order to the existing feature domain, actual root and admitted actor.
  * Ordinary action views, legacy baselines and normalized order commands share this exact ID/position
@@ -94,6 +118,7 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
     const session: SessionLike = context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {};
     const items = new Map<string, ListItemViewActions<Type>>();
     const sourceItems = new Map(source.items.map(item => [uuidKey(item.id), item]));
+    const nonownedBlockers = permissionListNonownedItemBlockers(type, context);
 
     // Ambiguous item identities or unmatched assignment sources are incomplete evidence, not ownerless rows.
     if (sourceItems.size !== source.items.length || content.items.length !== source.items.length
@@ -108,6 +133,7 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
         const item = sourceItems.get(uuidKey(row.id));
         if (!item) throw new APIError('List action source unavailable', {}, 503);
         const capabilities = permissionListItemCapabilities(type, context, item);
+        const blockedActions = sameUuid(item.profileId, context.recipient.profileId) ? undefined : nonownedBlockers;
 
         // Hidden people never acquire command handles through the complete internal assignment collection.
         // Consume matching rows in source order so historical duplicate memberships retain distinct handles.
@@ -127,7 +153,7 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
             return capabilities.removeAssignments ? String(assignment!.id) : null;
         }
         const assignmentIds = (row.participants?.rows ?? []).filter(person => person.role !== 'driver').map(visibleAssignmentHandle);
-        items.set(item.id, {capabilities, assignmentIds,
+        items.set(item.id, {capabilities, assignmentIds, ...(blockedActions ? {blockedActions} : {}),
             editToken: comparisonToken(`${type}-item`, `${root.id}:${item.id}`, session,
                 permissionListItemEditValues(type, item, capabilities))});
     }
@@ -135,14 +161,15 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
     // Settings entry summarizes available operations, without making inspection an ordinary action grant.
     const editTitle = permissionOperationAllowed(context, 'resource.title.edit');
     const editDescription = permissionOperationAllowed(context, 'resource.description.edit');
-    const manageSettings = Boolean(context.recipient.profileId && (editTitle || editDescription
+    const manageSettings = editTitle || editDescription
         || permissionOperationAllowed(context, 'resource.header.edit')
         || permissionOperationAllowed(context, 'resource.archive.manage')
-        || context.recipient.accountKind === 'fullAccount' && permissionOperationAllowed(context, 'resource.duplicate')
-        || context.allowedPairs.some(pair => isPermissionManagementResponsibility(pair.responsibility))
-        || permissionReadAllows(context, {capability: 'connections.read', responsibility: 'use'})));
+        || permissionOperationAllowed(context, 'resource.duplicate')
+        || context.recipient.profileId !== null && (context.allowedPairs.some(pair => isPermissionManagementResponsibility(pair.responsibility))
+            || permissionReadAllows(context, {capability: 'connections.read', responsibility: 'use'}));
     return {capabilities: {editTitle, editDescription, selfAssign: permissionOperationAllowed(context, 'self.contribute'),
         addItem: permissionOperationAllowed(context, 'items.add'),
         reorder: permissionOperationAllowed(context, type === 'packing' ? 'packing.items.order' : 'drivers.items.order'), manageSettings},
+    blockedActions: permissionListRootBlockedActions(context),
     orderToken: listOrderComparison(type, root.id, source.items, session), items};
 }

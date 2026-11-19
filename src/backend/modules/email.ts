@@ -463,6 +463,18 @@ export async function sendEmail(to: EmailRecipient, subject: string, content: Em
     await sendMailOptions(mailOptions);
 }
 
+/** Submit the committed Personal policy notice with actor/time and the ordinary authenticated Overview destination. */
+export async function sendPersonalPermissionChangeEmail(recipient: EmailRecipient, actorName: string, changedAt: string): Promise<void> {
+    const subject = 'Your personal permissions changed';
+    const content = {heading: subject,
+        paragraphs: ['A change was made to the permissions assigned to your Profile.'],
+        details: [{label: 'Changed by', value: actorName}, {label: 'Changed at (UTC)', value: changedAt}],
+        action: {label: 'Open Overview', url: `${settings.value.rootUrl.replace(/\/$/, '')}/users/dashboard`}};
+
+    // Use the existing bounded mail failure logging for this private delivery.
+    await sendMailOptions(createMailOptions(recipient, subject, content), true);
+}
+
 /** Immediate dispatch and atomic registration preparation share the activation message. */
 function activationContent(activationLink: string): StructuredEmailContent {
     return {
@@ -625,7 +637,7 @@ function deletionContent(account: User | Guest): StructuredEmailContent {
     };
 }
 
-/** Immediately send the shared closure notification for the supplied completed account operation; no account or Profile is deleted here. */
+/** Use the shared closure notification for a completed account operation after its identity changes commit. */
 async function sendDeletionEmail(email: EmailRecipient, account: User | Guest): Promise<void> {
     await sendEmail(email, 'Your account has been closed', deletionContent(account));
 }

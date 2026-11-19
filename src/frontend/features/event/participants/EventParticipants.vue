@@ -18,6 +18,8 @@ import {useActionState, useFrontend} from '../../../app/context';
 import {eventKeys} from '../../../app/queries/queryKeys';
 import {useCommand} from '../../../composables/commands/command';
 import {useEventApi} from '../api';
+import {useEventRegistrationReview} from '../registration/useEventRegistrationReview';
+import EventRegistrationReview from '../registration/EventRegistrationReview.vue';
 import {useEventSection} from '../reading/useEventSection';
 import {useEventClipboard} from '../registration/clipboard';
 import {eventDietaryLabel, formatEventDate} from '../presentation';
@@ -29,6 +31,7 @@ import FormField from '../../../components/forms/FormField.vue';
 import LoadingSkeleton from '../../../components/feedback/LoadingSkeleton.vue';
 import StatusNotice from '../../../components/feedback/StatusNotice.vue';
 import AppAccordionButton from '../../../components/navigation/AppAccordionButton.vue';
+import PreparedContributionPanel from '../../../components/permissions/PreparedContributionPanel.vue';
 
 // Page admission and roster access remain separate. Only the organizer caller
 // enables management, and every write still uses its existing server operation.
@@ -48,13 +51,28 @@ const removingId = ref<string | null>(null);
 // from the current admitted roster, independently of the local search filter.
 const detailsSelection = ref<DetailsSelection | null>(null);
 const edit = reactive({id: '', arrivalDate: '', departureDate: '', originalArrival: '', originalDeparture: ''});
+const dateToken = ref<string>();
 const key = computed(() => eventKeys.participants(context.session.value?.context, props.eventId));
 const section = useEventSection(key, readParticipants, computed(() => props.active !== false), computed(() => open.value));
 const dirty = computed(() => !!edit.id && (edit.arrivalDate !== edit.originalArrival || edit.departureDate !== edit.originalDeparture));
 const command = useCommand(section.refresh, false, {dirty: () => dirty.value, unknownMessage: 'draft.leaveUnknown'});
+const review = useEventRegistrationReview(() => props.eventId, command);
 const clipboard = useEventClipboard();
 const available = useActionState({eligible: mayUseSection, blocked: () => command.action.disabled.value});
-const management = useActionState({eligible: () => !!props.manageRegistrations && mayUseSection(),
+const mayEditDates = computed(() => props.registrationManagement?.editAcceptedDates ?? !!props.manageRegistrations);
+const mayRemove = computed(() => props.registrationManagement?.removeRegistration ?? !!props.manageRegistrations);
+
+// Prepared actions open their own current baseline or review, independent of the legacy controls.
+const prepared = computed(() => !!props.registrationManagement);
+const reviewedName = computed(() => {
+    const action = review.current.value?.command;
+
+    // Name the selected subject only while the current admitted roster still contains that registration.
+    return action?.kind === 'remove' ? section.data.value?.participants.find(row => row.id === action.registrationId)?.name : undefined;
+});
+const dateManagement = useActionState({eligible: () => mayEditDates.value && mayUseSection(),
+    blocked: () => command.action.disabled.value});
+const removalManagement = useActionState({eligible: () => mayRemove.value && mayUseSection(),
     blocked: () => command.action.disabled.value});
 const refreshAction = useActionState({eligible: () => section.readAction.isAvailable(),
     blocked: () => command.recoveryAction.disabled.value, pending: () => section.query.isFetching.value || command.recovering.value});
@@ -65,6 +83,10 @@ const hasContacts = computed(() => section.data.value?.participants.some(row => 
 const hasAttendance = computed(() => section.data.value?.participants.some(row => row.arrivalDate !== undefined || row.departureDate !== undefined));
 const hasDietary = computed(() => section.data.value?.participants.some(row => row.dietary !== undefined));
 const details = computed(currentDetails);
+const selectedContribution = ref<string | null>(null);
+const contributionRow = computed(() => props.contributionInspection && section.current.value
+    ? section.data.value?.participants.find(row => row.id === selectedContribution.value) : undefined);
+watch(contributionRow, row => { if (!row) selectedContribution.value = null; });
 
 /**
  * Filter the current admitted roster by normalized name/email and both machine/localized dietary labels.
@@ -87,10 +109,16 @@ function filteredRows(): Participant[] {
     }
     return matches;
 }
-watch([() => props.eventId, context.epoch, () => context.session.value?.context], retireLocalState);
+watch([() => props.eventId, context.epoch, () => context.session.value?.context], retireLocalState, {flush: 'sync'});
 watch(section.denied, denied => { if (denied) retireLocalState(); });
 watch(section.data, retireUnavailableDates);
 watch(details, closeMissingDetails);
+watch(prepared, resetDates, {flush: 'sync'});
+watch(mayEditDates, allowed => { if (prepared.value && !allowed) resetDates(); }, {flush: 'sync'});
+watch([section.data, mayRemove, prepared], () => {
+    const action = review.current.value?.command;
+    if (action?.kind === 'remove' && !removable(action.registrationId)) review.clear();
+}, {flush: 'sync'});
 
 /**
  * Read the current Event's participant projection with supplied captured scope and section abort signal.
@@ -117,10 +145,12 @@ function mayUseSection(): boolean { return props.active !== false && !!section.d
  * presentation does not remove saved attendance or prove a prior write failed.
  */
 function retireLocalState(): void {
+    review.clear();
 
     // No retained row or modal value may cross a denial or identity transition.
     closeDetails();
     resetDates();
+    selectedContribution.value = null;
     filter.value = '';
     clipboard.reset();
 }
@@ -131,7 +161,10 @@ function retireLocalState(): void {
  * Callers own when source retirement, confirmed save or accepted dismissal permits
  * release; this helper sends no registration/cancellation command.
  */
-function resetDates(): void { Object.assign(edit, {id: '', arrivalDate: '', departureDate: '', originalArrival: '', originalDeparture: ''}); }
+function resetDates(): void {
+    dateToken.value = undefined;
+    Object.assign(edit, {id: '', arrivalDate: '', departureDate: '', originalArrival: '', originalDeparture: ''});
+}
 
 /**
  * Release an open attendance draft when a successful current roster no longer supplies its date source.
@@ -247,8 +280,28 @@ function hasDetails(row: Participant): boolean {
  * roster polling does not replace intentional input. Server Event containment and
  * attendance rules remain mandatory when the later save is dispatched.
  */
-function editDates(row: Participant): void {
-    if (!management.isAvailable() || row.arrivalDate === undefined || row.departureDate === undefined) return;
+async function editDates(row: Participant): Promise<void> {
+    if (!dateManagement.isAvailable() || row.arrivalDate === undefined || row.departureDate === undefined) return;
+
+    if (prepared.value) {
+        const eventId = props.eventId;
+
+        /** Publish the selected baseline only while the same organized Event and roster row remain available. */
+        await command.recover(async function readDates(scope, isCurrentRead) {
+            const baseline = await api.preparedRegistrationDates(eventId, row.id, scope);
+
+            // The fresh row and unchanged organizer scope must still authorize opening these exact dates.
+            const current = section.data.value?.participants.find(participant => participant.id === row.id);
+            if (!prepared.value || !mayEditDates.value || !mayUseSection() || !current
+                || current.arrivalDate === undefined || current.departureDate === undefined
+                || !isCurrentRead() || props.eventId !== eventId) return;
+            dateToken.value = baseline.editToken;
+            const {arrivalDate, departureDate} = baseline.values;
+            Object.assign(edit, {id: row.id, arrivalDate, departureDate,
+                originalArrival: arrivalDate, originalDeparture: departureDate});
+        });
+        return;
+    }
 
     // The registration ID scopes the subsequent operation to this Event server-side.
     Object.assign(edit, {id: row.id, arrivalDate: row.arrivalDate ?? '', departureDate: row.departureDate ?? '',
@@ -270,15 +323,21 @@ function closeDates(): void { if (!command.pending.value && !command.recovering.
  * it, while server owners validate order, Event containment and authority.
  */
 async function saveDates(event: Event): Promise<void> {
-    if (!management.isAvailable() || !currentDatesAvailable()) return;
+    if (!dateManagement.isAvailable() || !currentDatesAvailable()) return;
+    if (prepared.value && !dateToken.value) return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
 
     // Date controls constrain each bound; the shared server checks their order.
     const registrationId = edit.id;
+    const eventId = props.eventId;
+    const editToken = dateToken.value;
     const dates = {arrivalDate: edit.arrivalDate, departureDate: edit.departureDate};
-    const result = await command.run(scope => api.updateRegistrationDates(props.eventId, registrationId, dates, scope),
-        true, false, {success: 'event.organizer.attendanceUpdated'});
+    const result = await command.run(async function writeDates(scope) {
+        if (editToken) await api.savePreparedRegistrationDates(eventId, registrationId, dates, editToken, scope);
+        else await api.updateRegistrationDates(eventId, registrationId, dates, scope);
+        return true;
+    }, true, false, {success: 'event.organizer.attendanceUpdated'});
     if (result) resetDates();
 }
 
@@ -289,7 +348,11 @@ async function saveDates(event: Event): Promise<void> {
  * another row; server containment and persistence remain authoritative.
  */
 async function removeRegistration(row: Participant): Promise<void> {
-    if (!management.isAvailable()) return;
+    if (!removalManagement.isAvailable()) return;
+    if (prepared.value) {
+        await review.open({kind: 'remove', registrationId: row.id}, () => removable(row.id));
+        return;
+    }
     if (!window.confirm(messages.value.t('event.organizer.deleteRegistrationConfirm'))) return;
 
     // Freeze this row's identity before I/O, independently of later query updates.
@@ -297,6 +360,22 @@ async function removeRegistration(row: Participant): Promise<void> {
     try {
         await command.run(scope => api.removeRegistration(props.eventId, row.id, scope), true, false,
             {success: 'event.organizer.registrationDeleted'});
+    } finally { removingId.value = null; }
+}
+
+/** Check the selected prepared row against the current organizer view throughout its review. */
+function removable(registrationId: string): boolean {
+    return prepared.value && mayRemove.value && mayUseSection()
+        && !!section.data.value?.participants.some(row => row.id === registrationId);
+}
+
+/** Apply only the displayed exact organizer removal and retain that row's pending feedback marker. */
+async function confirmRemoval(): Promise<void> {
+    const reviewed = review.take();
+    if (reviewed?.command.kind !== 'remove' || !removable(reviewed.command.registrationId) || !removalManagement.isAvailable()) return;
+    removingId.value = reviewed.command.registrationId;
+    try {
+        await command.run(scope => review.confirm(reviewed, scope), true, false, {success: 'event.organizer.registrationDeleted'});
     } finally { removingId.value = null; }
 }
 
@@ -416,17 +495,20 @@ async function refresh(): Promise<void> {
                                             </td>
                                             <td class="text-end">
                                                 <div class="btn-group btn-group-sm" role="group">
+                                                    <ActionButton v-if="contributionInspection" variant="outline-light"
+                                                        :state="available" data-permission-participant-contributions
+                                                        @click="selectedContribution = row.id">{{ messages.t('permissions.ownContributions.inspect') }}</ActionButton>
                                                     <ActionButton v-if="hasDetails(row)" variant="outline-warning"
                                                         :state="available" @click="showDetails(row)"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ messages.t('event.organizer.details') }}</ActionButton>
-                                                    <ActionButton v-if="manageRegistrations && row.arrivalDate !== undefined && row.departureDate !== undefined" variant="outline-info"
-                                                        :state="management" @click="editDates(row)"><i class="bi bi-calendar2-week" aria-hidden="true"></i> {{ messages.t('event.organizer.editDates') }}</ActionButton>
+                                                    <ActionButton v-if="mayEditDates && row.arrivalDate !== undefined && row.departureDate !== undefined" variant="outline-info"
+                                                        :state="dateManagement" @click="editDates(row)"><i class="bi bi-calendar2-week" aria-hidden="true"></i> {{ messages.t('event.organizer.editDates') }}</ActionButton>
                                                     <ActionButton v-if="row.email" variant="outline-light"
                                                         :state="available" :disabled="clipboard.pending.has(row.id)"
                                                         :pending="clipboard.pending.has(row.id)"
                                                         @click="copyEmail(row)"><i class="bi bi-clipboard" aria-hidden="true"></i> {{ messages.t('event.organizer.copyEmail') }}</ActionButton>
-                                                    <ActionButton v-if="manageRegistrations" variant="outline-danger"
+                                                    <ActionButton v-if="mayRemove" variant="outline-danger"
                                                         :pending="command.pending.value && removingId === row.id"
-                                                        :state="management" @click="removeRegistration(row)"><i class="bi bi-trash" aria-hidden="true"></i> {{ messages.t('event.organizer.deleteRegistration') }}</ActionButton>
+                                                        :state="removalManagement" @click="removeRegistration(row)"><i class="bi bi-trash" aria-hidden="true"></i> {{ messages.t('event.organizer.deleteRegistration') }}</ActionButton>
                                                 </div>
                                             </td>
                                         </tr>
@@ -446,6 +528,15 @@ async function refresh(): Promise<void> {
                 </div>
             </div>
         </div>
+
+        <AppDialog v-if="contributionInspection" :open="!!contributionRow" :title="messages.t('permissions.ownContributions.inspect')"
+            @close="selectedContribution = null">
+            <PreparedContributionPanel v-if="contributionRow" :participant="{operations: contributionInspection,
+                eventId, registrationId: contributionRow.id}" />
+        </AppDialog>
+        <EventRegistrationReview v-if="review.current.value" :report="review.current.value.report"
+            :label="messages.t('event.organizer.deleteRegistration')" :subject="reviewedName"
+            @close="review.clear" @confirm="confirmRemoval" />
 
         <!-- Read-only notes follow current admitted data; only their selection
              is local. A fresh removed row or denial retires the open dialog. -->
@@ -480,14 +571,15 @@ async function refresh(): Promise<void> {
                 <CommandFeedback :feedback="command.feedback" part="uncertain"
                     :action="{state: refreshAction, label: messages.t('common.refresh')}" @action="refresh" />
             </div>
-            <form :id="`${id}-date-form`" @submit.prevent="saveDates">
+            <!-- Remove prepared inputs with their admitted draft, independently of the dialog's exit lifetime. -->
+            <form v-if="!prepared || (!!edit.id && mayEditDates)" :id="`${id}-date-form`" @submit.prevent="saveDates">
                 <FormField :id="`${id}-arrival`" class="mb-3" :label="messages.t('event.organizer.arrival')"
                     label-class="" required :required-marker="false"
                     :pending="command.pending.value && !removingId">
                     <template #control="{controlRef}">
                         <input :id="`${id}-arrival`" :ref="controlRef" v-model="edit.arrivalDate" class="form-control text-bg-dark"
                             type="date" name="arrivalDate" required :min="startDate" :max="endDate"
-                            :disabled="management.disabled.value" />
+                            :disabled="dateManagement.disabled.value" />
                     </template>
                 </FormField>
                 <FormField :id="`${id}-departure`" class="mb-0" :label="messages.t('event.organizer.departure')"
@@ -496,7 +588,7 @@ async function refresh(): Promise<void> {
                     <template #control="{controlRef}">
                         <input :id="`${id}-departure`" :ref="controlRef" v-model="edit.departureDate" class="form-control text-bg-dark"
                             type="date" name="departureDate" required :min="startDate" :max="endDate"
-                            :disabled="management.disabled.value" />
+                            :disabled="dateManagement.disabled.value" />
                     </template>
                 </FormField>
             </form>
@@ -505,7 +597,7 @@ async function refresh(): Promise<void> {
                 <div class="frontend-action-row">
                     <ActionButton variant="outline-secondary"
                         :disabled="command.pending.value || command.recovering.value" @click="closeDates">{{ messages.t('common.cancel') }}</ActionButton>
-                    <ActionButton type="submit" :form="`${id}-date-form`" :state="management"
+                    <ActionButton type="submit" :form="`${id}-date-form`" :state="dateManagement"
                         :pending="command.pending.value && !removingId"><i class="bi bi-save me-1" aria-hidden="true"></i>{{ messages.t('event.organizer.saveDates') }}</ActionButton>
                 </div>
             </template>

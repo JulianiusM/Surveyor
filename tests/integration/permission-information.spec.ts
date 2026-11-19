@@ -13,6 +13,8 @@
 import type {FinanceViewContract} from '../../src/types/shared/ApiSchemas';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {readPermissionEventView, readPermissionEventParticipantsView} from '../../src/backend/modules/event/reading/reading';
+import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
+import {ordinaryPermissionSession} from '../../src/backend/modules/permissions/reading/reading';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {PermissionCell, PermissionHeaderTarget, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
@@ -800,10 +802,22 @@ describe('permission-scoped source information', () => {
         expect(JSON.stringify(ordinaryView)).not.toContain(hidden.name);
 
         // Allow anonymous entry independently from the later contact grant and its contextual participant identity.
+        const withoutProfile = {context: null, auth: {user: viewer.user!}};
+        expect((await readPermissionPageEntry(event, ordinaryPermissionSession(withoutProfile))).entry).toMatchObject({kind: 'denied', status: 403});
         await write(event, {kind: 'audience', audience: 'everyone'}, [reading]);
         const anonymousPage = await readPermissionEventContent(event.resourceId, {});
         expect(anonymousPage).toMatchObject({isFull: true, registration: null});
         expect(Object.hasOwn(anonymousPage, 'registrationCount')).toBe(false);
+        for (const actor of [{context: null}, withoutProfile]) {
+            const reader = ordinaryPermissionSession(actor);
+            expect(await readPermissionPageEntry(event, reader)).toEqual({entry: {kind: 'render'}, guest: null});
+            const prepared = await readPermissionEventView(event.resourceId, reader);
+            expect(contractValidator('EventView')(prepared)).toBe(true);
+            expect(prepared).toMatchObject({id: event.resourceId, registration: null, hasInvoicePools: false,
+                information: {participants: false, attachments: false}});
+            expect(Object.hasOwn(prepared, 'registrationCount')).toBe(false);
+            await expect(readPermissionEventParticipantsView(event.resourceId, reader)).rejects.toMatchObject({status: 403});
+        }
         await write(event, target, [{capability: 'event.contacts.read', responsibility: 'use', value: 'allow'}]);
         const contacts = await readPermissionEventInformation(event.resourceId, session(viewer));
         const contact = contacts.participants.rows.find(row => row.profileId === hidden.id)!;
@@ -816,7 +830,7 @@ describe('permission-scoped source information', () => {
         expect(contactRoster.participants.find(person => person.profileId === hidden.id)).toEqual({id: String(registrations[1]!.id),
             profileId: hidden.id, name: hidden.name, email: hidden.user!.email});
         expect((await readPermissionEventView(event.resourceId, session(viewer))).information)
-            .toEqual({participants: true, attachments: false});
+            .toEqual({participants: true, attachments: false, exportParticipants: false, organizerFinance: false});
 
         // Exchange contact disclosure for attendance/dietary summaries calculated from the full canonical source roster.
         await write(event, target, [{capability: 'event.attendance.read', responsibility: 'use', value: 'allow'},
@@ -839,9 +853,25 @@ describe('permission-scoped source information', () => {
         expect(informationRoster.comments).toEqual(['Saved private food note']);
         expect(informationRoster.participants.every(person => !Object.hasOwn(person, 'email'))).toBe(true);
 
-        // Challenge export without directory Read, then permit general participants while denying specialized information families.
-        await write(event, target, [{capability: 'resource.export', responsibility: 'use', value: 'allow'}]);
-        await expect(readPermissionEventParticipantExport(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
+        // Attendance export supplies contextual names without granting directory, dietary or contact output.
+        await write(event, target, [{capability: 'resource.export', responsibility: 'use', value: 'allow'},
+            {capability: 'event.dietary.read', responsibility: 'use', value: 'deny'}]);
+        expect((await readPermissionEventView(event.resourceId, session(viewer))).information?.exportParticipants).toBe(true);
+        const attendanceExport = await readPermissionEventParticipantExport(event.resourceId, session(viewer));
+        expect(attendanceExport.dateTotals).toEqual({'2027-06-01': 2, '2027-06-02': 2, '2027-06-03': 0});
+        expect(attendanceExport.participantCoverageComplete).toBe(true);
+        expect(attendanceExport.participants).not.toHaveProperty('hiddenCount');
+        const attendanceOther = attendanceExport.participants.rows.find(row => row.profileId === hidden.id);
+        expect(attendanceOther).toMatchObject({name: hidden.name, attendance: expect.any(Object)});
+        expect(attendanceOther).not.toHaveProperty('email');
+        expect(attendanceOther).not.toHaveProperty('dietaryChoices');
+        expect(attendanceExport).not.toHaveProperty('dietary');
+        await write(event, target, [{capability: 'event.attendance.read', responsibility: 'use', value: 'deny'}]);
+        const selfExport = await readPermissionEventParticipantExport(event.resourceId, session(viewer));
+        expect(selfExport.participantCoverageComplete).toBe(false);
+        expect(selfExport.participants).not.toHaveProperty('hiddenCount');
+        expect(selfExport.participants.rows.map(row => row.profileId)).toEqual([viewer.id]);
+        expect(selfExport).not.toHaveProperty('dateTotals');
         await write(event, target, [{capability: 'participants.read', responsibility: 'use', value: 'allow'},
             {capability: 'event.attendance.read', responsibility: 'use', value: 'deny'},
             {capability: 'event.dietary.read', responsibility: 'use', value: 'deny'}]);
@@ -1144,5 +1174,30 @@ describe('permission-scoped source information', () => {
         await expect(readPermissionOwnInvoiceProof(event.resourceId, pool.id, invoice.id, session(outsider))).rejects.toMatchObject({status: 403});
         await expect(readPermissionOwnInvoiceProof(event.resourceId, pool.id, invoice.id, session(viewer))).rejects.toMatchObject({status: 404});
         await expect(readPermissionOwnInvoice(foreignEvent.resourceId, pool.id, invoice.id, session(viewer))).rejects.toMatchObject({status: 404});
+    }));
+
+    /** Qualify the temporary organizer Finance role independently of Attendance Read and Contacts. */
+    it('uses Event configuration for temporary organizer Finance', withIntegrationDatabaseFixture(async function organizerFinance() {
+        const owner = await persistIntegrationProfile();
+        const coordinator = await persistIntegrationProfile();
+        const event = await resource('event', owner);
+        const target = {kind: 'personal' as const, profileId: coordinator.id};
+        await write(event, target, [reading,
+            {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+            {capability: 'event.attendance.read', responsibility: 'use', value: 'allow'}]);
+        await expect(readPermissionEventFinance(event.resourceId, session(coordinator), 'organizer'))
+            .rejects.toMatchObject({status: 403});
+
+        // Configure supplies the temporary gate independently of coordination or a numeric administrator record.
+        await write(event, target, [{capability: 'event.configure', responsibility: 'use', value: 'allow'},
+            {capability: 'assignments.others.manage', responsibility: 'use', value: 'deny'}]);
+        expect(await readPermissionEventFinance(event.resourceId, session(coordinator), 'organizer')).toMatchObject({
+            audience: 'organizer', registrationId: null, participants: [], invoices: [],
+        });
+        await expect(readPermissionEventFinance(event.resourceId, session(coordinator), 'participant'))
+            .rejects.toMatchObject({status: 403});
+        await write(event, target, [{...reading, value: 'deny'}]);
+        await expect(readPermissionEventFinance(event.resourceId, session(coordinator), 'organizer'))
+            .rejects.toMatchObject({status: 403});
     }));
 });

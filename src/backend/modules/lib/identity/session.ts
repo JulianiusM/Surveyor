@@ -193,4 +193,3 @@ export function persistSession(session: Request['session']): Promise<void> {
                 });
         });
 }
-

@@ -42,5 +42,7 @@ export function presentOverviewRegion(read: Omit<OverviewReadResult, 'archiveSna
         page: query.page, childPage: query.childPage, eventId: query.eventId ?? null, pageSize: read.pageSize,
         totalEntities: read.collectionTotal, hiddenEntities: read.hiddenTotal, regionEntities: read.regionTotal,
         matchingEntities: read.matchingTotal, totalCards: read.cardTotal, totalChildren: read.childTotal,
-        hasPrevious: page > 1, hasNext: page * read.pageSize < total, parent: cards.parent, items: cards.items};
+        hasPrevious: page > 1, hasNext: page * read.pageSize < total, parent: cards.parent, items: cards.items,
+        ...(read.accessEntries ? {accessEntries: read.accessEntries} : {}),
+        ...(read.accessPagination ? {accessPagination: read.accessPagination} : {})};
 }

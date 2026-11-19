@@ -13,18 +13,22 @@ import type {
     EventParticipantContract,
     EventParticipantsContract,
     EventRegistrationContract,
+    EventRegistrationReviewCommandContract,
     EventRegistrationLinkContract,
     EventViewContract,
+    NormalizedPermissionChangeReviewContract,
+    PreparedEventRegistrationLinksContract,
 } from '../shared/ApiSchemas';
 import type {FrontendResponseStatus} from '../shared/FrontendTypes';
 import type {FrontendEditorEmits} from './FrontendComponentTypes';
+import type {FrontendRequestScope} from './FrontendUiTypes';
 
 import type {EntityMetadataValues} from './FrontendEntityTypes';
 
 /** Event feature contracts stay outside the shared server document/bootstrap graph. */
 export type FrontendEventMetadata = EventMetadataContract;
 
-export type FrontendEventLink = EventRegistrationLinkContract;
+export type FrontendEventLink = EventRegistrationLinkContract | PreparedEventRegistrationLinksContract['items'][number];
 
 export type FrontendEventParticipant = EventParticipantContract;
 
@@ -36,13 +40,40 @@ export type FrontendEventCard = EntityCardContract;
 
 export type FrontendEventChildType = import('../shared/UtilityTypes').EventChildType;
 
-export type EventBypassLinksProps = {eventId: string; active?: boolean};
+export type EventBypassLinksProps = {eventId: string; active?: boolean; prepared?: boolean};
 
 export type EventFieldsProps = {values: EntityMetadataValues; fields?: readonly string[]; prefix: string; disabled?: boolean; pending?: boolean};
 
 export type EventMetadataFieldsProps = {eventId: string; eventTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean};
 
-export type EventParticipantsProps = {eventId: string; startDate: string; endDate: string; manageRegistrations?: boolean; active?: boolean};
+/** Supply the staged one-row inspector only from the admitted organizer host. */
+export interface PreparedEventContributionHost {
+    contributionInspection?: import('./FrontendPermissionTypes').PreparedParticipantContributionOperations;
+}
+
+export type EventParticipantsProps = PreparedEventContributionHost
+    & {eventId: string; startDate: string; endDate: string; manageRegistrations?: boolean; active?: boolean;
+        registrationManagement?: Pick<NonNullable<EventViewContract['participationActions']>, 'editAcceptedDates' | 'removeRegistration'>};
+
+/** Keep an explicit attendance review with the exact command and selected browser authority that produced it. */
+export interface EventRegistrationReviewCapture {
+    eventId: string;
+    command: EventRegistrationReviewCommandContract;
+    scope: FrontendRequestScope;
+    report: NormalizedPermissionChangeReviewContract;
+}
+
+/** Present only the admitted report and the existing human action label. */
+export interface EventRegistrationReviewDialogProps {
+    label: string;
+    report: NormalizedPermissionChangeReviewContract;
+    subject?: string;
+}
+
+export interface EventRegistrationReviewDialogEmits {
+    confirm: [];
+    close: [];
+}
 
 export type EventParticipantsCurrentDetailsAllergiesComments = Required<Pick<import('../shared/ApiSchemas').EventParticipantsContract,
     'allergies' | 'comments'>>;
@@ -55,7 +86,11 @@ export type EventParticipantsCurrentDetailsAllergiesComments = Required<Pick<imp
  */
 export type EventRegistrationProps = {event: EventViewContract; refresh: () => Promise<void>};
 
-export type EventSettingsProps = {eventId: string; eventTitle?: string; metadataAvailable?: boolean};
+export type EventSettingsProps = {eventId: string; eventTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean;
+    preparedSettings?: boolean; preparedMetadata?: boolean};
+
+/** Independently admitted prepared panels captured when the current Event gear opens. */
+export type EventSettingsOpening = false | 'legacy' | {access: boolean; metadata: boolean};
 
 export type EventSummaryProps = {event: EventViewContract; admin?: boolean};
 

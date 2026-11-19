@@ -10,7 +10,7 @@
 import type {ListAssignmentResultContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 import type {ListType} from '../../../../types/server/ListTypes';
-import type {SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermissionWriteOptions, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
@@ -27,7 +27,8 @@ import {permissionOperationAllowed} from '../../permissions/reading/reading';
  * possible. Missing/denied/full items retain existing Problems, and a denied Leave changes no assignment.
  */
 export function setPermissionListSelfAssignment<Type extends ListType>(type: Type, listId: string, itemId: string,
-    assigned: boolean, session: SessionLike, prepare?: ApiCommandPreparation<ListAssignmentResultContract>): Promise<ListAssignmentResultContract> {
+    assigned: boolean, session: SessionLike, prepare?: ApiCommandPreparation<ListAssignmentResultContract>,
+    options?: PermissionWriteOptions): Promise<ListAssignmentResultContract> {
     if (type !== 'packing' && type !== 'drivers' || !isUuidIdentity(itemId) || typeof assigned !== 'boolean') {
         throw new ApiProblem('VALIDATION_FAILED');
     }
@@ -51,6 +52,5 @@ export function setPermissionListSelfAssignment<Type extends ListType>(type: Typ
             assignedCount, maxAssignees: snapshot.item.maxAssignees ?? null};
         prepare?.(result);
         return result;
-    });
+    }, options);
 }
-

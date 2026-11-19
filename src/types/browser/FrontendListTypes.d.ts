@@ -404,7 +404,7 @@ export type PackingApiItem = PackingItemViewContract;
  * Identify the Drivers Settings dialog's current list and optional admitted display title.
  * metadataAvailable describes the parent's independently admitted metadata projection; it is not a replacement permission decision.
  */
-export type DriversSettingsProps = {listId: string; listTitle?: string; metadataAvailable?: boolean};
+export type DriversSettingsProps = {listId: string; listTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean};
 
 /**
  * Select Packing's generated title value for its local Quick Add draft.
@@ -432,6 +432,7 @@ export type EntityAssigneesProps = {
     assignees: ListAssigneeContract[];
     removable: boolean;
     disabled: boolean;
+    unavailableReason?: string;
     pendingAssignmentId?: string | null;
     removeLabel: string;
 };
@@ -454,6 +455,7 @@ export type EntityAssignmentActionsProps = {
     assigned: boolean;
     full: boolean;
     disabled: boolean;
+    unavailableReason?: string;
     pending?: boolean;
     everyone?: string;
     assignLabel: string;
@@ -492,6 +494,7 @@ export type EntityQuickAddProps = {
     description: string;
     capacity: FrontendListQuickAddValues['maxAssignees'];
     disabled: boolean;
+    unavailableReason?: string;
     pending?: boolean;
     hintClass?: string;
 };

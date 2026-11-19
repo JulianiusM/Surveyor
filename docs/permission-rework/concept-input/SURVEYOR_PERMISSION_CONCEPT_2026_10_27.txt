@@ -2,6 +2,8 @@
 
 27 October 2026 · Europe/Berlin · documentary recovery of the available evidence
 
+Local copy with RF01 passages redacted by maintainer direction on 19 November 2026.
+
 ## Status and authority
 
 This is the single current concept in this handover. It combines the detailed shared core with the finite module, default, migration and integration contracts. The accompanying `DECISIONS.json` preserves the authority records; the exact historical documents and earlier reconstructions remain evidence. This newly assembled concept is not the lost original r51 file.
@@ -10,7 +12,7 @@ The user supplied an explicitly unauthenticated reconstruction. Every supplied f
 
 No new conceptual change is adopted here. All existing approvals, directed amendments, rejections, conditions, unresolved broader records and transfers remain distinct. Application implementation is unauthorized. Complete original recovery is not claimed where bytes or transcripts are unavailable.
 
-A fresh semantic audit found and repaired omissions in the earlier recovered synthesis. The current text includes those source-grounded repairs, with exact pre-audit bytes, source mappings and actual reviews preserved in `readiness/`. This does not make the whole feature unconditionally closed: optional Event-inheritance initialization remains unselected, notice processing retains its unmet privacy condition, and missing original later packets limit historical verification. Read `readiness/READINESS_AUDIT.md` and `CURRENT_STATUS_AND_OPEN_WORK.md` before treating this as a complete input to technical planning.
+A fresh semantic audit found and repaired omissions in the earlier recovered synthesis. The current text includes those source-grounded repairs, with exact pre-audit bytes, source mappings and actual reviews preserved in `readiness/`. Optional Event-inheritance initialization remains unselected, and missing original later packets limit historical verification. Read `readiness/READINESS_AUDIT.md` and `CURRENT_STATUS_AND_OPEN_WORK.md` for this recovery's scope.
 
 ## Reading and source notation
 
@@ -286,9 +288,9 @@ Remaining or locked contributions do not veto the initiating operation. A warnin
 
 Internal assessment must be complete while the recipient-facing projection is limited to the actual viewer's authority. Do not expose hidden resource identities, per-hidden-record placeholders, hidden contribution counts or owner referrals through a pretransfer/manager review. Use the approved general disclosure-limitation warning where appropriate. A filtered display must not claim an unrestricted complete history or misrepresent hidden effects as no effects. INFO01's participant aggregate, AD03's group total and PL05's link aggregate have their own expressly approved contexts; none authorizes a general hidden-resource inventory. [M §§2.25, 6.3]
 
-RF01 retains the user's approval condition: privacy scrutiny under EU GDPR under all circumstances, without broad enabling assumptions. PN01 is Approved. Its original later request packet is unavailable; the following operative meaning is the **B-qualified scope recorded by the supplied reconstruction**, not a recovered verbatim packet. PN01 reduces the notice to generic minimal content with no historical actor or resource-title snapshot, a justified finite lifetime and deletion on dismissal, expiry, erasure or controller change as appropriate. Purpose, lawful basis, any required sensitive-data condition, minimization, security and rights handling must be established for the actual processing context. Where these prerequisites are absent, do not perform notice-specific discovery, storage or sending. Generic wording alone does not establish compliance. [D: V RF01, PN01; B: B-P PN01 and supplied reconstructed concept §9]
+PN01 is Approved. Its original later request packet is unavailable. Its **B-qualified scope** in the supplied reconstruction calls for a generic minimal notice without historical actor or resource-title snapshots, a finite lifetime and deletion on dismissal, expiry, erasure or controller change. [D: V PN01; B: B-P PN01 and supplied reconstructed concept §9]
 
-The earlier full-label, until-dismissal RF01 receipt is not thereby revived. This concept selects no numeric retention duration, new contact disclosure, tracked intervention workflow or application implementation. RF02 remains rejected as out of scope. Human confirmation of an access-changing operation does not, by itself, authorize separate notice processing. The stringent privacy condition remains unestablished by this recovery and audit. [D: RF01, RF02; B: PN01]
+The earlier full-label, until-dismissal RF01 receipt is not thereby revived. This historical concept selects no numeric retention duration, new contact disclosure, tracked intervention workflow or application implementation. RF02 remains rejected as out of scope. Human confirmation of an access-changing operation does not enable notices. [D: RF02; B: PN01]
 
 ### 14. Shared adoption and remaining boundaries
 
@@ -720,13 +722,13 @@ R9 preserves the Event's current title, description, location and header-image c
 | Shared deadline feature | Deadline semantics, late-write authority and separately retained policy questions. Old deadline switches are not automatically permission rework decisions. |
 | Separate Activity feature | ST01–ST04 availability, candidate population, forms and overrides; consume the shared permission results. |
 | Contribution/source owners | Complete canonical consequence facts and existing authorized remedies; shared permission review receives/project them without blind mutation authority. |
-| RF01/PN01 notice work | Conditional privacy/legal proof per actual context; no general GDPR-compliance conclusion or unrestricted durable processing authority. |
+| RF01/PN01 notice work | Apply PN01's finite lifecycle and the current repository direction for RF01. |
 
 P04 and P18 remain broader historical composites with approved refinements; a finite catalogue, own-engine direction or several maps do not authenticate completion of their original whole questions. C05 remains excluded by its rejected prerequisite; conditional-grant language remains rejected. RF02 is rejected as out of scope. No old tracked-intervention workflow is revived. [H: REG; D: RF02; core recovery preserves exact composite ledger]
 
 The supplied base describes RF03 as group-aware ordinary overview discovery with an Access-only route for a qualified manager lacking business Read. Its status is Approved; its exact packet scope is B-qualified. Within that interpretation, group membership provides discovery eligibility rather than access. Ordinary cards still need ordinary Read; a qualified manager without business Read receives only the bounded Access route. Parent grouping must neither expose a private parent nor hide an independently readable child. Existing overview grouping/layout/preferences and independently retained contribution scope are not replaced by a new permission-owned dashboard. Full source-level caller coverage remains unproven. [D: RF03 status; B-P/B-I: RF03; H: M §8]
 
-Remaining work includes actual installed-source/data evidence for unresolved migration situations; complete information projection for APIs/exports/files/notifications; every async persistence boundary; optional pair initial selections and optional initialization/conversion for existing associations; all separately owned Event/Survey/deadline matters; and RF01 conditions. CN01's mandatory positive two-Use floor is already required on every actual qualifying link, including an existing one; the optional remainder cannot postpone it. Optional initial effective-right behavior is a genuinely unselected conceptual input, whereas missing caller evidence is not itself a new product decision. R1/V2 Event-capacity authority, V1 module-boundary authority, unresolved Event lifecycle choices and transferred DL01/DL02 deadline statuses remain at their recorded owners, as traced in the auxiliary authority index. No new questions or approval cluster is introduced by this documentary audit.
+Remaining work includes actual installed-source/data evidence for unresolved migration situations; complete information projection for APIs/exports/files/notifications; every async persistence boundary; optional pair initial selections and optional initialization/conversion for existing associations; all separately owned Event/Survey/deadline matters; and RF01 delivery design. CN01's mandatory positive two-Use floor is already required on every actual qualifying link, including an existing one; the optional remainder cannot postpone it. Optional initial effective-right behavior is a genuinely unselected conceptual input, whereas missing caller evidence is not itself a new product decision. R1/V2 Event-capacity authority, V1 module-boundary authority, unresolved Event lifecycle choices and transferred DL01/DL02 deadline statuses remain at their recorded owners, as traced in the auxiliary authority index. No new questions or approval cluster is introduced by this documentary audit.
 
 ### 12. Documentary acceptance scenarios
 

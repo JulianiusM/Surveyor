@@ -17,17 +17,22 @@ import type {
     EventDuplicateContract,
     EventMetadataPatchContract,
     EventParticipantsContract,
+    EventRegistrationDateBaselineContract,
     EventRegistrationDatesContract,
     EventRegistrationInputContract,
     EventRegistrationLinkInputContract,
     EventRegistrationLinksContract,
+    EventRegistrationReviewCommandContract,
+    EventRegistrationReviewedInputContract,
     EventResourceEntryContract,
     EventSettingsContract,
     EventThingsToDoContract,
     EventViewContract,
     GuestRegistrationInputContract,
     MutationResultContract,
+    NormalizedPermissionChangeReviewContract,
     PermissionDefaultsPatchContract,
+    PreparedEventRegistrationLinksContract,
 } from '../../../types/shared/ApiSchemas';
 import type {FrontendEventMetadata as Metadata, FrontendEventChildType} from '../../../types/browser/FrontendEventTypes';
 
@@ -43,6 +48,10 @@ import {
     validateEventRegistrationLinkInput,
 } from '../../../../.generated/api/v1/browser/validateEventRegistrationLinkInput.mjs';
 import {validateEventRegistrationDates} from '../../../../.generated/api/v1/browser/validateEventRegistrationDates.mjs';
+import {validateEventRegistrationDateBaseline} from '../../../../.generated/api/v1/browser/validateEventRegistrationDateBaseline.mjs';
+import {validateEventRegistrationReviewCommand} from '../../../../.generated/api/v1/browser/validateEventRegistrationReviewCommand.mjs';
+import {validateEventRegistrationReviewedInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationReviewedInput.mjs';
+import {validateNormalizedPermissionChangeReview} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionChangeReview.mjs';
 import {validateEventRegistrationInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
 import {createMultipartForm, generatedInputError} from '../../app/transport/transport';
 import {validateEventCreateEntry} from '../../../../.generated/api/v1/browser/validateEventCreateEntry.mjs';
@@ -60,6 +69,7 @@ import {
 import {validateEventView} from '../../../../.generated/api/v1/browser/validateEventView.mjs';
 import {validateEventParticipants} from '../../../../.generated/api/v1/browser/validateEventParticipants.mjs';
 import {validateEventRegistrationLinks} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinks.mjs';
+import {validatePreparedEventRegistrationLinks} from '../../../../.generated/api/v1/browser/validatePreparedEventRegistrationLinks.mjs';
 import {validateEventThingsToDo} from '../../../../.generated/api/v1/browser/validateEventThingsToDo.mjs';
 import type {EntityRouteIntent} from '../../../types/browser/FrontendEntityTypes';
 
@@ -433,7 +443,8 @@ export class EventApi {
      * server. This read does not create a link, revoke one or consume its registration bypass use; mounted
      * link controls retain current publication and explicit-command handling.
      */
-    async links(eventId: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<EventRegistrationLinksContract> {
+    async links(eventId: string, scope: FrontendRequestScope, signal?: AbortSignal,
+        prepared = false): Promise<EventRegistrationLinksContract | PreparedEventRegistrationLinksContract> {
         const transport = this.transport;
 
         /**
@@ -446,7 +457,12 @@ export class EventApi {
                 params: {path: {eventId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson(`event/${eventId}/links`, scope, readProjection, 'listEventRegistrationLinks', validateEventRegistrationLinks, signal)).data;
+
+        // The same native URL chooses one exact validated delivery shape for this admitted host.
+        const validate = prepared ? validatePreparedEventRegistrationLinks : validateEventRegistrationLinks;
+        const readKey = `event/${eventId}/links${prepared ? '/management' : ''}`;
+        return (await transport.readJson<EventRegistrationLinksContract | PreparedEventRegistrationLinksContract>(
+            readKey, scope, readProjection, 'listEventRegistrationLinks', validate, signal)).data;
     }
 
     /**
@@ -500,6 +516,59 @@ export class EventApi {
             params: {path: {eventId}, header: this.transport.headers(scope)}, cache: 'no-store',
         });
         return this.transport.read('cancelEventRegistration', result, validateMutationResult, scope).data;
+    }
+
+    /** Read the exact proposed action's qualified review through the prepared Event transport. */
+    async reviewPreparedRegistration(eventId: string, input: EventRegistrationReviewCommandContract,
+        scope: FrontendRequestScope): Promise<NormalizedPermissionChangeReviewContract> {
+        if (!validateEventRegistrationReviewCommand(input)) {
+            throw generatedInputError(validateEventRegistrationReviewCommand.errors, () => undefined);
+        }
+        const result = await this.transport.client.POST('/events/{eventId}/registration/review', {
+            params: {path: {eventId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
+        });
+        return this.transport.read('reviewPreparedEventRegistration', result, validateNormalizedPermissionChangeReview, scope).data;
+    }
+
+    /** Send one explicitly confirmed action and its captured acknowledgement, with no fallback or replay. */
+    async confirmPreparedRegistration(eventId: string, input: EventRegistrationReviewedInputContract,
+        scope: FrontendRequestScope): Promise<MutationResultContract> {
+        if (!validateEventRegistrationReviewedInput(input)) {
+            throw generatedInputError(validateEventRegistrationReviewedInput.errors, () => undefined);
+        }
+        const result = await this.transport.client.PATCH('/events/{eventId}/registration/review', {
+            params: {path: {eventId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
+        });
+        return this.transport.read('confirmPreparedEventRegistration', result, validateMutationResult, scope).data;
+    }
+
+    /** Read the selected current registration dates and usable comparison evidence before opening a prepared editor. */
+    async preparedRegistrationDates(eventId: string, registrationId: string, scope: FrontendRequestScope): Promise<EventRegistrationDateBaselineContract> {
+        const response = await this.transport.client.GET('/events/{eventId}/registrations/{registrationId}/dates', {
+            params: {path: {eventId, registrationId}, header: this.transport.headers(scope)}, cache: 'no-store',
+        });
+        return this.registrationDateReceipt(registrationId,
+            this.transport.read('getPreparedEventRegistrationDates', response, validateEventRegistrationDateBaseline, scope));
+    }
+
+    /** Submit the selected full dates with their own current baseline token and return the validated new baseline. */
+    async savePreparedRegistrationDates(eventId: string, registrationId: string, input: EventRegistrationDatesContract,
+        editToken: string, scope: FrontendRequestScope): Promise<EventRegistrationDateBaselineContract> {
+        if (!validateEventRegistrationDates(input)) throw generatedInputError(validateEventRegistrationDates.errors, () => undefined);
+        const response = await this.transport.client.PATCH('/events/{eventId}/registrations/{registrationId}/dates', {
+            params: {path: {eventId, registrationId}, header: {...this.transport.headers(scope), 'If-Match': editToken}},
+            body: input, cache: 'no-store',
+        });
+        return this.registrationDateReceipt(registrationId,
+            this.transport.read('updatePreparedEventRegistrationDates', response, validateEventRegistrationDateBaseline, scope));
+    }
+
+    /** Reject comparison evidence for another registration or inconsistent body and response tokens. */
+    private registrationDateReceipt(registrationId: string,
+        result: FrontendRead<EventRegistrationDateBaselineContract>): EventRegistrationDateBaselineContract {
+        this.transport.requireComparison(result.etag === result.data.editToken && String(result.data.registrationId) === registrationId
+            ? result.etag : undefined);
+        return result.data;
     }
 
     /**

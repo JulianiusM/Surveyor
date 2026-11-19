@@ -35,22 +35,52 @@ findings:
     severity: medium
     category: permission-rework
     owner: Event rework maintainers
-    title: Define the final Event permission catalogue and creation defaults
+    title: Define and adopt the final Event permission catalogue and creation defaults
     implementation_evidence:
       - src/backend/modules/lib/permissions.ts
       - src/backend/modules/permissions/catalogue/defaults.ts
+      - src/backend/modules/event/management/metadata.ts
+      - src/backend/modules/event/participation/registration.ts
+      - docs/permission-rework/AUTHORIZATION.md
       - docs/permission-rework/CONVERSION_BASELINE.md
     evidence:
-      - The prepared starter provisionally maps the current native Public View, registration and
-        attachment-card bits to Profile Use, and the Participant roster bit to Participant Read
-        of participants, attendance, contacts and diet. Current native Public ACCESS_CREATE has
-        no guarded Event operation or corresponding normalized grant.
-      - The initial Event policy and Event-specific catalogue still depend on the Event rework.
-        The prepared draft exposes unresolved pairs and preserves the selected header and connection Inherit values.
+      - Event v054 selects 21 declarations, the Registration starter and the finite linked-tool
+        inheritance selection. Prepared creation, Duplicate and recovery adopt the Registration starter.
+      - The Casual starter and future-only declarations are prepared; the Event rework owns their first
+        native use. The current organizer date correction, deadline-link management and independent
+        connection inspection have prepared guards. Existing link receiving and cutover callers still
+        need their exact v054 permission binding.
+      - The read-only converter refuses affected legacy bits where no exact approved v054 mapping exists.
     closes_when:
-      - The Event rework selects the final Event catalogue and initial policy for each audience.
-      - Replace the provisional mapping and verify the approved defaults in creation, Duplicate and recovery.
-    disposition: The compatibility mapping is staged. Activation requires separate review and approval.
+      - Verify the selected defaults in current Registration creation, Duplicate and recovery. Keep
+        the independently tested Casual starter ready for its future owner.
+      - Verify exact v054 permission binding on existing Event callers and resolve conversion before
+        the separately approved activation procedure.
+    disposition: Current attendance, roster, ordinary cards, link management and participant PDF have prepared bindings. Complete the remaining current hosts before conversion and activation.
+  - id: PERMISSION-FINANCE-INDEPENDENT-AUTHORITY
+    status: open
+    discovered_on: 2026-11-19
+    severity: medium
+    category: permission-rework
+    owner: Finance maintainers
+    title: Define Finance-owned permission authority and resolve legacy organizer conversion
+    implementation_evidence:
+      - src/backend/modules/invoice/authority.ts
+      - src/backend/controller/eventPoolController.ts
+      - src/backend/modules/event/participation/registration.ts
+      - src/backend/migrations/permissionConversionMapping.ts
+    evidence:
+      - Legacy organizer Finance uses Event Admin and Manage Assignments for reads and Manage Assignments for
+        commands. The temporary prepared panel and commands use Configure Event with ordinary Read.
+      - Attendance admission remains independent of Finance. Participant Finance and own proofs retain their own rules.
+      - The durable Finance permission model and conversion of existing sources remain unresolved.
+    closes_when:
+      - Define the separate Finance entity's ownership, delegated operations and information boundaries through
+        an explicitly approved design.
+      - Resolve each affected legacy source without silently widening or losing existing effective authority.
+        Verify independent organizer, participant, proof and owner-change behavior at actual Finance callers.
+    disposition: Interim prepared Event binding only. This item leaves permanent Finance authority, legacy
+      conversion and installed activation open.
   - id: PERF-PERMISSION-MIXED-BASELINE
     status: open
     discovered_on: 2026-11-17

@@ -7,26 +7,84 @@
  * archive or deadline filtering; independently resolve an already selected Event on that same source.
  * The existing shared selector presenter owns wire shape and linkage owns cursor envelopes. These
  * functions activate no route, create no relationship and disclose no private calendar or participant data.
+ * Inventory separately admits one Event's actual connections and qualifies each ordinary Open independently.
  */
 
 
-import type {EventPickerOptionsContract} from '../../../../types/shared/ApiSchemas';
+import type {EventPickerOptionsContract, NormalizedPermissionEventConnectionInventoryContract,
+    NormalizedPermissionEventConnectionInventoryQueryContract} from '../../../../types/shared/ApiSchemas';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {ArchiveReference} from '../../../../types/server/ArchiveTypes';
 import type {EntityManager} from 'typeorm';
 import type {PermissionConnectionPresentation, PermissionConnectionPosition, PermissionRecipient, SessionLike} from '../../../../types/server/PermissionTypes';
 
-import {getPermissionEventConnectionChoiceIds, readPermissionConnection} from '../../database/services/EntityAdminService';
-import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
+import {getPermissionEventConnectionChoiceIds, readPermissionConnection, readPermissionConnections} from '../../database/services/EntityAdminService';
+import {readEventConnectionChildPage, resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
-import {withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
+import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {getPreparedPermissionBatchOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
+import {preparedPermissionsAllow} from '../../permissions/evaluation/compilation';
 import {withPermissionActorRead} from '../../permissions/reading/reading';
-import {encodeEventCursor, decodeEventCursor} from '../linkage';
+import {encodeEventCursor, decodeEventCursor, readEventConnectionAuthority} from '../linkage';
 import {presentEventPickerOption, presentEventPickerOptions} from './presentation';
 
 const connectionPairs = [
     {capability: 'connections.read', responsibility: 'use'},
     {capability: 'connections.manage', responsibility: 'use'},
 ] as const;
+
+const connectionInventoryPageSize = 24;
+
+/**
+ * Deliver one held page of an Event's actual connections without ordinary Event or child Read.
+ * The Event's connection Read establishes the mandatory related child access. Independent child
+ * Read is queried only for the Open affordance, with no child business records or counts loaded.
+ */
+export function readPermissionEventConnectionInventory(eventId: string, input: NormalizedPermissionEventConnectionInventoryQueryContract,
+    admission: ApiSessionAdmissionEvidence): Promise<NormalizedPermissionEventConnectionInventoryContract> {
+    if (!admission.recognized || !admission.identity.profile) throw new APIError('A controlled Profile is required for connection inventory.', {}, 401);
+    const event = canonicalUuid(eventId);
+    const cursor = input.cursor;
+    const sessionScope = [admission.sessionId, admission.identity.frontendContext];
+
+    return withPermissionActorRead(admission, async function readInventory(manager, recipient) {
+
+        // Admit the Event before selecting child IDs. The cursor is valid only for this Event and reader scope.
+        const current = await readEventConnectionAuthority(manager, event, recipient);
+        const scope = JSON.stringify(['event-connection-inventory', event, recipient.accountKind, recipient.profileId, sessionScope]);
+        const position = cursor ? decodeEventCursor<ArchiveReference>(cursor, scope) : undefined;
+        const selected = await readEventConnectionChildPage(manager, current.id, connectionInventoryPageSize + 1, position);
+        const page = selected.slice(0, connectionInventoryPageSize);
+        const connections = await readInventoryConnections(manager, current.id, page, recipient);
+        return {connections, mayUnlink: current.mayManage,
+            nextCursor: selected.length > connectionInventoryPageSize ? encodeEventCursor(page.at(-1)!, scope) : null};
+    }, 'snapshot');
+}
+
+/** Apply ordinary Open to this exact bounded page and project the minimal joined connection fields. */
+async function readInventoryConnections(manager: EntityManager, event: string, page: readonly ArchiveReference[],
+    recipient: PermissionRecipient): Promise<NormalizedPermissionEventConnectionInventoryContract['connections']> {
+    const references = page.map(row => ({resourceType: row.type, resourceId: row.id}));
+    const read = await getPreparedPermissionBatchOnManager(manager, recipient, references);
+    if (read.status !== 'complete') throw new APIError('Connection source unavailable', {}, 503);
+
+    // Related child keys arrive in native type order. Hydrate each group with one minimal projection query.
+    const connections: NormalizedPermissionEventConnectionInventoryContract['connections'] = [];
+    let offset = 0;
+    for (const type of new Set(page.map(row => row.type))) {
+        const ids = page.filter(row => row.type === type).map(row => row.id);
+        const rows = await readPermissionConnections(manager, type, ids);
+        for (const row of rows) {
+            if (!row.eventId || !sameUuid(row.eventId, event) || row.eventTitle === null) {
+                throw new APIError('Connection source unavailable', {}, 503);
+            }
+            const mayOpen = preparedPermissionsAllow(read.policies[offset++]!, [{capability: 'resource.read', responsibility: 'use'}]);
+            connections.push({connection: {resource: {resourceType: type, resourceId: row.id}, title: row.title,
+                ownerName: row.ownerName, event: {id: row.eventId, title: row.eventTitle}}, mayOpen});
+        }
+    }
+    return connections;
+}
 
 /**
  * Capture the supplied search term before actor admission can yield, enforcing the public discovery bounds.

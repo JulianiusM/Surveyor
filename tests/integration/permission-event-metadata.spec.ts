@@ -9,6 +9,8 @@ import type {Profile} from '../../src/backend/modules/database/entities/user/Pro
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {Event} from '../../src/backend/modules/database/entities/event/Event';
+import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {getEventById} from '../../src/backend/modules/database/services/EventService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
@@ -17,12 +19,14 @@ import {captureApiSessionAdmission} from '../../src/backend/modules/api/session'
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {evaluateSubject} from '../../src/backend/modules/permissions/legacy/evaluation';
 import {updateEventSettings} from '../../src/backend/controller/eventController';
-import {readPermissionEventMetadata, savePermissionEventMetadata} from '../../src/backend/modules/event/management/metadata';
+import {readPermissionEventMetadata, reviewPermissionEventMetadata, savePermissionEventMetadata} from '../../src/backend/modules/event/management/metadata';
+import {readPermissionEventContent} from '../../src/backend/modules/event/reading/reading';
 import {persistIntegrationProfile, persistIntegrationPermissionSession} from '../keywords/coreDomainKeywords';
 import {initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture} from '../support/database';
 
 const read: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
+const configure: PermissionCell = {capability: 'event.configure', responsibility: 'use', value: 'allow'};
 
 /** Persist actual sparse cells through coordinated canonical/compiled source owners. */
 async function grant(resource: PermissionResourceReference, profile: Profile, cells: readonly PermissionCell[]): Promise<void> {
@@ -79,15 +83,18 @@ describe('prepared normalized Event metadata', () => {
     it('retains paired date and nullable capacity grammar with captured input, field comparisons and precommit rollback', withIntegrationDatabaseFixture(async () => {
         const {id, editor, resource, request} = await fixture();
         const evidence = captureApiSessionAdmission(request);
-        await grant(resource, editor, [read, ...(['event.location.edit', 'event.dates.edit', 'event.capacity.edit'] as const)
-            .map(capability => ({capability, responsibility: 'use', value: 'allow'} as const))]);
+        await grant(resource, editor, [read, configure]);
         let baseline = await readPermissionEventMetadata(id, evidence);
-        expect(baseline.values).toEqual({location: 'Saved location', startDate: '2027-06-01', endDate: '2027-06-03', maxParticipants: 8});
+        expect(baseline.values).toEqual({location: 'Saved location', startDate: '2027-06-01', endDate: '2027-06-03',
+            maxParticipants: 8, deadlineTz: 'Europe/Berlin', bindingDeadline: null, requireDietaryInfo: true,
+            allowDietComment: true, allowRegDietUpdateAfterDeadline: false, allowRegDateUpdatesAfterDeadline: false,
+            allowRegCancelationAfterDeadline: false});
         const input = {location: '', startDate: '2027-06-02', maxParticipants: 1};
         const save = savePermissionEventMetadata(id.toUpperCase(), input, baseline.editToken, evidence);
         input.location = 'Mutated'; input.startDate = '2028-01-01'; input.maxParticipants = 999;
         baseline = await save;
-        expect(baseline.values).toEqual({location: null, startDate: '2027-06-02', endDate: '2027-06-03', maxParticipants: 1});
+        expect(baseline.values).toMatchObject({location: null, startDate: '2027-06-02', endDate: '2027-06-03', maxParticipants: 1});
+        expect(baseline.values).not.toHaveProperty('description');
         await expect(savePermissionEventMetadata(id, {endDate: '2027-06-01'}, baseline.editToken, evidence)).rejects.toMatchObject({status: 400});
         expect(() => savePermissionEventMetadata(id, {endDate: '2027-02-30'}, baseline.editToken, evidence))
             .toThrow(expect.objectContaining({status: 400}));
@@ -102,14 +109,59 @@ describe('prepared normalized Event metadata', () => {
         expect(stored.timezone).toBe('Europe/Berlin');
         expect(Number(stored.requireDietaryInfo)).toBe(1);
         expect(Number(stored.allowDietComment)).toBe(1);
-        expect(() => savePermissionEventMetadata(id, {bindingDeadline: null}, baseline.editToken, evidence))
-            .toThrow(expect.objectContaining({code: 'VALIDATION_FAILED', status: 400}));
+        baseline = await savePermissionEventMetadata(id, {bindingDeadline: null, allowDietComment: false}, baseline.editToken, evidence);
+        expect(baseline.values).toMatchObject({bindingDeadline: null, allowDietComment: false});
         expect(() => savePermissionEventMetadata(id, {start: '2027-06-01'}, baseline.editToken, evidence))
             .toThrow(expect.objectContaining({code: 'VALIDATION_FAILED', status: 400}));
         request.session.frontendContext = randomUUID();
         await persistSession(request.session);
         await expect(readPermissionEventMetadata(id, evidence)).rejects.toMatchObject({status: 409});
         expect((await getEventById(id))!.startDate).toBe('2027-06-02');
+    }));
+
+    it('requires fresh confirmation to tighten accepted capacity without granting or requiring Overbooking', withIntegrationDatabaseFixture(async () => {
+        const {id, editor, resource, request} = await fixture();
+        const evidence = captureApiSessionAdmission(request);
+        await grant(resource, editor, [read, configure]);
+        const [first, second, third] = [await persistIntegrationProfile(), await persistIntegrationProfile(), await persistIntegrationProfile()];
+        const registration = AppDataSource.getRepository(EventRegistration);
+        const attendance = {event: {id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'};
+        await registration.insert([first, first, second].map(profile => ({...attendance, profile: {id: profile.id}})));
+        const root = (await getEventById(id))!;
+        await AppDataSource.getRepository(Event).update(id, {maxParticipants: 3});
+        expect((await readPermissionEventContent(id, request.session)).isFull).toBe(false);
+        await AppDataSource.getRepository(Event).update(id, {maxParticipants: root.maxParticipants});
+        const baseline = await readPermissionEventMetadata(id, evidence);
+        const patch = {maxParticipants: 1};
+        const firstReview = await reviewPermissionEventMetadata(id, patch, baseline.editToken, evidence);
+        expect(firstReview).toMatchObject({currentLimit: 8, proposedLimit: 1, committed: 2});
+        await expect(savePermissionEventMetadata(id, patch, baseline.editToken, evidence))
+            .rejects.toMatchObject({code: 'PRECONDITION_REQUIRED'});
+        await registration.insert({...attendance, profile: {id: third.id}});
+        await expect(savePermissionEventMetadata(id, patch, baseline.editToken, evidence, undefined, firstReview!.reviewToken))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect((await getEventById(id))!.maxParticipants).toBe(8);
+        const current = await reviewPermissionEventMetadata(id, patch, baseline.editToken, evidence);
+        expect(current).toMatchObject({committed: 3});
+        await expect(savePermissionEventMetadata(id, patch, baseline.editToken, evidence, undefined, current!.reviewToken))
+            .resolves.toMatchObject({values: {maxParticipants: 1}});
+        expect(await registration.countBy({event: {id}})).toBe(4);
+        await expect(savePermissionEventMetadata(id, {startDate: '2027-06-02', location: 'Must roll back'},
+            baseline.editToken, evidence)).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect(await getEventById(id)).toMatchObject({startDate: '2027-06-01', location: 'Saved location'});
+    }));
+
+    it('protects the previous overlap of a partially out-of-range registration when the offering shrinks', withIntegrationDatabaseFixture(async () => {
+        const {id, editor, resource, request} = await fixture();
+        await grant(resource, editor, [read, configure]);
+        const profile = await persistIntegrationProfile();
+        await AppDataSource.getRepository(EventRegistration).insert({event: {id}, profile: {id: profile.id},
+            arrivalDate: '2027-05-31', departureDate: '2027-06-02'});
+        const evidence = captureApiSessionAdmission(request);
+        const baseline = await readPermissionEventMetadata(id, evidence);
+        await expect(savePermissionEventMetadata(id, {startDate: '2027-06-02'}, baseline.editToken, evidence))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect((await getEventById(id))!.startDate).toBe('2027-06-01');
     }));
 
     it('keeps direct legacy aliases, settings and admission order through the same actual preparation and writer', withIntegrationDatabaseFixture(async () => {

@@ -584,18 +584,22 @@ function applyPermissionQuerySelection(manager: EntityManager, query: SelectQuer
             deny: `i.${inputColumn(slot, 'deny')}`})),
         complete: 'i.complete', owner: 'COALESCE(i.owner, 0)', mandatory: 'i.mandatory',
     }, sqlAlgebra);
-    authorized.andWhere(`((${allowed}) & i.required) = i.required`)
-        .groupBy('i.id').having(`COUNT(DISTINCT i.wordIndex) = ${semantics.words.length}`);
+    if (selection.match === 'any') {
+        authorized.andWhere(`((${allowed}) & i.required) <> 0`);
+    } else {
+        authorized.andWhere(`((${allowed}) & i.required) = i.required`)
+            .groupBy('i.id').having(`COUNT(DISTINCT i.wordIndex) = ${semantics.words.length}`);
+    }
     query.andWhere(`EXISTS (${authorized.getQuery()})`).setParameters(authorized.getParameters());
 }
 
-/** Compose logical words while retaining every requested bit and recipient conjunction. */
+/** Compose logical words for one selection; composed recipient selections remain conjoined. */
 export function applyPermissionQuerySemantics(manager: EntityManager, query: SelectQueryBuilder<ObjectLiteral>,
     selection: PermissionQuerySelection, createSemantics: PermissionQuerySemanticsFactory,
     candidates: SelectQueryBuilder<ObjectLiteral>): void {
 
     // One row per requested word avoids pair-height source expansion without fixing catalogue capacity.
-    // Every requested bit passes its subset check before the distinct-word count can admit a root.
+    // Default selections require all requested bits. Access discovery admits one matching management bit.
     attachCandidateRelation(query, candidates);
     applyPermissionQuerySelection(manager, query, selection, createSemantics(selection), candidateRelationReference(manager));
 }
@@ -610,4 +614,3 @@ export function finishPermissionQuery(manager: EntityManager, type: PermissionRe
     query.innerJoin(composedSubquery(query, authorized, 'admission'), 'permissionAdmitted', 'permissionAdmitted.id = authorizedRoot.id');
     return query;
 }
-

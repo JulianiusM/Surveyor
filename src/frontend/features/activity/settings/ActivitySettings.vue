@@ -55,6 +55,7 @@ const operations = {settings: api.settings.bind(api), profiles: api.profiles.bin
     <EntitySettingsDialog
         :resource-id="planId"
         :resource-title="planTitle"
+        :prepared-access="preparedAccess ? 'activity' : undefined"
         :metadata-available="metadataAvailable"
         :metadata-component="ActivityMetadataFields"
         :metadata-props="metadataProps"

@@ -78,7 +78,7 @@ export function presentActivityView<Content extends ActivityViewContent>(content
     actions: ActivityViewActions): ActivityViewWithActions<Content>;
 
 /**
- * Type the separately prepared finite slot surface without manufacturing unrelated root or self controls.
+ * Type the separately prepared finite slot surface without manufacturing unrelated root controls.
  * The implementation requires an explicit action entry for every displayed slot and may add a permitted
  * order comparison, while ordinary shared text and all existing full-context callers retain their own paths.
  */
@@ -105,14 +105,14 @@ export function presentActivityView(content: ActivityViewContent,
     actions?: ActivityViewActions | ActivitySlotActionContext): ActivityViewContract {
 
     // Root action values come only from the separate admitted action context below.
-    const {capabilities: _rootCapabilities, orderToken: _rootToken, canSelfAssign: _self,
+    const {capabilities: _rootCapabilities, orderToken: _rootToken, canSelfAssign: _self, blockedActions: _rootBlockedActions,
         ...ordinaryRoot} = content as ActivityViewContract;
     const full = actions && 'capabilities' in actions ? actions : undefined;
 
     // The caller's source projection already contains only permitted ordinary fields. Strip all nested action
     // fields, then add them only from the explicitly supplied action owner's same-snapshot context.
     const slots = content.slots.map(slot => {
-        const {capabilities: _capabilities, editToken: _editToken, ...ordinary} = slot;
+        const {capabilities: _capabilities, editToken: _editToken, blockedActions: _blockedActions, ...ordinary} = slot;
         const command = actions?.slots.get(slot.id);
         if (actions && !command) throw new TypeError('Activity slot action context is incomplete');
         return {...ordinary, ...(command ?? {})};
@@ -129,6 +129,8 @@ export function presentActivityView(content: ActivityViewContent,
     // Preserve explicit nulls and true omissions from the admitted source; never synthesize denied values or actions.
     return {...ordinaryRoot, slots,
         ...(Object.hasOwn(content, 'textFields') ? {textFields} : {}),
-        ...(full ? {capabilities: full.capabilities, orderToken: full.orderToken, canSelfAssign: full.canSelfAssign}
-            : actions?.orderToken !== undefined ? {orderToken: actions.orderToken} : {})};
+        ...(full ? {capabilities: full.capabilities} : {}),
+        ...(actions?.orderToken !== undefined ? {orderToken: actions.orderToken} : {}),
+        ...(actions?.canSelfAssign !== undefined ? {canSelfAssign: actions.canSelfAssign} : {}),
+        ...(actions?.blockedActions ? {blockedActions: actions.blockedActions} : {})};
 }

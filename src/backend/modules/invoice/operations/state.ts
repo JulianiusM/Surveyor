@@ -20,7 +20,7 @@
  * changes through this owner. Page admission, optional management fences and participant-only paths remain distinct. */
 
 import type {InvoicePoolStateAction, InvoiceManagementContext} from '../../../../types/server/InvoicePoolTypes';
-import type {DatabaseManagerAction} from '../../../../types/server/UtilTypes';
+import type {DatabaseManagerAction, DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
 import {invoiceText, invoiceRejectionCause} from '../wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
@@ -33,6 +33,11 @@ import * as eventService from '../../database/services/EventService';
 import {evaluateSubject} from '../../permissions/legacy/evaluation';
 import {sameUuid} from '../../../../common/lib/uuid';
 import type {SessionLike} from '../../../../types/server/PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import {requireCurrentApiSession} from '../../api/session';
+import {withProfileReferenceLocks} from '../../database/services/UserService';
+import {assertPermissionOperationActorControl, capturePermissionOperationActor} from '../../permissions/management/administration';
+import {requirePermissionEventFinanceOrganizer} from '../authority';
 
 /** Resolve authenticated event membership before an invoice operation selects
  * its ownership policy. Missing profiles remain an absent registration. */
@@ -43,8 +48,8 @@ export async function getInvoiceActorRegistrationId(event: Event, session: Sessi
 }
 
 /** Load the requested event's pool without admitting a same-ID foreign scope. */
-export async function requireEventPool(event: Event, poolId: string) {
-    const pool = await invoiceService.getPoolWithInvoices(poolId);
+export async function requireEventPool(event: Event, poolId: string, manager?: EntityManager) {
+    const pool = await invoiceService.getPoolWithInvoices(poolId, manager);
     if (pool?.event.id !== event.id) {
         throw new APIError(invoiceText('poolNotFound'), {}, 404);
     }
@@ -69,6 +74,11 @@ export async function assertPoolRegistrationAllowed(pool: EventInvoicePool, regi
 async function requireInvoiceManagement(manager: EntityManager, context: InvoiceManagementContext,
     event: Event | null): Promise<void> {
     if (!event || !sameUuid(event.id, context.eventId)) throw new ApiProblem('NOT_FOUND');
+    if (context.admission) {
+        const {recipient} = capturePermissionOperationActor(context.admission);
+        await requirePermissionEventFinanceOrganizer(manager, event.id, recipient);
+        return;
+    }
 
     // Event ACL/default writers retain this same root fence, so authority cannot
     // change between this fresh evaluation and the write transaction's commit.
@@ -76,6 +86,19 @@ async function requireInvoiceManagement(manager: EntityManager, context: Invoice
             entityType: 'event', entityId: event.id, ownerId: event.ownerId, eventId: event.id,
         }}, context.actor, undefined, manager);
     if (!permissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
+}
+
+/** Hold the original Session and any selected Profile before the existing Event or pool locks. */
+async function enterInvoiceManagement<Result>(manager: EntityManager, acquire: DeferredDatabaseAction<Result>,
+    admission: ApiSessionAdmissionEvidence): Promise<Result> {
+    await requireCurrentApiSession(manager, admission);
+    const actor = capturePermissionOperationActor(admission);
+    const {profileId} = actor.recipient;
+    if (profileId === null) return acquire();
+    return withProfileReferenceLocks(manager, [profileId], async facts => {
+        assertPermissionOperationActorControl(actor, facts);
+        return acquire();
+    });
 }
 
 /** Own shared locked Finance admission before the existing operation's domain
@@ -93,7 +116,9 @@ export async function withInvoicePoolOperation<Result>(poolId: string,
         }
         return operation(manager, pool);
     }
-    return invoiceService.withLockedPool(poolId, operateLocked, management?.eventId);
+    const admission = management?.admission;
+    return invoiceService.withLockedPool(poolId, operateLocked, management?.eventId,
+        admission && ((manager, acquire) => enterInvoiceManagement(manager, acquire, admission)));
 }
 
 /** Fence Event-only management work such as pool creation or notification
@@ -110,7 +135,9 @@ export async function withInvoiceManagementEvent<Result>(management: InvoiceMana
         await requireInvoiceManagement(manager, management, event);
         return operation?.(manager);
     }
-    return eventService.withEventTransaction(operateLocked, management.eventId);
+    const admission = management.admission;
+    return eventService.withEventTransaction(operateLocked, management.eventId,
+        admission && ((manager, acquire) => enterInvoiceManagement(manager, acquire, admission)));
 }
 
 /** Require the current pool supplied by the DBAL's locked callback, throwing the shared 404 when absent.

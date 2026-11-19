@@ -10,7 +10,7 @@ import type {PermissionEffectiveValue, PermissionPolicyTarget, PermissionLocalVa
 import type {EntityType} from '../shared/UtilityTypes';
 
 import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from './TestMigrationTypes';
-import type {TestNamedRow} from './TestTypes';
+import type {TestNamedRow, TestRestCallback} from './TestTypes';
 import type {EntityPermissionDefaultsBaselineContract} from '../shared/ApiSchemas';
 import type {ApiSessionAdmissionEvidence} from '../server/ApiServerTypes';
 
@@ -18,6 +18,12 @@ import type {ApiSessionAdmissionEvidence} from '../server/ApiServerTypes';
 export type TestMutableApiSessionAdmission = {-readonly [Key in keyof ApiSessionAdmissionEvidence]: ApiSessionAdmissionEvidence[Key]};
 
 import type {EntityManager, Table, TableColumn, TableForeignKey} from 'typeorm';
+
+/** Submit a real permission operation and retain its result for elapsed-time measurement. */
+export type TestPermissionPerformanceCall<Result> = TestRestCallback<[], Promise<Result>>;
+
+/** Check a settled permission result against the expected outcome at its submission index. */
+export type TestPermissionPerformanceVerifier<Result> = TestRestCallback<[value: Result, index: number], void>;
 
 /**
  * Retain a driver's numeric or textual decoded permission word so assertions can normalize the actual SQL representation.
@@ -112,7 +118,7 @@ export type TestExpectedPermissionEffectiveValue = 'allow' | 'unavailable';
 export type TestHistoricalPermissionReadCapabilityId = 'resource.read' | 'description.read' | 'participants.read' | 'connections.read' | 'activity.sharedText.read' | 'event.attendance.read' | 'event.contacts.read' | 'event.dietary.read';
 
 /** Names alone never turn an action, another admission, or an unknown field into a Read prerequisite. */
-export type TestRejectedPermissionReadCapabilityId = 'event.attachments.read' | 'event.admin.access' | 'future.unknown';
+export type TestRejectedPermissionReadCapabilityId = 'event.messages.send' | 'event.admin.access' | 'future.unknown';
 
 /**
  * Bound the prepared-evaluation fixture to its Packing and Event witnesses; this is not the complete supported-host catalogue.

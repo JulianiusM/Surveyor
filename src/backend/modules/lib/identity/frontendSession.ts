@@ -10,7 +10,6 @@
 import type {FrontendSessionDerivationLabel, FrontendSessionIdentityEvidence} from '../../../../types/server/IdentityTypes';
 import {createHmac, randomBytes} from 'node:crypto';
 import type {Request} from 'express';
-import type {SessionData} from 'express-session';
 import type {FrontendSessionMetadata} from '../../../../types/shared/ApiTypes';
 import type {FrontendGuestLinkHandoff} from '../../../../types/shared/FrontendTypes';
 import settings from '../../settings';
@@ -71,7 +70,7 @@ export function captureFrontendSessionIdentity(session: FrontendSessionIdentityE
  * The caller owns stored-identity validation; a derived public context is neither a credential nor a
  * substitute for its independently labeled CSRF value. Settings/crypto errors propagate without a fallback.
  */
-export function readFrontendSessionMetadata(session: Partial<SessionData>, sessionId: string): FrontendSessionMetadata {
+export function readFrontendSessionMetadata(session: FrontendSessionIdentityEvidence, sessionId: string): FrontendSessionMetadata {
 
     // Existing complete generations remain byte-for-byte compatible. Explicit
     // identity transitions keep rotating and persisting their ordinary random pair.

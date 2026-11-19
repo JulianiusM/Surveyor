@@ -20,25 +20,34 @@ import {projectEntityHeader} from '../../lib/presentation/entityCards';
 import {presentEntityCard} from '../../lib/presentation/entityCards';
 import type {EntityManager} from 'typeorm';
 import type {Event} from '../../database/entities/event/Event';
-import type {PermissionEventAttachmentCard, PermissionEventInformation, PermissionEventInformationSource, PermissionEventContent, PermissionEventParticipant, PermissionEventParticipantExport, PermissionParticipantSource, PermissionPair, PermissionRecipient, PermissionReadContext, SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermissionEventAttachmentCard, PermissionEventInformation, PermissionEventInformationSource, PermissionEventContent,
+    PermissionEventParticipant, PermissionEventParticipantExport, PermissionParticipantSource, PermissionPair, PermissionRecipient,
+    PermissionReadContext, PermissionResourceReadSession, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import type {EventChildType} from '../../../../types/server/EventTypes';
+import type {GuestFlowResourceEntry} from '../../../../types/server/GuestFlowTypes';
 import {
-    getEventById, getEventParticipantRows, getEventRegistrationCount, getPermissionAttachmentCardRows,
+    countAcceptedEventProfiles, getEventById, getEventParticipantRows, getPermissionAttachmentCardRows,
     getRegistrationFor,
 } from '../../database/services/EventService';
 import {hasEventPools} from '../../database/services/EventInvoiceService';
+import {permissionEventFinanceOrganizerAllowed} from '../../invoice/authority';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
+import {getProfilesByIds} from '../../database/services/UserService';
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {getPreparedPermissionBatchOnManager, getPreparedPermissionsOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
 import {preparedPermissionsAllow} from '../../permissions/evaluation/compilation';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';
-import {permissionReadAllows, withPermissionResourceRead} from '../../permissions/reading/reading';
+import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted, permissionReadAllows, preparedAccessSettingsHint,
+    withPermissionResourceRead} from '../../permissions/reading/reading';
 import {summarizeEventParticipants} from '../participation/participants';
-import {eventCapacityReached} from '../participation/registration';
-import {projectEventOrdinaryFacts, projectEventRegistration, presentEventView, presentEventParticipants} from './presentation';
+import {eventCapacityReached, permissionEventParticipationAuthority} from '../participation/registration';
+import {admittedPermissionEventMetadataFields} from '../management/metadata';
+import {mayCancelEventRegistration} from '../participation/registrationDeadline';
+import {eventInformationAccess, hasCompleteEventPeopleAccess, projectEventOrdinaryFacts, projectEventRegistration,
+    presentEventView, presentEventParticipants} from './presentation';
 
 const informationPairs: readonly PermissionPair[] = Object.freeze([
     {capability: 'participants.read', responsibility: 'use'},
@@ -79,8 +88,15 @@ export async function loadPermissionEventInformationSource(manager: EntityManage
      */
     const allows = (capability: PermissionPair['capability']) => preparedPermissionsAllow(result.policy, [{capability, responsibility: 'use'}]);
 
+    return readEventInformationSource(manager, physicalEventId, recipient, eventInformationAccess(allows));
+}
+
+/** Read and verify exactly the information scope selected by the admitted feature. */
+async function readEventInformationSource(manager: EntityManager, eventId: string, recipient: PermissionRecipient,
+    access: PermissionEventInformationSource['access']): Promise<PermissionEventInformationSource> {
+
     // Load complete evidence before selecting any public identities, contacts or dietary aggregate family.
-    const event = await getEventById(physicalEventId, manager);
+    const event = await getEventById(eventId, manager);
     if (!event) throw new APIError('Event information source unavailable', {}, 503);
     const registrations = await getEventParticipantRows(event.id, manager);
 
@@ -93,9 +109,7 @@ export async function loadPermissionEventInformationSource(manager: EntityManage
             throw new APIError('Event participant source unavailable', {}, 503);
         }
     }
-    return {event, recipient, registrations, access: {participants: allows('participants.read'),
-        attendance: allows('event.attendance.read'), contacts: allows('event.contacts.read'),
-        dietary: allows('event.dietary.read'), description: allows('description.read')}};
+    return {event, recipient, registrations, access};
 }
 
 /**
@@ -135,8 +149,7 @@ export function projectEventInformation(source: PermissionEventInformationSource
     const summary = summarizeEventParticipants(source.event, participants);
     return {resource: {resourceType: 'event', resourceId: source.event.id}, title: source.event.title,
         ...(source.access.description ? {description: source.event.description ?? null} : {}),
-        participants: projectPermissionParticipants(rows, source.recipient.profileId,
-            source.access.participants || source.access.attendance || source.access.contacts || source.access.dietary),
+        participants: projectPermissionParticipants(rows, source.recipient.profileId, hasCompleteEventPeopleAccess(source.access)),
         ...(source.access.attendance ? {dateTotals: summary.dateTotals} : {}),
         ...(source.access.dietary ? {dietary: {totals: summary.totals, allergies: summary.allergies, comments: summary.comments}} : {})};
 }
@@ -161,7 +174,7 @@ export function readPermissionEventInformation(id: string, session: SessionLike)
  * summaries, hidden-person count and a current generation time without loading another roster. This
  * staged adapter does not activate the live roster route or infer authority from displayed people.
  */
-export function readPermissionEventParticipantsView(id: string, session: SessionLike): Promise<EventParticipantsContract> {
+export function readPermissionEventParticipantsView(id: string, session: PermissionResourceReadSession): Promise<EventParticipantsContract> {
     return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session},
 
         /**
@@ -171,11 +184,18 @@ export function readPermissionEventParticipantsView(id: string, session: Session
          */
         async (manager, context) => {
 
-            // Information flags and complete source rows use the already admitted Event/recipient on this same snapshot.
-            const information = projectEventInformation(await loadPermissionEventInformationSource(
-                manager, context.resource.resourceId, context.recipient));
+            // Independently qualify a complete information family or current accepted registration before reading the roster.
+            const access = eventInformationAccess(capability => permissionReadAllows(context, {capability, responsibility: 'use'}));
+            if (!hasCompleteEventPeopleAccess(access)) {
+                const profileId = context.recipient.profileId;
+                if (!profileId || !await getRegistrationFor(profileId, context.resource.resourceId, manager)) {
+                    throw new APIError('Event participant information not allowed', {}, 403);
+                }
+            }
+            const information = projectEventInformation(await readEventInformationSource(
+                manager, context.resource.resourceId, context.recipient, access));
 
-            // Own and context-qualified rows keep exactly their source-approved fields; no other roster is loaded for wire preparation.
+            // Only context-qualified and own rows receive their approved source fields.
             const participants = information.participants.rows.map(
 
                 /**
@@ -201,29 +221,35 @@ export function readPermissionEventParticipantsView(id: string, session: Session
 
 /**
  * Prepare the optional-field participant export source for the supplied Event/session after ordinary Read.
- * Independently require resource.export and participants.read on the held context before loading and
- * projecting Event information. Add only staged ordinary Event facts, retaining each specialized field's
+ * Require the export operation on the held ordinary Event context before loading and projecting
+ * information. Add only staged ordinary Event facts, retaining each specialized field's
  * own source flag and own-registration exception. The future document adapter must consume this shape;
  * this function exports no file, activates no route and discloses no denied specialized family.
  */
-export function readPermissionEventParticipantExport(id: string, session: SessionLike): Promise<PermissionEventParticipantExport> {
+export function readPermissionEventParticipantExport(id: string, session: PermissionResourceReadSession): Promise<PermissionEventParticipantExport> {
     return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session},
 
         /**
-         * Enforce export and general participant Uses on this admitted Event context before loading source facts.
+         * Enforce export Use on this admitted Event context before loading source facts.
          * Return the independently projected information plus ordinary validated Event fields on manager's snapshot.
          * No document is rendered and no denied specialized family is substituted from full source rows.
          */
         async (manager, context) => {
 
-            // Existing Event export independently requires its operation and general participant Read.
-            if (!permissionReadAllows(context, {capability: 'resource.export', responsibility: 'use'})
-                || !permissionReadAllows(context, {capability: 'participants.read', responsibility: 'use'})) {
+            // Each output retains its own information grant, including contextual names admitted by attendance.
+            if (!allowsParticipantExport(context)) {
                 throw new APIError('Event participant export not allowed', {}, 403);
             }
             const source = await loadPermissionEventInformationSource(manager, context.resource.resourceId, context.recipient);
-            return {...projectEventInformation(source), ...projectStagedEventFacts(source.event)};
+            const {participants, ...information} = projectEventInformation(source);
+            return {...information, participants: {rows: participants.rows},
+                participantCoverageComplete: hasCompleteEventPeopleAccess(source.access), ...projectStagedEventFacts(source.event)};
         });
+}
+
+/** Use the same admitted ordinary export permission for the document and its Event navigation. */
+function allowsParticipantExport(context: PermissionReadContext): boolean {
+    return permissionReadAllows(context, {capability: 'resource.export', responsibility: 'use'});
 }
 
 /**
@@ -329,7 +355,7 @@ async function readAttachmentCards(manager: EntityManager, context: PermissionRe
  * presenter used by current Event/Overview projection. Return that admitted item collection only,
  * without hidden counts, management actions, relationship writes or activation of current routes.
  */
-export function readPermissionEventThingsToDo(id: string, session: SessionLike): Promise<EventThingsToDoContract> {
+export function readPermissionEventThingsToDo(id: string, session: PermissionResourceReadSession): Promise<EventThingsToDoContract> {
     return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session}, async (manager, context) =>
         ({items: await readAttachmentCards(manager, context)}));
 }
@@ -347,7 +373,7 @@ async function loadEventPageSource(manager: EntityManager, context: PermissionRe
     // Reuse the admitted physical Event and the existing count/latest-own-registration owners on this snapshot.
     const event = await getEventById(context.resource.resourceId, manager);
     if (!event) throw new APIError('Event source unavailable', {}, 503);
-    const count = await getEventRegistrationCount(event.id, manager);
+    const count = await countAcceptedEventProfiles(event.id, manager);
     const registration = context.recipient.profileId ? await getRegistrationFor(context.recipient.profileId, event.id, manager) : null;
 
     // Retained own information must belong to this Event and viewer before any dietary or attendance fields leave storage.
@@ -390,29 +416,80 @@ export function readPermissionEventContent(id: string, session: SessionLike): Pr
  * private roster totals are fabricated. This staged adapter leaves live reader activation and feature
  * finance/action authority to their existing owners.
  */
-export function readPermissionEventView(id: string, session: SessionLike): Promise<EventViewContract> {
+export function readPermissionEventView(id: string, session: PermissionResourceReadSession): Promise<EventViewContract> {
+    return readPermissionEventPage(id, session, false);
+}
+
+/** Prepare the existing organizer entry using ordinary Read plus the current coordination operation. */
+export async function readPermissionEventOrganizerEntry(id: string, session: PermissionResourceReadSession): Promise<GuestFlowResourceEntry> {
+    try {
+        return await withPermissionResourceRead<GuestFlowResourceEntry>({resource: {resourceType: 'event', resourceId: id}, session},
+            async (_manager, context) => {
+                requireEventOrganizer(context);
+                return {entry: {kind: 'render'}, guest: null};
+            });
+    } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 403 && error.status !== 404) throw error;
+        return {entry: {kind: 'denied', status: error.status,
+            messageKey: error.status === 404 ? 'event.notFound' : 'api:errors.FORBIDDEN'}, guest: null};
+    }
+}
+
+/** Read the existing organizer page after the same independent entry and action checks. */
+export function readPermissionEventOrganizerView(id: string, session: PermissionResourceReadSession): Promise<EventViewContract> {
+    return readPermissionEventPage(id, session, true);
+}
+
+/** Refuse organizer presentation unless the current ordinary context also qualifies coordination. */
+function requireEventOrganizer(context: PermissionReadContext): void {
+    if (!permissionEventParticipationAuthority(context).organizer) throw new APIError('Event coordination not allowed', {}, 403);
+}
+
+/** Compose the shared admitted Event page and expose only its independently available controls. */
+function readPermissionEventPage(id: string, session: PermissionResourceReadSession, organizer: boolean): Promise<EventViewContract> {
     return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session},
 
         /**
          * Prepare this admitted Event's current ordinary source, own registration and information-entry flags.
          * Use manager for the own-registration finance availability lookup and the shared presenter for wire output.
-         * Command capabilities remain absent; current live controllers keep their separate action/admission owner.
+         * Participation controls reuse their guarded owner and do not imply Settings, Access or Finance authority.
          */
         async (manager, context) => {
 
-            // Own registration and complete count come from this same already admitted Event source.
+            // Organizer admission precedes any page source work. The same snapshot supplies own facts and controls.
+            if (organizer) requireEventOrganizer(context);
             const {event, registration, content} = await loadEventPageSource(manager, context);
+            const authority = permissionEventParticipationAuthority(context);
+
+            // At capacity, only an independently qualified new allocation can reach the same reviewed Save.
+            const mayAllocate = !!registration || !content.isFull || permissionOperationAllowed(context, 'event.overbooking.allow');
+            const saveOwnRegistration = authority.saveOwnRegistration && mayAllocate;
+            const cancelOwnRegistration = !!registration && mayCancelEventRegistration(event);
+            const registrationOpen = !event.bindingDeadline || Date.parse(event.bindingDeadline) >= Date.now();
+            const blocked = mayAllocate && registrationOpen && permissionOperationGranted(context, 'self.contribute')
+                ? permissionOperationBlockedReason(context, 'self.contribute') : undefined;
+            const blockedActions = blocked ? {saveOwnRegistration: blocked} : undefined;
+
+            // Only a blocked ordinary own registration gets this referral. No account or contact source is needed.
+            const cancellationClosed = !organizer && !!registration && !cancelOwnRegistration;
+            const [owner] = cancellationClosed ? await getProfilesByIds([event.ownerId], manager) : [];
+            const ownCancellationClosed = cancellationClosed ? {ownerName: owner?.name.trim() || null} : undefined;
 
             // Information sections use their own actual Uses, without registration or an invented command capability.
             const information = {participants: informationPairs.some(pair => pair.capability !== 'description.read' && permissionReadAllows(context, pair)),
-                attachments: permissionReadAllows(context, {capability: 'event.attachments.read', responsibility: 'use'})};
+                attachments: !organizer && permissionReadAllows(context, {capability: 'event.attachments.read', responsibility: 'use'}),
+                exportParticipants: allowsParticipantExport(context),
+                organizerFinance: permissionEventFinanceOrganizerAllowed(context)};
             const hasInvoicePools = Boolean(registration && await hasEventPools(event.id, manager));
 
             // Ordinary page state uses the held root; private roster totals and descriptions remain independently omitted.
-            return presentEventView({...content, id: content.resource.resourceId, registration: projectEventRegistration(registration),
-                information, hasInvoicePools},
+            const view = presentEventView({...content, id: content.resource.resourceId, registration: projectEventRegistration(registration),
+                information, hasInvoicePools, ownCancellationClosed},
                 {...projectEntityHeader('event', event), archive: {direct: Boolean(event.archivedAt), inherited: false,
-                    archivedAt: event.archivedAt?.toISOString() ?? null, autoArchivePaused: event.autoArchivePaused, eventUrl: null}});
+                    archivedAt: event.archivedAt?.toISOString() ?? null, autoArchivePaused: event.autoArchivePaused, eventUrl: null}},
+                {participationActions: {...authority, saveOwnRegistration, cancelOwnRegistration, ...(blockedActions ? {blockedActions} : {})}});
+            return {...view, ...preparedAccessSettingsHint(context),
+                ...(admittedPermissionEventMetadataFields(context) ? {preparedMetadata: true as const} : {})};
         });
 }
 

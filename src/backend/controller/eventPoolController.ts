@@ -30,9 +30,10 @@ import type {
     FinanceViewContract,
     NormalizedPermissionOwnInvoiceProofReferenceContract,
 } from '../../types/shared/ApiSchemas';
-import type {InvoiceReviewAction, SavedPoolNoticeReason, InvoiceSharesPdfData, InvoiceManagementContext} from '../../types/server/InvoicePoolTypes';
+import type {FinanceOrganizerActor, InvoiceReviewAction, SavedPoolNoticeReason, InvoiceSharesPdfData, InvoiceManagementContext} from '../../types/server/InvoicePoolTypes';
 
 import type {DeferredDatabaseAction} from '../../types/server/UtilTypes';
+import {readPermissionFinanceOrganizerEvent, withPermissionFinanceOrganizerRead} from '../modules/invoice/authority';
 import {Request} from 'express';
 import {isProofMimeType} from '../../common/lib/fileMedia';
 import path from 'node:path';
@@ -100,16 +101,27 @@ export async function readEventFinance(eventId: string, session: SessionLike,
 
 /** Load only the selected saved payer explanation after rechecking its audience and event/pool ownership. */
 export async function readEventFinanceBreakdown(eventId: string, poolId: string, shareId: string,
-    session: SessionLike, audience: FinanceViewContract['audience'], locale?: string): Promise<FinanceBreakdownContract> {
+    session: FinanceOrganizerActor, audience: FinanceViewContract['audience'], locale?: string): Promise<FinanceBreakdownContract> {
+    if ('admission' in session) {
+        if (audience !== 'organizer') throw new ApiProblem('FORBIDDEN');
+        return withPermissionFinanceOrganizerRead(eventId, session.admission, (manager, event) =>
+            readFinanceBreakdown(event, poolId, shareId, audience, undefined, locale, manager));
+    }
     const {event, registration} = await admitFinance(eventId, session, audience);
+    return readFinanceBreakdown(event, poolId, shareId, audience, registration?.id, locale);
+}
+
+/** Project the saved share through the admitted Event and existing participant ownership boundary. */
+async function readFinanceBreakdown(event: Event, poolId: string, shareId: string, audience: FinanceViewContract['audience'],
+    registrationId: number | undefined, locale?: string, manager?: EntityManager): Promise<FinanceBreakdownContract> {
     const text = financeFormatter(locale);
-    const pool = await requireEventPool(event, poolId);
+    const pool = await requireEventPool(event, poolId, manager);
     const share = pool.shares.find(row => String(row.id) === shareId);
     if (!share) throw new ApiProblem('NOT_FOUND');
-    if (audience === 'participant' && share.registrationId !== registration!.id) throw new ApiProblem('FORBIDDEN');
+    if (audience === 'participant' && share.registrationId !== registrationId) throw new ApiProblem('FORBIDDEN');
 
     // The existing pure presentation owner selects only this payer's frozen contributions and coverage.
-    const participants = await eventService.getEventParticipantRows(eventId).then(projectEventParticipants);
+    const participants = await eventService.getEventParticipantRows(event.id, manager).then(projectEventParticipants);
     const payerName = participants.find(row => row.id === share.registrationId)?.name;
     const snapshot = pool.calculationSnapshot;
     const values = financeShareValues(share);
@@ -178,17 +190,21 @@ export function readPreparedPermissionOwnInvoiceProof(reference: NormalizedPermi
 }
 
 /** Admit only the management method, retaining explicit identity requirements for attributed invoice changes. */
-async function admitFinanceManagement(eventId: string, session: SessionLike, requireProfile: boolean) {
-    if (requireProfile) requireApiProfileId(session);
-    const {event, permissions} = await loadFinanceSubject(eventId, session);
+async function admitFinanceManagement(eventId: string, input: FinanceOrganizerActor, requireProfile = false) {
+    if (requireProfile) requireApiProfileId('admission' in input ? input.admission.identity : input);
+    if ('admission' in input) {
+        const event = await readPermissionFinanceOrganizerEvent(eventId, input.admission);
+        return {event, management: {eventId: event.id, ...input} satisfies InvoiceManagementContext};
+    }
+    const {event, permissions} = await loadFinanceSubject(eventId, input);
 
     // Commands follow MANAGE_ASSIGNMENTS alone; this does not admit any private organizer projection.
     if (!permissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
-    return {event, permissions};
+    return {event, management: {eventId: event.id, actor: input} satisfies InvoiceManagementContext};
 }
 
 /** Preserve the organizer method grant independently from organizer-page admission. */
-export async function admitEventFinanceOrganizer(eventId: string, session: SessionLike, requireProfile = false): Promise<Event> {
+export async function admitEventFinanceOrganizer(eventId: string, session: FinanceOrganizerActor, requireProfile = false): Promise<Event> {
     const {event} = await admitFinanceManagement(eventId, session, requireProfile);
     return event;
 }
@@ -206,40 +222,39 @@ async function runFinanceOperation<T>(operation: DeferredDatabaseAction<T>): Pro
 }
 
 /** Create a pool through the existing validated controller owner after matching its shared method grant. */
-export async function createEventFinancePool(eventId: string, body: unknown, session: SessionLike): Promise<string> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    return runFinanceOperation(() => createInvoicePool(event, body, {eventId: event.id, actor: session}));
+export async function createEventFinancePool(eventId: string, body: unknown, session: FinanceOrganizerActor): Promise<string> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    return runFinanceOperation(() => createInvoicePool(event, body, management));
 }
 
 /** Adapt settings transport without altering saved shares or existing recalculation behavior. */
-export async function updateEventFinanceSettings(eventId: string, poolId: string, body: unknown, session: SessionLike): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    await runFinanceOperation(() => updatePoolSettings(event, poolId, body, {eventId: event.id, actor: session}));
+export async function updateEventFinanceSettings(eventId: string, poolId: string, body: unknown, session: FinanceOrganizerActor): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    await runFinanceOperation(() => updatePoolSettings(event, poolId, body, management));
 }
 
 /** Keep submission access separate from calculation, reusing the existing revision-checked operation. */
-export async function changeEventFinanceSubmissionState(eventId: string, poolId: string, body: unknown, session: SessionLike): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    await runFinanceOperation(() => changePoolSubmissionState(event, poolId, body, {eventId: event.id, actor: session}));
+export async function changeEventFinanceSubmissionState(eventId: string, poolId: string, body: unknown, session: FinanceOrganizerActor): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    await runFinanceOperation(() => changePoolSubmissionState(event, poolId, body, management));
 }
 
 /** Record optional proof only after the route has admitted the organizer before receiving upload bytes. */
-export async function recordEventOrganizerInvoice(event: Event, poolId: string, body: unknown, session: SessionLike,
+export async function recordEventOrganizerInvoice(event: Event, poolId: string, body: unknown, session: FinanceOrganizerActor,
     file?: Express.Multer.File): Promise<void> {
 
     // The existing owner validates attribution, locked pool membership, proof types and rejected-upload cleanup.
-    await runFinanceOperation(() => addOrganizerInvoice(event, poolId, body, session as Request['session'], file,
-        {eventId: event.id, actor: session}));
+    const management = {eventId: event.id, ...('admission' in session ? session : {actor: session})};
+    await runFinanceOperation(() => addOrganizerInvoice(event, poolId, body, management.actor as Request['session'], file, management));
 }
 
 /** Dispatch one admitted invoice review to its existing owner, preserving evidence and revision requirements. */
 export async function reviewEventFinanceInvoice(eventId: string, poolId: string, invoiceId: string,
-    action: InvoiceReviewAction, body: unknown, session: SessionLike): Promise<void> {
+    action: InvoiceReviewAction, body: unknown, session: FinanceOrganizerActor): Promise<void> {
 
     // Retroactive changes retain the actor requirement; initial review follows the independent method grant.
-    const {event, permissions} = await admitFinanceManagement(eventId, session, action === 'revise' || action === 'reject');
-    const actor = session as Request['session'];
-    const management: InvoiceManagementContext = {eventId: event.id, actor: session};
+    const {event, management} = await admitFinanceManagement(eventId, session, action === 'revise' || action === 'reject');
+    const actor = management.actor as Request['session'];
 
     // Every operation still validates event/pool ownership and lifecycle itself; this adapter supplies only method admission.
     await runFinanceOperation(async function reviewSavedInvoice() {
@@ -251,49 +266,53 @@ export async function reviewEventFinanceInvoice(eventId: string, poolId: string,
             case 'close': {
 
                 // Capture the already admitted method grant before the write instead of performing postcommit permission reads.
-                return closeInvoice(event, poolId, invoiceId, actor, {entity: permissions} as PermBundle, true, management);
+                return closeInvoice(event, poolId, invoiceId, actor, undefined, true, management);
             }
         }
     });
 }
 
 /** Save enrollment, exemptions and factors through the existing assignment owner without recalculating shares. */
-export async function updateEventFinanceAssignments(eventId: string, poolId: string, body: unknown, session: SessionLike): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    await runFinanceOperation(() => updatePoolAssignments(event, poolId, body, {eventId: event.id, actor: session}));
+export async function updateEventFinanceAssignments(eventId: string, poolId: string, body: unknown, session: FinanceOrganizerActor): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    await runFinanceOperation(() => updatePoolAssignments(event, poolId, body, management));
 }
 
 /** Add a signed surcharge or rebate using the shared membership, precision and note checks. */
-export async function addEventFinanceAdjustment(eventId: string, poolId: string, body: unknown, session: SessionLike): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    await runFinanceOperation(() => addPoolSurcharge(event, poolId, body, {eventId: event.id, actor: session}));
+export async function addEventFinanceAdjustment(eventId: string, poolId: string, body: unknown, session: FinanceOrganizerActor): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    await runFinanceOperation(() => addPoolSurcharge(event, poolId, body, management));
 }
 
 /** Remove an adjustment through the existing event-scoped controller, retaining its idempotent behavior. */
-export async function removeEventFinanceAdjustment(eventId: string, poolId: string, surchargeId: string, session: SessionLike): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    await runFinanceOperation(() => removePoolSurcharge(event, poolId, surchargeId, {eventId: event.id, actor: session}));
+export async function removeEventFinanceAdjustment(eventId: string, poolId: string, surchargeId: string, session: FinanceOrganizerActor): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    await runFinanceOperation(() => removePoolSurcharge(event, poolId, surchargeId, management));
 }
 
 /** Preserve participant self-coverage and the distinct organizer reassignment method in one transport adapter. */
-export async function updateEventFinanceTakeovers(eventId: string, poolId: string, body: unknown, session: SessionLike,
+export async function updateEventFinanceTakeovers(eventId: string, poolId: string, body: unknown, session: FinanceOrganizerActor,
     organizer: boolean): Promise<void> {
-    const event = organizer ? await admitEventFinanceOrganizer(eventId, session)
-        : (await admitFinance(eventId, session, 'participant')).event;
-
-    // The shared operation repeats OPEN, assigned-payer, one-level and reassignment checks under its existing lock.
-    await runFinanceOperation(() => updateTakeovers(event, poolId, body, session as Request['session'], organizer,
-        organizer ? {eventId: event.id, actor: session} : undefined));
+    if (organizer) {
+        const {event, management} = await admitFinanceManagement(eventId, session);
+        await runFinanceOperation(() => updateTakeovers(event, poolId, body, management.actor as Request['session'], true, management));
+        return;
+    }
+    if ('admission' in session) throw new ApiProblem('FORBIDDEN');
+    const {event} = await admitFinance(eventId, session, 'participant');
+    await runFinanceOperation(() => updateTakeovers(event, poolId, body, session as Request['session'], false));
 }
 
 /** Present the shared read-only calculation with decimal wire values and request-local explanations. */
-export async function previewEventFinancePool(eventId: string, poolId: string, session: SessionLike,
+export async function previewEventFinancePool(eventId: string, poolId: string, session: FinanceOrganizerActor,
     locale?: string): Promise<FinancePreviewContract> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
     const text = financeFormatter(locale);
 
     // The same preview engine projects carried settlements and arithmetic for interactive review and committed calculations.
-    const {pool, preview} = await runFinanceOperation(() => loadPoolPreview(event, poolId));
+    const {pool, preview} = 'admission' in session
+        ? await withPermissionFinanceOrganizerRead(eventId, session.admission, (manager, event) =>
+            runFinanceOperation(() => loadPoolPreview(event, poolId, manager)))
+        : await admitEventFinanceOrganizer(eventId, session).then(event => runFinanceOperation(() => loadPoolPreview(event, poolId)));
 
     // Re-present numeric provenance in the chosen interface language; saved notes retain their original authored content.
     const shares = preview.shares.map(share => {
@@ -315,38 +334,36 @@ export async function previewEventFinancePool(eventId: string, poolId: string, s
 
 /** Confirm the captured preview through the original close/recalculate owner, retaining its locked revision check. */
 export async function calculateEventFinancePool(eventId: string, poolId: string, body: unknown,
-    session: SessionLike, recalculate: boolean): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
+    session: FinanceOrganizerActor, recalculate: boolean): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
 
     // The adapter chooses the existing operation once; notifications and carried credits remain owned by that operation.
-    const management: InvoiceManagementContext = {eventId: event.id, actor: session};
-    await runFinanceOperation(() => recalculate ? recalculatePool(event, poolId, body, session as Request['session'], management)
-        : closePool(event, poolId, body, session as Request['session'], false, management));
+    const actor = management.actor as Request['session'];
+    await runFinanceOperation(() => recalculate ? recalculatePool(event, poolId, body, actor, management)
+        : closePool(event, poolId, body, actor, false, management));
 }
 
 /** Restore the saved local inputs without changing existing shares or recorded transfers. */
 export async function rollbackEventFinancePool(eventId: string, poolId: string, body: unknown,
-    session: SessionLike): Promise<FinanceRollbackResultContract> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    return runFinanceOperation(() => rollbackPoolChanges(event, poolId, body, {eventId: event.id, actor: session}));
+    session: FinanceOrganizerActor): Promise<FinanceRollbackResultContract> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    return runFinanceOperation(() => rollbackPoolChanges(event, poolId, body, management));
 }
 
 /** Queue the existing reachable-payer notices from saved shares, independently of current browser filters. */
 export async function notifyEventFinancePool(eventId: string, poolId: string, body: unknown,
-    session: SessionLike): Promise<FinanceNotificationResultContract> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
-    return runFinanceOperation(() => notifyPoolShares(event, poolId, body, session as Request['session'], 'requested', [],
-        {eventId: event.id, actor: session}));
+    session: FinanceOrganizerActor): Promise<FinanceNotificationResultContract> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
+    return runFinanceOperation(() => notifyPoolShares(event, poolId, body, management.actor as Request['session'], 'requested', [], management));
 }
 
 /** Record or reverse the signed saved balance through the existing settlement owner, including stale calculations. */
 export async function settleEventFinanceShare(eventId: string, poolId: string, shareId: string,
-    isPaid: boolean, session: SessionLike): Promise<void> {
-    const event = await admitEventFinanceOrganizer(eventId, session);
+    isPaid: boolean, session: FinanceOrganizerActor): Promise<void> {
+    const {event, management} = await admitFinanceManagement(eventId, session);
 
     // Confirmation belongs to the frontend; this transport deliberately adds no new revision or comparison protocol.
-    await runFinanceOperation(() => markSharePaid(event, poolId, shareId, isPaid, session as Request['session'],
-        {eventId: event.id, actor: session}));
+    await runFinanceOperation(() => markSharePaid(event, poolId, shareId, isPaid, management.actor as Request['session'], management));
 }
 
 // Create a new invoice pool with optional default/assign-all behavior and explicit participant list.
@@ -558,7 +575,7 @@ export async function closeInvoice(
 
     // Closing may be performed by the submitter or an authorized organizer; self-close forbids the override.
     const actorRegId = await getInvoiceActorRegistrationId(event, session);
-    const canManage = allowManageOverride && (permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false);
+    const canManage = allowManageOverride && (!!management || (permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false));
     invoiceOperations.assertInvoiceClosureActor(invoice, actorRegId, canManage);
 
     // The domain retains the accepted cost and treats an already closed row idempotently.
@@ -637,12 +654,12 @@ export async function retractInvoice(event: Event, poolId: string, invoiceId: st
 }
 
 /** Hydrate common preview inputs and retain their pool context for both transports' presentation. */
-async function loadPoolPreview(event: Event, poolId: string) {
+async function loadPoolPreview(event: Event, poolId: string, manager?: EntityManager) {
 
     // Hydrate one authorized pool and its event participants, then return the domain's read-only DTO.
-    const pool = await requireEventPool(event, poolId);
-    const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
-    const registrations = await eventService.getRegistrationsForEvent(event.id);
+    const pool = await requireEventPool(event, poolId, manager);
+    const participants = await eventService.getEventParticipantRows(event.id, manager).then(projectEventParticipants);
+    const registrations = await eventService.getRegistrationsForEvent(event.id, manager);
     return {pool, preview: buildPoolCalculationPreview(pool, participants, registrations)};
 }
 
@@ -712,17 +729,18 @@ export async function serveInvoiceProof(event: Event, poolId: string, invoiceId:
 }
 
 /** Load a saved share export through DBAL and the invoice feature's export policy. */
-export async function getInvoiceSharesPdfData(event: Event, poolId: string, query: unknown = {}): Promise<InvoiceSharesPdfData> {
+export async function getInvoiceSharesPdfData(event: Event, poolId: string, query: unknown = {},
+    manager?: EntityManager): Promise<InvoiceSharesPdfData> {
 
     // Normalize layout preferences in the existing request module before loading the authorized saved data.
     const pdfOptions = prepareSharesPdfOptions(query);
 
     // Validate the event boundary and frozen calculation before loading any participant names.
-    const pool = await invoiceService.getPoolWithInvoices(poolId);
+    const pool = await invoiceService.getPoolWithInvoices(poolId, manager);
     assertInvoiceSharesExportable(pool, event.id);
 
     // Current names decorate saved rows only; every amount and calculation input stays frozen.
-    const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
+    const participants = await eventService.getEventParticipantRows(event.id, manager).then(projectEventParticipants);
     const names = new Map(participants.map(participant => [participant.id, participant.name]));
     const shares = pool.shares.map(share => ({
         ...share, name: names.get(share.registrationId) ?? invoiceText('participant', {id: share.registrationId}),
@@ -735,6 +753,12 @@ export async function getInvoiceSharesPdfData(event: Event, poolId: string, quer
     // The exporter receives frozen adjustment modes alongside the saved explanation, including older snapshots.
     return {event, pool, shares, explanation: pool.calculationSnapshot?.explanation,
         savedAdjustments: pool.calculationSnapshot?.surcharges, generatedAt: new Date().toISOString(), pdfOptions};
+}
+
+/** Read the existing saved share PDF data with the same held admission as the organizer's browser view. */
+export function readPreparedInvoiceSharesPdfData(eventId: string, poolId: string, query: unknown,
+    admission: ApiSessionAdmissionEvidence): Promise<InvoiceSharesPdfData> {
+    return withPermissionFinanceOrganizerRead(eventId, admission, (manager, event) => getInvoiceSharesPdfData(event, poolId, query, manager));
 }
 
 // Replace the saved calculation atomically while the pool remains closed to new uploads.

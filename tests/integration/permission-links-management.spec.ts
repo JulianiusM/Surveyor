@@ -79,36 +79,47 @@ describe('prepared generic permission-link management', () => {
     it('adapts closed management contracts to the same guarded writers and prepares results before commit', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await fixture();
         const session = actor(owner);
-        const created = await createPreparedPermissionLink(resource, session, {pairs: [read]});
+        const request = await persistIntegrationPermissionSession(owner);
+        const admission = captureApiSessionAdmission(request);
+        const created = await createPreparedPermissionLink(resource, admission, {pairs: [read]});
         expect(created).toMatchObject({remainingUses: 1, expiresAt: null, revoked: false, pairs: [read]});
-        expect(await readPreparedPermissionLinks(resource, session)).toMatchObject({links: [created], manageableCount: 1, insufficientAccessCount: 0});
-        expect(await copyPreparedPermissionLink(resource, session, created.id)).toMatch(/^[0-9a-f]{64}$/);
+        expect(await readPreparedPermissionLinks(resource, admission)).toMatchObject({links: [created], manageableCount: 1, insufficientAccessCount: 0});
+        expect(await copyPreparedPermissionLink(resource, admission, created.id)).toMatch(/^[0-9a-f]{64}$/);
 
         // An expiry-only wire patch preserves the actual current use budget and fixed selection.
-        const edited = await editPreparedPermissionLink(resource, session, created.id,
+        const edited = await editPreparedPermissionLink(resource, admission, created.id,
             {editToken: created.editToken, expiresAt: '2030-06-07T12:34:56.123+02:00'});
         expect(edited).toMatchObject({remainingUses: 1, pairs: [read]});
         const actual = await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: created.id});
         expect(edited.expiresAt).toBe(actual.expiresAt?.toISOString());
-        expect(() => editPreparedPermissionLink(resource, session, created.id,
+        expect(() => editPreparedPermissionLink(resource, admission, created.id,
             {...edited, editToken: edited.editToken})).toThrow(TypeError);
         const failure = new Error('Preparation failed');
-        await expect(discontinuePreparedPermissionLink(resource, session, created.id,
+        await expect(discontinuePreparedPermissionLink(resource, admission, created.id,
             {editToken: edited.editToken}, () => { throw failure; })).rejects.toBe(failure);
-        expect((await readPreparedPermissionLinks(resource, session)).links).toEqual([edited]);
-        const ended = await discontinuePreparedPermissionLink(resource, session, created.id, {editToken: edited.editToken});
+        expect((await readPreparedPermissionLinks(resource, admission)).links).toEqual([edited]);
+        const ended = await discontinuePreparedPermissionLink(resource, admission, created.id, {editToken: edited.editToken});
         expect(ended.revoked).toBe(true);
-        expect(await copyPreparedPermissionLink(resource, session, created.id)).toMatch(/^[0-9a-f]{64}$/);
-        expect((await readPreparedPermissionLinks(resource, session)).links).toEqual([ended]);
+        expect(await copyPreparedPermissionLink(resource, admission, created.id)).toMatch(/^[0-9a-f]{64}$/);
+        expect((await readPreparedPermissionLinks(resource, admission)).links).toEqual([ended]);
 
         // The actual unsigned INT boundary is shared by wire and direct feature admission, without widening storage.
-        const maximum = await createPreparedPermissionLink(resource, session, {pairs: [read], remainingUses: 4_294_967_295});
+        const maximum = await createPreparedPermissionLink(resource, admission, {pairs: [read], remainingUses: 4_294_967_295});
         expect((await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: maximum.id})).remainingUses).toBe(4_294_967_295);
-        expect(() => createPreparedPermissionLink(resource, session, {pairs: [read], remainingUses: 4_294_967_296})).toThrow(TypeError);
+        expect(() => createPreparedPermissionLink(resource, admission, {pairs: [read], remainingUses: 4_294_967_296})).toThrow(TypeError);
         expect(() => createManagedPermissionLink({resource, session, pairs: [read], remainingUses: 4_294_967_296})).toThrow(TypeError);
         expect(() => editManagedPermissionLink({resource, session, linkId: maximum.id,
             editToken: maximum.editToken, remainingUses: 4_294_967_296})).toThrow(TypeError);
-        expect((await readPreparedPermissionLinks(resource, session)).manageableCount).toBe(2);
+        expect((await readPreparedPermissionLinks(resource, admission)).manageableCount).toBe(2);
+        expect((await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: maximum.id})).remainingUses).toBe(4_294_967_295);
+
+        // The account still owns the original Profile and resource after selecting a sibling. Its old admission cannot write or deliver a secret.
+        request.session.profile = await createProfile(owner.user!.id, 'Link management sibling');
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(copyPreparedPermissionLink(resource, admission, maximum.id)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+        await expect(editPreparedPermissionLink(resource, admission, maximum.id, {editToken: maximum.editToken, remainingUses: 1}))
+            .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
         expect((await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: maximum.id})).remainingUses).toBe(4_294_967_295);
     }));
 

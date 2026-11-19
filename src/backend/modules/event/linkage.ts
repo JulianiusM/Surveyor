@@ -29,7 +29,8 @@ import settings from '../settings';
 import type {EntityManager} from 'typeorm';
 import type {Event} from '../database/entities/event/Event';
 
-import type {EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome, PermissionAssociationContext, PermissionAssociationAction, PermissionAuthorityContext, PermissionWriteOptions, PermissionPair, PermissionPairResult, PermissionResourceReference, PermissionStoredPair} from '../../../types/server/PermissionTypes';
+import type {EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome, PermissionAssociationContext, PermissionAssociationAction, PermissionAuthorityContext, PermissionWriteOptions, PermissionPair, PermissionPairResult, PermissionRecipient, PermissionResourceReference, PermissionStoredPair} from '../../../types/server/PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
 import type {EntityEventChangeResult, EntityMutationCompletion, EntityPropertyPresentation} from '../../../types/server/EntityTypes';
 import type {EntityBase, EntityViewAdmission} from '../../../types/server/UserTypes';
 import type {EntityType} from '../../../types/shared/UtilityTypes';
@@ -60,7 +61,11 @@ import {readStoredPermissionPairs} from '../permissions/catalogue/catalogue';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {isUuidIdentity} from '../../../common/lib/uuid';
 import {readPermissionConnection} from '../database/services/EntityAdminService';
-import {readCurrentPermissionAcceptedPairs, replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
+import {readCurrentPermissionAcceptedPairs, readPermissionAcceptedPairsOnManager,
+    replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
+import {getPreparedPermissionsOnManager} from '../permissions/evaluation/evaluator';
+import {preparedPermissionsAllow} from '../permissions/evaluation/compilation';
+import {withPermissionActorRead} from '../permissions/reading/reading';
 
 /** Retain the direct Event form's date aliases before its existing field-authority check. */
 export function normalizeEventPropertyAliases(body: any): Record<string, unknown> {
@@ -501,6 +506,18 @@ const permissionConnectionUses: readonly PermissionPair[] = [
     {capability: 'connections.manage', responsibility: 'use'},
 ];
 
+/** Require current Event connection Read without imposing ordinary entry, and report independent management. */
+export async function readEventConnectionAuthority(manager: EntityManager, eventId: string, recipient: PermissionRecipient) {
+    const [id] = await lifecycleService.resolveRootIdentityIds(manager, 'event', [eventId]);
+    if (!id) throw new APIError('Not allowed to inspect this Event connection.', {}, 403);
+    const result = await getPreparedPermissionsOnManager(manager, {resource: {resourceType: 'event', resourceId: id}, recipient});
+    if (result.status !== 'complete') throw new APIError('Connection source unavailable', {}, 503);
+    if (!preparedPermissionsAllow(result.policy, [permissionConnectionUses[0]!])) {
+        throw new APIError('Not allowed to inspect this Event connection.', {}, 403);
+    }
+    return {id, mayManage: preparedPermissionsAllow(result.policy, permissionConnectionUses)};
+}
+
 /** Keep comparison evidence stable for exact tuple sets without exposing the stored source choices. */
 function orderedPermissionPairs(pairs: readonly PermissionStoredPair[]) {
     return pairs.map(pair => ({capability: pair.capability, responsibility: pair.responsibility}))
@@ -515,7 +532,7 @@ function comparePermissionStoredPairs(left: PermissionStoredPair, right: Permiss
 }
 
 /** Bind private values before the existing field-hash wrapper; neither reader can guess the other's fields. */
-function privatePermissionAssociationValue(context: PermissionAuthorityContext, field: string, value: unknown): string {
+function privatePermissionAssociationValue(context: Pick<PermissionAuthorityContext, 'resource' | 'recipient'>, field: string, value: unknown): string {
 
     // Qualified policy managers can inspect optional choices without connection identity; connection Read can inspect identity without
     // policy choices. Blinding both values prevents dictionary probes in either protected baseline.
@@ -527,13 +544,14 @@ function privatePermissionAssociationValue(context: PermissionAuthorityContext, 
 }
 
 /** Association and whole-set selection comparisons reuse the existing current-value owner. */
-function permissionAssociationToken(context: PermissionAssociationContext): string {
+function permissionAssociationToken(context: Pick<PermissionAuthorityContext, 'resource' | 'recipient' | 'session'>,
+    eventId: string | null | undefined, acceptedPairs: readonly PermissionStoredPair[]): string {
 
     // Stable configured-key reuse preserves changed-then-restored current values and ordinary restarts.
-    const association = context.write.root?.eventId ? uuidKey(context.write.root.eventId) : null;
+    const association = eventId ? uuidKey(eventId) : null;
     return comparisonToken(`permission-association:${context.resource.resourceType}`, uuidKey(context.resource.resourceId), context.session,
         {association: privatePermissionAssociationValue(context, 'association', association),
-            accepted: privatePermissionAssociationValue(context, 'accepted', orderedPermissionPairs(context.access.acceptedPairs))});
+            accepted: privatePermissionAssociationValue(context, 'accepted', orderedPermissionPairs(acceptedPairs))});
 }
 
 /** Validate and detach an explicit optional selection before transaction admission or source reads. */
@@ -567,6 +585,19 @@ function changedOptionalPermissionPairs(current: readonly PermissionPair[], prop
         ...proposed.filter(pair => !before.has(permissionPairKey(pair.capability, pair.responsibility)))];
 }
 
+/** Validate the exact optional-pair evidence used by the relationship token, independently of policy inspection. */
+async function readAssociationAcceptedPairs(manager: EntityManager, resource: PermissionResourceReference,
+    locked: boolean): Promise<readonly PermissionStoredPair[]> {
+    try {
+        const acceptedPairs = await (locked ? readCurrentPermissionAcceptedPairs : readPermissionAcceptedPairsOnManager)(manager, resource);
+        readStoredPermissionPairs(resource.resourceType, acceptedPairs);
+        readStoredPermissionPairs('event', acceptedPairs);
+        return acceptedPairs;
+    } catch (error) {
+        throw new APIError('Permission source incomplete', {}, 503, {cause: error});
+    }
+}
+
 /**
  * Compose standalone connection/selection work with only its actual held acceptance evidence.
  * The shared authority owner retains identity, Event/root locks and applicable compiled validation;
@@ -578,14 +609,7 @@ function withPermissionAssociation<Result>(resource: PermissionResourceReference
     return withPermissionAuthority(resource, session, [], async (manager, context) => {
 
         // Both tuple sides are required evidence for this source operation, independently from unrelated Access policies.
-        let acceptedPairs: readonly PermissionStoredPair[];
-        try {
-            acceptedPairs = await readCurrentPermissionAcceptedPairs(manager, context.resource);
-            readStoredPermissionPairs(context.resource.resourceType, acceptedPairs);
-            readStoredPermissionPairs('event', acceptedPairs);
-        } catch (error) {
-            throw new APIError('Permission source incomplete', {}, 503, {cause: error});
-        }
+        const acceptedPairs = await readAssociationAcceptedPairs(manager, context.resource, true);
         return action(manager, {...context, access: {acceptedPairs}});
     }, options);
 }
@@ -605,8 +629,32 @@ export async function readPermissionAssociation(resource: PermissionResourceRefe
         const connection = await readPermissionConnection(manager, context.resource);
         return {connection: {resource: context.resource, title: connection.title, ownerName: connection.ownerName,
             event: connection.eventId ? {id: connection.eventId, title: connection.eventTitle!} : null},
-            editToken: permissionAssociationToken(context)};
+            editToken: permissionAssociationToken(context, context.write.root?.eventId, context.access.acceptedPairs)};
     }, sessionEntry ? {session: sessionEntry} : undefined);
+}
+
+/**
+ * Prepare the exact existing Event-side unlink draft in the independent connection context.
+ * Require current authority on the known Event, then prove the selected physical relationship
+ * before opening its optional-pair comparison evidence. The existing reviewed command owns the write.
+ */
+export function readPermissionEventUnlinkBaseline(eventId: string, resource: PermissionResourceReference,
+    admission: ApiSessionAdmissionEvidence): Promise<Pick<PermissionAssociationChange, 'eventId' | 'expectedEventId' | 'side' | 'editToken'>> {
+    const expectedEventId = uuidKey(eventId);
+    const reference = {type: resource.resourceType, id: uuidKey(resource.resourceId)};
+    return withPermissionActorRead(admission, async function prepareUnlink(manager, recipient, session) {
+        if (!recipient.profileId) throw new APIError('A controlled Profile is required for unlinking.', {}, 401);
+        const event = await readEventConnectionAuthority(manager, expectedEventId, recipient);
+        if (!event.mayManage) throw new APIError('Not allowed to manage this Event connection.', {}, 403);
+
+        // No unrelated child authority, titles or policy sources are consulted for a stale or foreign selection.
+        const id = await lifecycleService.readEventConnectionChildIdentity(manager, event.id, reference);
+        if (!id) throw new APIError('The Event connection changed.', {}, 409);
+        const current = {resourceType: reference.type, resourceId: id};
+        const accepted = await readAssociationAcceptedPairs(manager, current, false);
+        return {eventId: null, expectedEventId, side: 'event',
+            editToken: permissionAssociationToken({resource: current, session, recipient}, event.id, accepted)};
+    }, 'snapshot');
 }
 
 /** Policy source choices retain separate owner/management inspection qualification. */
@@ -619,7 +667,7 @@ export async function readPermissionInheritance(resource: PermissionResourceRefe
         // become editable active choices or get silently rewritten during a read.
         const optionalPairs = readStoredPermissionPairs(context.resource.resourceType, context.access.acceptedPairs)
             .filter(pair => !isMandatoryPermissionPair(pair));
-        return {optionalPairs, editToken: permissionAssociationToken(context)};
+        return {optionalPairs, editToken: permissionAssociationToken(context, context.write.root?.eventId, context.access.acceptedPairs)};
     }, sessionEntry ? {session: sessionEntry} : undefined);
 }
 
@@ -644,6 +692,15 @@ async function preparePermissionAssociationOperation(manager: EntityManager, con
     const desired = captured.optionalPairs;
     const optionalChanges = desired ? changedOptionalPermissionPairs(currentOptional, desired) : [];
 
+    // An Event-side request must act through its nominated Event even if the child now stands alone.
+    // Check authority on that Event before revealing whether this child is still attached there.
+    if (associationAction && captured.side === 'event') {
+        const expected = captured.expectedEventId && context.write.parents.get(uuidKey(captured.expectedEventId));
+        if (!expected) throw new APIError('Not allowed to manage this Event connection.', {}, 403);
+        requirePermissionConnections(await loadPermissionAuthority(manager, {resourceType: 'event', resourceId: expected.id}, context.recipient));
+        if (!sameUuid(currentEventId, expected.id)) throw new APIError('The Event connection changed.', {}, 409);
+    }
+
     // No-op acknowledgements still disclose actual state. A guessed equal source/selection must never succeed
     // for an unqualified Profile merely because the change set is empty.
     if (!associationAction && changed) throw new APIError('The Event connection changed.', {}, 409);
@@ -666,13 +723,7 @@ async function preparePermissionAssociationOperation(manager: EntityManager, con
             const destination = await loadPermissionAuthority(manager,
                 {resourceType: 'event', resourceId: target.id}, context.recipient);
             requirePermissionConnections(destination);
-        } else if (captured.side === 'event') {
-            if (!currentEventId) throw new APIError('The Event connection changed.', {}, 409);
-            const event = context.write.parents.get(uuidKey(currentEventId));
-            if (!event) throw new APIError('The Event connection changed.', {}, 409);
-            requirePermissionConnections(await loadPermissionAuthority(manager,
-                {resourceType: 'event', resourceId: event.id}, context.recipient));
-        } else requirePermissionConnections(context.authority);
+        } else if (captured.side !== 'event') requirePermissionConnections(context.authority);
     }
 
     // Optional choices for a new source are deliberate new selections. Ending a
@@ -680,7 +731,7 @@ async function preparePermissionAssociationOperation(manager: EntityManager, con
     if (desired) requirePermissionCellAuthority(context.authority, changed ? desired : optionalChanges);
     if (changed || optionalChanges.length) {
         const fields = changed ? ['association', 'accepted'] : ['accepted'];
-        requireFieldComparison(captured.editToken, permissionAssociationToken(context), fields);
+        requireFieldComparison(captured.editToken, permissionAssociationToken(context, currentEventId, context.access.acceptedPairs), fields);
         if (currentEventId !== captured.expectedEventId && !sameUuid(currentEventId, captured.expectedEventId)) {
             throw new APIError('The Event connection changed. Reload and try again.', {}, 409);
         }

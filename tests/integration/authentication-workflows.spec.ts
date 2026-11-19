@@ -2948,23 +2948,19 @@ describe('approved local identity deletion and provider outcome', () => {
         } finally { delivery.mockRestore(); }
     }));
 
-    /**
-     * Detach or delete the current Profile before deactivation and refuse before owner cleanup or Session mutation.
-     */
-    it.each(['detached', 'missing'] as const)('rejects an already %s profile before cleanup or Session changes', withIntegrationDatabaseFixture(async kind => {
+    /** A detached Profile no longer admits deactivation, owner cleanup or a Session write. */
+    it('rejects an already detached profile before cleanup or Session changes', withIntegrationDatabaseFixture(async () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
         const userId = req.session.auth!.user!.id;
         const original = JSON.stringify(req.session);
-        if (kind === 'detached') await userService.removeProfileFromOwner(profile.id);
-        else await AppDataSource.getRepository(Profile).delete(profile.id);
+        await userService.removeProfileFromOwner(profile.id);
         const stored = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
 
         await expect(userController.deactivateIdentityProfile(req, {name: profile.name}))
             .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
         expect(await userService.getUserById(userId)).not.toBeNull();
-        if (kind === 'detached') expect(await userService.getProfileById(profile.id)).toMatchObject({userId: null});
-        else expect(await userService.getProfileById(profile.id)).toBeNull();
+        expect(await userService.getProfileById(profile.id)).toMatchObject({userId: null});
         expect(JSON.stringify(req.session) === original).toBe(true);
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === stored).toBe(true);
     }));

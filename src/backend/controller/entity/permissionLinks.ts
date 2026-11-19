@@ -9,12 +9,13 @@ import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerT
 import type {NormalizedPermissionLinkCreateContract, NormalizedPermissionLinkPatchContract,
     NormalizedPermissionLinkDiscontinueContract, NormalizedPermissionLinkClaimConfirmationContract,
     NormalizedPermissionLinkClaimPreviewContract, NormalizedPermissionLinkClaimResultContract} from '../../../types/shared/ApiSchemas';
-import type {PermissionLinkManagementView, PermissionLinkPage, PermissionResourceReference, PermissionPair, SessionLike} from '../../../types/server/PermissionTypes';
+import type {PermissionLinkManagementView, PermissionLinkPage, PermissionResourceReference, PermissionPair} from '../../../types/server/PermissionTypes';
 import {contractValidator} from '../../modules/api/contracts';
 import {createManagedPermissionLink, listManagedPermissionLinks, copyManagedPermissionLink,
     editManagedPermissionLink, discontinueManagedPermissionLink} from '../../modules/permissions/management/links';
 import {assertPermissionPairs} from '../../modules/permissions/evaluation/resolution';
 import {confirmPermissionLinkClaim, previewPermissionLinkClaim} from '../../modules/permissions/management/linkClaim';
+import {capturePermissionCommandAdmission} from '../../modules/permissions/management/administration';
 
 /** Decode a validated optional instant without converting omission into a request to clear expiry. */
 function expiry(value: string | null | undefined): Date | null | undefined {
@@ -33,41 +34,42 @@ function prepareView(prepare?: ApiCommandPreparation<PermissionLinkManagementVie
 }
 
 /** Read only the qualified page; hidden definitions never enter the controller's projection. */
-export async function readPreparedPermissionLinks(resource: PermissionResourceReference, session: SessionLike,
+export async function readPreparedPermissionLinks(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
     offset = 0, limit = 20): Promise<PermissionLinkPage> {
-    const result = await listManagedPermissionLinks({resource, session, offset, limit});
+    const result = await listManagedPermissionLinks({resource, ...capturePermissionCommandAdmission(admission), offset, limit});
     if (!contractValidator('NormalizedPermissionLinkPage')(result)) throw new Error('Invalid permission link page');
     return result;
 }
 
 /** Delegate immutable selection creation with the existing one-use/no-expiry omitted defaults. */
-export function createPreparedPermissionLink(resource: PermissionResourceReference, session: SessionLike,
+export function createPreparedPermissionLink(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
     input: NormalizedPermissionLinkCreateContract, prepare?: ApiCommandPreparation<PermissionLinkManagementView>): Promise<PermissionLinkManagementView> {
     if (!contractValidator('NormalizedPermissionLinkCreate')(input)) throw new TypeError('Invalid permission link creation');
     const pairs = input.pairs.map(pair => ({...pair}));
     assertPermissionPairs(resource.resourceType, pairs as readonly PermissionPair[]);
-    return createManagedPermissionLink({resource, session, pairs: pairs as PermissionPair[],
+    return createManagedPermissionLink({resource, ...capturePermissionCommandAdmission(admission), pairs: pairs as PermissionPair[],
         remainingUses: input.remainingUses, expiresAt: expiry(input.expiresAt), prepare: prepareView(prepare)});
 }
 
 /** Preserve sparse expiry-only intent and current remaining uses through the actual field-comparison owner. */
-export function editPreparedPermissionLink(resource: PermissionResourceReference, session: SessionLike, linkId: string,
+export function editPreparedPermissionLink(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence, linkId: string,
     input: NormalizedPermissionLinkPatchContract, prepare?: ApiCommandPreparation<PermissionLinkManagementView>): Promise<PermissionLinkManagementView> {
     if (!contractValidator('NormalizedPermissionLinkPatch')(input)) throw new TypeError('Invalid permission link patch');
-    return editManagedPermissionLink({resource, session, linkId, editToken: input.editToken,
+    return editManagedPermissionLink({resource, ...capturePermissionCommandAdmission(admission), linkId, editToken: input.editToken,
         remainingUses: input.remainingUses, expiresAt: expiry(input.expiresAt), prepare: prepareView(prepare)});
 }
 
 /** Discontinuation is one-way; receipt preparation failure remains in its rollback boundary. */
-export function discontinuePreparedPermissionLink(resource: PermissionResourceReference, session: SessionLike, linkId: string,
+export function discontinuePreparedPermissionLink(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence, linkId: string,
     input: NormalizedPermissionLinkDiscontinueContract, prepare?: ApiCommandPreparation<PermissionLinkManagementView>): Promise<PermissionLinkManagementView> {
     if (!contractValidator('NormalizedPermissionLinkDiscontinue')(input)) throw new TypeError('Invalid permission link discontinuation');
-    return discontinueManagedPermissionLink({resource, session, linkId, editToken: input.editToken, prepare: prepareView(prepare)});
+    return discontinueManagedPermissionLink({resource, ...capturePermissionCommandAdmission(admission), linkId,
+        editToken: input.editToken, prepare: prepareView(prepare)});
 }
 
 /** Return a freshly qualified opaque secret only to the actual transport delivery owner; Copy consumes no use. */
-export function copyPreparedPermissionLink(resource: PermissionResourceReference, session: SessionLike, linkId: string): Promise<string> {
-    return copyManagedPermissionLink({resource, session, linkId});
+export function copyPreparedPermissionLink(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence, linkId: string): Promise<string> {
+    return copyManagedPermissionLink({resource, ...capturePermissionCommandAdmission(admission), linkId});
 }
 
 /** Return only the receiving Profile, offered settings and currently admitted review consequences. */

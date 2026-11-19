@@ -9,7 +9,8 @@
  * settings restoration and observer cleanup retain the existing test budgets; these native reads do not adopt routes.
  */
 
-import type {TestPermissionPreparedEvaluationType} from '../../src/types/tests/TestPermissionTypes';
+import type {TestPermissionPerformanceCall, TestPermissionPerformanceVerifier,
+    TestPermissionPreparedEvaluationType} from '../../src/types/tests/TestPermissionTypes';
 import type {PermissionPreparedResult, PermissionContext, PermissionPair, PermissionRecipient, PermissionResourceReference, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/server/PermissionTypes';
 
 import {randomUUID} from 'node:crypto';
@@ -17,11 +18,13 @@ import {performance} from 'node:perf_hooks';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import settings from '../../src/backend/modules/settings';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {APIError} from '../../src/backend/modules/lib/errors';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {
     PermissionAudiencePolicy,
 } from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {
     readPermissionAccess, withLockedPermissionWrite,
 } from '../../src/backend/modules/database/services/EntityAdminService';
@@ -33,6 +36,7 @@ import {
     getPreparedPermissionBatchOnManager, withPermissionQuery,
 } from '../../src/backend/modules/permissions/evaluation/evaluator';
 import * as cacheBoundary from '../../src/backend/modules/permissions/reading/cache';
+import {permissionReadAllows, withPermissionResourceRead} from '../../src/backend/modules/permissions/reading/reading';
 import {PERMISSION_WORD_COUNT, preparedPermissionsAllow} from '../../src/backend/modules/permissions/evaluation/compilation';
 import * as physicalEncoding from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
@@ -87,6 +91,65 @@ function complete(result: PermissionPreparedResult) {
     expect(result.status, JSON.stringify(result)).toBe('complete');
     if (result.status !== 'complete') throw new Error('Expected complete prepared permissions');
     return result.policy;
+}
+
+/** Summarize real elapsed samples using nearest-rank percentiles, with null for an empty sample set. */
+function permissionCallLatencies(samples: readonly number[]) {
+    const ordered = [...samples].sort((left, right) => left - right);
+    const percentile = (rank: number) => ordered[Math.ceil(ordered.length * rank) - 1] ?? null;
+    return {samples: ordered.length, p50Ms: percentile(.5), p95Ms: percentile(.95), p99Ms: percentile(.99), maxMs: ordered.at(-1) ?? null};
+}
+
+/**
+ * Run all calls in bounded concurrent groups and time their actual settlement before checking their results.
+ * Keep expected denials among successful outcomes. Retain every unexpected result or exception with its call
+ * index and elapsed sample. Observe the real ORM statements and release that observer when the wave settles.
+ */
+async function measurePermissionCalls<Result>(name: string, concurrency: number, calls: readonly TestPermissionPerformanceCall<Result>[],
+    verify: TestPermissionPerformanceVerifier<Result>) {
+    const observations = [];
+    const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+
+    try {
+
+        // Each group settles before the next starts. Retain results and errors without running assertions during the wave.
+        for (let offset = 0; offset < calls.length; offset += concurrency) {
+            observations.push(...await Promise.all(calls.slice(offset, offset + concurrency).map(
+
+                /** Time this submitted permission call up to settlement, retaining its original result or error. */
+                async function measureCall(call) {
+                    const started = performance.now();
+                    try {
+                        const value = await call();
+                        return {status: 'returned', value, elapsedMs: performance.now() - started} as const;
+                    } catch (error) {
+                        return {status: 'failed', error, elapsedMs: performance.now() - started} as const;
+                    }
+                })));
+        }
+
+        // Count the graph statement separately from transaction and root/actor admission statements.
+        const compiledStatements = queries.mock.calls.filter(([sql]) => /\bcompiledRequestedRoots\b/u.test(sql)).length;
+        const successful: number[] = [];
+        const failures = [];
+
+        // Match each settled result in submission order and preserve both failure kinds and their elapsed samples.
+        for (const [index, observation] of observations.entries()) {
+            try {
+                if (observation.status === 'failed') throw observation.error;
+                verify(observation.value, index);
+                successful.push(observation.elapsedMs);
+            } catch (error) {
+                const diagnostic = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+                failures.push({call: index + 1, kind: observation.status === 'failed' ? 'call-error' : 'outcome-mismatch',
+                    elapsedMs: observation.elapsedMs, diagnostic});
+            }
+        }
+        return {name, concurrency, calls: calls.length, statements: queries.mock.calls.length, compiledStatements,
+            successful: permissionCallLatencies(successful), failed: permissionCallLatencies(failures.map(failure => failure.elapsedMs)), failures};
+    } finally {
+        queries.mockRestore();
+    }
 }
 
 describe('ordinary prepared permission evaluation',
@@ -183,6 +246,154 @@ describe('ordinary prepared permission evaluation',
                 await drainIntegrationDatabaseFixtures();
                 await closeIntegrationDatabase();
             });
+
+        /**
+         * Measure the actual compiled point, held collection and controlled-resource readers on both workload sizes.
+         * The fixed source cases provide independent anonymous and identified results. Setup and oracle checks stay
+         * outside the samples, and outcomes and cache reuse are checked without a machine-specific latency threshold.
+         */
+        it('[mysql] measures typical and stress permission calls against exact admitted outcomes', withIntegrationDatabaseFixture(async function permissionPerformance() {
+
+            // Restore real monotonic time for both measurement and the application. The test's longer ordinary
+            // cache lease keeps the matched repeat wave inside the same lease within the existing case budget.
+            vi.restoreAllMocks();
+            settings.value.permissionPolicyCacheTtlMs = 10_000;
+            const owner = await persistIntegrationProfile();
+            const profile = await persistIntegrationProfile();
+            const parent = await resource('event', owner.id);
+            const viewers = [
+                {recipient: {accountKind: 'anonymous', profileId: null}, session: {}},
+                {recipient: {accountKind: 'fullAccount', profileId: profile.id},
+                    session: {profile: {id: profile.id}, auth: {user: {id: profile.user!.id}}},
+                },
+            ] as const;
+
+            // Each root uses one of four fixed stored cases. Result pairs are written out separately so the
+            // oracle checks an identified Personal Allow and Deny as well as Everyone and independent description.
+            const scenarios = [
+                {publicRead: 'allow', publicDescription: 'allow', personalRead: null, expected: [[true, true], [true, true]]},
+                {publicRead: 'allow', publicDescription: 'deny', personalRead: 'deny', expected: [[true, false], [false, false]]},
+                {publicRead: 'deny', publicDescription: 'allow', personalRead: 'allow', expected: [[false, true], [true, true]]},
+                {publicRead: 'deny', publicDescription: 'deny', personalRead: null, expected: [[false, false], [false, false]]},
+            ] as const;
+            const roots = Array.from({length: 136}, (_, index) => ({
+                reference: {resourceType: 'packing', resourceId: randomUUID()} as const,
+                scenario: scenarios[index % scenarios.length]!,
+                linked: Math.floor(index / scenarios.length) % 2 === 0,
+            }));
+
+            // Bulk-persist only fixture records through the real ORM and compiled-column factory. The timings
+            // start after these owners have committed the entire synthetic corpus and the two real Profiles.
+            await getRootRepository(AppDataSource.manager, 'packing').insert(roots.map(({reference, linked}) => ({
+                id: reference.resourceId, title: 'Permission performance fixture', owner: {id: owner.id},
+                ...(linked ? {event: {id: parent.resourceId}} : {}),
+            })));
+            await AppDataSource.getRepository(PermissionAudiencePolicy).insert(roots.map(({reference, scenario}) => ({
+                ...reference, audience: 'everyone', policyData: inlinePolicyData('packing', [
+                    {...read, value: scenario.publicRead}, {...description, value: scenario.publicDescription},
+                ]),
+            })));
+            await AppDataSource.getRepository(PermissionPersonalPolicy).insert(roots.flatMap(({reference, scenario}) =>
+                scenario.personalRead === null ? [] : [{...reference, profile: {id: profile.id}, policyData: inlinePolicyData('packing', [
+                    {...read, value: scenario.personalRead},
+                ])}]));
+
+            // This marker follows fixture setup and precedes every measured permission call.
+            console.info('[permission-performance-start]');
+            const reports = [];
+            const waveChecks = [];
+            for (const {name, selection, concurrency, heldRoots} of [
+                {name: 'typical', selection: roots.slice(0, 8), concurrency: 4, heldRoots: 8},
+                {name: 'stress', selection: roots.slice(8), concurrency: 16, heldRoots: 16},
+            ]) {
+                const points = selection.flatMap(({reference, scenario}) => viewers.map(({recipient, session}, index) => ({
+                    reference, recipient, session, expected: scenario.expected[index]!,
+                })));
+
+                // Submit the same point pairs twice, first on an empty ordinary cache and then immediately
+                // again. The real cache counters distinguish recorded reuse from a second source load.
+                closePermissionPolicyCache();
+                const pointCalls = points.map(({reference, recipient}) =>
+
+                    /** Read one ordinary point; propagate source refusal instead of treating it as a policy Deny. */
+                    async function checkPoint() {
+                        const result = await checkPermissions({resource: reference, recipient, context: 'ordinary', pairs: [read]});
+                        if (result.status !== 'complete') throw new Error(`Point permission source ${result.reason}`);
+                        return result.allowed;
+                    });
+
+                /** Check both complete ordinary Allow and Deny against the independent stored fixture case. */
+                const verifyPoint = (allowed: boolean, index: number) => expect(allowed).toBe(points[index]!.expected[0]);
+                const coldReport = await measurePermissionCalls(`${name}: cold point`, concurrency, pointCalls, verifyPoint);
+                const cold = getPermissionPolicyCacheStats();
+                const repeatReport = await measurePermissionCalls(`${name}: matching repeat`, concurrency, pointCalls, verifyPoint);
+                const repeat = getPermissionPolicyCacheStats();
+
+                // These collections use a new held snapshot for each call, even though ordinary masks are warm.
+                // Compare both permission pairs for every ordered resource, across both identity branches.
+                const references = selection.map(({reference}) => reference);
+                const collectionViewers = Array.from({length: 4}, () => viewers).flat();
+                const collectionCalls = collectionViewers.map(({recipient}) =>
+
+                    /** Resolve the ordered collection using the actual manager, selected resources and compiled masks. */
+                    async function readCollection() {
+                        const result = await withPermissionReadSnapshot(manager =>
+                            getPreparedPermissionBatchOnManager(manager, recipient, references));
+                        if (result.status !== 'complete') throw new Error(`Collection permission source ${result.reason}`);
+                        return result.policies.map(mask => [preparedPermissionsAllow(mask, [read]), preparedPermissionsAllow(mask, [description])]);
+                    });
+                const collectionReport = await measurePermissionCalls(`${name}: held collection`, concurrency, collectionCalls,
+                    (results, index) => expect(results).toEqual(selection.map(({scenario}) => scenario.expected[index % viewers.length])));
+
+                // Use the actual controlled-resource admission path as well. A genuine 403 is the expected
+                // negative result of ordinary Read, while a missing or unavailable source stays a test failure.
+                const heldPoints = points.slice(0, heldRoots * viewers.length);
+                const heldCalls = heldPoints.map(({reference, session}) =>
+
+                    /** Admit this actor and root on the real fresh snapshot, then expose only the checked pair. */
+                    async function readHeldResult() {
+                        try {
+                            return await withPermissionResourceRead({resource: reference, session}, async (_manager, context) =>
+                                [true, permissionReadAllows(context, description)]);
+                        } catch (error) {
+                            if (error instanceof APIError && error.status === 403 && error.message === 'Resource Read not allowed') return [false, null];
+                            throw error;
+                        }
+                    });
+                const heldReport = await measurePermissionCalls(`${name}: controlled resource`, concurrency, heldCalls,
+
+                    /** A denied root withholds even a separately Allowed description; an admitted root exposes only allowed pairs. */
+                    (result, index) => {
+                        const [mayRead, mayReadDescription] = heldPoints[index]!.expected;
+                        expect(result).toEqual([mayRead, mayRead ? mayReadDescription : null]);
+                    });
+
+                // Retain the deterministic work counters alongside elapsed samples for both fixture sizes.
+                reports.push(coldReport, repeatReport, collectionReport, heldReport);
+                waveChecks.push({name, pointCalls: pointCalls.length, selection: selection.length, cold, repeat,
+                    afterFresh: getPermissionPolicyCacheStats(), coldCompiled: coldReport.compiledStatements,
+                    repeatStatements: repeatReport.statements, collectionCompiled: collectionReport.compiledStatements,
+                    collectionCalls: collectionCalls.length, heldCompiled: heldReport.compiledStatements, heldCalls: heldCalls.length});
+            }
+
+            // Publish every wave and its failures before asserting any timing-independent regression signals.
+            const sourceBatchSize = settings.value.permissionSourceBatchSize;
+            console.info('[permission-performance]', JSON.stringify({engine: AppDataSource.options.type, fixtureRoots: roots.length,
+                cacheTtlMs: settings.value.permissionPolicyCacheTtlMs, readConcurrency: settings.value.permissionReadConcurrency,
+                sourceBatchSize, reports, waveChecks}));
+            expect(reports.flatMap(({failures}) => failures)).toEqual([]);
+            for (const wave of waveChecks) {
+
+                // A warm replay is SQL-free. Fresh readers must still reach the graph and do one source SELECT per chunk.
+                expect(wave.cold, wave.name).toMatchObject({loads: wave.pointCalls, hits: 0});
+                expect(wave.coldCompiled, wave.name).toBeGreaterThan(0);
+                expect(wave.repeat, wave.name).toMatchObject({loads: wave.pointCalls, hits: wave.pointCalls});
+                expect(wave.repeatStatements, wave.name).toBe(0);
+                expect(wave.afterFresh, wave.name).toEqual(wave.repeat);
+                expect(wave.collectionCompiled, wave.name).toBe(wave.collectionCalls * Math.ceil(wave.selection / sourceBatchSize));
+                expect(wave.heldCompiled, wave.name).toBe(wave.heldCalls);
+            }
+        }));
 
         /**
          * Warm one real ordinary allow through prepared, dynamic-check and static-check consumers, then commit a real deny.

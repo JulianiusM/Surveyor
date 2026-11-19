@@ -29,7 +29,9 @@ function copySnapshot(snapshot: NormalizedPermissionAccessEditorContract): Norma
         ...(snapshot.maintenance ? {maintenance: {...snapshot.maintenance}} : {}),
         policies: snapshot.policies.map(entry => ({...entry, baseline: {...entry.baseline,
             target: {...entry.baseline.target}, cells: entry.baseline.cells.map(cell => ({...cell}))}})),
-        effective: snapshot.effective.map(pair => ({...pair}))};
+        effective: snapshot.effective.map(pair => ({...pair,
+            ...(pair.attribution ? {attribution: {...pair.attribution,
+                ...(pair.attribution.sources ? {sources: pair.attribution.sources.map(source => ({...source}))} : {})}} : {})}))};
 }
 
 /** Expand absent local cells as scalar Inherit while keeping independently admitted editability separate. */

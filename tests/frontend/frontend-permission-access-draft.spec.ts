@@ -126,6 +126,38 @@ async function mountMaintenance(initial: NormalizedPermissionAccessEditorContrac
 }
 
 describe('prepared normalized Access drafts', () => {
+    /** Explain actual audience settings without implying individual consequences were assessed. */
+    it('presents general audience settings and possible effects without a person list', async () => {
+        const initial = snapshot();
+        const harness = await mountMaintenance(initial, {
+            readPolicy: async () => { throw new Error('Unexpected policy request'); },
+            readGroup: async () => { throw new Error('Unexpected Group request'); },
+            readRecipient: async () => { throw new Error('Unexpected Profile request'); },
+            candidates: async () => [],
+            review: async () => ({...await emptyAssessment(), status: 'informational', disclosure: 'limited',
+                audienceChanges: [{audience: 'profile', pair: {capability: 'resource.read', responsibility: 'use'},
+                    before: 'allow', proposed: 'deny'}]}),
+            save: async () => { throw new Error('Opening review must not save'); },
+        });
+        try {
+            await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            const report = harness.wrapper.get('[data-permission-consequence-review]');
+            expect(report.text()).toContain('Audience settings and possible effects');
+            expect(report.text()).toContain('Profiles');
+            expect(report.text()).toContain('Current setting: Allow. After saving: Deny.');
+            expect(report.text()).toContain('leaves saved registrations, assignments and invoices in place');
+            expect(report.text()).not.toContain('No contributions are affected');
+            expect(report.text()).not.toContain('There are no consequences visible');
+            expect(report.findAll('article')).toHaveLength(0);
+            expect(harness.wrapper.get('[data-permission-review-confirm]').attributes('disabled')).toBeUndefined();
+        } finally {
+            harness.wrapper.unmount();
+            harness.context.queryClient.clear();
+        }
+    });
+
     /** Exercise separate action confirmation, unknown source inspection and preservation of the actual initiating draft. */
     it.each(['confirmed', 'unknown'] as const)('preserves the initiating draft during a %s independent source action', async delivery => {
         const initial = snapshot();

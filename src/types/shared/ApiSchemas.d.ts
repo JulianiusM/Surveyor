@@ -435,12 +435,16 @@ export type EventRegistrationContract = ApiSchemaMap['EventRegistration'];
 
 /** Shared EventRegistrationDates wire contract, derived directly from its authored API definition. */
 export type EventRegistrationDatesContract = ApiSchemaMap['EventRegistrationDates'];
+export type EventRegistrationDateBaselineContract = ApiSchemaMap['EventRegistrationDateBaseline'];
+export type EventRegistrationReviewCommandContract = ApiSchemaMap['EventRegistrationReviewCommand'];
+export type EventRegistrationReviewedInputContract = ApiSchemaMap['EventRegistrationReviewedInput'];
 
 /** Shared EventRegistrationInput wire contract, derived directly from its authored API definition. */
 export type EventRegistrationInputContract = ApiSchemaMap['EventRegistrationInput'];
 
 /** Shared EventRegistrationLink wire contract, derived directly from its authored API definition. */
 export type EventRegistrationLinkContract = ApiSchemaMap['EventRegistrationLink'];
+export type PreparedEventRegistrationLinksContract = ApiSchemaMap['PreparedEventRegistrationLinks'];
 
 /** Shared EventRegistrationLinkInput wire contract, derived directly from its authored API definition. */
 export type EventRegistrationLinkInputContract = ApiSchemaMap['EventRegistrationLinkInput'];
@@ -459,6 +463,7 @@ export type EventThingsToDoContract = ApiSchemaMap['EventThingsToDo'];
 
 /** Shared EventView wire contract, derived directly from its authored API definition. */
 export type EventViewContract = ApiSchemaMap['EventView'];
+export type PermissionOperationBlockedReasonContract = ApiSchemaMap['PermissionOperationBlockedReason'];
 
 /** Shared FieldDiagnostic wire contract, derived directly from its authored API definition. */
 export type FieldDiagnosticContract = ApiSchemaMap['FieldDiagnostic'];
@@ -665,6 +670,8 @@ export type NormalizedPermissionResourceContract = ApiSchemaMap['NormalizedPermi
 
 /** Separate closed connection and optional inheritance presentations with shared comparison evidence. */
 export type NormalizedPermissionAssociationBaselineContract = ApiSchemaMap['NormalizedPermissionAssociationBaseline'];
+export type NormalizedPermissionEventConnectionInventoryQueryContract = ApiSchemaMap['NormalizedPermissionEventConnectionInventoryQuery'];
+export type NormalizedPermissionEventConnectionInventoryContract = ApiSchemaMap['NormalizedPermissionEventConnectionInventory'];
 export type NormalizedPermissionAssociationChangeContract = ApiSchemaMap['NormalizedPermissionAssociationChange'];
 export type NormalizedPermissionAssociationResultContract = ApiSchemaMap['NormalizedPermissionAssociationResult'];
 export type NormalizedPermissionInheritanceBaselineContract = ApiSchemaMap['NormalizedPermissionInheritanceBaseline'];
@@ -676,6 +683,10 @@ export type NormalizedPermissionPolicyEntryContract = ApiSchemaMap['NormalizedPe
 export type NormalizedPermissionEditorPairContract = ApiSchemaMap['NormalizedPermissionEditorPair'];
 export type NormalizedPermissionEffectivePairContract = ApiSchemaMap['NormalizedPermissionEffectivePair'];
 export type NormalizedPermissionAccessEditorContract = ApiSchemaMap['NormalizedPermissionAccessEditor'];
+export type NormalizedPermissionAccessSelectionContract = ApiSchemaMap['NormalizedPermissionAccessSelection'];
+export type NormalizedPermissionAccessReadContract = ApiSchemaMap['NormalizedPermissionAccessRead'];
+export type NormalizedPermissionAccessReviewInputContract = ApiSchemaMap['NormalizedPermissionAccessReviewInput'];
+export type NormalizedPermissionAccessConfirmationContract = ApiSchemaMap['NormalizedPermissionAccessConfirmation'];
 
 /** Sparse cell edits consumed by the existing atomic server administration owner. */
 export type NormalizedPermissionPolicyMutationContract = ApiSchemaMap['NormalizedPermissionPolicyMutation'];
@@ -853,6 +864,10 @@ export type NormalizedPermissionChangeReviewContract = ApiSchemaMap['NormalizedP
 
 /** Retained-own display and current proof selection reuse existing contribution and finance wire fields. */
 export type NormalizedPermissionOwnContributionsContract = ApiSchemaMap['NormalizedPermissionOwnContributions'];
+export type NormalizedPermissionContributionRecordContract = ApiSchemaMap['NormalizedPermissionContributionRecord'];
+export type NormalizedPermissionOwnContributionQueryContract = ApiSchemaMap['NormalizedPermissionOwnContributionQuery'];
+export type NormalizedPermissionOwnContributionPageContract = ApiSchemaMap['NormalizedPermissionOwnContributionPage'];
+export type NormalizedPermissionParticipantContributionsContract = ApiSchemaMap['NormalizedPermissionParticipantContributions'];
 export type NormalizedPermissionOwnInvoiceProofReferenceContract = ApiSchemaMap['NormalizedPermissionOwnInvoiceProofReference'];
 
 /** Shared bounded human review warnings; no hidden record identity or count. */

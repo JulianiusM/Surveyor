@@ -23,12 +23,13 @@ let running: Promise<PermissionCleanupResult> | undefined;
 /**
  * Remove permission state together with an admitted actual permanent domain deletion.
  * Validate the reference, reuse an active supplied manager or acquire the lifecycle owner's managed
- * root/parent/child locks, and run optional feature admission before clearing any state. Verify that the
+ * root/parent/child locks, and run feature admission before clearing any state. Event cascades require
+ * explicit admission for every affected child under its current lock. Verify that the
  * actual held root was deleted or roll back. Fresh managed entry resolves after commit; a supplied outer
  * transaction's caller must await its own commit before external completion such as file removal.
  */
 export async function deleteRootWithPermissionState<Result = void>(reference: ArchiveReference, remove: PermissionCleanupDeletion<Result>,
-    manager?: EntityManager, admit?: PermissionCleanupAdmission): Promise<Result | undefined> {
+    manager?: EntityManager, admit?: PermissionCleanupAdmission, admitEventChild?: PermissionCleanupAdmission): Promise<Result | undefined> {
     if (!reference || !isEntityType(reference.type) || !isUuidIdentity(reference.id)) throw new TypeError('An exact root identity is required');
 
     /**
@@ -58,14 +59,13 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
         await admit?.(transaction, current);
         if (reference.type === 'event') {
             const eventId = current.id;
+            const children: ArchiveReference[] = [];
 
             /**
-             * Clear one Event child's state only when its currently held root actually belongs to this Event.
-             * The lifecycle callback supplies the child manager/reference/root. Legitimately moved children keep
-             * their independent policies; collation aliases that still physically cascade, or surviving same-logical
-             * UUID companions, refuse deletion. No new parent lock or authority is inferred from this cleanup callback.
+             * Admit one actual cascading child before the transaction can remove any permission state.
+             * A child that moved away retains its state. Ambiguous roots or physical-only matches refuse deletion.
              */
-            async function clearCurrentChild(childManager: EntityManager, child: ArchiveReference, root: ArchiveTarget | null): Promise<void> {
+            async function admitCurrentChild(childManager: EntityManager, child: ArchiveReference, root: ArchiveTarget | null): Promise<void> {
                 if (!root) return;
                 if (!sameUuid(root.id, child.id)) throw new RootIdentityScopeError();
                 if (!sameUuid(root.eventId, eventId)) {
@@ -79,9 +79,16 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
                 // A surviving UUID-case companion must retain its shared
                 // permission evidence instead of losing it with this child.
                 await lifecycle.resolveRootIdentityIds(childManager, child.type, [child.id]);
-                await storage.deletePermissionResourceState(childManager, {resourceType: child.type, resourceId: child.id});
+                if (!admitEventChild) throw new Error('Event cascade requires explicit child deletion admission');
+                await admitEventChild(childManager, root);
+                children.push(child);
             }
-            await lifecycle.forEachLockedEventChild(transaction, eventId, clearCurrentChild);
+            await lifecycle.forEachLockedEventChild(transaction, eventId, admitCurrentChild);
+
+            // Every cascading child remains locked. Clear their state only after the complete set admitted.
+            for (const child of children) {
+                await storage.deletePermissionResourceState(transaction, {resourceType: child.type, resourceId: child.id});
+            }
         }
 
         // Only actual permanent deletion selects this cleanup; archive/restore and

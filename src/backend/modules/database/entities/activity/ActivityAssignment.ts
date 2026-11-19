@@ -28,8 +28,8 @@ import {ActivitySlot} from './ActivitySlot';
 
 /**
  * Stores one numeric Profile assignment with the actual plan and UUID slot foreign keys.
- * Deleting the Profile, plan or slot cascades its assignment; deleting this assignment also releases
- * its role links through their own mapping. Loading the row does not enroll another participant.
+ * Removing the plan or slot cascades its assignment. Detaching Profile control preserves the assignment.
+ * Removing the assignment releases its role links. Loading the row does not enroll another participant.
  */
 @Entity("activity_assignments", {schema: "surveyor"})
 export class ActivityAssignment extends DefaultNumericEntityItemAssignment {

@@ -281,8 +281,12 @@ describe('native identity configuration presentation', () => {
      */
     it('keeps native presentation separate from the authored API 403 and preserves the exact provider return', () => {
         const next = '/packing/source/duplicate?eventId=parent&locale=de#details';
-        const entry = frontendIdentityPageEntry('register', {localLoginEnabled: false, oidcEnabled: false}, next);
+        const entry = frontendIdentityPageEntry('register', {localLoginEnabled: false, oidcEnabled: true}, next);
         expect(entry).toEqual({kind: 'redirect', url: `/users/oidc/login?next=${encodeURIComponent(next)}`, notice: null});
+        for (const operation of ['login', 'register'] as const) {
+            expect(frontendIdentityPageEntry(operation, {localLoginEnabled: false, oidcEnabled: false}, next))
+                .toEqual({kind: 'denied', status: 403, messageKey: 'auth.localLoginDisabled'});
+        }
         const problem = validatedProblemBody(new ApiProblem('LOCAL_LOGIN_DISABLED'), 'en');
         expect(problem).toMatchObject({status: 403, code: 'LOCAL_LOGIN_DISABLED', messageKey: 'api:errors.LOCAL_LOGIN_DISABLED'});
     });

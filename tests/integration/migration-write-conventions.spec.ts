@@ -60,12 +60,12 @@ async function physicalColumn(table: string, column: string) {
     return rows[0];
 }
 
-/** A refused downgrade must preserve the entire real schema and every row before issuing even its first write. */
-async function expectPreservingRefusal(rollback: TestMigrationRollback): Promise<void> {
+/** Verify the selected refusal reason without allowing writes or any difference in the actual schema and rows. */
+async function expectPreservingRefusal(transition: TestMigrationRollback, reason = /Cannot revert/u): Promise<void> {
     const before = await snapshotMigrationDatabase(runner);
     const statements = vi.spyOn(AppDataSource.logger, 'logQuery');
     try {
-        await expect(rollback()).rejects.toThrow(/Cannot revert/u);
+        await expect(transition()).rejects.toThrow(reason);
         expect(statements.mock.calls.filter(([sql]) => /^\s*(?:ALTER|DROP|DELETE|UPDATE|INSERT|CREATE|SET|TRUNCATE|RENAME)\b/iu.test(sql))).toEqual([]);
     } finally { statements.mockRestore(); }
     expect(await snapshotMigrationDatabase(runner)).toEqual(before);
@@ -176,6 +176,23 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.hasColumn('session', 'permission_link_confirmation')).toBe(false);
         expect((await readStoredSession(store, id))?.frontendContext).toBe('after');
     }));
+
+    /** Keep any incompatible additive column and its existing Session rows untouched on retry or revert. */
+    it.each([
+        'varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL',
+        "varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT 'incompatible'",
+        'varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL UNIQUE',
+    ])('[mysql] refuses incompatible confirmation storage without mutating the Session for %s',
+        withIntegrationDatabaseFixture(async (definition: string) => {
+            await runner.query(`CREATE TABLE session (id varchar(255) PRIMARY KEY, expiredAt bigint NOT NULL,
+                json text NOT NULL, destroyedAt datetime(6) NULL, permission_link_confirmation ${definition}) ENGINE=InnoDB`);
+            await runner.query('INSERT INTO session (id, expiredAt, json, permission_link_confirmation) VALUES (?, ?, ?, ?)',
+                ['retained-confirmation-session', '1234567890123', '{"frontendContext":"retained"}', null]);
+            const migration = new AddPermissionLinkConfirmation1794960000000();
+            const reason = /^Incompatible Session Permission Link confirmation (?:column|dependencies)$/u;
+            await expectPreservingRefusal(() => migration.up(runner), reason);
+            await expectPreservingRefusal(() => migration.down(runner), reason);
+        }));
 
     // Activity's historical UUID renderer is separate from the general physical
     // column renderer below, so its native/text/binary branch basis remains here.
@@ -357,13 +374,13 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             await migration.up(runner);
             expect(await snapshotMigrationDatabase(runner)).toEqual(installed);
 
-            // Persist attribution and exercise the actual FK actions, rather than just its name.
+            // Inspect the recorded attribution relation and exercise guarded schema reversal with real evidence.
+            expect((await runner.getTable('event_invoices'))?.foreignKeys).toEqual(expect.arrayContaining([
+                expect.objectContaining({columnNames: ['recorded_by_profile_id'], referencedTableName: 'profiles', onDelete: 'SET NULL'}),
+            ]));
             await runner.query('UPDATE event_invoices SET recorded_by_profile_id = ? WHERE id = 1', [value]);
             await expectPreservingRefusal(() => migration.down(runner));
-            await runner.query('DELETE FROM profiles WHERE id = ?', [value]);
-            expect(await runner.query('SELECT recorded_by_profile_id, payload FROM event_invoices')).toEqual([
-                {recorded_by_profile_id: null, payload: 'retained invoice'},
-            ]);
+            await runner.query('UPDATE event_invoices SET recorded_by_profile_id = NULL WHERE id = 1');
             await runner.query("UPDATE event_invoices SET recorded_by_name = 'retained recorder' WHERE id = 1");
             await expectPreservingRefusal(() => migration.down(runner));
             await runner.query('UPDATE event_invoices SET recorded_by_name = NULL WHERE id = 1');
@@ -385,10 +402,9 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
     // storage forms here is covered by the Organizer predecessor basis.
 
     /**
-     * Adopt actual Profile storage in archival preferences, retain retry state and exercise the real Profile cascade
-     * before empty reversal.
+     * Adopt actual Profile storage in archival preferences and refuse reversal until the preference fixture is cleared.
      */
-    it.each(profileStorage.slice(0, 1))('retains archival profile storage and cascades for $label', withIntegrationDatabaseFixture(async ({definition, value}: (typeof profileStorage)[number]) => {
+    it.each(profileStorage.slice(0, 1))('retains archival Profile storage and guards reversal for $label', withIntegrationDatabaseFixture(async ({definition, value}: (typeof profileStorage)[number]) => {
         await runner.query(`CREATE TABLE profiles (id ${physicalUuidDefinition(definition)} NOT NULL PRIMARY KEY, payload varchar(50) NOT NULL)`);
         await runner.query('INSERT INTO profiles (id, payload) VALUES (?, ?)', [value, 'retained profile']);
         const parent = await physicalColumn('profiles', 'id');
@@ -406,8 +422,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         await runner.query(`INSERT INTO entity_visibility_preferences (profile_id, entity_type, entity_id, visibility)
             VALUES (?, 'survey', '12e45678-e89b-42d3-a456-426614174001', 'HIDDEN')`, [value]);
         await expect(migration.down(runner)).rejects.toThrow('personal visibility preferences');
-        await runner.query('DELETE FROM profiles WHERE id = ?', [value]);
-        expect(await runner.query('SELECT COUNT(*) AS count FROM entity_visibility_preferences')).toEqual([{count: '0'}]);
+        await runner.query('DELETE FROM entity_visibility_preferences WHERE profile_id = ?', [value]);
         await migration.down(runner);
         expect(await runner.hasTable('entity_visibility_preferences')).toBe(false);
         await migration.up(runner);

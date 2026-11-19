@@ -15,7 +15,7 @@ import type {Request, Response, Router} from 'express';
  */
 
 import {ApiProblem} from '../modules/api/errors';
-import {requireApiContext} from '../modules/api/session';
+import {captureApiSessionAdmission, requireApiContext} from '../modules/api/session';
 import {
     decodeApiMultipartImage, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
     sendValidatedJson, validateOperationRequest,
@@ -73,12 +73,13 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
 
     /** Receive one admitted image and apply request-upload cleanup on exit without acknowledged controller completion. */
     async function uploadEntityHeader(req: Request, res: Response): Promise<void> {
+        const originalSession = config.captureOriginalSession ? captureApiSessionAdmission(req) : undefined;
         const actor = await requireApiContext(req, res, config.requireProfile);
         const id = String(req.params[config.parameter]);
 
         // The feature preflight rejects forbidden callers before accepting bytes;
         // its command still performs its existing current-authority checks.
-        await config.admitUpload(id, actor);
+        await config.admitUpload(id, actor, originalSession);
         let committed = false;
         try {
             await receiveApiUpload(req, res, upload);
@@ -86,7 +87,7 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
             if (!req.file) throw new ApiProblem('UPLOAD_INVALID');
 
             await executeHeaderCommand(req, res, config.uploadOperation,
-                {id, actor, file: req.file, ifMatch: req.get('If-Match')}, config.command,
+                {id, actor, file: req.file, ifMatch: req.get('If-Match'), originalSession}, config.command,
                 function retainCommittedUpload() { committed = true; });
         } finally {
 
@@ -99,13 +100,14 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
 
     /** Remove a header through its existing operation without accepting bytes. */
     async function deleteEntityHeader(req: Request, res: Response): Promise<void> {
+        const originalSession = config.captureOriginalSession ? captureApiSessionAdmission(req) : undefined;
         const actor = await requireApiContext(req, res, config.requireProfile);
 
         // Removal has no upload preflight; retain its original validation and
         // controller authority rather than adding an extra read or grant check.
         validateOperationRequest(req, config.deleteOperation);
         await executeHeaderCommand(req, res, config.deleteOperation,
-            {id: String(req.params[config.parameter]), actor, file: undefined, ifMatch: req.get('If-Match')},
+            {id: String(req.params[config.parameter]), actor, file: undefined, ifMatch: req.get('If-Match'), originalSession},
             config.command);
     }
 

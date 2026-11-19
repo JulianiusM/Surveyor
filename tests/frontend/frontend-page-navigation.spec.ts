@@ -27,6 +27,7 @@ import {mount} from '@vue/test-utils';
 import {QueryClient, QueryObserver, VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
+import EventEntry from '../../src/frontend/features/event/EventEntry.vue';
 import {overviewKeys} from '../../src/frontend/app/queries/queryKeys';
 import {useQueryInvalidation, useQuerySnapshotRetention} from '../../src/frontend/app/queries/queryCache';
 import {
@@ -209,9 +210,9 @@ function json(value: unknown, status = 200): Response {
  * initial-document release, query cancellation/clear, update disposal and history cleanup before case assertions.
  * This host exercises public composable ownership, without claiming full feature admission or shell presentation.
  */
-async function mountedPageEntry(path: string, handler: TestValueCallback<Request, Promise<Response>>) {
+async function mountedPageEntry(path: string, handler: TestValueCallback<Request, Promise<Response>>, initial: SessionViewContract = session) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
-    const context = createFrontendContext({session}, true, request);
+    const context = createFrontendContext({session: initial}, true, request);
     context.hydrated.value = true;
     context.visible.value = true;
     const Destination = defineComponent({template: '<p>Admitted destination</p>'});
@@ -296,6 +297,40 @@ async function freshEntryVisit(read: TestValueFactory<Promise<FrontendPageEntryF
 }
 
 describe('public page entry and confirmed navigation ownership', () => {
+    /** Exercise the actual shared denial presentation and its retirement on a same-account Profile change. */
+    it('shows the owner-name referral only for the current denied commitment', async () => {
+        const holder = {id: firstId, name: 'Commitment holder'};
+        const original: SessionViewContract = {...session, kind: 'account', activeProfile: holder, profiles: [holder],
+            logoutUrl: '/users/logout'};
+        let current = original;
+        const eventId = '7efeda94-5490-4321-a3c9-78280305eee5';
+        const ownerName = 'Shared fixture owner';
+        const visit = await mountedPageEntry('/', async request => {
+            const path = new URL(request.url).pathname;
+            const headers = {'Content-Type': 'application/json', 'X-Surveyor-Context': current.context!};
+            if (path === '/api/v1/session') return new Response(JSON.stringify(current), {headers});
+            if (path !== '/api/v1/events/' + eventId + '/entry') throw new Error('Denied entry opened a protected section');
+            const entry = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN',
+                ...(current === original ? {commitment: {ownerName}} : {})};
+            return new Response(JSON.stringify({entry, guest: null}), {headers});
+        }, original);
+        visit.router.addRoute({path: '/event/:eventId', component: EventEntry});
+        await visit.router.push('/event/' + eventId);
+        await flushPromises();
+        expect(visit.wrapper.text()).toContain('You still have a saved commitment');
+        expect(visit.wrapper.text()).toContain(ownerName);
+        expect(visit.wrapper.find('[href^="mailto:"]').exists()).toBe(false);
+
+        // Serve the replacement actor consistently across the ordinary entry read and its Session refresh.
+        const profile = {id: '51692892-cea4-4d84-8051-603dfb454ff7', name: 'Replacement profile'};
+        current = {...current, activeProfile: profile, profiles: [profile], context: 'separate-session-context-2042134'};
+        await visit.context.refreshSession(true);
+        await flushPromises();
+        expect(visit.context.session.value?.activeProfile?.id).toBe(profile.id);
+        expect(visit.wrapper.text()).not.toContain(ownerName);
+        expect(visit.wrapper.text()).not.toContain('You still have a saved commitment');
+    });
+
     it('certifies only fresh restored render admission and keeps a later typed denial retired', async () => {
         const denied: PageEntryOutcomeContract = {kind: 'denied', status: 403,
             messageKey: 'api:errors.FORBIDDEN'};

@@ -20,11 +20,19 @@ import {getPermissionOverviewPages, permissionOverviewScope} from '../../databas
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {withPermissionQueryVariantsOnManager} from '../evaluation/evaluator';
+import {getPermissionPairs} from '../catalogue/catalogue';
+import {isPermissionManagementResponsibility} from '../catalogue/values';
 import {withPermissionActorRead} from '../reading/reading';
 import {presentEntityCard} from '../../lib/presentation/entityCards';
 import {presentOverviewRegion} from '../../overview/presentation';
 
 const overviewTypes: readonly EntityType[] = ['survey', 'activity', 'packing', 'drivers', 'event'];
+
+/** Capture the prepared Access panel's page independently of the ordinary Overview query. */
+function captureAccessPage(page = 1): number {
+    if (!Number.isInteger(page) || page < 1 || page > 1_000_000) throw new APIError('Invalid Access page', {}, 400);
+    return page;
+}
 
 /**
  * Capture and validate the supplied Overview navigation before actor admission can await.
@@ -56,7 +64,7 @@ function captureNavigation(queries: readonly OverviewQuery[]): readonly Overview
 }
 
 /**
- * Prepare independent ordinary and description Overview relations for one host's candidate collections.
+ * Prepare ordinary, description and independent Access Overview relations for one host's candidates.
  * The existing query owner captures that candidate scope once and validates its complete source
  * vocabulary once on the caller's held snapshot. Description adds its own Read prerequisite rather
  * than narrowing ordinary cards. Missing Profile identity throws; failed source evaluation becomes
@@ -67,10 +75,12 @@ async function readRelations(manager: EntityManager, recipient: PermissionRecipi
     if (!recipient.profileId) throw new TypeError('Discovery relations require an admitted Profile');
     const requiredPairs = [{capability: 'resource.read', responsibility: 'use'}] as const;
     const ordinary = {resourceType: type, recipient, context: 'ordinary' as const, requiredPairs};
+    const managementPairs = getPermissionPairs(type).filter(pair => isPermissionManagementResponsibility(pair.responsibility));
 
-    // Both masks inspect the identical complete source scope; their result relations remain independent.
+    // Inspect identical complete sources. A manager may qualify for Access independently of business Read.
     const result = await withPermissionQueryVariantsOnManager(manager, [ordinary,
-        {...ordinary, requiredPairs: [...requiredPairs, {capability: 'description.read', responsibility: 'use'}]}],
+        {...ordinary, requiredPairs: [...requiredPairs, {capability: 'description.read', responsibility: 'use'}]},
+        {...ordinary, context: 'access', requiredPairs: managementPairs, match: 'any'}],
     permissionOverviewScope(manager, recipient.profileId, collections, type),
 
     /**
@@ -80,9 +90,10 @@ async function readRelations(manager: EntityManager, recipient: PermissionRecipi
      * handle, shared mutable mask or collection result is returned from this preparation callback.
      */
     async function retainAuthorizedRelations(queries) {
-        const [read, description] = queries;
+        const [read, description, access] = queries;
         return {read: read!.select(`${read!.alias}.id`, 'id'),
-            description: description!.select(`${description!.alias}.id`, 'id')};
+            description: description!.select(`${description!.alias}.id`, 'id'),
+            access: access!.select(`${access!.alias}.id`, 'id')};
     });
     if (result.status !== 'complete') throw new APIError('Overview permission source unavailable', {}, 503);
     return result.value;
@@ -105,7 +116,8 @@ async function overviewRelations(manager: EntityManager, recipient: PermissionRe
     const event = await readRelations(manager, recipient, collections, 'event');
     return {read: {survey: survey.read, activity: activity.read, packing: packing.read, drivers: drivers.read, event: event.read},
         description: {survey: survey.description, activity: activity.description, packing: packing.description,
-            drivers: drivers.description, event: event.description}};
+            drivers: drivers.description, event: event.description},
+        access: {survey: survey.access, activity: activity.access, packing: packing.access, drivers: drivers.access, event: event.access}};
 }
 
 /**
@@ -136,6 +148,8 @@ function projectOverview(result: OverviewReadResult): PermissionOverviewResult {
     }
 
     return {query: {...result.query}, items: result.items.map(card), ...(result.event ? {event: card(result.event)} : {}),
+        ...(result.accessEntries ? {accessEntries: result.accessEntries} : {}),
+        ...(result.accessPagination ? {accessPagination: result.accessPagination} : {}),
         collectionTotal: result.collectionTotal, hiddenTotal: result.hiddenTotal, regionTotal: result.regionTotal,
         matchingTotal: result.matchingTotal, cardTotal: result.cardTotal, childTotal: result.childTotal,
         types: [...result.types], pageSize: result.pageSize};
@@ -150,6 +164,7 @@ function projectOverview(result: OverviewReadResult): PermissionOverviewResult {
  */
 export function readPermissionOverview(request: PermissionDiscoveryRequest): Promise<PermissionOverviewResult[]> {
     const queries = captureNavigation(request.queries);
+    const accessPage = captureAccessPage(request.accessPage);
     return withPermissionActorRead(request.session,
 
     /**
@@ -159,7 +174,7 @@ export function readPermissionOverview(request: PermissionDiscoveryRequest): Pro
      * private lifecycle/source maps in the returned result.
      */
     async function readOverview(manager, recipient) {
-        const results = await readOverviewPages(manager, recipient, queries);
+        const results = await readOverviewPages(manager, recipient, queries, accessPage);
         return results.map(projectOverview);
     });
 }
@@ -171,7 +186,7 @@ export function readPermissionOverview(request: PermissionDiscoveryRequest): Pro
  * counts, representative grouping and pagination to the DBAL. No source failure becomes absence.
  */
 async function readOverviewPages(manager: EntityManager, recipient: PermissionRecipient,
-    queries: readonly OverviewQuery[]): Promise<OverviewReadResult[]> {
+    queries: readonly OverviewQuery[], accessPage: number): Promise<OverviewReadResult[]> {
 
     // The actor owner already proved current control. Build every SQL authorization predicate before
     // source counts, description search, representative grouping and pagination on this same snapshot.
@@ -179,7 +194,7 @@ async function readOverviewPages(manager: EntityManager, recipient: PermissionRe
     if (!queries.length) return [];
     const collections = [...new Set(queries.map(query => query.collection))];
     const permissions = await overviewRelations(manager, recipient, collections);
-    return getPermissionOverviewPages(manager, recipient.profileId, queries, permissions);
+    return getPermissionOverviewPages(manager, recipient.profileId, queries, permissions, accessPage);
 }
 
 /**
@@ -191,6 +206,7 @@ async function readOverviewPages(manager: EntityManager, recipient: PermissionRe
  */
 export function readPermissionOverviewViews(request: PermissionDiscoveryRequest): Promise<OverviewRegionContract[]> {
     const queries = captureNavigation(request.queries);
+    const accessPage = captureAccessPage(request.accessPage);
     return withPermissionActorRead(request.session,
 
     /**
@@ -200,7 +216,7 @@ export function readPermissionOverviewViews(request: PermissionDiscoveryRequest)
      * or private lifecycle map is copied into the shared Overview response.
      */
     async function readOverviewViews(manager, recipient) {
-        const results = await readOverviewPages(manager, recipient, queries);
+        const results = await readOverviewPages(manager, recipient, queries, accessPage);
         return results.map(read => {
 
             // Separate source visibility from appearance; unreadable parent identity never enters ordinary cards.

@@ -46,6 +46,26 @@ schemas:
       items:
         type: array
         items: {$ref: '#/schemas/OverviewCard'}
+      accessEntries:
+        description: Bounded prepared navigation for qualified permission managers without ordinary Read.
+        type: array
+        maxItems: 24
+        items:
+          type: object
+          additionalProperties: false
+          required: [resource, title]
+          properties:
+            resource: {$ref: './common.yaml#/schemas/NormalizedPermissionResource'}
+            title: {type: string}
+      accessPagination:
+        description: Navigation for the prepared Access list, independent of ordinary card pages and counts.
+        type: object
+        additionalProperties: false
+        required: [page, hasPrevious, hasNext]
+        properties:
+          page: {type: integer, minimum: 1, maximum: 1000000}
+          hasPrevious: {type: boolean}
+          hasNext: {type: boolean}
   OverviewVisibilityInput:
     type: object
     additionalProperties: false

@@ -14,6 +14,7 @@ import type {
     EntityDescriptionBaselineContract,
     ListItemOrderInputContract,
     MutationResultContract,
+    PackingItemViewContract,
     PackingListViewContract,
     PackingMetadataContract,
     PackingItemPatchContract,
@@ -88,6 +89,7 @@ export type ListViewAppearance = Pick<PackingListViewContract, 'headerUrl' | 'he
  */
 export interface ListViewActions<Type extends ListType> {
     capabilities: NonNullable<ListViewFor<Type>['capabilities']>;
+    blockedActions?: PackingListViewContract['blockedActions'];
     orderToken: string;
     items: ReadonlyMap<string, ListItemViewActions<Type>>;
 }
@@ -99,6 +101,7 @@ export interface ListViewActions<Type extends ListType> {
  */
 export interface ListItemViewActions<Type extends ListType> {
     capabilities: NonNullable<ListItemViewFor<Type>['capabilities']>;
+    blockedActions?: PackingItemViewContract['blockedActions'];
     editToken: string;
 
     /** Handles follow the exact visible passenger/assignee row order; source projection never creates them. */

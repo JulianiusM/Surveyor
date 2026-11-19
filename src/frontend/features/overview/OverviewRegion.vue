@@ -1146,6 +1146,23 @@ function page(next: number): void {
                         @expand="expand"
                         @page="page"
                     />
+                    <!-- A prepared Access destination is independently supplied by the host. These entries never open an ordinary card or expose its actions. -->
+                    <ul v-if="openPreparedAccess && displayed.accessEntries?.length" class="list-group list-group-flush">
+                        <li v-for="entry in displayed.accessEntries" :key="entry.resource.resourceType + ':' + entry.resource.resourceId"
+                            class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                            <span>{{ entry.title }}</span>
+                            <ActionButton :disabled="actionsBlocked" @click="openPreparedAccess(entry.resource)">
+                                {{ messages.t('permissions.openAccess') }}
+                            </ActionButton>
+                        </li>
+                    </ul>
+                    <!-- The prepared host reads this separate page without changing ordinary Overview filters or page history. -->
+                    <div v-if="openPreparedAccess && pagePreparedAccess && displayed.accessPagination" class="d-flex gap-2">
+                        <ActionButton v-if="displayed.accessPagination.hasPrevious" :disabled="actionsBlocked"
+                            @click="pagePreparedAccess(displayed.accessPagination.page - 1)">{{ messages.t('overview.previous') }}</ActionButton>
+                        <ActionButton v-if="displayed.accessPagination.hasNext" :disabled="actionsBlocked"
+                            @click="pagePreparedAccess(displayed.accessPagination.page + 1)">{{ messages.t('overview.next') }}</ActionButton>
+                    </div>
                 </template>
             </section>
             <slot />

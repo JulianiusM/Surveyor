@@ -112,9 +112,11 @@ export function createPermissionActivitySlot(planId: string, input: ActivityNewS
 
     /** Validate and create the admitted actor's initial slot and offered roles on this held manager. */
     async function addSlot(manager, context) {
+        const profileId = context.read.recipient.profileId;
+        if (profileId === null) throw new ApiProblem('AUTH_REQUIRED');
         if (!permissionOperationAllowed(context.read, 'items.add')) throw new ApiProblem('FORBIDDEN');
         const draft = await prepareActivitySlotDraft(context.plan, {...fields, date: fields.day}, manager);
-        await activityService.addActivitySlots(context.plan.id, [draft.slot], context.read.recipient.profileId!, manager);
+        await activityService.addActivitySlots(context.plan.id, [draft.slot], profileId, manager);
         if (draft.roleIds.length) await activityService.addActivitySlotRoles(draft.slot.id!, draft.roleIds, manager);
         const result = {changed: true};
         prepare?.(result);

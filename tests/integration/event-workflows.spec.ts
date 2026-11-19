@@ -16,7 +16,7 @@
 
 /**
  * Exercises native Event user stories through real feature/controller operations and TypeORM persistence.
- * The three scenarios cover creation and sparse settings, owner-scoped discovery and actual linked-root
+ * The scenarios cover creation and sparse settings, owner-scoped discovery and actual linked-root
  * queries; registration identity/dietary replacement and chronological discovery; and capacity plus
  * locked deadline-link consumption. Existing child DBAL creators deliberately establish relationship
  * fixtures directly. Legacy owner-as-member admission remains distinct from an actual attendance row.
@@ -25,15 +25,22 @@
  */
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {randomUUID} from 'node:crypto';
 import * as eventController from '../../src/backend/controller/eventController';
+import * as packingController from '../../src/backend/controller/packingController';
 import {
     canBypassDeadlineWithToken, isEventFull, listDeadlineBypassLinks, updateRegistrationDates,
 } from '../../src/backend/modules/event/participation/registration';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
+import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
+import {DEFAULT_PERM} from '../../src/backend/modules/lib/permissions';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {
     createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
@@ -84,12 +91,56 @@ afterAll(
     });
 
 /**
- * Register three native Event stories covering saved creation/settings, attendance and linked-root discovery.
+ * Register native Event stories covering saved creation/settings, attendance, discovery and deletion.
  * The cases reuse distinct prepared owner/participant Profiles but create their own Events and actual child rows.
  * Capacity and deadline-link observations remain separate persisted witnesses; owner-as-member admission does
  * not imply attendance. Setup, draining and datasource closure remain with this file's surrounding hooks.
  */
 describe('event user stories', () => {
+
+    /** A parent owner needs protected Delete for every independently owned cascading tool. */
+    it('checks every linked tool owner before an Event cascade clears any rows or access', withIntegrationDatabaseFixture(async function eventCascadeAuthority() {
+        const eventId = await createIntegrationEvent(owner.id, 'Protected Event cascade');
+        const activityId = randomUUID();
+        const packingId = randomUUID();
+        await activityService.createActivityPlan(activityId, owner.id, 'Owned Activity', '', '2027-06-01', '2027-06-03', eventId);
+        const driversId = await driverService.createDriversList(owner.id, 'Owned Drivers', '', eventId);
+        await packingService.createPackingList(packingId, participant.id, 'Separately owned Packing', '', eventId);
+        const groups = AppDataSource.getRepository(PermissionGroup);
+        const permissionGroups = await groups.save([
+            {id: randomUUID(), resourceType: 'event', resourceId: eventId, policyData: inlinePolicyData('event'), name: 'Event access'},
+            {id: randomUUID(), resourceType: 'activity', resourceId: activityId, policyData: inlinePolicyData('activity'), name: 'Activity access'},
+            {id: randomUUID(), resourceType: 'drivers', resourceId: driversId, policyData: inlinePolicyData('drivers'), name: 'Drivers access'},
+            {id: randomUUID(), resourceType: 'packing', resourceId: packingId, policyData: inlinePolicyData('packing'), name: 'Packing access'},
+        ]);
+        const originalGroups = await Promise.all(permissionGroups.map(group => groups.findOneByOrFail({id: group.id})));
+
+        // The Event owner is even a legacy administrator on the other Profile's Packing list. Only ownership confers protected Delete.
+        const assignments = AppDataSource.getRepository(EntityAdminAssignment);
+        const delegate = await assignments.save({entityType: 'packing', entityId: packingId, profile: {id: owner.id}, perms: DEFAULT_PERM.ADMIN});
+        const organizer = {profile: owner, auth: {user: owner.user!}};
+        await expect(eventController.removeEvent(eventId, organizer)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        expect(await eventService.getEventById(eventId)).not.toBeNull();
+        expect(await activityService.getActivityPlanById(activityId)).toMatchObject({eventId});
+        expect(await driverService.getDriversListById(driversId)).toMatchObject({eventId});
+        const packing = await packingService.getPackingListById(packingId);
+        expect(packing).toMatchObject({eventId, ownerId: participant.id});
+        for (const group of originalGroups) {
+            expect(await groups.findOneByOrFail({id: group.id})).toEqual(group);
+        }
+        expect(await assignments.existsBy({id: delegate.id})).toBe(true);
+
+        // The independent owner can use native Delete. The Event owner can then cascade only through the remaining owned tools.
+        await packingController.deleteEntity(packing!, {profile: participant, auth: {user: participant.user!}});
+        await expect(eventController.removeEvent(eventId, organizer)).resolves.toEqual({changed: true});
+        expect(await eventService.getEventById(eventId)).toBeNull();
+        expect(await activityService.getActivityPlanById(activityId)).toBeNull();
+        expect(await driverService.getDriversListById(driversId)).toBeNull();
+        expect(await packingService.getPackingListById(packingId)).toBeNull();
+        for (const group of originalGroups) {
+            expect(await groups.existsBy({id: group.id})).toBe(false);
+        }
+    }));
 
     /**
      * Create an actual Event and a foreign owner's witness, then require owner-list filtering and saved creation fields.

@@ -6,7 +6,6 @@
  * private reference. The held feature writer and response preparation complete before the existing
  * file owner retires the former image after commit.
  */
-import type {EntityManager} from 'typeorm';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import type {PermissionAuthorityAction, SessionLike} from '../../types/server/PermissionTypes';
 import type {EntityHeaderBaselineContract, MutationResultContract} from '../../types/shared/ApiSchemas';
@@ -14,7 +13,6 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 import type {EntityType} from '../../types/shared/UtilityTypes';
 import {uuidKey} from '../../common/lib/uuid';
 import {ApiProblem} from './api/errors';
-import {requireLockedApiSessionGeneration} from './api/session';
 import {comparisonToken, requireFieldComparison} from './api/transport';
 import * as activity from './database/services/ActivityService';
 import * as drivers from './database/services/DriverService';
@@ -22,8 +20,7 @@ import * as event from './database/services/EventService';
 import {getPreparedRootHeader} from './database/services/EntityLifecycleService';
 import * as packing from './database/services/PackingService';
 import {performImageSwap} from './lib/files/fileCommons';
-import {captureFrontendSessionIdentity} from './lib/identity/frontendSession';
-import {permissionAuthorityReadContext, withPermissionAuthority} from './permissions/management/administration';
+import {permissionAuthorityReadContext, withPermissionOperationAuthority} from './permissions/management/administration';
 import {permissionOperationAllowed} from './permissions/reading/reading';
 
 const writers = {activity: activity.updateHeaderImage, drivers: drivers.updateHeaderImage,
@@ -37,16 +34,10 @@ export function rootHeaderToken(type: EntityType, id: string, header: string | n
 /** Enter the existing Session-first authority transaction and qualify this finite header operation before reading its path. */
 function withHeaderAuthority<Result>(type: keyof typeof writers, id: string, input: ApiSessionAdmissionEvidence,
     action: PermissionAuthorityAction<Result>): Promise<Result> {
-    const evidence = {...input, identity: captureFrontendSessionIdentity(input.identity)};
-    return withPermissionAuthority({resourceType: type, resourceId: id}, evidence.identity, [], async (manager, context) => {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: id}, input, [], async (manager, context) => {
         if (!permissionOperationAllowed(permissionAuthorityReadContext(context), 'resource.header.edit')) throw new ApiProblem('FORBIDDEN');
         return action(manager, context);
-    }, {session: {id: evidence.sessionId, validate: validateSession}});
-
-    /** Validate the captured generation through the configured store after the coordinator takes its existing Session lock. */
-    function validateSession(_stored: unknown, manager: EntityManager): Promise<void> {
-        return requireLockedApiSessionGeneration(manager, evidence);
-    }
+    });
 }
 
 /** Provide a header-only comparison under the same current field authority as the write. */

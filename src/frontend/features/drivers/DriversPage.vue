@@ -14,7 +14,9 @@
 
 import {uuidKey} from '../../../common/lib/uuid';
 import {listCapacityState} from '../../../common/lib/listCapacity';
+import {actorPrerequisiteLabel} from '../../../common/localization/permissionLabels';
 import type {DriversApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, DriversInlineField} from '../../../types/browser/FrontendListTypes';
+import type {EntitySettingsOpening} from '../../../types/browser/FrontendEntityTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useDriversApi} from './api';
@@ -46,7 +48,7 @@ const api = useDriversApi(context);
 const {messages} = context;
 const listId = computed(() => uuidKey(String(route.params.listId)));
 const key = computed(() => driversKeys.detail(context.session.value?.context, listId.value));
-const editorOpen = ref(false);
+const editorOpen = ref<EntitySettingsOpening>(false);
 const editing = ref(0);
 const freshItem = reactive<FrontendListQuickAddValues>({description: '', maxAssignees: 1});
 
@@ -119,6 +121,10 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
         confirmDelete: 'drivers.confirmDeleteItem', deleted: 'drivers.itemDeleted'},
 });
 
+// A still-readable Drivers list can independently withdraw Access while its drawer is open.
+watch(() => data.value?.preparedAccess, allowed => {
+    if (allowed !== true && editorOpen.value === 'prepared-access') editorOpen.value = false;
+}, {flush: 'sync'});
 watch(listId, () => {
 
     // The route guard has accepted leaving this resource. An unknown command belongs to
@@ -216,9 +222,9 @@ const reorder = useListReorder({
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="!!data?.capabilities?.manageSettings"
+            :settings-available="data?.preparedAccess === true || !!data?.capabilities?.manageSettings"
             :settings-disabled="blocked"
-            @settings="editorOpen = true"
+            @settings="editorOpen = data?.preparedAccess === true ? 'prepared-access' : 'legacy'"
         >
             <template #actions><RefreshButton :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
@@ -287,6 +293,7 @@ const reorder = useListReorder({
                                     :token="item.editToken"
                                     :editable="!!item.editToken && !!item.capabilities?.editDescription"
                                     :disabled="blocked"
+                                    :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.editDescription, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                     :label="messages.t('packing.description')"
                                     :save="(value, token) => patch(item, 'description', value, token)"
                                     @editing="editing += $event ? 1 : -1"
@@ -294,6 +301,7 @@ const reorder = useListReorder({
                                 <td class="text-center">
                                     <EntityAssignees :assignees="item.assignees" :removable="!!item.capabilities?.removeAssignments"
                                         :hidden-count="item.hiddenParticipantCount"
+                                        :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.removeAssignments, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                         :disabled="blocked" :pending-assignment-id="command.pending.value && pendingControl?.kind === 'assignment' ? pendingControl.id : null"
                                         :remove-label="messages.t('packing.removeAssignment')" @remove="removeAssignment" />
                                 </td>
@@ -304,6 +312,7 @@ const reorder = useListReorder({
                                     :editable="!!item.editToken && !!item.capabilities?.showCapacityEdit"
                                     :write-admission="!!item.capabilities?.editCapacity"
                                     :disabled="blocked"
+                                    :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.editCapacity, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                     :label="messages.t('packing.capacity')"
                                     numeric
                                     :save="(value, token) => patch(item, 'maxAssignees', value, token)"
@@ -317,16 +326,18 @@ const reorder = useListReorder({
                                     <!-- Matching list controls share method availability;
                                          server admission remains authoritative on command. -->
                                     <EntityAssignmentActions :available="!!data.capabilities?.selfAssign"
+                                        :unavailable-reason="actorPrerequisiteLabel(data.blockedActions?.selfAssign, messages.t)"
                                         :assigned="item.selfAssigned" :full="listCapacityState(item.assignedCount, item.maxAssignees).full" :disabled="blocked"
                                         :pending="command.pending.value && pendingControl?.kind === 'assign' && pendingControl.id === item.id"
                                         :assign-label="messages.t('drivers.take')" :remove-label="messages.t('drivers.remove')"
                                         :full-label="messages.t('packing.full')" @toggle="assign(item)" />
                                     <ActionButton
-                                        v-if="item.capabilities?.removeItem"
+                                        v-if="item.capabilities?.removeItem || item.blockedActions?.removeItem"
                                         class="btn-sm ms-1"
                                         variant="outline-danger"
                                         :pending="command.pending.value && pendingControl?.kind === 'delete' && pendingControl.id === item.id"
                                         :disabled="blocked"
+                                        :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.removeItem, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
                                         :aria-label="messages.t('packing.deleteItem')"
                                         @click="removeItem(item)"
                                         ><i class="bi bi-trash" aria-hidden="true"></i
@@ -338,11 +349,12 @@ const reorder = useListReorder({
                 </template>
             </div>
             <template v-if="data">
-                <template v-if="data.capabilities?.addItem || data.capabilities === undefined && (quickAddDirty || pendingControl?.kind === 'add')">
+                <template v-if="data.capabilities?.addItem || data.blockedActions?.addItem || data.capabilities === undefined && (quickAddDirty || pendingControl?.kind === 'add')">
                     <hr />
                     <EntityQuickAdd v-model:description="freshItem.description" v-model:capacity="freshItem.maxAssignees"
                         :pending="command.pending.value && pendingControl?.kind === 'add'"
-                        :disabled="blocked || !data.capabilities?.addItem" hint-class="text-muted" @submit="addItem">
+                        :disabled="blocked || !data.capabilities?.addItem" :unavailable-reason="actorPrerequisiteLabel(data.blockedActions?.addItem, messages.t)"
+                        hint-class="text-muted" @submit="addItem">
                         <FormField id="quick-title" class="col-md-4" :name="null"
                             :model-value="context.session.value?.activeProfile?.name ?? ''" :label="messages.t('drivers.driver')"
                             :pending="command.pending.value && pendingControl?.kind === 'add'"
@@ -353,10 +365,11 @@ const reorder = useListReorder({
         </div>
     </section>
     <DriversSettings
-        v-if="editorOpen && !denied"
+        v-if="editorOpen && !denied && (editorOpen === 'legacy' || data?.preparedAccess === true)"
         :key="listId"
         :list-id="listId"
         :list-title="data?.title"
+        :prepared-access="editorOpen === 'prepared-access'"
         :metadata-available="!!(data?.capabilities?.editTitle || data?.capabilities?.editDescription)"
         @close="editorOpen = false"
         @saved="refresh"

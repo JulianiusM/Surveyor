@@ -9,7 +9,10 @@ import type {
     EventParticipantsContract,
     EventRegistrationLinkContract,
     EventSettingsContract,
+    NormalizedPermissionChangeReviewContract,
+    NormalizedPermissionParticipantContributionsContract,
     OverviewCardContract,
+    PreparedEventRegistrationLinksContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {TestValueFactory, TestValueCallback, TestVoidCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
 import type {FrontendEventOrganizerWritesPathBody} from '../../src/types/tests/TestFrontendTypes';
@@ -97,6 +100,144 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
 }
 
 describe('Event organizer workflows', () => {
+    /** Read both exact link-list contracts from the canonical URL and fence cached tokens by the admitted host. */
+    it('keeps canonical Event link controls on their exact native or prepared list shape', async () => {
+        const nativeKey = eventKeys.links(session.context, eventId);
+        const preparedKey = [...nativeKey, 'management'];
+        let delivered: unknown = {projection: 'management', items: []};
+        const {wrapper, context, dispose} = await mountFrontendEvent(EventBypassLinks, async request => {
+            expect(request.method).toBe('GET');
+            expect(new URL(request.url).pathname).toBe(`/api/v1/events/${eventId}/links`);
+            return json(delivered);
+        }, {prepared: true, eventId}, undefined, false,
+
+        /** Observe the first actual decoder rejection on this fixture's link family without retry timing. */
+        (context) => context.queryClient.setQueryDefaults(nativeKey, {retry: false}));
+        cleanups.push(dispose);
+        await vi.waitFor(() => expect(context.queryClient.getQueryState(preparedKey)?.status).toBe('success'));
+        await wrapper.get('.accordion-button').trigger('click');
+        expect(wrapper.text()).toContain('No links yet.');
+
+        const terms: PreparedEventRegistrationLinksContract = {projection: 'management', items: [
+            {id: linkId, token: 'visible-active-fixture-link', expiresAt: null, remainingUses: 2, status: 'active'},
+            {id: childId, token: null, expiresAt: null, remainingUses: 1, status: 'revoked'},
+        ]};
+        delivered = terms;
+        await context.queryClient.refetchQueries({queryKey: preparedKey, exact: true});
+        await flushPromises();
+        expect(wrapper.text()).toContain('Remaining uses');
+        expect(wrapper.get(`[data-link-id="${linkId}"] code`).text()).toBe('visible-active-fixture-link');
+        expect(wrapper.find(`[data-link-id="${childId}"] code`).exists()).toBe(false);
+        expect(button(wrapper.get(`[data-link-id="${childId}"]`), 'Copy').attributes()).toHaveProperty('disabled');
+
+        delivered = {...terms, items: [{...terms.items[0], profileId: childId}]};
+        await context.queryClient.refetchQueries({queryKey: preparedKey, exact: true});
+        expect(context.queryClient.getQueryState(preparedKey)?.status).toBe('error');
+
+        // An empty prepared envelope is valid only in prepared mode and cannot renew the legacy query.
+        delivered = {projection: 'management', items: []};
+        await wrapper.setProps({prepared: false});
+        await vi.waitFor(() => expect(context.queryClient.getQueryState(nativeKey)?.status).toBe('error'));
+        expect(wrapper.text()).not.toContain('visible-active-fixture-link');
+        delivered = {items: []};
+        await context.queryClient.refetchQueries({queryKey: nativeKey, exact: true});
+        await vi.waitFor(() => expect(wrapper.text()).toContain('No links yet.'));
+    });
+
+    /** Current organizer controls consume the selected baseline and one explicitly accepted review. */
+    it('uses prepared date and removal receipts instead of legacy organizer attendance mutations', async () => {
+        const dateRoot = `/api/v1/events/${eventId}/registrations/${participant.id}/dates`;
+        const reviewRoot = `/api/v1/events/${eventId}/registration/review`;
+        const dateToken = '"edit-ZGF0ZXM"';
+        const review: NormalizedPermissionChangeReviewContract = {reviewToken: '"edit-cmV2aWV3"', prospectiveGroupIds: [],
+            status: 'review', disclosure: 'limited', accessChanges: [], contributions: [], warnings: ['registration-removal-finance']};
+        const dateWrites: FrontendEventOrganizerWritesPathBody[] = [];
+        const removals: FrontendEventOrganizerWritesPathBody[] = [];
+        const {wrapper} = await mounted(EventParticipants, async request => {
+            const path = new URL(request.url).pathname;
+            if (path === dateRoot) {
+                const changed = request.method === 'PATCH';
+                if (changed) {
+                    expect(request.headers.get('If-Match')).toBe(dateToken);
+                    dateWrites.push({path, body: await request.json()});
+                }
+                const response = json({registrationId: Number(participant.id), editToken: dateToken,
+                    values: {arrivalDate: changed ? '2027-06-01' : '2027-06-02', departureDate: '2027-06-03'}});
+                response.headers.set('ETag', dateToken);
+                return response;
+            }
+            if (path === reviewRoot && request.method === 'POST') {
+                expect(await request.json()).toEqual({kind: 'remove', registrationId: participant.id});
+                return json(review);
+            }
+            if (path === reviewRoot && request.method === 'PATCH') {
+                removals.push({path, body: await request.json()});
+                return json({changed: true});
+            }
+            expect(request.method).toBe('GET');
+            return json(roster);
+        }, {startDate: '2027-06-01', endDate: '2027-06-03',
+            registrationManagement: {editAcceptedDates: true, removeRegistration: true}});
+
+        await wrapper.get('.accordion-button').trigger('click');
+        await button(wrapper, 'Edit dates').trigger('click');
+        await flushPromises();
+        const arrival = document.querySelector<HTMLInputElement>('[role="dialog"] [name="arrivalDate"]')!;
+        expect(arrival.value).toBe('2027-06-02');
+        arrival.value = '2027-06-01';
+        arrival.dispatchEvent(new Event('input', {bubbles: true}));
+        document.querySelector<HTMLFormElement>('[role="dialog"] form')!
+            .dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await flushPromises();
+        expect(dateWrites).toEqual([{path: dateRoot, body: {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}}]);
+
+        // Participant-directory admission survives while the separate Attendance Read and date editor retire.
+        await button(wrapper, 'Edit dates').trigger('click');
+        await flushPromises();
+        const reopened = document.querySelector<HTMLInputElement>('[role="dialog"] [name="arrivalDate"]')!;
+        expect(reopened.value).toBe('2027-06-02');
+        await wrapper.setProps({registrationManagement: {editAcceptedDates: false, removeRegistration: true}});
+        expect(reopened.isConnected).toBe(false);
+        expect(document.querySelector('[role="dialog"] [name="arrivalDate"]')).toBeNull();
+        expect(document.querySelector('[role="dialog"] [name="departureDate"]')).toBeNull();
+        expect(wrapper.text()).toContain(participant.name);
+
+        await button(wrapper, 'Delete').trigger('click');
+        await flushPromises();
+        expect(removals).toHaveLength(0);
+        expect(document.querySelector('[data-permission-consequence-review]')?.textContent).toContain('associated finance records');
+        document.querySelector<HTMLButtonElement>('[data-event-registration-confirm]')!.click();
+        await flushPromises();
+        expect(removals).toEqual([{path: reviewRoot, body: {command: {kind: 'remove', registrationId: participant.id},
+            acknowledgement: {reviewToken: review.reviewToken, prospectiveGroupIds: []}}}]);
+    });
+
+    /** One currently admitted row opens the prepared inspection and retires it when the row disappears. */
+    it('opens a single participant contribution read and retires it with the selected roster row', async () => {
+        const result: NormalizedPermissionParticipantContributionsContract = {scope: 'event-participant', coverage: 'limited',
+            records: [{context: {title: 'Visible roster commitment', ownerName: null, mayOpen: false},
+                content: {kind: 'packing-assignment', item: {itemTitle: 'Visible packing work', itemDescription: null}}}]};
+        let current = roster;
+        const read = vi.fn().mockResolvedValue(result);
+        const {wrapper, context} = await mounted(EventParticipants, async () => json(current),
+            {startDate: '2027-06-01', endDate: '2027-06-03',
+                contributionInspection: {read, openUrl: () => '/not-admitted'}});
+        expect(read).not.toHaveBeenCalled();
+        await wrapper.get('.accordion-button').trigger('click');
+        await wrapper.get('[data-permission-participant-contributions]').trigger('click');
+        await flushPromises();
+        expect(read).toHaveBeenCalledExactlyOnceWith(eventId, participant.id,
+            expect.objectContaining({context: session.context}), expect.any(AbortSignal));
+        const panel = document.querySelector('[data-permission-contribution-panel]')!;
+        expect(panel.textContent).toContain('Visible packing work');
+        expect(panel.textContent).toContain('only the contribution details');
+        expect(panel.querySelector('a[href="/not-admitted"]')).toBeNull();
+        current = {...roster, participants: []};
+        await context.queryClient.refetchQueries({queryKey: eventKeys.participants(session.context, eventId)});
+        await flushPromises();
+        expect(document.querySelector('[data-permission-contribution-panel]')).toBeNull();
+    });
+
     it.each([true, false])('shows the localized shared settings export only with its admitted capability (%s)', async exportAllowed => {
         const settings: EventSettingsContract = {id: eventId, title: 'Limited Event', settingsToken: 'settings-export-fixture',
             headerUrl: null, headerVersion: null, editableFields: [], access: null,

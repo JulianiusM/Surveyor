@@ -13,8 +13,8 @@ import {resolve} from 'node:path';
 import {renderFile} from 'pug';
 import {describe, expect, it} from 'vitest';
 import type {ContentTable} from 'pdfmake/interfaces';
-import type {EventDietaryExportData} from '../../src/types/server/EventTypes';
-import type {PermissionActivityContent, PermissionEventInformation} from '../../src/types/server/PermissionTypes';
+import type {EventDietaryExportData, PermissionEventPdfSource} from '../../src/types/server/EventTypes';
+import type {PermissionActivityContent} from '../../src/types/server/PermissionTypes';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {
     buildParticipantsPdfDefinition, buildPermissionParticipantsPdfDefinition,
@@ -30,8 +30,8 @@ import {civilDateWindow} from '../../src/common/lib/civilDate';
 describe('permission-filtered actual export presentation', () => {
 
     /**
-     * Supply an admitted name-only Event roster with hidden-person count and independent private identity/token sentinels.
-     * Require the exact name-only table, hidden count and absence of denied families, then a mixed roster must leave unavailable cells blank rather than invent values.
+     * Supply an admitted name-only Event roster and independent private identity/token sentinels.
+     * Require the exact name-only table and absence of denied families, then a mixed roster must leave unavailable cells blank.
      * The separate legacy control retains its five-column empty table and established caller-owned Total update; no PDF bytes or permission decision are produced.
      */
     it('omits denied Event PDF columns and summaries while preserving the legacy full renderer', () => {
@@ -39,9 +39,9 @@ describe('permission-filtered actual export presentation', () => {
         // Prepare an admitted name-only roster with private sentinels which the actual document projection must discard.
         const profileId = '22222222-2222-4222-8222-222222222222';
         const participant = {profileId, registrationId: 17, name: 'Permitted participant', privateToken: 'never-export-this-token'};
-        const information: PermissionEventInformation = {
+        const information: PermissionEventPdfSource = {
             resource: {resourceType: 'event', resourceId: '11111111-1111-4111-8111-111111111111'},
-            title: 'Permitted Event', participants: {rows: [participant], hiddenCount: 2},
+            title: 'Permitted Event', participants: {rows: [participant]}, participantCoverageComplete: false,
         };
 
         // Inspect the actual restricted table before separately scanning its full definition for withheld data.
@@ -51,9 +51,9 @@ describe('permission-filtered actual export presentation', () => {
         expect(table.table.body[0]).toEqual([expect.objectContaining({text: 'Name'})]);
         expect(table.table.body[1]).toEqual([expect.objectContaining({text: participant.name})]);
 
-        // Compare the explicit hidden-person notice and absence of private fields, denied families and invented empty markers.
+        // Export a limited permitted roster without a hidden-person count or an assertion that nobody is registered.
         const serialized = JSON.stringify(definition);
-        expect(serialized).toContain("+2 participants you don't have the permission to view");
+        expect(serialized).not.toContain("participants you don't have the permission to view");
         for (const withheld of ['Email', 'Dates', 'Dietary', 'Information', 'Dietary totals', 'Event info',
             'No registrations yet.', '—', profileId, 'registrationId', participant.privateToken]) {
             expect(serialized).not.toContain(withheld);
@@ -65,7 +65,7 @@ describe('permission-filtered actual export presentation', () => {
             endDate: '2027-06-03', location: 'Permitted location', timezone: 'UTC',
             participants: {rows: [{...participant, attendance: {arrivalDate: '2027-06-01', departureDate: '2027-06-02'},
                 dietaryChoices: []}, {profileId: '33333333-3333-4333-8333-333333333333', registrationId: 18,
-                name: 'Other visible participant'}], hiddenCount: 0}});
+                name: 'Other visible participant'}]}});
         const mixedTable = (mixed.content as unknown[]).find(content => content !== null && typeof content === 'object'
             && 'table' in content) as ContentTable;
 

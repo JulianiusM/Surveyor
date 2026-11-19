@@ -30,7 +30,7 @@ import {
 } from '../../src/backend/modules/database/services/EntityAdminService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {createPermissionGroup, writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import {readPermissionGroupEdit, readPermissionPolicyEdit} from '../../src/backend/modules/permissions/management/administration';
+import {readPermissionGroupEdit, readPermissionPolicyEdit} from '../../src/backend/modules/permissions/delivery/access';
 import {savePermissionAdministration} from '../../src/backend/modules/permissions/management/commands';
 import {
     changePermissionAssociation, readPermissionAssociation, readPermissionInheritance, replacePermissionInheritance,
@@ -163,7 +163,8 @@ describe('guarded normalized permission administration', () => {
                 createPermissionGroup(transaction, resource, 'Unrelated nonmember Group'));
             const event = await getRootRepository(AppDataSource.manager, 'event').save({id: randomUUID(), owner: {id: manager.id},
                 title: 'Actual destination', startDate: '2027-06-01', endDate: '2027-06-03'});
-            const fullAccess = vi.spyOn(entityAdminService, 'readCurrentPermissionAccess');
+            const lockedAccess = vi.spyOn(entityAdminService, 'readCurrentPermissionAccess');
+            const snapshotAccess = vi.spyOn(entityAdminService, 'readPermissionAccessOnManager');
             try {
 
                 // Real metadata, item and self-assignment writers use no full canonical corpus under a valid unused Group.
@@ -191,7 +192,8 @@ describe('guarded normalized permission administration', () => {
                     {eventId: event.id, expectedEventId: null, editToken: association.editToken}, session);
                 const inherited = await readPermissionInheritance(resource, session);
                 expect(await replacePermissionInheritance(resource, {optionalPairs: [], editToken: inherited.editToken}, session)).toEqual({changed: false});
-                expect(fullAccess).not.toHaveBeenCalled();
+                expect(lockedAccess).not.toHaveBeenCalled();
+                expect(snapshotAccess).not.toHaveBeenCalled();
 
                 // A defensive corrupt-canonical witness cannot add an unrelated prerequisite to otherwise valid operations.
                 await AppDataSource.getRepository(PermissionGroup).update(group.id, {policyData: {canonical: {version: 1,
@@ -199,9 +201,11 @@ describe('guarded normalized permission administration', () => {
                 expect((await readPermissionListMetadata(type, root.id, session)).values.title).toBe('Saved without unrelated inspection');
                 expect(await copyManagedPermissionLink({...input, linkId: link.id})).toMatch(/^[0-9a-f]{64}$/);
                 expect((await readPermissionAssociation(resource, session)).connection.event?.id).toBe(event.id);
-                expect(fullAccess).not.toHaveBeenCalled();
+                expect(lockedAccess).not.toHaveBeenCalled();
+                expect(snapshotAccess).not.toHaveBeenCalled();
                 await expect(readPermissionPolicyEdit(resource, {kind: 'audience', audience: 'profile'}, session)).rejects.toMatchObject({status: 503});
-                expect(fullAccess).toHaveBeenCalledOnce();
+                expect(snapshotAccess).toHaveBeenCalledOnce();
+                expect(lockedAccess).not.toHaveBeenCalled();
 
                 // Applicable malformed compiled authority still refuses the whole ordinary write; no canonical fallback is installed.
                 const baseline = await readPermissionListMetadata(type, root.id, session);
@@ -211,7 +215,8 @@ describe('guarded normalized permission administration', () => {
                     .rejects.toMatchObject({status: 503});
                 expect((await getRootRepository(AppDataSource.manager, type).findOneByOrFail({id: root.id})).title).toBe('Saved without unrelated inspection');
             } finally {
-                fullAccess.mockRestore();
+                snapshotAccess.mockRestore();
+                lockedAccess.mockRestore();
             }
         })());
 

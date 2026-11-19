@@ -74,7 +74,8 @@ watch(
  * focus merely because an old DOM input or lexical draft remains mounted.
  */
 function isEditorAvailable(): boolean {
-    return editing.value && !!props.token && props.editable && props.writeAdmission && !props.disabled && context.hydrated.value;
+    return editing.value && !!props.token && props.editable && props.writeAdmission
+        && !props.disabled && !props.unavailableReason && context.hydrated.value;
 }
 
 /**
@@ -85,7 +86,7 @@ function isEditorAvailable(): boolean {
  * creates neither a dirty normalization command nor a replacement-first-character interaction.
  */
 async function begin(source?: Event): Promise<void> {
-    if (!props.token || !props.editable || props.disabled || editing.value) return;
+    if (!props.token || !props.editable || props.disabled || props.unavailableReason || editing.value) return;
     if (!props.writeAdmission) {
         emit('denied', source);
         return;
@@ -124,7 +125,7 @@ function cancel(): void {
  * permission inference, and a retained readable draft still needs current write/field admission to commit.
  */
 function review(): void {
-    if (!props.token) return;
+    if (!props.token || props.unavailableReason) return;
     token.value = props.token;
     original.value = String(props.value ?? '');
 
@@ -157,7 +158,8 @@ function commitOnEnter(event: KeyboardEvent): Promise<void> | void {
  * false or a thrown failure retains the input/draft, with finally releasing pending and no automatic replay.
  */
 async function commit(source?: Event): Promise<void> {
-    if (!props.token || !editing.value || !props.editable || props.disabled || pending.value || remoteChanged.value) return;
+    if (!props.token || !editing.value || !props.editable || props.disabled || props.unavailableReason
+        || pending.value || remoteChanged.value) return;
     if (!dirty.value) {
         cancel();
         return;
@@ -198,16 +200,16 @@ defineExpose({begin});
 
 <template>
     <component :is="tag ?? 'td'"
-        :data-edit="editable ? label : undefined"
+        :data-edit="editable && !unavailableReason ? label : undefined"
         @dblclick="begin"
         @keydown.enter.self.prevent="begin"
-        :tabindex="editable ? 0 : undefined"
-        :aria-label="editable ? label : undefined"
+        :tabindex="editable && !unavailableReason ? 0 : undefined"
+        :aria-label="editable && !unavailableReason ? label : undefined"
     >
         <template v-if="editing">
             <textarea v-if="multiline" ref="input" :value="local"
                 class="form-control form-control-sm text-bg-dark" :aria-label="label"
-                :disabled="pending || disabled || !editable || !props.token" :required="required" :maxlength="maxLength"
+                :disabled="pending || disabled || !!unavailableReason || !editable || !props.token" :required="required" :maxlength="maxLength"
                 :rows="rows ?? 5" :placeholder="placeholder" @input="local = ($event.target as HTMLTextAreaElement).value"
                 @blur="commit" @keydown.ctrl.enter="commitOnEnter" @keydown.esc.prevent="cancel"></textarea>
             <input v-else
@@ -216,7 +218,7 @@ defineExpose({begin});
                 class="form-control form-control-sm text-bg-dark"
                 :type="numeric ? 'number' : 'text'"
                 :aria-label="label"
-                :disabled="pending || disabled || !editable || !props.token"
+                :disabled="pending || disabled || !!unavailableReason || !editable || !props.token"
                 :required="required"
                 :maxlength="maxLength"
                 @input="local = ($event.target as HTMLInputElement).value"
@@ -231,7 +233,7 @@ defineExpose({begin});
                 <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
                 {{ messages.t('common.pending') }}
             </span>
-            <ActionButton v-if="!editable && !remoteChanged"
+            <ActionButton v-if="(!editable || unavailableReason) && !remoteChanged"
                 class="btn-sm mt-1" variant="outline-secondary" :disabled="pending || disabled" @click="cancel">
                 {{ messages.t('common.cancel') }}
             </ActionButton>
@@ -239,7 +241,7 @@ defineExpose({begin});
                 {{ messages.t('draft.readConflict') }}
                 <div>{{ messages.t('draft.conflictValue', {value: String(value ?? '')}) }}</div>
                 <ActionButton
-                    v-if="props.token"
+                    v-if="props.token && !unavailableReason"
                     class="btn-sm"
                     variant="outline-warning"
                     @mousedown.prevent
@@ -252,6 +254,11 @@ defineExpose({begin});
                 </ActionButton>
             </div>
         </template>
-        <slot v-else>{{ value }}</slot>
+        <template v-else>
+            <slot>{{ value }}</slot>
+            <ActionButton v-if="unavailableReason" class="btn-sm ms-1" variant="outline-secondary"
+                :aria-label="messages.t('common.editField', {field: label})" :unavailable-reason="unavailableReason"
+                ><i class="bi bi-pencil" aria-hidden="true"></i></ActionButton>
+        </template>
     </component>
 </template>

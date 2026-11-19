@@ -318,8 +318,9 @@ the subject's entitlement. Independently controlled root descriptions/shared tex
 descriptions, counterparts and saved dietary/financial fields follow their approved finite scopes. Proof links
 retain the source guard. Do not introduce a historical snapshot of removed assignments or private contact data.
 
-Access-changing policy/group/link/association and Profile-transfer consumers require complete internal consequence
-assessment with a permitted actor-facing projection. Remaining commitments warn without vetoing an otherwise valid
+General-audience policy edits explain possible effects without per-Profile discovery. Direct Personal changes assess
+the actual edited Profiles; group, link, association and Profile-transfer operations retain their applicable assessment
+and actor-facing projection. Remaining commitments warn without vetoing an otherwise valid
 initiating change. Separately confirmed source actions commit separately, use existing guarded routes and retain
 their results if the later draft is cancelled. Recheck current authority/material consequences before the initiating
 commit. Neither a filtered review nor warning acknowledgement supplies hidden identity disclosure, mutation,
@@ -344,8 +345,9 @@ themselves; current code likewise cannot override approved target decisions.
 | Existing retained document output authorization | [retained-output authorization](../../tests/integration/retained-output-authorization.spec.ts): real account/guest identity hydration, persisted Session without hydrated relation writes, Activity/Event/finance export audience grants, current revocation and PDF/HTML delivery. Preserve this current protection; the test does not establish the new shared surviving-contribution feature. |
 
 P0 completes operation classification and a current-source adoption map. D1's new-association initializer now
-implements the finite shared selection separately from mandatory connection inputs. D2 conversion, RF01 conditions
-and actual legacy item-policy representability remain later implementation/evidence work. P0 does not claim active
+implements the finite shared selection separately from mandatory connection inputs. Committed Personal-change email
+and ordinary denial guidance use their existing access and entry owners. D2 conversion and actual legacy item-policy
+representability remain later implementation/evidence work. P0 does not claim active
 target callers exist.
 All later conversion uses the normal settings-aware TypeORM process, explicit migration SQL/shared guards and
 disposable historical-schema evidence. Preserve original stored policy evidence and business/identity/file records;

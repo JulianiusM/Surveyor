@@ -31,7 +31,7 @@ import type {FrontendRequestScope, FrontendMetadataSnapshot, FrontendEventPicker
 import type {useCommand} from '../../frontend/composables/commands/command';
 import type {FrontendListCreationSource, FrontendListCreationCopy} from './FrontendListTypes';
 import type {Component} from 'vue';
-import type {PermissionAccessEditorProps} from './FrontendPermissionTypes';
+import type {PermissionAccessEditorProps, PreparedAccessResourceType} from './FrontendPermissionTypes';
 
 
 /**
@@ -206,7 +206,7 @@ export type EntitySettingsProjection = Pick<ListSettingsContract,
  * does not acquire them merely by satisfying the shared presentation interface.
  */
 export type EntitySettingsCapabilities = Pick<ListSettingsContract['capabilities'],
-    'editHeader' | 'managePermissions' | 'duplicate' | 'remove' | 'archive' | 'restore' | 'manageArchive'>
+    'editHeader' | 'managePermissions' | 'duplicate' | 'duplicateRequiresAccount' | 'remove' | 'archive' | 'restore' | 'manageArchive'>
     & Partial<Pick<ActivitySettingsContract['capabilities'], 'linkEvent' | 'manageAutomation' | 'export'>>;
 
 /**
@@ -272,6 +272,10 @@ export interface EntityAutomationLabels extends EntityAutomationMessages {
 export interface EntitySettingsDialogProps {
     /** An explicitly prepared normalized caller supplies real source adapters; default legacy callers retain their existing panel. */
     normalizedAccess?: Omit<PermissionAccessEditorProps, 'command' | 'blocked'>;
+    /** An ordinary prepared host opens only the guarded Access projection under this resource kind. */
+    preparedAccess?: PreparedAccessResourceType;
+    /** A prepared Event may open its independently admitted existing metadata editor without legacy Settings. */
+    preparedSettings?: boolean;
     resourceId: string;
     resourceTitle?: string;
     metadataAvailable?: boolean;
@@ -296,6 +300,9 @@ export interface EntitySettingsDialogProps {
     linkedEventArchiveHint?: string;
     exportLink?: {url: string; label: string};
 }
+
+/** Pin the transport family selected when an ordinary page opens its Settings drawer. */
+export type EntitySettingsOpening = 'legacy' | 'prepared-access' | false;
 
 /**
  * Return local Event selection, explicit saved-data review and Save intent with its initiating Event to the Settings owner.
@@ -771,6 +778,8 @@ export interface EntityLifecycleActionsProps {
     canRestore: boolean;
     canDuplicate: boolean;
     canRemove: boolean;
+    duplicateUnavailableReason?: string;
+    removeUnavailableReason?: string;
     duplicateTo: string;
     disabled: boolean;
 

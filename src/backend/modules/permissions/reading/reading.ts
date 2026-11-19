@@ -8,14 +8,18 @@
  */
 
 import type {EntityManager} from 'typeorm';
-import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {ApiActor, ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {PageEntryOutcomeContract} from '../../../../types/shared/ApiSchemas';
 import type {
     CapturedPermissionReader,
     CapturedPermissionResourceRead,
     PermissionActorReadAction,
+    PermissionActorSessionRead,
+    PermissionOperationBlock,
     PermissionReadContext,
     PermissionResourceReadAction,
     PermissionResourceReadRequest,
+    PermissionResourceReadSession,
     SessionLike,
     PermissionPair,
     PermissionRecipient,
@@ -24,21 +28,22 @@ import type {
 import type {PermissionCapabilityId} from '../../../../types/server/PermissionTypes';
 
 import {APIError} from '../../lib/errors';
-import {requireCurrentApiSession} from '../../api/session';
+import {requireCurrentApiSession, requireSnapshotApiSession} from '../../api/session';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
 import {archiveKey} from '../../archive/policy';
 import {getArchiveSnapshot, getPreparedRootHeader} from '../../database/services/EntityLifecycleService';
 import {RootIdentityScopeError} from '../../database/errors';
-import {getProfileReferences} from '../../database/services/UserService';
+import {getProfileReferences, getProfilesByIds, hasProfileResourceCommitment} from '../../database/services/UserService';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
 import {PermissionStorageScopeError} from '../../database/errors';
 import {PermissionReadAdmissionError} from '../../database/errors';
 import {withPermissionReadSnapshot} from '../../database/services/permissionReads/reading';
 import {
-    assertPermissionAdministrationControl, capturePermissionAdministrationSession,
+    assertPermissionAdministrationControl, capturePermissionAdministrationSession, capturePermissionOperationActor,
     permissionAdministrationRecipient,
 } from '../management/administration';
 import {getPermissionOperation, getPermissionPairs} from '../catalogue/catalogue';
+import {isPermissionManagementResponsibility} from '../catalogue/values';
 import {getPreparedPermissionsOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {sameUuid} from '../../../../common/lib/uuid';
@@ -47,14 +52,34 @@ import {samePermissionPair} from '../evaluation/resolution';
 const ordinaryRead: PermissionPair = Object.freeze({capability: 'resource.read', responsibility: 'use'});
 
 /**
+ * Select the permission identity of a transport-admitted ordinary reader. An account without a
+ * selected Profile has no Profile, Guest, Full-account, group or participation grants. Identified
+ * requests keep their actual Profile and its applicable decisions through snapshot admission.
+ */
+export function ordinaryPermissionSession(actor: ApiActor): SessionLike;
+export function ordinaryPermissionSession(actor: ApiActor, admission: ApiSessionAdmissionEvidence): PermissionResourceReadSession;
+export function ordinaryPermissionSession(actor: ApiActor, admission?: ApiSessionAdmissionEvidence): PermissionResourceReadSession {
+    return actor.profile ? admission ?? actor : {};
+}
+
+/**
  * Detach the requested resource and reader identities before a snapshot admission can wait.
  * Normalize the exact resource reference and freeze it together with captured actor/recipient scalars.
  * Structural capture throws on invalid identities; it neither proves current Profile control nor grants
  * resource access, both of which must be checked again on the admitted snapshot.
  */
-function captureResourceRead(request: PermissionResourceReadRequest): CapturedPermissionResourceRead {
+function captureResourceRead(request: PermissionResourceReadRequest, admission?: ApiSessionAdmissionEvidence): CapturedPermissionResourceRead {
     const resource = Object.freeze(normalizePermissionResource(request.resource));
-    return Object.freeze({resource, ...captureReader(request.session)});
+    const transported = 'sessionId' in request.session;
+    const session = transported ? request.session.identity : request.session;
+    const original = transported ? request.session : admission;
+
+    // Recheck only an identified permission reader. Profile-less transport still uses Everyone without a Session query.
+    if (session.profile && original) {
+        const identity = captureFrontendSessionIdentity(original.identity);
+        return Object.freeze({resource, ...captureReader(identity), admission: {...original, identity}});
+    }
+    return Object.freeze({resource, ...captureReader(transported ? {} : session)});
 }
 
 /**
@@ -85,22 +110,36 @@ export function permissionReadAllows(context: PermissionReadContext, pair: Permi
     return context.allowedPairs.some(allowed => samePermissionPair(allowed, pair));
 }
 
-/**
- * Apply an identified ordinary host operation's Use, declared Reads and saved-relationship prerequisite.
- * Consume complete admitted pairs without resolving another source or imposing business Reads on
- * management. The caller supplies actual saved ownership where the catalogue requires it; an absent
- * operation binding cannot borrow another host's action or authorize an anonymous contribution.
- */
-export function permissionOperationAllowed(context: PermissionReadContext, capability: PermissionCapabilityId, owned = false): boolean {
-    const operation = getPermissionOperation(context.resource.resourceType, capability);
-    if (!context.recipient.profileId || !operation?.contexts.includes('ordinary')
-        || operation.requiredRelationship && !owned) return false;
+/** Advertise the prepared Settings entrance from the current controlled Profile's admitted management pairs. */
+export function preparedAccessSettingsHint(context: PermissionReadContext) {
+    return context.recipient.profileId && context.allowedPairs.some(pair => isPermissionManagementResponsibility(pair.responsibility))
+        ? {preparedAccess: true as const} : {};
+}
 
-    // Host prerequisites remain authored once in the catalogue, separately from the action's effective Use.
-    return permissionReadAllows(context, {capability, responsibility: 'use'})
+/**
+ * Check the exact ordinary Use and additional Reads declared for this host operation.
+ * A grant can exist even when a concrete command needs an actor or saved relationship.
+ */
+export function permissionOperationGranted(context: PermissionReadContext, capability: PermissionCapabilityId): boolean {
+    const operation = getPermissionOperation(context.resource.resourceType, capability);
+    return !!operation?.contexts.includes('ordinary') && permissionReadAllows(context, {capability, responsibility: 'use'})
         && operation.requiredReads.filter(requirement => requirement.context === 'ordinary')
             .every(requirement => requirement.capabilities.every(read =>
                 permissionReadAllows(context, {capability: read, responsibility: 'use'})));
+}
+
+/** Classify what the already granted command needs, using the caller's saved ownership comparison. */
+export function permissionOperationBlockedReason(context: PermissionReadContext, capability: PermissionCapabilityId,
+    owned = false): PermissionOperationBlock | undefined {
+    const operation = getPermissionOperation(context.resource.resourceType, capability);
+    if (operation?.requiredActor === 'fullAccount' && context.recipient.accountKind !== 'fullAccount') return 'fullAccount';
+    if (operation?.requiredActor === 'profile' && context.recipient.profileId === null) return 'profile';
+    if (operation?.requiredRelationship && !owned) return 'relationship';
+}
+
+/** Authorize an ordinary command only after both its grant and its declared prerequisites are satisfied. */
+export function permissionOperationAllowed(context: PermissionReadContext, capability: PermissionCapabilityId, owned = false): boolean {
+    return permissionOperationGranted(context, capability) && !permissionOperationBlockedReason(context, capability, owned);
 }
 
 /**
@@ -111,12 +150,18 @@ export function permissionOperationAllowed(context: PermissionReadContext, capab
  */
 async function readContext(manager: EntityManager, captured: CapturedPermissionResourceRead): Promise<PermissionReadContext> {
     try {
-        await assertReaderControl(manager, captured);
+        await assertResourceReader(manager, captured);
         return await readPermissionSourceContext(manager, captured.resource, captured.recipient);
     } catch (error) {
         if (error instanceof APIError) throw error;
         throw new APIError('Resource read source unavailable', {}, 503, {cause: error});
     }
+}
+
+/** Establish the original Profile Session as the first consistent read before checking current Profile control. */
+async function assertResourceReader(manager: EntityManager, captured: CapturedPermissionResourceRead): Promise<void> {
+    if (captured.admission) await requireSnapshotApiSession(manager, captured.admission);
+    await assertReaderControl(manager, captured);
 }
 
 /**
@@ -143,11 +188,25 @@ async function assertReaderControl(manager: EntityManager, captured: CapturedPer
  * known snapshot/source infrastructure failures are translated through the shared unavailable boundary.
  */
 export function withPermissionActorRead<Result>(session: SessionLike | ApiSessionAdmissionEvidence,
-    action: PermissionActorReadAction<Result>): Promise<Result> {
+    action: PermissionActorReadAction<Result>, sessionRead: PermissionActorSessionRead = 'locked'): Promise<Result> {
+    return withCapturedPermissionActorRead(session, action, sessionRead, false);
+}
+
+/** Admit a command reader without a selected Profile under Everyone, retaining the original transport generation. */
+export function withPermissionOperationActorRead<Result>(admission: ApiSessionAdmissionEvidence,
+    action: PermissionActorReadAction<Result>, sessionRead: PermissionActorSessionRead = 'snapshot'): Promise<Result> {
+    return withCapturedPermissionActorRead(admission, action, sessionRead, true);
+}
+
+function withCapturedPermissionActorRead<Result>(session: SessionLike | ApiSessionAdmissionEvidence,
+    action: PermissionActorReadAction<Result>, sessionRead: PermissionActorSessionRead, allowProfileless: boolean): Promise<Result> {
     return withPermissionReadSnapshot(async (manager, {reader, admission}) => {
 
         // Check the original generation before a consistent Profile read pins the snapshot.
-        if (admission) await requireCurrentApiSession(manager, admission);
+        if (admission) {
+            if (sessionRead === 'snapshot') await requireSnapshotApiSession(manager, admission);
+            else await requireCurrentApiSession(manager, admission);
+        }
 
         // Discovery has no single containing resource; current Profile control still precedes every query callback.
         try { await assertReaderControl(manager, reader); }
@@ -155,11 +214,14 @@ export function withPermissionActorRead<Result>(session: SessionLike | ApiSessio
             if (error instanceof APIError) throw error;
             throw new APIError('Resource read source unavailable', {}, 503, {cause: error});
         }
-        return action(manager, reader.recipient);
+        return action(manager, reader.recipient, reader.session);
     }, () => {
+
+        // Preserve the request's captured identity through queueing without accepting a later Session mutation.
         if ('sessionId' in session) {
             const admission = {...session, identity: captureFrontendSessionIdentity(session.identity)};
-            return {reader: captureReader(admission.identity), admission};
+            const reader = allowProfileless ? capturePermissionOperationActor(admission) : captureReader(admission.identity);
+            return {reader, admission};
         }
         return {reader: captureReader(session), admission: undefined};
     }).catch(resourceReadFailure);
@@ -173,6 +235,14 @@ export function withPermissionActorRead<Result>(session: SessionLike | ApiSessio
  */
 export async function readPermissionSourceContext(manager: EntityManager, resource: PermissionResourceReference,
     recipient: PermissionRecipient): Promise<PermissionReadContext> {
+    const {context} = await loadPermissionSourceContext(manager, resource, recipient);
+    if (!permissionReadAllows(context, ordinaryRead)) throw new APIError('Resource Read not allowed', {}, 403);
+    return context;
+}
+
+/** Load the complete current mask and its root identity without admitting content. */
+async function loadPermissionSourceContext(manager: EntityManager, resource: PermissionResourceReference,
+    recipient: PermissionRecipient) {
     try {
 
         // Resolve existence and physical spelling from the root owner before asking permission sources for evidence.
@@ -190,16 +260,34 @@ export async function readPermissionSourceContext(manager: EntityManager, resour
         const result = await getPreparedPermissionsOnManager(manager, {resource: current, recipient});
         if (result.status !== 'complete') throw new APIError('Permission source unavailable', {}, 503);
 
-        // Preserve pair independence in the callback projection, then impose this adapter's ordinary Read entry.
+        // Preserve pair independence for consumers that qualify a particular context on this snapshot.
         const allowedPairs = Object.freeze(getPermissionPairs(current.resourceType)
             .filter(pair => preparedPermissionsAllow(result.policy, [pair])));
         const context = Object.freeze({resource: current, recipient, allowedPairs});
-        if (!permissionReadAllows(context, ordinaryRead)) throw new APIError('Resource Read not allowed', {}, 403);
-        return context;
+        return {context, ownerId: actual.root.ownerId};
     } catch (error) {
         if (error instanceof APIError) throw error;
         throw new APIError('Resource read source unavailable', {}, 503, {cause: error});
     }
+}
+
+/** Return ordinary entry or the one private explanation permitted for an actual current commitment. */
+export function readPermissionResourceEntry(request: PermissionResourceReadRequest,
+    admission?: ApiSessionAdmissionEvidence): Promise<PageEntryOutcomeContract> {
+    return withPermissionReadSnapshot(async function readEntry(manager, captured): Promise<PageEntryOutcomeContract> {
+
+        // Only an actual ordinary Read denial for the current controlled reader can carry a referral.
+        await assertResourceReader(manager, captured);
+        const {context, ownerId} = await loadPermissionSourceContext(manager, captured.resource, captured.recipient);
+        if (permissionReadAllows(context, ordinaryRead)) return {kind: 'render'};
+        const {profileId} = context.recipient;
+        const denied = {kind: 'denied' as const, status: 403, messageKey: 'api:errors.FORBIDDEN'};
+        if (!profileId || !await hasProfileResourceCommitment(manager, profileId, context.resource)) return denied;
+
+        // The owning Profile's display name is the whole referral. No account or contact row is loaded.
+        const [owner] = await getProfilesByIds([ownerId], manager);
+        return {...denied, commitment: {ownerName: owner?.name.trim() || null}};
+    }, () => captureResourceRead(request, admission)).catch(resourceReadFailure);
 }
 
 /**

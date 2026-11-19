@@ -104,7 +104,7 @@ export function createManagedPermissionLink(input: PermissionLinkCreateRequest):
         const result = managementView(context, {...link, pairs});
         prepare?.(result);
         return result;
-    });
+    }, {session: input.sessionEntry});
 }
 
 /**
@@ -132,7 +132,7 @@ export function listManagedPermissionLinks(input: PermissionLinkListRequest): Pr
         manageable.sort((left, right) => left.id.localeCompare(right.id));
         return {links: manageable.slice(offset, offset + limit).map(link => managementView(context, link)),
             manageableCount: manageable.length, insufficientAccessCount: links.length - manageable.length};
-    });
+    }, {session: input.sessionEntry});
 }
 
 /**
@@ -163,7 +163,7 @@ export function copyManagedPermissionLink(input: PermissionLinkSelection): Promi
         const token = await storage.readCurrentPermissionLinkToken(manager, context.resource, link.id);
         if (token === null) throw new APIError('Permission link source unavailable', {}, 503);
         return token;
-    });
+    }, {session: input.sessionEntry});
 }
 
 /**
@@ -184,7 +184,7 @@ export function editManagedPermissionLink(input: PermissionLinkEditRequest): Pro
         const result = managementView(context, {...link, ...saved});
         prepare?.(result);
         return result;
-    });
+    }, {session: input.sessionEntry});
 }
 
 /**
@@ -204,5 +204,5 @@ export function discontinueManagedPermissionLink(input: PermissionLinkSelection 
         const result = managementView(context, {...link, revoked: true});
         prepare?.(result);
         return result;
-    });
+    }, {session: input.sessionEntry});
 }

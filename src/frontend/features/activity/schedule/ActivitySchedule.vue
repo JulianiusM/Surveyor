@@ -14,6 +14,7 @@
 
 import type {ActivitySlotRoleContract, ActivitySlotViewContract} from '../../../../types/shared/ApiSchemas';
 import {listCapacityState} from '../../../../common/lib/listCapacity';
+import {actorPrerequisiteLabel} from '../../../../common/localization/permissionLabels';
 import type {ActivityScheduleProps, ActivityScheduleEmits} from '../../../../types/browser/FrontendActivityTypes';
 
 import {computed, ref, watch} from 'vue';
@@ -39,6 +40,8 @@ const editingDescriptions = ref(new Set<string>());
 const weeks = computed(() => props.view.weeks);
 const selectedWindow = ref(props.view.window?.startDate ?? props.view.startDate);
 const windowBlocked = computed(() => props.disabled || editing.value > 0);
+const selfAssignmentUnavailable = computed(() => actorPrerequisiteLabel(props.view.blockedActions?.selfAssign, messages.value.t,
+    messages.value.t('activity.registrationRequired')));
 watch(() => props.view.window?.startDate, value => { if (value) selectedWindow.value = value; });
 
 /**
@@ -65,12 +68,11 @@ function shown(slot: ActivitySlotViewContract): boolean {
 
 /**
  * Determine whether the supplied slot may display the existing self-join action.
- * Require explicit server canSelfAssign admission, then accept permitted overfill or ordinary
- * not-full capacity from the shared classifier. Capacity alone grants no authority; actual
- * join validation and persistence remain in the page/server command path.
+ * Require an admitted action or its exact actor blocker, and check ordinary capacity or permitted overfill.
+ * A missing prerequisite leaves the displayed control disabled. The page/server still owns validation and persistence.
  */
 function mayJoin(slot: ActivitySlotViewContract): boolean {
-    return props.view.canSelfAssign === true
+    return (props.view.canSelfAssign === true || !!selfAssignmentUnavailable.value)
         && (props.view.allowOverfillAfterFull || !listCapacityState(slot.assignedCount, slot.maxAssignees).full);
 }
 
@@ -284,8 +286,9 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                                     :value="slot.title"
                                                     :token="slot.editToken"
                                                     :editable="!!slot.editToken && !!slot.capabilities"
-                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission"
+                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission && !!slot.capabilities?.editTitle"
                                                     :disabled="disabled"
+                                                    :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.editTitle, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                                     :label="messages.t('packing.title')"
                                                     :save="(value, token) => patch(slot, 'title', value, token)"
                                                     @editing="editChanged"
@@ -305,23 +308,25 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                                 :title="messages.t(listCapacityState(slot.assignedCount, slot.maxAssignees).overfilled ? 'activity.overbooked' : !slot.assignedCount ? 'activity.emptyAssignment' : 'activity.ok')">
                                             </span>
                                             <ActionButton
-                                                v-if="canEdit(slot)"
+                                                v-if="canEdit(slot) || slot.blockedActions?.editMeta"
                                                 type="button"
                                                 class="btn-sm" variant="outline-light"
                                                 data-slot-edit
                                                 :disabled="disabled"
+                                                :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.editMeta, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                                 :aria-label="messages.t('activity.editSlot')"
                                                 @click="emit('edit', slot)">
                                                 <i class="bi bi-pencil" aria-hidden="true"></i>
                                             </ActionButton>
                                             <ActionButton
-                                                v-if="slot.capabilities?.remove"
+                                                v-if="slot.capabilities?.remove || slot.blockedActions?.remove"
                                                 type="button"
                                                 class="btn-sm" variant="outline-danger"
                                                 data-delete-slot
                                                 :pending="pendingControl === 'delete:' + slot.id"
                                                 :data-slotid="slot.id"
                                                 :disabled="disabled"
+                                                :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.remove, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                                 :aria-label="messages.t('packing.deleteItem')"
                                                 @click="emit('remove', slot)">
                                                 <i class="bi bi-trash" aria-hidden="true"></i>
@@ -337,6 +342,7 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                         :token="slot.editToken"
                                         :editable="!!slot.editToken && !!slot.capabilities?.editDescription"
                                         :disabled="disabled"
+                                        :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.editDescription, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                         :label="messages.t('packing.description')"
                                         :save="(value, token) => patch(slot, 'description', value, token)"
                                         @editing="descriptionEditingChanged(slot.id, $event)"
@@ -364,13 +370,14 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                                 :disabled="disabled"
                                                 @click="emit('assign', slot, false, role.name)">{{ messages.t('activity.leave') }}</ActionButton>
                                             <ActionButton
-                                                v-else-if="!role.assignedQty && view.canSelfAssign && (slot.selfAssigned || mayJoin(slot))"
+                                                v-else-if="!role.assignedQty && (view.canSelfAssign || selfAssignmentUnavailable) && (slot.selfAssigned || mayJoin(slot))"
                                                 type="button"
                                                 class="btn-sm" variant="outline-primary"
                                                 data-action="take-role"
                                                 :pending="pendingControl === 'assign:' + slot.id + ':' + role.name"
                                                 :data-role="role.name"
                                                 :disabled="disabled"
+                                                :unavailable-reason="selfAssignmentUnavailable"
                                                 @click="emit('assign', slot, true, role.name)">{{ messages.t('activity.take') }}</ActionButton>
                                         </div>
                                         <ActionButton
@@ -392,8 +399,9 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                                     :value="slot.maxAssignees"
                                                     :token="slot.editToken"
                                                     :editable="!!slot.editToken && !!slot.capabilities"
-                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission"
+                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission && !!slot.capabilities?.editCapacity"
                                                     :disabled="disabled"
+                                                    :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.editCapacity, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                                     :label="messages.t('packing.capacity')"
                                                     numeric
                                                     :save="(value, token) => patch(slot, 'maxAssignees', value, token)"
@@ -419,7 +427,7 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                             </template>
                                         </EntityAssignees>
                                     </div>
-                                    <div v-if="view.canSelfAssign !== undefined" class="frontend-action-row mt-2">
+                                    <div v-if="view.canSelfAssign !== undefined || selfAssignmentUnavailable" class="frontend-action-row mt-2">
                                         <ActionButton
                                             v-if="slot.selfAssigned"
                                             type="button"
@@ -436,10 +444,11 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                             data-action="assign"
                                             :pending="pendingControl === 'assign:' + slot.id + ':'"
                                             :disabled="disabled"
-                                            :title="listCapacityState(slot.assignedCount, slot.maxAssignees).full ? messages.t('activity.fullHint') : undefined"
+                                            :title="!selfAssignmentUnavailable && listCapacityState(slot.assignedCount, slot.maxAssignees).full ? messages.t('activity.fullHint') : undefined"
+                                            :unavailable-reason="selfAssignmentUnavailable"
                                             @click="emit('assign', slot, true)">
                                             <i v-if="listCapacityState(slot.assignedCount, slot.maxAssignees).full" class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>{{ messages.t(listCapacityState(slot.assignedCount, slot.maxAssignees).full ? 'activity.fullJoin' : 'activity.join') }}</ActionButton>
-                                        <span v-else class="badge bg-secondary flex-grow-1 text-center">{{ messages.t(view.canSelfAssign ? 'packing.full' : 'activity.registrationRequired') }}</span>
+                                        <span v-else class="badge bg-secondary flex-grow-1 text-center">{{ messages.t(view.canSelfAssign || selfAssignmentUnavailable ? 'packing.full' : 'activity.registrationRequired') }}</span>
                                     </div>
                                 </div>
                                 <span v-if="!daySlots(day).length" class="badge w-100 text-center">
@@ -448,10 +457,12 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                         </td>
                     </tr>
                 </tbody>
-                <tfoot v-if="view.capabilities?.addSlot">
+                <tfoot v-if="view.capabilities?.addSlot || view.blockedActions?.addSlot">
                     <tr>
                         <td v-for="day in week.days" :key="day" class="text-center">
-                            <ActionButton type="button" class="btn-sm w-100" variant="outline-info" data-add-slot :data-date="day" :disabled="disabled" @click="emit('add', day)">{{ messages.t('activity.addSlot') }}</ActionButton>
+                            <ActionButton type="button" class="btn-sm w-100" variant="outline-info" data-add-slot :data-date="day"
+                                :disabled="disabled" :unavailable-reason="actorPrerequisiteLabel(view.blockedActions?.addSlot, messages.t)"
+                                @click="emit('add', day)">{{ messages.t('activity.addSlot') }}</ActionButton>
                         </td>
                     </tr>
                 </tfoot>

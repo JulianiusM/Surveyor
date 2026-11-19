@@ -8,13 +8,15 @@
  * These client fixtures replace HTTP delivery and establish neither maintained prose nor server authorization.
  */
 
-import type {OverviewCardContract, ProblemContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {NormalizedPermissionOwnContributionPageContract, OverviewCardContract, ProblemContract, SessionViewContract}
+    from '../../src/types/shared/ApiSchemas';
 import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/tests/TestTypes';
 import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import type {FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoadingHelp as Help, FrontendContentLoadingRegion as Region} from '../../src/types/tests/TestFrontendTypes';
 
 import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import type {FrontendLoadingSkeleton} from '../../src/types/browser/FrontendUiTypes';
+import type {PreparedOverviewContributionHost} from '../../src/types/browser/FrontendOverviewTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
@@ -57,10 +59,10 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
-/** Serialize controlled response data/status with the fixture actor header; real transport validation remains active. */
-function json(value: unknown, status = 200): Response {
+/** Serialize controlled response data/status with the current fixture actor; real transport validation remains active. */
+function json(value: unknown, status = 200, actorContext = session.context): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
-            'X-Surveyor-Context': session.context}});
+            'X-Surveyor-Context': actorContext}});
 }
 
 /** Retain one externally resolved response promise so the case controls read settlement without replacing query scheduling. */
@@ -94,14 +96,14 @@ function region(collection: Region['collection'], items: Region['items'] = [], h
  * registering asynchronous teardown before the initial query flush.
  */
 async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
-    bootstrap: Partial<FrontendBootstrap> = {}) {
+    bootstrap: Partial<FrontendBootstrap> = {}, overviewProps?: PreparedOverviewContributionHost) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session, ...bootstrap}, true, request);
     context.hydrated.value = true;
     context.visible.value = true;
     const router = createRouter({history: createMemoryHistory(), routes: [
             {path: '/help', component: HelpPage},
-            {path: '/users/dashboard', component: OverviewPage},
+            {path: '/users/dashboard', component: OverviewPage, props: overviewProps},
         ]});
     await router.push(path);
     await router.isReady();
@@ -136,6 +138,51 @@ function mountedSkeleton(props: FrontendLoadingSkeleton & FrontendContentLoading
 }
 
 describe('help and overview progressive content', () => {
+    /** Observe the actual optional Overview host, including stale delivery after retirement. */
+    it('loads own contributions only on opening and retires a pending Event filter on Profile change', async () => {
+        const pending = deferred<NormalizedPermissionOwnContributionPageContract>();
+        const record: NormalizedPermissionOwnContributionPageContract['records'][number] = {
+            context: {title: 'Retained plan', ownerName: 'Host owner', mayOpen: false},
+            content: {kind: 'packing-assignment', item: {itemTitle: 'Current instructions', itemDescription: 'Bring a badge'}},
+        };
+        const read = vi.fn().mockResolvedValueOnce({scope: 'own-current-sources', records: [record], nextCursor: 'later'})
+            .mockResolvedValueOnce({scope: 'own-current-sources', records: [record], nextCursor: null})
+            .mockReturnValueOnce(pending.promise);
+        const profile = {id: cardId, name: 'Replacement Profile'};
+        const replacement = {...session, activeProfile: profile, profiles: [profile], context: 'replacement-context-123456789'};
+        let actorContext = session.context;
+        const {wrapper, context} = await mounted('/users/dashboard', async request => {
+            const url = new URL(request.url);
+            if (url.pathname === '/api/v1/session') {
+                actorContext = replacement.context;
+                return json(replacement, 200, actorContext);
+            }
+            return json(region(url.searchParams.get('collection') === 'owner' ? 'owner' : 'participant'), 200, actorContext);
+        }, {}, {ownContributions: {read, openUrl: () => '/should-not-open', proofUrl: () => '/private-proof'}});
+        const toggle = wrapper.get('[data-permission-own-toggle]');
+        expect(read).not.toHaveBeenCalled();
+        await toggle.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[data-permission-own-contributions]').text()).toContain('Bring a badge');
+        expect(wrapper.find('a[href="/should-not-open"]').exists()).toBe(false);
+        await wrapper.get('[data-permission-contribution-next]').trigger('click');
+        await flushPromises();
+        expect(read.mock.calls[1]![0]).toMatchObject({cursor: 'later'});
+        await wrapper.get('[data-permission-contribution-event]').setValue('/event/' + cardId);
+        await wrapper.get('[data-permission-contribution-panel] form').trigger('submit');
+        await flushPromises();
+        expect(read.mock.calls[2]![0]).toMatchObject({eventId: cardId});
+        try {
+            await context.refreshSession(true);
+            expect(context.session.value?.activeProfile?.id).toBe(profile.id);
+        } finally {
+            pending.resolve({scope: 'own-current-sources', records: [record], nextCursor: null});
+        }
+        await flushPromises();
+        expect(wrapper.find('[data-permission-contribution-panel]').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain('Bring a badge');
+    });
+
     it('refreshes and translates healthy Help without owning scroll or releasing the search draft', async () => {
         const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
         let current = {...article(), content: '<h2 id="task">Original task</h2><h2 id="next">Next task</h2>'};

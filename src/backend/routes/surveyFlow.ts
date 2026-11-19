@@ -9,6 +9,7 @@ import * as controller from '../controller/surveyController';
 import * as service from '../modules/database/services/SurveyService';
 import type {Survey} from '../modules/database/entities/surveys/Survey';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
+import {readPermissionSurveyView} from '../modules/survey/reading';
 
 /** Survey keeps its standalone ownership/participation model outside general permissions. */
 export const surveyFlow = createGuestFlow<'survey', Survey>({
@@ -22,6 +23,7 @@ export const surveyFlow = createGuestFlow<'survey', Survey>({
     async pageAdmission(_root, actor) { return actor.profile ? 'render' : 'guest'; },
     detailAddress: 'requested', guestAddress: 'stored',
     profiles: {detail: true, duplicate: true, header: true},
+    ordinaryDetail: readPermissionSurveyView,
 
     /** Supply the intentionally empty static form context; Survey has no Event or audience-default selector. */
     formContext() { return {}; },

@@ -38,6 +38,8 @@ export interface FrontendOverviewRegionProps {
     region: OverviewRegionContract['region'];
     active?: boolean;
     collapseId?: string;
+    openPreparedAccess?: (resource: NonNullable<OverviewRegionContract['accessEntries']>[number]['resource']) => void;
+    pagePreparedAccess?: (page: number) => void;
 }
 
 /**
@@ -216,3 +218,7 @@ export type OverviewRegionDeniedReadScopeError = {
 export type OverviewRegionReadTargetSignal = {
     signal: AbortSignal;
 };
+/** The ordinary Overview receives this source adapter only with its prepared contribution adoption. */
+export interface PreparedOverviewContributionHost {
+    ownContributions?: import('./FrontendPermissionTypes').PreparedOwnContributionOperations;
+}

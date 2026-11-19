@@ -74,6 +74,7 @@ const operations = {settings: api.settings.bind(api), profiles: api.profiles.bin
 
 <template>
     <EntitySettingsDialog :resource-id="listId" :resource-title="listTitle" :metadata-available="metadataAvailable"
+        :prepared-access="preparedAccess ? 'packing' : undefined"
         :metadata-component="BasicEntityMetadataFields" :metadata-props="metadataProps" :operations="operations"
         :settings-key="key" :profile-key="profileKey" :profile-family="profiles"
         :duplicate-to="'/packing/' + listId + '/duplicate'" deleted-key="packing.deleted"

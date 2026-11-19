@@ -8,7 +8,7 @@
 
 
 import type {SurveyViewContract} from '../../../types/shared/ApiSchemas';
-import type {PermissionSurveyContent, PermissionReadContext, SessionLike} from '../../../types/server/PermissionTypes';
+import type {PermissionSurveyContent, PermissionReadContext, PermissionResourceReadSession, SessionLike} from '../../../types/server/PermissionTypes';
 import type {EntityManager} from 'typeorm';
 
 
@@ -67,7 +67,7 @@ async function surveyContent(manager: EntityManager, context: PermissionReadCont
  * and protected context fields; errors propagate through the owning snapshot, and no route or permission
  * activation is performed by calling this prepared adapter.
  */
-export function readPermissionSurveyView(id: string, session: SessionLike): Promise<SurveyViewContract> {
+export function readPermissionSurveyView(id: string, session: PermissionResourceReadSession): Promise<SurveyViewContract> {
     return withPermissionResourceRead({resource: {resourceType: 'survey', resourceId: id}, session}, async (manager, context) => {
         const {content, appearance} = await surveyContent(manager, context);
 

@@ -37,6 +37,6 @@ expectTypeOf<Extract<string, PermissionReadCapabilityId>>().toBeNever();
 expectTypeOf<typeof PERMISSION_CAPABILITIES['description.read']['kind']>()
     .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'information'>>();
 expectTypeOf<typeof PERMISSION_CAPABILITIES['event.attachments.read']['kind']>()
-    .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'action'>>();
-expectTypeOf<typeof PERMISSION_CAPABILITIES['event.admin.access']['kind']>()
+    .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'information'>>();
+expectTypeOf<typeof PERMISSION_CAPABILITIES['resource.read']['kind']>()
     .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'admission'>>();

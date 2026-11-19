@@ -6,35 +6,40 @@
  * path ownership; this middleware adds no image write, grant, MIME catalogue, physical realpath/symlink proof or transaction.
  */
 
-import type {EntityHeaderPathReader} from '../../types/server/EntityTypes';
-import type {PermissionResourceType, SessionLike} from '../../types/server/PermissionTypes';
+import type {EntityHeaderPathReader, EntityHeaderRequestPathReader} from '../../types/server/EntityTypes';
+import type {PermissionResourceType} from '../../types/server/PermissionTypes';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs/promises';
-import {captureApiActor} from '../modules/api/session';
+import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {APIError} from '../modules/lib/errors';
 
 import settings from '../modules/settings';
 import {resolveStoredFile} from '../modules/lib/files/fileCommons';
-import {readPermissionHeaderPath} from '../modules/permissions/reading/reading';
+import {ordinaryPermissionSession, readPermissionHeaderPath} from '../modules/permissions/reading/reading';
 
 /**
  * Construct header delivery for the supplied normalized permission resource type.
  * Adapt each headerId/current actor to the shared readPermissionHeaderPath resource request, whose ordinary Read owner
- * admits its internal path on the held source. Reuse createHeaderHandler for unchanged confinement and HTTP delivery;
+ * admits its original stored Session and internal path on the held source. Reuse the common confinement and HTTP delivery;
  * constructing this adapter alone does not register a route or replace any active legacy feature reader.
  */
 export function createPermissionHeaderHandler(type: PermissionResourceType): RequestHandler {
 
-    // Bind only resource identity to the shared ordinary-Read owner; delivery uses the same feature-reader adapter.
-    return createHeaderHandler(
+    // Bind the original Session to the shared ordinary-Read owner before transport actor hydration can wait.
+    return createHeaderDelivery(
 
         /**
          * Read this resource type's internal header path for the matched id and captured current actor.
          * The shared normalized reader retains ordinary Read and source-completeness admission.
          * Return its path or real failure without registering a route or supplying an editing grant.
          */
-        (id, session) => readPermissionHeaderPath({resource: {resourceType: type, resourceId: id}, session}));
+        async (id, req) => {
+            const admission = captureApiSessionAdmission(req);
+            const actor = await captureApiActor(req);
+            return readPermissionHeaderPath({resource: {resourceType: type, resourceId: id},
+                session: ordinaryPermissionSession(actor, admission)});
+        });
 }
 
 /**
@@ -45,7 +50,11 @@ export function createPermissionHeaderHandler(type: PermissionResourceType): Req
  * content sniffing, realpath/symlink validation or additional controller authorization.
  */
 export function createHeaderHandler(read: EntityHeaderPathReader): RequestHandler {
+    return createHeaderDelivery(async (id, req) => read(id, await captureApiActor(req)));
+}
 
+/** Deliver the path supplied by the request-specific admission callback through the common confined binary transport. */
+function createHeaderDelivery(read: EntityHeaderRequestPathReader): RequestHandler {
     // Keep domain reading inside the normal asynchronous Express rejection boundary before any file delivery.
     return asyncHandler(
 
@@ -58,9 +67,8 @@ export function createHeaderHandler(read: EntityHeaderPathReader): RequestHandle
          */
         async function downloadHeader(req, res) {
 
-            // The actual actor and domain reader own admission; no stored path is resolved before that read succeeds.
-            const actor = await captureApiActor(req);
-            const storedPath = await read(String(req.params.headerId), actor);
+            // The domain reader owns admission; no stored path reaches file resolution before that read succeeds.
+            const storedPath = await read(String(req.params.headerId), req);
 
             // Apply the shared lexical working-directory guard before touching the returned file path.
             const file = resolveStoredFile(settings.value.headerImgDir, storedPath);

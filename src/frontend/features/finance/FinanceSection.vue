@@ -88,6 +88,8 @@ const refreshAction = useActionState({eligible: () => section.readAction.isAvail
         || (refreshingControl.value === null && (section.query.isFetching.value || command.recovering.value))});
 const available = useActionState({eligible: () => props.enabled && section.current.value,
     blocked: () => command.action.disabled.value});
+const organizerProfileUnavailable = computed(() => props.admin && section.current.value && !context.session.value?.activeProfile
+    ? messages.value.t('common.actorPrerequisite.profile') : undefined);
 watch([() => props.eventId, () => props.admin, context.epoch, () => context.session.value?.context], retireLocalState);
 watch(section.denied, value => {if (value) retireLocalState();});
 watch(section.query.error, retireDeniedFinance, {flush: 'sync'});
@@ -307,7 +309,7 @@ function beginRetraction(invoice: Invoice): void {
  * row validation through later saved reads; opening itself approves or rejects nothing.
  */
 function beginReview(invoice: Invoice, action: FinanceSectionReviewInvoiceAction['action']): void {
-    if (!props.admin || !available.isAvailable()) return;
+    if (!props.admin || !available.isAvailable() || (action === 'revise' || action === 'reject') && organizerProfileUnavailable.value) return;
 
     // Keep only the selected reference here. The mounted review freezes its
     // evidence/revision once and owns that capture through later saved reads.
@@ -321,7 +323,9 @@ function beginReview(invoice: Invoice, action: FinanceSectionReviewInvoiceAction
  * authority and performs no settings, allocation or invoice write.
  */
 function editPool(poolId: string, kind: FinanceSectionEditorPoolIdKind['kind']): void {
-    if (props.admin && available.isAvailable()) editor.value = {poolId, kind};
+    if (props.admin && available.isAvailable() && (kind !== 'expense' || !organizerProfileUnavailable.value)) {
+        editor.value = {poolId, kind};
+    }
 }
 
 /**
@@ -538,6 +542,7 @@ function revealHistory(): void { submissionOpen.value = true; }
                                             </StatusNotice>
                                             <FinancePoolActions :event-id="eventId" :pool="pool"
                                                                 :active="available.available.value" :refresh="section.refresh"
+                                                                :expense-unavailable="organizerProfileUnavailable"
                                                                 @edit="kind => editPool(pool.id, kind)" />
 
                                             <!-- Each editor retains its own mounted
@@ -548,7 +553,7 @@ function revealHistory(): void { submissionOpen.value = true; }
                                             <FinanceOrganizerInvoice :event-id="eventId" :pool="pool" :participants="section.data.value.participants ?? []"
                                                                       :invoices="invoicesForPool(pool.id)"
                                                                      :open="editor?.poolId === pool.id && editor.kind === 'expense'"
-                                                                     :active="available.available.value" :refresh="section.refresh"
+                                                                     :active="available.available.value && !organizerProfileUnavailable" :refresh="section.refresh"
                                                                       @history="revealPoolHistory(pool.id)" @close="editor = null" />
                                             <FinanceAssignments :event-id="eventId" :pool="pool" :participants="section.data.value.participants ?? []"
                                                                 :open="editor?.poolId === pool.id && editor.kind === 'assignments'"
@@ -606,6 +611,7 @@ function revealHistory(): void { submissionOpen.value = true; }
                                                     :review-component="FinanceInvoiceReview"
                                                     admin
                                                     :disabled="refreshAction.disabled.value"
+                                                    :retroactive-unavailable="organizerProfileUnavailable"
                                                     :refreshing="refreshingControl === 'history:' + pool.id"
                                                     @review="beginReview"
                                                     @refresh="refresh('history:' + pool.id)"
@@ -748,7 +754,8 @@ function revealHistory(): void { submissionOpen.value = true; }
             :current-invoice="section.data.value!.invoices.find(invoice => invoice.id === review!.invoice.id)"
             :pool="section.data.value!.pools.find(pool => pool.id === review!.invoice.poolId)!"
             :participant="!admin"
-            open :active="available.available.value" :refresh="section.refresh" @close="review = null"
+            open :active="available.available.value && (review.action !== 'revise' && review.action !== 'reject' || !organizerProfileUnavailable)"
+            :refresh="section.refresh" @close="review = null"
             @saved="command.setNotice"
         />
         <FinanceBreakdown

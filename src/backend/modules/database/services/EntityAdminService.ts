@@ -1135,16 +1135,25 @@ export async function readCurrentPermissionAccess(manager: EntityManager, refere
  * The caller owns snapshot/control/permission admission; this projection never supplies it. */
 export async function readPermissionConnection(manager: EntityManager,
     reference: PermissionResourceReference): Promise<PermissionConnectionRecord> {
+    return (await readPermissionConnections(manager, reference.resourceType, [reference.resourceId]))[0]!;
+}
+
+/** Project one already admitted same-kind window in its supplied identity order. */
+export async function readPermissionConnections(manager: EntityManager, type: PermissionResourceReference['resourceType'],
+    ids: readonly string[]): Promise<readonly PermissionConnectionRecord[]> {
     if (!manager.queryRunner?.isTransactionActive) throw new Error('Connection projection requires an admitted transaction');
-    const ref = normalizePermissionResource(reference);
-    const eventColumn = getRootEventColumn(manager, ref.resourceType);
+    if (!ids.length) return [];
+    const refs = ids.map(id => normalizePermissionResource({resourceType: type, resourceId: id}).resourceId);
+    const expected = new Set(refs);
+    if (expected.size !== refs.length) throw new PermissionStorageScopeError();
+    const eventColumn = getRootEventColumn(manager, type);
 
     // The application root owner supplies the actual repository and relationship metadata.
     // A root without Event support has no implicit association or invented Event fields.
-    const query = getRootRepository(manager, ref.resourceType).createQueryBuilder('connectionRoot')
+    const query = getRootRepository(manager, type).createQueryBuilder('connectionRoot')
         .select('connectionRoot.id', 'id').addSelect('connectionRoot.title', 'title')
         .leftJoin('connectionRoot.owner', 'connectionOwner').addSelect('connectionOwner.name', 'ownerName')
-        .where(rootIdentityWhere([ref.resourceId]));
+        .where(rootIdentityWhere(refs));
     if (eventColumn) {
         query.leftJoin('connectionRoot.event', 'connectionEvent')
             .addSelect(`connectionRoot.${eventColumn}`, 'eventId').addSelect('connectionEvent.title', 'eventTitle');
@@ -1152,14 +1161,19 @@ export async function readPermissionConnection(manager: EntityManager,
         query.addSelect('NULL', 'eventId').addSelect('NULL', 'eventTitle');
     }
     const rows = await query.getRawMany<PermissionConnectionRecord>();
+    const byIdentity = new Map<string, PermissionConnectionRecord>();
 
     // Missing roots, ownership and dangling Events are incomplete
     // evidence. Do not return a possibly unrelated title after a source disappears.
-    if (rows.length !== 1 || !sameUuid(rows[0]!.id, ref.resourceId) || typeof rows[0]!.title !== 'string'
-        || typeof rows[0]!.ownerName !== 'string' || rows[0]!.eventId !== null && typeof rows[0]!.eventTitle !== 'string') {
-        throw new PermissionStorageScopeError();
+    for (const row of rows) {
+        if (!isUuidIdentity(row.id)) throw new PermissionStorageScopeError();
+        const id = uuidKey(row.id);
+        if (!expected.has(id) || byIdentity.has(id) || typeof row.title !== 'string' || typeof row.ownerName !== 'string'
+            || row.eventId !== null && typeof row.eventTitle !== 'string') throw new PermissionStorageScopeError();
+        byIdentity.set(id, row);
     }
-    return rows[0]!;
+    if (byIdentity.size !== expected.size) throw new PermissionStorageScopeError();
+    return refs.map(id => byIdentity.get(id)!);
 }
 
 /** Apply title-only search and bounded ordering to an already authorized Event connection relation.

@@ -72,10 +72,6 @@ const defaults: Settings = {
     permissionCleanupBatchSize: 200,
     permissionCleanupMaxBatchSize: 1000,
 
-    // Durable access-change notices require a deployment opt-in and a separately justified lifetime.
-    permissionAccessChangeNoticesEnabled: false,
-    permissionAccessChangeNoticeRetentionMs: null,
-
     smtpPool: true,
     smtpHost: "smtp.example.com",
     smtpPort: 465,
@@ -169,8 +165,6 @@ const keyMap: Record<string, keyof Settings> = {
     PERMISSION_SOURCE_TEMPLATE_CACHE_MAX_ENTRIES: 'permissionSourceTemplateCacheMaxEntries',
     PERMISSION_CLEANUP_BATCH_SIZE: 'permissionCleanupBatchSize',
     PERMISSION_CLEANUP_MAX_BATCH_SIZE: 'permissionCleanupMaxBatchSize',
-    PERMISSION_ACCESS_CHANGE_NOTICES_ENABLED: 'permissionAccessChangeNoticesEnabled',
-    PERMISSION_ACCESS_CHANGE_NOTICE_RETENTION_MS: 'permissionAccessChangeNoticeRetentionMs',
     SMTP_POOL: "smtpPool",
     SMTP_HOST: "smtpHost",
     SMTP_PORT: "smtpPort",
@@ -247,14 +241,6 @@ const coerce: Partial<Record<keyof Settings, SettingCoercion>> = {
     permissionSourceTemplateCacheMaxEntries: Number,
     permissionCleanupBatchSize: Number,
     permissionCleanupMaxBatchSize: Number,
-    permissionAccessChangeNoticesEnabled: coerceBooleanSetting,
-
-    /** Use only a positive whole number of milliseconds as the deployment's notice lifetime. */
-    permissionAccessChangeNoticeRetentionMs(value) {
-        const milliseconds = Number(value);
-        return Number.isSafeInteger(milliseconds) && milliseconds > 0 ? milliseconds : null;
-    },
-
     smtpPool: coerceBooleanSetting,
     smtpSecure: coerceBooleanSetting,
     localLoginEnabled: coerceBooleanSetting,
@@ -296,8 +282,6 @@ function validateProductionBounds(target: Settings): void {
     // policies without another loader or a duplicate source of default values.
     for (const [environmentKey, settingsKey] of Object.entries(keyMap)) {
 
-        // Notice enablement is assessed separately so an invalid notice choice stays local to that feature.
-        if (settingsKey === 'permissionAccessChangeNoticesEnabled' || settingsKey === 'permissionAccessChangeNoticeRetentionMs') continue;
         if (environmentKey === 'MAINTENANCE_JOB_INTERVAL_MS') {
             const value = target[settingsKey];
             if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
@@ -344,13 +328,6 @@ function validateProductionBounds(target: Settings): void {
     if (target.permissionCleanupBatchSize > target.permissionCleanupMaxBatchSize) {
         throw new Error('PERMISSION_CLEANUP_BATCH_SIZE must not exceed PERMISSION_CLEANUP_MAX_BATCH_SIZE');
     }
-
-    // Only the notices setting depends on a usable lifetime. Apply the decision after all overlays
-    // so a notice configuration error leaves ordinary application startup available.
-    if (target.permissionAccessChangeNoticesEnabled && target.permissionAccessChangeNoticeRetentionMs === null) {
-        target.permissionAccessChangeNoticesEnabled = false;
-        console.warn('[settings] Access-change notices are disabled. PERMISSION_ACCESS_CHANGE_NOTICE_RETENTION_MS must be a positive safe integer.');
-    }
 }
 
 // Apply environment variable overrides AFTER reading CSV.
@@ -364,7 +341,6 @@ function applyEnvOverrides(target: Settings): void {
     const entries = Object.entries(keyMap) as SettingEnvironmentEntry[];
 
     for (const [csvKey, settingsKey] of entries) {
-
         // Prefer E2E_ prefixed variables when running in E2E mode
         let raw;
         if (process.env.NODE_ENV === 'e2e') {
@@ -438,6 +414,7 @@ export class SettingsStore {
             const [kRaw, ...rest] = line.split(",");
             const k = kRaw.trim();
             const vRaw = rest.join(","); // allow commas in values
+
             const mapKey = keyMap[k];
             if (!mapKey) {
                 console.warn("Unknown setting:", k);

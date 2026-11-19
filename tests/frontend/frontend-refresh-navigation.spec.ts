@@ -508,6 +508,32 @@ describe('Overview independent schedule controls', () => {
 });
 
 describe('visible resource recovery', () => {
+    it('retains one foreground Session check while another caller owns the pending bootstrap', async () => {
+        const earlier = deferred<Response>();
+        const followup = deferred<Response>();
+        const send = vi.fn<typeof fetch>().mockReturnValueOnce(earlier.promise).mockReturnValueOnce(followup.promise);
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+        const context = createFrontendContext({session}, true, send);
+        cleanups.push(context.start());
+        const pending = context.refreshSession();
+        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+        // Multiple foreground signals cannot be satisfied by the already pending response or launch parallel calls.
+        window.dispatchEvent(new Event('focus'));
+        window.dispatchEvent(new Event('online'));
+        await flushPromises();
+        expect(send).toHaveBeenCalledTimes(1);
+        earlier.resolve(json(session));
+        await pending;
+        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+
+        // Only the successor can carry the new preference. Both requests are ordinary reads.
+        followup.resolve(json({...session, locale: 'de'}));
+        await vi.waitFor(() => expect(context.session.value?.locale).toBe('de'));
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
+    });
+
     it('retains initiating Overview Refresh through an independently held sibling region read', async function retainsFamilyRefresh() {
         const ownerResponse = deferred<Response>();
         const participantResponse = deferred<Response>();

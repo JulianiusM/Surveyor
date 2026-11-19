@@ -709,21 +709,34 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
                 // request must never create another actor's warning here.
             } finally {
                 checking = false;
-
-                // Consume the event before starting its successor. Admission checks current visibility and disposal again.
-                const pending = foregroundPending;
-                foregroundPending = false;
-                if (pending) void revalidate();
+                drainForeground();
             }
+        }
+
+        /** Consume one retained event only after its earlier cycle settles, then recheck visibility and disposal. */
+        function drainForeground(): void {
+            if (!foregroundPending) return;
+            foregroundPending = false;
+            onForeground();
         }
 
         /**
          * Revalidate on focus, reconnect or return to visibility. Coalesce foreground events during a running
-         * refresh into one later Session check. The event carries no actor or request data.
+         * refresh into one later Session check, including a bootstrap started by another caller. The event
+         * carries no actor or request data; the usual admission and retry deadlines apply again after settlement.
          */
         function onForeground(): void {
             if (disposed || document.visibilityState === 'hidden') return;
             if (checking) { foregroundPending = true; return; }
+            if (bootstrapRequest) {
+
+                // A direct Session read might otherwise absorb this event into its earlier response.
+                if (!foregroundPending) {
+                    foregroundPending = true;
+                    void bootstrapRequest.then(drainForeground, drainForeground);
+                }
+                return;
+            }
             void revalidate();
         }
 

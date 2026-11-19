@@ -10,7 +10,7 @@ import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {Request, Router} from 'express';
 import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import type {PermissionCapabilityId, SessionLike} from '../../src/types/server/PermissionTypes';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import * as invoices from '../../src/backend/controller/eventPoolController';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {decodeApiMultipartData} from '../../src/backend/modules/api/transport';
 import {PERM} from '../../src/backend/modules/lib/permissions';
@@ -324,6 +325,8 @@ describe('versioned finance shared ownership and private saved projections', () 
      * Later public-method requests remain distinct from Profile-required recording, retroactive review and private reads. */
     it('uses generated closed command shapes, CSRF admission and optional proof bytes through the actual organizer HTTP adapter', withIntegrationDatabaseFixture(async () => {
         const {id, event} = await eventFixture();
+        const {createPreparedEventOrganizerFinanceRouter} = await vi.importActual<typeof import('../../src/backend/routes/api/v1/finance.js')>(
+            '../../src/backend/routes/api/v1/finance.js');
         const context = 'finance-organizer-context-123456789012345';
         const csrf = 'finance-organizer-csrf-123456789012345678';
         const app = express();
@@ -347,6 +350,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             next();
         });
         app.use('/api/v1/events', eventRouter);
+        app.use('/prepared/events/:eventId/finance', createPreparedEventOrganizerFinanceRouter());
         app.use(handleApiProblem);
         const server = http.createServer(app);
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -531,6 +535,34 @@ describe('versioned finance shared ownership and private saved projections', () 
             expect((await publicPost(`/${publicPoolId}/submission-state`, {status: 'ORGANIZER_ONLY',
                 expectedRevision: reviewed.calculationRevision})).status).toBe(200);
             expect((await invoiceService.getPoolWithInvoices(publicPoolId))!.status).toBe('ORGANIZER_ONLY');
+
+            // The prepared host requires its own Everyone grants. A valid public writer still cannot supply a missing recorder.
+            const prepared = `${origin}/prepared/events/${id}/finance`;
+            const resource = {resourceType: 'event', resourceId: id} as const;
+            const everyone = {kind: 'audience', audience: 'everyone'} as const;
+            const preparedHeaders = {...publicHeaders, 'Content-Type': 'application/json'};
+            const preparedInput = {...input, name: 'Prepared Everyone pool'};
+            /** Submit the same valid payload before and after Everyone Configure is added. */
+            const createPrepared = () => fetch(`${prepared}/pools`, {method: 'POST', headers: preparedHeaders,
+                body: JSON.stringify(preparedInput)});
+
+            /** Persist an explicit prepared grant through the canonical locked source owner. */
+            const allow = (capability: PermissionCapabilityId) => adminService.withLockedPermissionWrite(resource, [],
+                manager => writePermissionDecisions(manager, resource, everyone, [{capability, responsibility: 'use', value: 'allow'}]));
+            await allow('resource.read');
+            expect((await createPrepared()).status).toBe(403);
+            for (const invoice of [accepted.id, 2147483647]) {
+                const proof = await fetch(`${prepared}/pools/${publicPoolId}/invoices/${invoice}/proof`, {headers: publicHeaders});
+                expect(proof.status).toBe(403);
+            }
+            await allow('event.configure');
+            expect((await fetch(`${prepared}/organizer`, {headers: publicHeaders})).status).toBe(200);
+            expect((await createPrepared()).status).toBe(200);
+            const preparedPool = (await invoiceService.listPools(id)).find(pool => pool.name === preparedInput.name)!;
+            expect((await fetch(`${prepared}/pools/${preparedPool.id}/takeovers/manage`, {method: 'POST', headers: preparedHeaders,
+                body: JSON.stringify({payerId: String(own.id), beneficiaries: [String(second.id)]})})).status).toBe(200);
+            expect((await fetch(`${prepared}/pools/${preparedPool.id}/invoices/organizer`, {method: 'POST', headers: publicHeaders,
+                body: anonymousExpense})).status).toBe(401);
         } finally {
             await new Promise<void>((resolve, reject) => {
                 server.close(error => error ? reject(error) : resolve());

@@ -357,6 +357,12 @@ export async function getRegistrationsForEvent(eventId: string, manager: EntityM
     return eventRegistrationQuery(eventId, manager).getMany();
 }
 
+/** Read one selected registration's actual Event and Profile. The caller qualifies the actor before this lookup. */
+export function getEventContributionRegistration(manager: EntityManager, eventId: string, id: number): Promise<EventRegistration | null> {
+    return eventRegistrationQuery(eventId, manager).andWhere({id})
+        .leftJoin('registration.profile', 'contributionProfile').addSelect('contributionProfile.id').getOne();
+}
+
 /** Read ordered registration rows with the profile/contact and dietary relations required by business projections. */
 export async function getEventParticipantRows(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<EventRegistration[]> {
 
@@ -519,8 +525,23 @@ export function deleteRegistration(eventId: string, regId: string | number, mana
     return removeEventRegistrationRows(eventId, {registrationId: regId}, manager);
 }
 
-/** Persist caller-validated dates and invalidate financial inputs on the same transaction.
- * The canonical Event UUID is shared by pool coordination and the existing registration query. */
+/** Read exactly one current accepted source inside its Event, optionally retaining the save row lock. */
+export function getEventRegistrationForDateEdit(manager: EntityManager, eventId: string,
+    regId: number, lock = false): Promise<EventRegistration | null> {
+    const query = eventRegistrationQuery(eventId, manager).andWhere({id: regId});
+    return (lock ? query.setLock('pessimistic_write') : query).getOne();
+}
+
+/** Persist caller-validated dates on the selected row after acquiring the Event pool locks. */
+export async function saveEventRegistrationDates(manager: EntityManager, eventId: string,
+    registration: EventRegistration, arrivalDate: string, departureDate: string): Promise<void> {
+    registration.arrivalDate = arrivalDate;
+    registration.departureDate = departureDate;
+    await manager.getRepository(EventRegistration).save(registration);
+    await invalidateEventPools(manager, eventId);
+}
+
+/** Persist caller-validated dates and invalidate financial inputs on the existing standalone transaction. */
 export async function updateRegistrationDates(eventId: string, regId: number, arrivalDate: string, departureDate: string) {
     eventId = canonicalUuid(eventId);
 
@@ -528,13 +549,9 @@ export async function updateRegistrationDates(eventId: string, regId: number, ar
     // absent row returns false without a write or recalculation invalidation.
     return AppDataSource.transaction('READ COMMITTED', async (manager) => {
         await lockEventPools(manager, eventId);
-        const repo = manager.getRepository(EventRegistration);
-        const reg = await eventRegistrationQuery(eventId, manager).andWhere({id: regId}).getOne();
+        const reg = await getEventRegistrationForDateEdit(manager, eventId, regId, true);
         if (!reg) return false;
-        reg.arrivalDate = arrivalDate;
-        reg.departureDate = departureDate;
-        await repo.save(reg);
-        await invalidateEventPools(manager, eventId);
+        await saveEventRegistrationDates(manager, eventId, reg, arrivalDate, departureDate);
         return true;
     });
 }
@@ -542,6 +559,27 @@ export async function updateRegistrationDates(eventId: string, regId: number, ar
 /** Return raw Event registration cardinality; the shared registration feature decides capacity admission. */
 export async function getEventRegistrationCount(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<number> {
     return eventRegistrationQuery(eventId, manager).getCount();
+}
+
+/** Count each Profile's accepted attendance once in the current Event capacity context. */
+export async function countAcceptedEventProfiles(eventId: string, manager: EntityManager): Promise<number> {
+    const row = await eventRegistrationQuery(eventId, manager)
+        .select('COUNT(DISTINCT registration.profile_id)', 'count').getRawOne();
+    const count = Number(row?.count);
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('Event capacity count unavailable');
+    return count;
+}
+
+/** Find an accepted registration that overlaps a date removed from the previous offering. */
+export function hasNewlyExcludedEventAttendance(eventId: string, previous: Pick<Event, 'startDate' | 'endDate'>,
+    proposed: Pick<Event, 'startDate' | 'endDate'>, manager: EntityManager): Promise<boolean> {
+    return eventRegistrationQuery(eventId, manager)
+        .andWhere('registration.arrival_date <= :previousEnd AND registration.departure_date >= :previousStart')
+        .andWhere(`((:nextStart > :previousStart AND registration.arrival_date < :nextStart)
+            OR (:nextEnd < :previousEnd AND registration.departure_date > :nextEnd))`, {
+            previousStart: previous.startDate, previousEnd: previous.endDate,
+            nextStart: proposed.startDate, nextEnd: proposed.endDate,
+        }).getExists();
 }
 
 /** Preserve live legacy registration-or-Event-owner membership through the original native queries.
@@ -589,11 +627,12 @@ export async function getDriverListsForEvent(eventId: string) {
 export async function createDeadlineBypassLink(
     eventId: string,
     createdBy: number,
-    opts?: EventRegistrationLinkPatch
+    opts?: EventRegistrationLinkPatch,
+    manager: EntityManager = AppDataSource.manager,
 ) {
     eventId = canonicalUuid(eventId);
     const token = generateUniqueToken();
-    const repo = AppDataSource.getRepository(EventRegBypassLink);
+    const repo = manager.getRepository(EventRegBypassLink);
     const row = repo.create({
         id: generateUniqueId(),
         event: {id: eventId},
@@ -608,15 +647,15 @@ export async function createDeadlineBypassLink(
 }
 
 /** Read this Event's deadline links newest first; feature owners decide management admission and safe projection. */
-export async function listDeadlineBypassLinks(eventId: string) {
-    return deadlineBypassQuery(eventId, AppDataSource.manager).orderBy('link.track.createdAt', 'DESC').getMany();
+export async function listDeadlineBypassLinks(eventId: string, manager: EntityManager = AppDataSource.manager) {
+    return deadlineBypassQuery(eventId, manager).orderBy('link.track.createdAt', 'DESC').getMany();
 }
 
 /** Revoke this Event's link without changing usage or expiry rules; malformed lookup values remain a no-op.
  * Valid aliases share canonical Event/link UUIDs and the same resource scope and opaque token. */
-export async function revokeDeadlineBypassLink(eventId: string, linkId: string) {
+export async function revokeDeadlineBypassLink(eventId: string, linkId: string, manager: EntityManager = AppDataSource.manager) {
     if (!isUuidIdentity(eventId) || !isUuidIdentity(linkId)) return;
-    await AppDataSource.getRepository(EventRegBypassLink).update({id: canonicalUuid(linkId), event: preparedRootReference(eventId)}, {revokedAt: now()});
+    await manager.getRepository(EventRegBypassLink).update({id: canonicalUuid(linkId), event: preparedRootReference(eventId)}, {revokedAt: now()});
 }
 
 /** Scope deadline-link records to their exact stored Event FK without changing opaque token or usage policy. */
@@ -643,17 +682,22 @@ export async function lockDeadlineBypassLink(manager: EntityManager, eventId: st
 }
 
 /**
- * Record consumption after the feature checks the locked row. The caller must use the
- * same transaction for this write and registration: failure rolls both operations back.
+ * Spend one use after the feature checks the locked row. Prepared callers pass null
+ * to preserve existing last-use fields and change only the count on this transaction.
  */
 export async function consumeDeadlineBypassToken(
     linkId: string,
-    profileId: string,
+    recipientId: string | null,
     manager: EntityManager,
 ): Promise<void> {
+
+    // Explicitly retain the tracking timestamp so the ORM cannot record this prepared use there instead.
+    const useEvidence = recipientId === null
+        ? {track: {updatedAt: () => 'updated_at'}}
+        : {profile: {id: canonicalUuid(recipientId)}, usedAt: () => 'CURRENT_TIMESTAMP'};
     await manager.getRepository(EventRegBypassLink).createQueryBuilder()
         .update(EventRegBypassLink)
-        .set({usedCount: () => 'used_count + 1', profile: {id: canonicalUuid(profileId)}, usedAt: () => 'CURRENT_TIMESTAMP'})
+        .set({usedCount: () => 'used_count + 1', ...useEvidence})
         .where({id: Equal(canonicalUuid(linkId))})
         .execute();
 }

@@ -74,6 +74,7 @@ import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 import {comparisonToken, requireFieldComparison} from '../modules/api/transport';
 import {contractValidator} from '../modules/api/contracts';
+import {readPermissionParticipantContributions} from '../modules/permissions/delivery/contributions';
 import {
     archiveEntity, classifyArchiveCommandError, getArchivePresentations, getArchiveView, restoreEntity,
     setAutomaticArchival,
@@ -318,9 +319,11 @@ export async function fetchForView(event: Event, req: Request) {
     };
 }
 
-/** Delete the owned Event through shared permission-state cleanup using its held physical row.
- * Recheck current ownership before DML and return the stored header reference for postcommit file retirement. */
+/** Delete the owned Event after independently admitting every cascading tool. */
 async function deleteEntity(event: Event, session: SessionLike) {
+    const admitOwnership: PermissionCleanupAdmission = function requireOwnedDeletion(_manager, current) {
+        if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
+    };
     return deleteRootWithPermissionState({type: 'event', id: event.id},
         async function removeStoredEvent(manager, current) {
 
@@ -329,9 +332,7 @@ async function deleteEntity(event: Event, session: SessionLike) {
             const stored = requireEvent(await eventService.getEventById(current.id, manager));
             await eventService.deleteEvent(current.id, manager);
             return stored.headerImg ?? undefined;
-        }, undefined, async function admitCurrentEvent(manager, current) {
-            if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
-        });
+        }, undefined, admitOwnership, admitOwnership);
 }
 
 /** Coordinate admitted attendance with its captured actor and explicit token context. */
@@ -399,6 +400,18 @@ export async function canAccessEventAdministration(event: Event, actor: SessionL
 
     // Preserve the same current method policy and connection used by prior entry admission.
     return mayPerformEventMethod(await eventPermissions(event, actor, manager), 'admin');
+}
+
+/** Prepare the organizer's one-row contribution read for the selected Event and stored Session. */
+export async function readPreparedEventParticipantContributions(eventId: string, registration: string,
+    admission: ApiSessionAdmissionEvidence, locale?: string) {
+    const registrationId = Number(registration);
+    if (!contractValidator('Uuid')(eventId) || !contractValidator('DecimalId')(registration)
+        || !Number.isSafeInteger(registrationId)) throw new ApiProblem('VALIDATION_FAILED');
+    if (!admission.recognized) throw new ApiProblem('AUTH_REQUIRED');
+    const result = await readPermissionParticipantContributions(admission, eventId, registrationId, locale);
+    if (!contractValidator('NormalizedPermissionParticipantContributions')(result)) throw new Error('Invalid participant contributions response');
+    return result;
 }
 
 /** Creation remains account-only even when an independently authorized duplicate supplied its draft. */
@@ -606,7 +619,8 @@ export async function readEventSettings(id: string, session: SessionLike): Promi
                 settingsToken: await eventSettingsToken(event, session, manager, properties.canManagePermissions),
                 editableFields: properties.editableFields as EventSettingsContract['editableFields'],
                 capabilities: {editHeader: properties.canEditHeader, managePermissions: properties.canManagePermissions,
-                    duplicate: properties.canDuplicate, remove: properties.canDelete, manageArchive: archive.canManage,
+                    duplicate: properties.canDuplicate, duplicateRequiresAccount: properties.duplicateRequiresAccount,
+                    remove: properties.canDelete, manageArchive: archive.canManage,
                     archive: archive.canArchive, restore: archive.canRestore, manageAutomation: archive.canManageAutomation,
                     export: Boolean(properties.exportUrl)},
                 archive: {direct: archive.directArchived, inherited: Boolean(archive.inheritedFromEventId),
@@ -960,13 +974,13 @@ export async function setEventArchived(id: string, archived: boolean, session: S
 
 /** Permanent deletion preserves shared owner admission and existing record/file operation ordering. */
 export async function removeEvent(id: string, session: SessionLike) {
-    requireSessionProfileId(session);
+    const actor = {profile: {id: requireSessionProfileId(session)}};
     const event = requireEvent(await eventService.getEventById(id));
-    if (!isOwner(session, event.ownerId)) throw new ApiProblem('FORBIDDEN');
+    if (!isOwner(actor, event.ownerId)) throw new ApiProblem('FORBIDDEN');
 
     // Reuse the original deletion operation after this adapter's owner check;
     // header cleanup retains its established position after record deletion.
-    const header = await deleteEntity(event, session);
+    const header = await deleteEntity(event, actor);
     if (header) removeImage(header);
     return {changed: true};
 }

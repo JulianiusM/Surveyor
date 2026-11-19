@@ -2,7 +2,7 @@
  * Exercise prepared normalized Activity slot admission and atomic editor writes against real metadata.
  * Current configured Session generation, actor control, Event/sibling graph containment, finite ordinary
  * or actual-owned fields, responsibility comparisons and offered-role lifetimes remain independent.
- * These cases invoke real feature/DBAL owners without activating legacy routes or claiming timed self assignment.
+ * These cases invoke real feature/DBAL owners without activating legacy routes or redefining late-action authority.
  */
 
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
@@ -28,6 +28,7 @@ import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
 import {ActivityPlanTextField} from '../../src/backend/modules/database/entities/activity/ActivityPlanTextField';
 import {readPermissionActivityMetadata, savePermissionActivityMetadata} from '../../src/backend/modules/activity/management/metadata';
+import {previewPermissionActivitySelfAssignment, setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
 import {
     createPermissionActivitySlot, deletePermissionActivitySlot, patchPermissionActivitySlot,
     readPermissionActivityOrderBaseline, readPermissionActivitySlotBaseline, reorderPermissionActivitySlots,
@@ -78,6 +79,49 @@ describe('prepared normalized Activity slot commands', () => {
     beforeAll(async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); }, 300_000);
     afterEach(drainIntegrationDatabaseFixtures);
     afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+
+    it('admits unregistered own Take and Leave through one current grant while preserving the native late-action cutoff', withIntegrationDatabaseFixture(async () => {
+        const {resource, slot, editor, request} = await slotFixture();
+        const admission = captureApiSessionAdmission(request);
+        const configured = AppDataSource.getRepository(ActivityPlan);
+        await configured.update({id: resource.resourceId}, {allowExternalAssignees: false, bindingDeadline: null});
+        const anyOwn = {capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'allow'} as const;
+        await grant(resource, editor, [read, own]);
+        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: true}, admission))
+            .rejects.toMatchObject({status: 403});
+
+        // The actor has no Event registration and no plan-role creation grant. AR01 and the existing default-role writer suffice.
+        await grant(resource, editor, [anyOwn]);
+        const actor = {profile: editor, auth: {user: editor.user!}};
+        expect((await readPermissionActivitySlotActionView(resource.resourceId, actor)).canSelfAssign).toBe(true);
+        const warning = await previewPermissionActivitySelfAssignment(resource.resourceId, slot.id, admission);
+        const key = {item: {id: slot.id}, profile: {id: editor.id}};
+        const assignments = AppDataSource.getRepository(ActivityAssignment);
+        const take = {assigned: true, overlapConfirmation: warning.overlapConfirmation};
+        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, take, admission, () => {
+            throw new Error('Receipt preparation failed');
+        })).rejects.toThrow('Receipt preparation failed');
+        expect(await assignments.existsBy(key)).toBe(false);
+        await setPermissionActivitySelfAssignment(resource.resourceId, slot.id, take, admission);
+        await setPermissionActivitySelfAssignment(resource.resourceId, slot.id, take, admission);
+        expect(await assignments.countBy(key)).toBe(1);
+
+        // Leave requires the exact same current normalized authority, even for an existing signup.
+        await grant(resource, editor, [{...anyOwn, value: 'deny'}]);
+        expect(await readPermissionActivitySlotActionView(resource.resourceId, actor)).not.toHaveProperty('canSelfAssign');
+        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
+            .rejects.toMatchObject({status: 403});
+
+        // The native deadline still applies and a prepared coordination grant supplies no new late override.
+        await grant(resource, editor, [anyOwn, {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'}]);
+        await configured.update({id: resource.resourceId}, {bindingDeadline: new Date('2000-01-01T00:00:00.000Z')});
+        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
+            .rejects.toMatchObject({status: 403});
+        expect(await assignments.existsBy(key)).toBe(true);
+        await configured.update({id: resource.resourceId}, {bindingDeadline: null});
+        await setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission);
+        expect(await assignments.existsBy(key)).toBe(false);
+    }));
 
     it('keeps finite root title and description editing separate from slot ownership and unreadable description contents', withIntegrationDatabaseFixture(async () => {
         const {resource, editor, request} = await slotFixture();
@@ -320,7 +364,7 @@ describe('prepared normalized Activity slot commands', () => {
             editMeta: false, inlineMetadataAdmission: true, editRoles: false, remove: false});
         expect(view.slots[0].capabilities).not.toHaveProperty('manageAssignments');
         expect(view).not.toHaveProperty('capabilities');
-        expect(view).not.toHaveProperty('canSelfAssign');
+        expect(view.canSelfAssign).toBe(true);
         expect(view.textFields?.[0]).toMatchObject({title: 'Visible text', text: 'Ordinary contents'});
         expect(view.textFields?.[0]).not.toHaveProperty('capabilities');
         expect(view.textFields?.[0]).not.toHaveProperty('editToken');
@@ -334,6 +378,7 @@ describe('prepared normalized Activity slot commands', () => {
         expect(Object.values(anonymous.slots[0].capabilities!).every(value => value === false)).toBe(true);
         expect(anonymous.slots[0].capabilities).not.toHaveProperty('manageAssignments');
         expect(anonymous).not.toHaveProperty('orderToken');
+        expect(anonymous).not.toHaveProperty('canSelfAssign');
 
         // Offered roles have set semantics even when created in the opposite order from their numeric identities.
         await grant(resource, editor, [own]);

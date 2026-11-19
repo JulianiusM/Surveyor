@@ -624,7 +624,7 @@ Rechnungsdaten sind sensibel. Ein Beleg kann Privatadressen, Bank- oder Kartenan
 
 - Teilnehmer sehen ihre eigene Rechnungshistorie und eigene Belege.
 - Organisatoren mit **Zuweisungen verwalten** sehen alle Rechnungen und Belege der Veranstaltungspools.
-- Nicht zugeordnete Organisatorausgaben und optionale Belege erscheinen in der Organisatorübersicht ohne Teilnehmerhistorieneintrag. Wählt ein Organisator **Bezahlt von (optional)**, erscheinen Rechnung und optionaler Beleg nach den bestehenden Zugriffsregeln auch in der Historie dieses Teilnehmers. Der gespeicherte Organisatorname bleibt unabhängig auf der Rechnung erhalten, wenn sein Profil später gelöscht wird.
+- Nicht zugeordnete Organisatorausgaben und optionale Belege erscheinen in der Organisatorübersicht ohne Teilnehmerhistorieneintrag. Wählt ein Organisator **Bezahlt von (optional)**, erscheinen Rechnung und optionaler Beleg nach den bestehenden Zugriffsregeln auch in der Historie dieses Teilnehmers. Der gespeicherte Organisatorname bleibt auf der Rechnung erhalten, wenn der Organisator sein Profil später deaktiviert.
 - Andere Teilnehmer sehen weder Betrag, Beschreibung, Beleg, Korrektur noch Ablehnungsgrund fremder Rechnungen.
 - Teilnehmer eines offenen Pools sehen die zur Übernahmeverwaltung benötigten Namen, aber keine fremde Rechnungsübersicht.
 - Laden Sie nur die erforderlichen Nachweise hoch und vermeiden Sie sachfremde persönliche Angaben.

@@ -27,8 +27,8 @@ import {DriversList} from './DriversList';
 
 /**
  * Stores a numeric Profile assignment referencing the UUID offer and Drivers-list root.
- * Deleting a Profile, offer or list cascades the dependent place. The provider's separate item
- * ownership does not itself create one of these passenger assignments.
+ * Removing the offer or list cascades the dependent place. Detaching Profile control preserves it.
+ * The provider's separate offer ownership does not itself create a passenger assignment.
  */
 @Entity("drivers_assignments", {schema: "surveyor"})
 export class DriversAssignment extends DefaultNumericEntityItemAssignment {

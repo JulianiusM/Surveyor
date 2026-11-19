@@ -92,9 +92,9 @@ export function frontendIdentityProblemKey(operation: FrontendIdentityOperation,
 
 /**
  * Project identity-page entry from the operation, login settings, return target and request method.
- * OIDC entry redirects only when enabled. Disabled local Login/Register GETs hand off to the
- * provider route; other disabled local entries return the established denied page outcome, while
- * guest/recovery/error pages render. The default method is GET. Document and browser consumers
+ * OIDC entry redirects only when enabled. Disabled local Login/Register GETs hand off to an
+ * enabled provider or render a local configuration denial directly. Other disabled local entries
+ * keep their existing outcomes, while guest/recovery/error pages render. Document and browser consumers
  * share this presentation; credential commands still enforce their own server configuration.
  */
 export function frontendIdentityPageEntry(operation: FrontendIdentityOperation, login: IdentityLoginSettings,
@@ -112,9 +112,10 @@ export function frontendIdentityPageEntry(operation: FrontendIdentityOperation, 
     // These local-independent pages remain renderable before considering the configured handoff.
     if (login.localLoginEnabled || ['guest-login', 'recovery', 'error'].includes(operation)) return {kind: 'render'};
 
-    // Only Login/Register GETs start the provider journey; other disabled local admissions deny.
+    // Login/Register GETs can enter an enabled provider; with both methods off the entry itself is unavailable.
     if (method === 'GET' && (operation === 'login' || operation === 'register')) {
-        return {kind: 'redirect', url: oidcEntryUrl(next), notice: null};
+        return login.oidcEnabled ? {kind: 'redirect', url: oidcEntryUrl(next), notice: null}
+            : {kind: 'denied', status: 403, messageKey: 'auth.localLoginDisabled'};
     }
     return {kind: 'denied', status: 500, messageKey: 'auth.localLoginDisabled'};
 }

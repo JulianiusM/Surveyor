@@ -188,6 +188,7 @@ schemas:
           linkEvent: {type: boolean, const: false}
           managePermissions: {type: boolean, const: false}
           duplicate: {type: boolean}
+          duplicateRequiresAccount: {type: boolean, const: true}
           remove: {type: boolean}
           archive: {type: boolean}
           restore: {type: boolean}

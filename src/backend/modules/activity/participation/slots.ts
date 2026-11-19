@@ -29,7 +29,7 @@ import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
 import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
 import type {ActivityAssignment} from '../../database/entities/activity/ActivityAssignment';
 
-import type {PermBundle, PermissionFieldRule, SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermBundle, PermissionFieldRule, PermView, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import * as activityService from '../../database/services/ActivityService';
 import * as eventService from '../../database/services/EventService';
@@ -43,6 +43,18 @@ import {ApiProblem} from '../../api/errors';
 import {fromISOtoLocal} from '../../lib/calendar';
 import {sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {generateUniqueId} from '../../lib/identity/generation';
+import {evaluateSubject} from '../../permissions/legacy/evaluation';
+
+/** Read current native Activity root authority for existing method and deadline admission. */
+export function activityPermissions(plan: ActivityPlan, session: SessionLike, manager?: EntityManager): Promise<PermView> {
+    return evaluateSubject({kind: 'entity', entity: {entityType: 'activity', entityId: plan.id,
+        ownerId: plan.ownerId, eventId: plan.eventId}}, session, undefined, manager);
+}
+
+/** Preserve the native cutoff and its separately governed late-action threshold for both taking and leaving. */
+export function activitySelfAssignmentDeadlineClosed(plan: ActivityPlan, now = Date.now()): boolean {
+    return plan.bindingDeadline != null && plan.bindingDeadline.getTime() <= now;
+}
 
 /** Check self-assignment scope and optional role eligibility before removal exits.
  * Assign requests additionally require registration when configured; existing
@@ -187,9 +199,7 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
     if (!current) throw new APIError('Activity slot not found', {itemId}, 404);
     const planId = current.entityId;
 
-    /** Admit and persist one commitment under parent/plan, slot and assignment locks.
-     * Existing role membership is idempotent; first commitments compare overlap
-     * review, while named-role quotas remain independent of slot overfill. */
+    /** Acquire the original graph/slot fence and pass the actual source rows into the shared signup writer. */
     async function assignParticipant(manager: EntityManager): Promise<void> {
 
         // Read each narrower scope only after its coordinating root context,
@@ -201,49 +211,52 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
         // Versioned admission joins this operation's existing root/slot locks;
         // callers that omit it remain responsible for admission.
         await admit?.(manager, plan, slot);
-
-        // FK reads and inserts use the held physical plan key; overlap evidence
-        // below retains the caller's existing logical comparison scope.
-        const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
-        const existing = findProfileAssignment(assignments, profileId);
-        if (!existing && !plan.allowOverfillAfterFull && slot.maxAssignees != null && assignments.length >= slot.maxAssignees) {
-            throw new APIError('This activity slot is already full', {itemId}, 409, {cause: 'ACTIVITY_FULL'});
-        }
-        let role = await activityService.getActivityRoleByName(manager, plan.id, roleName);
-        if (!role && roleName !== 'default') {
-            throw new APIError('Activity role is not available for this plan', {itemId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
-        }
-
-        // A repeated role signup ends before overlap review or another insert.
-        if (role && existing && assignmentHasRole(existing, role.id)) return;
-        if (!existing) {
-            const warnings = await collectManualAssignmentWarnings(plan, slot, profileId, manager);
-            const observed = [{recommendation: {itemId, profileId, manual: true}, warnings}];
-            requireOverlapConfirmation(overlapConfirmation(planId, observed), confirmation);
-        }
-        if (roleName !== 'default') {
-
-            // A named role must have survived the existence check above; capture its ID
-            // once so all quota comparisons use the same selected role snapshot.
-            const roleId = role!.id;
-            const configured = await activityService.getConfiguredSlotRoles(manager, itemId, plan.id);
-            const slotRole = configured.find((entry) => entry.role.id === roleId);
-            if (!slotRole) throw new APIError('Activity role is not available for this slot', {itemId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
-            let roleCount = 0;
-            for (const assignment of assignments) {
-                if (assignmentHasRole(assignment, roleId)) roleCount++;
-            }
-
-            // Slot overfill does not relax the independently configured named-role quota.
-            assertActivityRoleCapacity(roleCount + 1, slotRole.maxQty, {itemId, roleName});
-        }
-
-        // Only the default role may be created here; the selected saved role
-        // attaches to the existing signup when one already belongs to this profile.
-        if (!role) [role] = await activityService.ensureRoleId(plan.id, 'default', true, undefined, manager);
-        await activityService.saveActivityAssignmentRole(manager, plan.id, itemId, profileId, role.id, existing?.id);
+        await applyActivityAssignmentRole(manager, plan, slot, profileId, roleName, confirmation, itemId);
     }
     await activityService.withActivityTransaction(assignParticipant);
+}
+
+/**
+ * Take an admitted slot or offered role on the caller's held Activity graph. Current signups own capacity
+ * and idempotence, first commitments require the existing overlap evidence, and named roles have their own
+ * quotas. The legacy adapter may preserve its request identity spelling in the existing comparison.
+ */
+export async function applyActivityAssignmentRole(manager: EntityManager, plan: ActivityPlan, slot: ActivitySlot,
+    profileId: string, roleName = 'default', confirmation?: unknown, itemId = slot.id): Promise<void> {
+    const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
+    const existing = findProfileAssignment(assignments, profileId);
+    if (!existing && !plan.allowOverfillAfterFull && slot.maxAssignees != null && assignments.length >= slot.maxAssignees) {
+        throw new APIError('This activity slot is already full', {itemId}, 409, {cause: 'ACTIVITY_FULL'});
+    }
+    let role = await activityService.getActivityRoleByName(manager, plan.id, roleName);
+    if (!role && roleName !== 'default') {
+        throw new APIError('Activity role is not available for this plan', {itemId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
+    }
+
+    // A repeated role signup ends before overlap review or another insert.
+    if (role && existing && assignmentHasRole(existing, role.id)) return;
+    if (!existing) {
+        const warnings = await collectManualAssignmentWarnings(plan, slot, profileId, manager);
+        const observed = [{recommendation: {itemId, profileId, manual: true}, warnings}];
+        requireOverlapConfirmation(overlapConfirmation(plan.id, observed), confirmation);
+    }
+    if (roleName !== 'default') {
+
+        // The independent named-role quota still applies when the plan allows slot overfill.
+        const roleId = role!.id;
+        const configured = await activityService.getConfiguredSlotRoles(manager, itemId, plan.id);
+        const slotRole = configured.find(entry => entry.role.id === roleId);
+        if (!slotRole) throw new APIError('Activity role is not available for this slot', {itemId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
+        let roleCount = 0;
+        for (const assignment of assignments) {
+            if (assignmentHasRole(assignment, roleId)) roleCount++;
+        }
+        assertActivityRoleCapacity(roleCount + 1, slotRole.maxQty, {itemId, roleName});
+    }
+
+    // Only the reserved default can be ensured here. A named role comes from the existing plan and slot.
+    if (!role) [role] = await activityService.ensureRoleId(plan.id, 'default', true, undefined, manager);
+    await activityService.saveActivityAssignmentRole(manager, plan.id, itemId, profileId, role.id, existing?.id);
 }
 
 /** Select the matching Profile UUID from the already-scoped signups. */
@@ -291,19 +304,28 @@ export async function unassignActivityAssignmentRole(itemId: string, profileId: 
             await admit(manager, plan, slot);
         }
 
-        // Decide from the locked persisted signup, rather than a previously
-        // displayed roster or role selection that may no longer exist.
-        const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
-        const assignment = findProfileAssignment(assignments, profileId);
-        if (!assignment) return;
-        const role = assignment.activityAssignmentRoles.find((entry) => entry.role.title === roleName);
-        if (roleName === 'default' || (role && assignment.activityAssignmentRoles.length === 1)) {
-            await activityService.deleteActivitySlotAssignment(assignment.id, manager);
-        } else if (role) {
-            await activityService.deleteActivityAssignmentRole(manager, role.id);
-        }
+        await removeActivityAssignmentRole(manager, plan.id, itemId, profileId, roleName);
     }
     await activityService.withActivityTransaction(unassignParticipant);
+}
+
+/**
+ * Release the current Profile's admitted held signup or one selected role. A missing signup is idempotent.
+ * Leaving the whole slot or removing its sole role deletes the signup through the original source cascade.
+ */
+export async function removeActivityAssignmentRole(manager: EntityManager, planId: string, itemId: string,
+    profileId: string, roleName = 'default'): Promise<void> {
+    const assignments = await activityService.getLockedPlanAssignments(manager, planId, itemId);
+    const assignment = findProfileAssignment(assignments, profileId);
+    if (!assignment) return;
+
+    // Other roles keep their actual membership. Only the selected current role link is removed in that case.
+    const role = assignment.activityAssignmentRoles.find(entry => entry.role.title === roleName);
+    if (roleName === 'default' || (role && assignment.activityAssignmentRoles.length === 1)) {
+        await activityService.deleteActivitySlotAssignment(assignment.id, manager);
+    } else if (role) {
+        await activityService.deleteActivityAssignmentRole(manager, role.id);
+    }
 }
 
 /** Apply admitted root properties against the caller's locked plan and manager.

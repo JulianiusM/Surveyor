@@ -1087,6 +1087,27 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
+    /** Check that a missing legal destination renders as plain text in both the server HTML and the mounted shell. */
+    it('renders unconfigured legal labels as plain text while preserving the other configured link', async () => {
+        const noImprint = {...session, shell: {...session.shell, imprintUrl: ''}};
+        const result = await render('/help?doc=fixture', {session: noImprint, help});
+        const rendered = new DOMParser().parseFromString(result.html, 'text/html');
+        const footer = rendered.querySelector('footer')!;
+        expect([...footer.querySelectorAll('span')].map(span => span.textContent)).toContain('Imprint');
+        expect([...footer.querySelectorAll('a')].map(link => link.textContent)).not.toContain('Imprint');
+        expect(footer.querySelector('a[href="/fixture-privacy"]')?.textContent).toBe('Privacy Policy');
+
+        // A blank privacy destination must leave the independently configured Imprint anchor intact.
+        const blankPrivacy = {...session, shell: {...session.shell, privacyPolicyUrl: '   '}};
+        const {wrapper, context} = await renderHelp(help, '/help?doc=fixture', undefined, {session: blankPrivacy});
+        try {
+            expect(wrapper.get('footer a[href="/fixture-imprint"]').text()).toBe('Imprint');
+            expect(wrapper.findAll('footer span').map(span => span.text())).toContain('Privacy Policy');
+            expect(wrapper.findAll('footer a').map(link => link.text())).not.toContain('Privacy Policy');
+            expect(wrapper.get('footer small').element.textContent).toBe(footerText);
+        } finally { wrapper.unmount(); context.queryClient.clear(); }
+    });
+
     it('keeps the entire search result clickable with its section context and result count', async () => {
         const result = await renderHelp({...help, content: '', toc: [], searchQuery: 'fixture', searchResults: [
                 {title: 'Result fixture', url: '/help/fixture#fixture-task', sectionTitle: 'A synthetic task', excerpt: 'Synthetic excerpt'},

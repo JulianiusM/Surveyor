@@ -230,7 +230,7 @@ Ein Profil mit **Gegenstände bearbeiten** kann Zeilen in eine neue Reihenfolge 
 
 ### Andere Teilnehmer entfernen
 
-Ein Profil mit **Zuweisungen verwalten** sieht neben jedem Namen ein kleines **×**. Es entfernt die Zusage dieses Profils. Dadurch wird weder das Profil gelöscht noch die Person aus einer verknüpften Veranstaltung entfernt.
+Ein Profil mit **Zuweisungen verwalten** sieht neben jedem Namen ein kleines **×**. Es entfernt die Zusage dieses Profils. Das Profil und die Anmeldung zu einer verknüpften Veranstaltung bleiben bestehen.
 
 ### Einen Gegenstand löschen
 

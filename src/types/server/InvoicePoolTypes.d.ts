@@ -29,6 +29,7 @@ import type {FinanceInvoiceReviewAction, FinanceCalculationSection, FinanceCalcu
 import type {EventInvoicePool} from '../../backend/modules/database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
 import type {ParticipantRow} from './EventTypes';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 import type {EmailRecipient} from './EmailTypes';
 import type {EntityManager} from 'typeorm';
 import type {ApiOperationId} from '../shared/ApiTypes';
@@ -160,7 +161,17 @@ export type InvoiceReviewApiOperation = Extract<ApiOperationId, 'approveEventFin
 export interface InvoiceManagementContext {
     readonly eventId: string;
     readonly actor: SessionLike;
+    readonly admission?: ApiSessionAdmissionEvidence;
 }
+
+/** Prepared organizer callers carry the same original Session into preflight and command commit. */
+export type FinanceOrganizerActor = SessionLike | {
+    readonly actor: SessionLike;
+    readonly admission: ApiSessionAdmissionEvidence;
+};
+
+/** One protected organizer read on the snapshot that established the Finance gate. */
+export type FinanceOrganizerRead<Result> = (manager: EntityManager, event: Event) => Promise<Result>;
 
 /** The shared API pool-state vocabulary used by server persistence and client presentation. */
 export type InvoicePoolStatus = FinancePoolStatusContract;

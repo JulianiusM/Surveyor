@@ -420,7 +420,7 @@ export function useNoticePresentation(context: FrontendContext | null, source: F
     const visible = ref(false);
     let observer: MutationObserver | undefined;
     let mounted = false;
-    const presentation: FrontendNoticePresentationSource = {...source, 
+    const presentation: FrontendNoticePresentationSource = {...source,
 
     /**
      * Read this registered notice's reactive presentation visibility for sibling notice selection.

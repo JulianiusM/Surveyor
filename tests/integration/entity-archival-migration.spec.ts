@@ -242,7 +242,7 @@ describe('entity archival migration rehearsal', () => {
     }), 120_000);
 
     /**
-     * Read actual UUID encoding, preference indices and Profile cascade metadata independently of entity
+     * Read actual UUID encoding, preference indices and its Profile foreign key independently of entity
      * declarations.
      */
     it('matches the profile UUID storage and collation and retains the preference uniqueness and cascade contract', withIntegrationDatabaseFixture(async () => {

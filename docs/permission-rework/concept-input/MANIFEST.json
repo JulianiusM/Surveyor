@@ -1,18 +1,20 @@
 {
   "sourceArchive": "Surveyor_Handover_Audited_2026_10_27.zip",
   "sourceArchiveBytes": 49103069,
-  "status": "immutable source inputs; not current approval",
+  "status": "historical local copies with RF01 redaction approved by the maintainer on 2026-11-19",
   "sourceArchiveSha256": "7a2a8aa524d4e163d88473564b7f0b01ccb56f1d84d32530ce2c0e4cc580a5a4",
   "members": [
     {
       "output": "SURVEYOR_PERMISSION_CONCEPT_2026_10_27.txt",
       "member": "Surveyor_Permission_Handover/SURVEYOR_PERMISSION_CONCEPT.md",
-      "sha256": "3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8"
+      "sourceMemberSha256": "3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8",
+      "outputSha256": "33d539d10558d8ad953b2674a322a2fb33ce35e87c88bfec00d5a0a9b381d291"
     },
     {
       "output": "DECISIONS_2026_10_27.json",
       "member": "Surveyor_Permission_Handover/DECISIONS.json",
-      "sha256": "c662297e07cc8b5f63792303d391995452257e0e1fab00e47dffee9ffa7db1f3"
+      "sourceMemberSha256": "c662297e07cc8b5f63792303d391995452257e0e1fab00e47dffee9ffa7db1f3",
+      "outputSha256": "f21ec66d8fc832e03b3056e21895b5607ab30382e79b49d0ef76315c230bcdac"
     }
   ]
 }

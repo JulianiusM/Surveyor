@@ -2,6 +2,7 @@
  * Header inspection alone never opens global discovery. Personal Add and Group maintenance retain their
  * own positive/carried-policy checks on the same held manager as the minimal account projection. */
 import type {EntityAdministratorProfileOptionsContract, NormalizedPermissionCandidatePurposeContract} from '../../../../types/shared/ApiSchemas';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {PermissionCell, PermissionResourceReference, SessionLike} from '../../../../types/server/PermissionTypes';
 import {APIError} from '../../lib/errors';
 import {coerceLimit, SQL_ALLOW_LIST} from '../../lib/util';
@@ -9,7 +10,8 @@ import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {queryUserProfiles} from '../../database/services/UserService';
 import {assertPermissionPairs} from '../evaluation/resolution';
 import {mergePermissionPolicy, readCurrentPermissionDecisions} from './policies';
-import {positiveMaintenanceBasis, qualifiesPermissionMaintenance, withPermissionAdministration} from './administration';
+import {positiveMaintenanceBasis, qualifiesPermissionMaintenance} from './administration';
+import {withPermissionAccessRead} from '../delivery/inspection';
 import {withPermissionActorRead} from '../reading/reading';
 
 /** Preserve the existing account-prefix grammar and finite result limit at both real Access and prebirth creation consumers. */
@@ -38,7 +40,7 @@ export function searchPermissionCreationProfileCandidates(session: SessionLike, 
 }
 
 /** Capture the exact search purpose before waiting and expose no contact data or globally discoverable guests. */
-export function searchPermissionProfileCandidates(resource: PermissionResourceReference, session: SessionLike,
+export function searchPermissionProfileCandidates(resource: PermissionResourceReference, session: SessionLike | ApiSessionAdmissionEvidence,
     purpose: NormalizedPermissionCandidatePurposeContract, input: string, limit = 10): Promise<EntityAdministratorProfileOptionsContract> {
     const {query, maximum} = candidateQuery(input, limit);
     if (purpose.kind === 'group' && purpose.groupId !== undefined && !isUuidIdentity(purpose.groupId)) {
@@ -48,7 +50,7 @@ export function searchPermissionProfileCandidates(resource: PermissionResourceRe
         groupId: purpose.groupId === undefined ? undefined : uuidKey(purpose.groupId),
         changes: purpose.changes.map(cell => ({...cell}))} : {kind: 'personalAdd' as const};
     if (selected.kind === 'group') assertPermissionPairs(resource.resourceType, selected.changes as PermissionCell[]);
-    return withPermissionAdministration(resource, session, [], async (manager, context) => {
+    return withPermissionAccessRead(resource, session, async (manager, context) => {
         if (selected.kind === 'personalAdd') {
             if (!positiveMaintenanceBasis(context.authority)) throw new APIError('Personal entry change not allowed', {}, 403);
         } else {

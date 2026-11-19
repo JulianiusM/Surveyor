@@ -36,6 +36,8 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {randomUUID} from 'node:crypto';
 import {
     registerAttendance, canBypassDeadlineWithToken, isEventFull, cancelRegistration, prepareEventAttendanceSave, applyEventAttendanceSave,
+    createPermissionEventDeadlineLink, readPermissionEventDeadlineLinks, readPermissionEventRegistrationDates,
+    revokePermissionEventDeadlineLink, savePermissionEventRegistrationDates,
 } from '../../src/backend/modules/event/participation/registration';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
@@ -858,7 +860,7 @@ describe('versioned Event projections and native operation adoption', () => {
         function setRegistrationRights(value: PermissionExplicitValue) {
             return adminService.withLockedPermissionWrite(resource, [participant.id], manager => writePermissionDecisions(manager, resource,
                 {kind: 'personal', profileId: participant.id}, [
-                    {capability: 'resource.read', responsibility: 'use', value}, {capability: 'event.registration.use', responsibility: 'use', value},
+                    {capability: 'resource.read', responsibility: 'use', value}, {capability: 'self.contribute', responsibility: 'use', value},
                 ]));
         }
         await setRegistrationRights('allow');
@@ -932,6 +934,167 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await eventService.getDeadlineBypassToken(id, token.token)).toMatchObject({usedCount: 1});
     }));
 
+    /** An issued deadline link remains valid for both receivers after the issuer loses the Event authority. */
+    it('keeps issued Event deadline uses independent of the issuer after permission loss', withIntegrationDatabaseFixture(async function issuedDeadlineLink() {
+        const id = await createEvent('Deadline link after issuer permission loss');
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const issuer = {kind: 'personal', profileId: editor.id} as const;
+        const recipient = {kind: 'personal', profileId: other.id} as const;
+        await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
+        await adminService.updatePerms('event', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
+        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_VIEW | PERM.MANAGE_REGISTRATIONS);
+        await adminService.addAdmin('event', id, participant.id, PERM.ACCESS_VIEW);
+
+        /** Change only the issuer's separately qualified normalized Read and Coordination. */
+        function setIssuerRights(value: PermissionExplicitValue) {
+            return adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, issuer, [
+                {capability: 'resource.read', responsibility: 'use', value},
+                {capability: 'assignments.others.manage', responsibility: 'use', value},
+            ]));
+        }
+        await setIssuerRights('allow');
+        const issuerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const link = await createPermissionEventDeadlineLink(id, {maxUses: 2}, issuerAdmission);
+        expect((await eventApi.readEventRegistrationLinks(id, sessionFor(editor))).items).toEqual([
+            expect.objectContaining({id: link.id, token: link.token, status: 'active'}),
+        ]);
+
+        const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token};
+        const command = {kind: 'save', input: body} satisfies EventRegistrationReviewCommand;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager => writePermissionDecisions(manager, resource, recipient,
+            [{capability: 'self.contribute', responsibility: 'use', value: 'allow'}]));
+        await expect(eventApi.reviewPreparedEventRegistrationChange(id, admission, command)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager => writePermissionDecisions(manager, resource, recipient,
+            [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
+        const review = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+
+        // Remove issuer permissions in both stores. The issuer now cannot create another link through either qualified path.
+        await setIssuerRights('deny');
+        await adminService.updateAdminPerms('event', id, editor.id, 0);
+        await expect(createPermissionEventDeadlineLink(id, {maxUses: 2}, issuerAdmission)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await expect(eventApi.addEventRegistrationLink(id, {}, sessionFor(editor))).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await expect(eventApi.saveEventRegistration(id, body, sessionFor(participant))).rejects.toMatchObject({code: 'FORBIDDEN'});
+        // Seed a distinct prior update time so a same-second save cannot conceal a last-use timestamp.
+        await AppDataSource.query('UPDATE event_reg_links SET updated_at = ? WHERE id = ?', ['2000-01-01 00:00:00', link.id]);
+        const unused = await eventService.getDeadlineBypassToken(id, link.token);
+        expect(unused).toMatchObject({usedCount: 0, maxUses: 2, usedAt: null, track: {updatedAt: expect.any(Date)}});
+
+        // The already-reviewed use changes only its count. The following live use retains its existing fields.
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
+            {reviewToken: review.reviewToken, prospectiveGroupIds: []})).resolves.toEqual({changed: true});
+        const preparedUse = await eventService.getDeadlineBypassToken(id, link.token);
+        expect(preparedUse).toMatchObject({usedCount: 1, usedAt: null, track: {updatedAt: unused!.track.updatedAt}});
+        expect(preparedUse?.profileId ?? null).toBeNull();
+        await adminService.updateAdminPerms('event', id, participant.id, PERM.ACCESS_VIEW | PERM.ACCESS_REGISTRATION);
+        await expect(eventApi.saveEventRegistration(id, body, sessionFor(participant))).resolves.toEqual({changed: true});
+        expect(await eventService.getRegistrationFor(other.id, id)).not.toBeNull();
+        expect(await eventService.getRegistrationFor(participant.id, id)).not.toBeNull();
+        expect(await eventService.getDeadlineBypassToken(id, link.token)).toMatchObject({usedCount: 2, maxUses: 2,
+            profileId: participant.id, usedAt: expect.any(Date)});
+    }));
+
+    /** A new allocation beyond the accepted limit requires its own Use and an exact reviewed demand. */
+    it('requires Overbooking and fresh confirmation for an actual excess allocation', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Reviewed overbooking', 1);
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        await eventService.register(id, '2027-06-01', '2027-06-03', owner.id);
+        const target = {kind: 'personal', profileId: participant.id} as const;
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager => writePermissionDecisions(manager, resource, target, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+            {capability: 'event.configure', responsibility: 'use', value: 'allow'},
+        ]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        const command = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}} satisfies EventRegistrationReviewCommand;
+        await expect(eventApi.reviewPreparedEventRegistrationChange(id, admission, command))
+            .rejects.toMatchObject({cause: 'EVENT_FULL', status: 403});
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+            writePermissionDecisions(manager, resource, target, [{capability: 'event.overbooking.allow', responsibility: 'use', value: 'allow'}]));
+        const preview = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+        expect(preview.warnings).toContain('event-overbooking');
+        expect(preview.eventCapacity).toEqual({limit: 1, currentDemand: 1, proposedDemand: 2});
+        expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
+        await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
+            {reviewToken: preview.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        const updated = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+        expect(updated.eventCapacity).toEqual({limit: 1, currentDemand: 2, proposedDemand: 3});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
+            {reviewToken: updated.reviewToken, prospectiveGroupIds: []})).resolves.toEqual({changed: true});
+        expect(await eventService.countAcceptedEventProfiles(id, AppDataSource.manager)).toBe(3);
+    }));
+
+    /** An organizer needs actual Attendance Read for exact accepted dates, including edits of their own row. */
+    it('prepares a scoped organizer date correction with live Coordination and Attendance Read', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Scoped organizer correction');
+        const foreign = await createEvent('Foreign organizer correction');
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const target = {kind: 'personal', profileId: editor.id} as const;
+        const row = await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
+        const foreignRow = await eventService.register(foreign, '2027-06-01', '2027-06-03', editor.id);
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, target, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'deny'},
+            {capability: 'participants.read', responsibility: 'use', value: 'deny'},
+        ]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const proposed = {arrivalDate: '2027-06-02', departureDate: '2027-06-03'};
+        await expect(readPermissionEventRegistrationDates(id, row, admission)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await expect(savePermissionEventRegistrationDates(id, row, proposed, undefined, admission)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, target,
+            [{capability: 'event.attendance.read', responsibility: 'use', value: 'allow'}]));
+
+        const initial = await readPermissionEventRegistrationDates(id, row, admission);
+        expect(initial).toEqual({registrationId: row, values: {arrivalDate: '2027-06-01', departureDate: '2027-06-03'},
+            editToken: expect.any(String)});
+        await expect(readPermissionEventRegistrationDates(id, foreignRow, admission)).rejects.toMatchObject({code: 'NOT_FOUND'});
+        await eventService.updateRegistrationDates(id, row, '2027-06-01', '2027-06-02');
+        await expect(savePermissionEventRegistrationDates(id, row, proposed, initial.editToken, admission))
+            .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        const current = await readPermissionEventRegistrationDates(id, row, admission);
+        await expect(savePermissionEventRegistrationDates(id, row, proposed, current.editToken, admission, () => {
+            throw new Error('Date receipt preparation denied');
+        })).rejects.toThrow('Date receipt preparation denied');
+        expect(await readPermissionEventRegistrationDates(id, row, admission)).toEqual(current);
+        await expect(savePermissionEventRegistrationDates(id, row, proposed, current.editToken, admission))
+            .resolves.toEqual({registrationId: row, values: proposed, editToken: expect.any(String)});
+        expect(await eventService.getRegistrationFor(editor.id, foreign)).toMatchObject({id: foreignRow, arrivalDate: '2027-06-01'});
+    }));
+
+    /** Native deadline administration discloses its own current terms without exposing who used a link. */
+    it('prepares native deadline-link management without recipient or result history', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Guarded deadline link');
+        const foreign = await createEvent('Foreign deadline link');
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const target = {kind: 'personal', profileId: editor.id} as const;
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, target,
+            [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const input = {maxUses: 2, expiresAt: null};
+        await expect(readPermissionEventDeadlineLinks(id, admission)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await expect(createPermissionEventDeadlineLink(id, input, admission)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, target,
+            [{capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'}]));
+
+        await expect(createPermissionEventDeadlineLink(id, input, admission, () => {
+            throw new Error('Link receipt preparation denied');
+        })).rejects.toThrow('Link receipt preparation denied');
+        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: []});
+        const link = await createPermissionEventDeadlineLink(id, input, admission);
+        const foreignLink = await eventService.createDeadlineBypassLink(foreign, owner.user!.id);
+        await AppDataSource.transaction(manager => eventService.consumeDeadlineBypassToken(link.id, participant.id, manager));
+        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{...link, expiresAt: null, remainingUses: 1,
+            status: 'active'}]});
+        await expect(revokePermissionEventDeadlineLink(id, foreignLink.id, admission)).rejects.toMatchObject({code: 'NOT_FOUND'});
+        await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: true});
+        await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: false});
+        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{id: link.id, token: null, expiresAt: null,
+            remainingUses: 1, status: 'revoked'}]});
+        expect(await eventService.getDeadlineBypassToken(foreign, foreignLink.token)).toMatchObject({id: foreignLink.id, usedCount: 0});
+    }));
+
     /** Exercise the same removal with a registration-only organizer and with finance-qualified reviewers. */
     it('protects concealed finance dependencies without discarding visible organizer removal effects', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Organizer removal with protected finance');
@@ -943,7 +1106,7 @@ describe('versioned Event projections and native operation adoption', () => {
                 {capability: 'resource.read', responsibility: 'use', value: 'allow'},
                 {capability: 'participants.read', responsibility: 'use', value: 'allow'},
                 {capability: 'event.attendance.read', responsibility: 'use', value: 'allow'},
-                {capability: 'event.registration.manage', responsibility: 'use', value: 'allow'},
+                {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
             ]));
         const limited = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
         const qualified = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));

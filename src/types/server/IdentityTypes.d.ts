@@ -77,6 +77,24 @@ export interface ProfileMigrationReview {
 /** Prepare or verify the same private review on the original, currently locked transfer transaction. */
 export type ProfileMigrationReviewAction<Result> = (manager: EntityManager, review: ProfileMigrationReview) => Promise<Result>;
 
+/** Inspect the exact Profiles held by an identity operation before it detaches their controller. */
+export type ProfileRemovalReviewAction<Result> = (manager: EntityManager, profiles: readonly ProfileReferenceFact[]) => Promise<Result>;
+
+/** Continue on the exact current Profile after the identity owner rechecks its control. */
+export type ControlledProfileAction<Result> = (manager: EntityManager, profile: Profile) => Promise<Result>;
+
+/** Check a prepared deactivation with its captured stored Session before the existing detach. */
+export interface ProfileDeactivationReview {
+    readonly admission: ApiSessionAdmissionEvidence;
+    readonly confirm: ProfileRemovalReviewAction<void>;
+}
+
+/** Invoke the admitted deactivation and its native former-owner cleanup. */
+export type ProfileDeactivationExecution = () => Promise<ProfileOwnerCleanup>;
+
+/** Complete a guarded held view after the identity owner has locked the Session. */
+export type IdentityReviewFence = (manager: EntityManager) => Promise<void>;
+
 /** Continue a reviewed transfer with the identity owner's actual locked source, recipient and cleanup inputs. */
 export type ReviewedProfileMigrationAction<Result> = (manager: EntityManager, review: ProfileMigrationReview, profile: Profile,
     previousOwner: User | Guest | null, recipient: User) => Promise<Result>;

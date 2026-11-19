@@ -219,10 +219,12 @@ function beginNew(action: FinanceInvoiceDecision): void {
                     </ActionButton>
                 </template>
                 <template v-else-if="invoice.status === 'APPROVED' || invoice.status === 'CLOSED'">
-                    <ActionButton variant="outline-light" class="btn-sm" :disabled="rowBlocked" @click="emit('review', invoice, 'revise')">
+                    <ActionButton variant="outline-light" class="btn-sm" :disabled="rowBlocked"
+                        :unavailable-reason="retroactiveUnavailable" @click="emit('review', invoice, 'revise')">
                         <i class="bi bi-pencil me-1" aria-hidden="true"></i>{{ messages.t('finance.correct') }}
                     </ActionButton>
-                    <ActionButton variant="outline-danger" class="btn-sm" :disabled="rowBlocked" @click="emit('review', invoice, 'reject')">
+                    <ActionButton variant="outline-danger" class="btn-sm" :disabled="rowBlocked"
+                        :unavailable-reason="retroactiveUnavailable" @click="emit('review', invoice, 'reject')">
                         <i class="bi bi-x-circle me-1" aria-hidden="true"></i>{{ messages.t('finance.rejectFromPool') }}
                     </ActionButton>
                     <ActionButton v-if="invoice.status === 'APPROVED'" variant="outline-light" class="btn-sm" :disabled="rowBlocked" @click="emit('review', invoice, 'close')">

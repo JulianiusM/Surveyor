@@ -9,25 +9,39 @@
 
 import type {EntityManager} from 'typeorm';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
-import type {NormalizedPermissionReviewContributionContentContract} from '../../../../types/shared/ApiSchemas';
+import type {NormalizedPermissionContributionRecordContract, NormalizedPermissionOwnContributionPageContract,
+    NormalizedPermissionOwnContributionQueryContract, NormalizedPermissionParticipantContributionsContract,
+    NormalizedPermissionReviewContributionContentContract} from '../../../../types/shared/ApiSchemas';
 import type {BaseEntity} from '../../database/entities/abstract/resources';
 import type {ProfileContributionSources} from '../../../../types/server/UserTypes';
-import type {PermissionOwnContributions} from '../../../../types/server/FinanceContributionTypes';
+import type {ContributionPagePosition, PermissionOwnContributionWindow, PermissionOwnContributions, SelectedFinanceContribution} from '../../../../types/server/FinanceContributionTypes';
+import type {PermissionContributionReviewVisibility} from '../../../../types/server/PermissionReviewTypes';
 import type {
     PermissionOwnContribution, PermissionOwnContributionComponent, PermissionOwnContributionContext,
     PermissionRecipient, PermissionResourceReference, PreparedPermissionMask, SessionLike,
-    PermissionContributionRootSource, PermissionContributionText, PermissionPair,
+    PermissionContributionText, PermissionPair, PermissionReadContext,
 } from '../../../../types/server/PermissionTypes';
 
-import {canonicalUuid, isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
-import {getProfileContributionSources} from '../../database/services/UserService';
+import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {getProfileContributionResourceReferences, getProfileContributionSourceIds, getProfileContributionSources} from '../../database/services/UserService';
+import {getEventContributionRegistration} from '../../database/services/EventService';
 import {getActivityPlanTextFields} from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
-import {withPermissionActorRead} from '../reading/reading';
+import {
+    permissionOperationAllowed, permissionReadAllows, readPermissionSourceContext,
+    withPermissionActorRead, withPermissionOperationActorRead,
+} from '../reading/reading';
 import {getPreparedPermissionBatchOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
-import {readPermissionFinanceContributions} from '../../invoice/reading/contributions';
+import {readPermissionContributionInvoicePage, readPermissionContributionSettlementPage, readPermissionFinanceContributions} from '../../invoice/reading/contributions';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {projectPermissionParticipants} from './information';
+import {permissionDriversCounterparts} from '../../lists/reading';
+import {getPermissionPairs} from '../catalogue/catalogue';
+import {permissionEventFinanceOrganizerAllowed} from '../../invoice/authority';
+import {ApiProblem} from '../../api/errors';
+import {decodeEventCursor, encodeEventCursor} from '../../event/linkage';
+import {eventInformationAccess, hasCompleteEventPeopleAccess} from '../../event/reading/presentation';
 
 /** Reject malformed/dangling current source relationships without converting them to omitted contributions. */
 function requireSource(valid: unknown): asserts valid {
@@ -39,6 +53,29 @@ function validateRoot(root: BaseEntity | undefined, expectedId: string): void {
     requireSource(root && isUuidIdentity(root.id) && sameUuid(root.id, expectedId) && typeof root.title === 'string');
     if (root.ownerId != null) requireSource(isUuidIdentity(root.ownerId) && root.owner
         && sameUuid(root.owner.id, root.ownerId) && typeof root.owner.name === 'string');
+}
+
+/** Expose the required own root context with independently current Open and description permissions. */
+function contributionContext(type: PermissionResourceReference['resourceType'], root: BaseEntity,
+    mask: PreparedPermissionMask): PermissionOwnContributionContext {
+    return {resource: {resourceType: type, resourceId: root.id}, title: root.title,
+        owner: root.owner ? {name: root.owner.name} : null,
+        mayOpen: preparedPermissionsAllow(mask, [{capability: 'resource.read', responsibility: 'use'}]),
+        ...(preparedPermissionsAllow(mask, [{capability: 'description.read', responsibility: 'use'}])
+            ? {description: root.description ?? null} : {})};
+}
+
+/** Identify one physical resource without losing its kind or logical UUID identity. */
+function contributionResourceKey(type: PermissionResourceReference['resourceType'], id: string): string {
+    return type + ':' + uuidKey(id);
+}
+
+/** Prepare one fresh held mask per selected resource for this actual viewer. */
+async function contributionMasks(manager: EntityManager, recipient: PermissionRecipient, resources: readonly PermissionResourceReference[]):
+    Promise<ReadonlyMap<string, PreparedPermissionMask>> {
+    const batch = await getPreparedPermissionBatchOnManager(manager, recipient, resources);
+    if (batch.status !== 'complete') throw new APIError('Contribution permission source unavailable', {}, 503);
+    return new Map(resources.map((resource, index) => [contributionResourceKey(resource.resourceType, resource.resourceId), batch.policies[index]!]));
 }
 
 /**
@@ -93,40 +130,33 @@ export function validatePermissionContributionSources(source: ProfileContributio
  * Conditional extra descriptions/shared text use independent information grants without ordinary page Read.
  */
 export async function preparePermissionContributionRecords(manager: EntityManager, subjectId: string,
-    source: ProfileContributionSources, recipient: PermissionRecipient): Promise<PermissionOwnContributionComponent> {
+    source: ProfileContributionSources, recipient: PermissionRecipient,
+    prepared?: ReadonlyMap<string, PreparedPermissionMask>): Promise<PermissionOwnContributionComponent> {
     const subject = canonicalUuid(subjectId);
     validatePermissionContributionSources(source, subject);
-    const roots = new Map<string, PermissionContributionRootSource>();
+    const roots = new Map<string, PermissionResourceReference>();
 
     /** Reuse a resource key only for the same actual namespace, retaining one complete current mask per root. */
     function include(type: PermissionResourceReference['resourceType'], root: BaseEntity): void {
         const reference = {resourceType: type, resourceId: root.id};
-        roots.set(`${type}:${root.id}`, {reference, root});
+        roots.set(contributionResourceKey(type, root.id), reference);
     }
     for (const row of source.packing) include('packing', row.entity);
     for (const row of source.drivers) include('drivers', row.entity);
     for (const row of source.activity) include('activity', row.entity);
     for (const row of source.registrations) include('event', row.event);
-    const values = [...roots.values()];
-    const prepared = await getPreparedPermissionBatchOnManager(manager, recipient, values.map(row => row.reference));
-    if (prepared.status !== 'complete') throw new APIError('Contribution permission source unavailable', {}, 503);
-    const masks = new Map(values.map((row, index) => [`${row.reference.resourceType}:${row.root.id}`, prepared.policies[index]!]));
+    const masks = prepared ?? await contributionMasks(manager, recipient, [...roots.values()]);
 
     /** Require the already prepared matching mask; no point-cache fallback can authorize this component. */
     function mask(type: PermissionResourceReference['resourceType'], root: BaseEntity): PreparedPermissionMask {
-        const value = masks.get(`${type}:${root.id}`);
+        const value = masks.get(contributionResourceKey(type, root.id));
         requireSource(value);
         return value;
     }
 
     /** Add only independent containing description/Open, preserving mandatory current title/owner identification. */
     function context(type: PermissionResourceReference['resourceType'], root: BaseEntity): PermissionOwnContributionContext {
-        const current = mask(type, root);
-        return {resource: {resourceType: type, resourceId: root.id}, title: root.title,
-            owner: root.owner ? {name: root.owner.name} : null,
-            mayOpen: preparedPermissionsAllow(current, [{capability: 'resource.read', responsibility: 'use'}]),
-            ...(preparedPermissionsAllow(current, [{capability: 'description.read', responsibility: 'use'}])
-                ? {description: root.description ?? null} : {})};
+        return contributionContext(type, root, mask(type, root));
     }
     const records: PermissionOwnContribution[] = [];
     for (const row of source.packing) records.push({...context('packing', row.entity), kind: 'packing-assignment',
@@ -168,7 +198,7 @@ export async function preparePermissionContributionRecords(manager: EntityManage
  * Capture both filters before waiting, then use the shared actor-control snapshot rather than ordinary page
  * entry. Return no finance/assessment completeness claim and create no notice/interaction record.
  */
-export function readPermissionOwnContributionComponent(session: SessionLike,
+export function readPermissionOwnContributionComponent(session: SessionLike | ApiSessionAdmissionEvidence,
     eventId?: string, references?: readonly PermissionResourceReference[]): Promise<PermissionOwnContributionComponent> {
     const event = eventId === undefined ? undefined : canonicalUuid(eventId);
     const scope = references?.map(normalizePermissionResource);
@@ -196,6 +226,92 @@ export function readPermissionOwnContributions(session: SessionLike | ApiSession
         if (recipient.profileId === null) throw new APIError('A controlled Profile is required', {}, 401);
         const sources = await getProfileContributionSources(manager, recipient.profileId, event);
         return preparePermissionSubjectContributionSet(manager, recipient, sources, locale);
+    });
+}
+
+const contributionFamilies = ['packing', 'drivers', 'activity', 'registrations', 'invoices', 'settlement'] as const;
+const contributionPageSize = 20;
+
+/**
+ * Read a bounded page of this stored Session's live own sources. Accepted cursor positions bind
+ * the active Profile, account branch, Session and Event filter; each call rechecks current control.
+ * Empty families are skipped, and each hydrated graph comes from only one selected family window.
+ */
+export function readPermissionOwnContributionPage(admission: ApiSessionAdmissionEvidence,
+    input: NormalizedPermissionOwnContributionQueryContract, locale?: string): Promise<NormalizedPermissionOwnContributionPageContract> {
+    const event = input.eventId === undefined ? undefined : canonicalUuid(input.eventId);
+    const cursor = input.cursor;
+    const sessionId = admission.sessionId;
+    const generation = admission.identity.frontendContext;
+
+    // Resolve any continuation only after checking current stored Session control on the same snapshot.
+    return withPermissionActorRead(admission, async function read(manager, recipient) {
+        if (!recipient.profileId) throw new ApiProblem('AUTH_REQUIRED');
+
+        // Cache-independent identity and exact Event scope bind every private continuation.
+        const scope = JSON.stringify(['own-contribution-v1', sessionId, generation, recipient.accountKind, recipient.profileId, event]);
+        let position: ContributionPagePosition = {kind: 'packing'};
+        if (cursor) {
+            try { position = decodeEventCursor<ContributionPagePosition>(cursor, scope); }
+            catch { throw new ApiProblem('VALIDATION_FAILED'); }
+        }
+
+        // Skip empty families without hydrating a second populated source window on this read.
+        while (true) {
+            const {records, next} = await readContributionWindow(manager, recipient, event, position, locale);
+            const family = contributionFamilies[contributionFamilies.indexOf(position.kind) + 1];
+            const continuation = next ?? (family ? {kind: family} as ContributionPagePosition : undefined);
+            if (records.length || next || !continuation) {
+                return {scope: 'own-current-sources', records: records.map(record => presentPermissionContributionRecord(record, true)),
+                    nextCursor: continuation ? encodeEventCursor(continuation, scope) : null};
+            }
+            position = continuation;
+        }
+    }, 'snapshot');
+}
+
+/** Select a single exact family window on the admitted snapshot before composing its fields. */
+async function readContributionWindow(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    position: ContributionPagePosition, locale?: string): Promise<PermissionOwnContributionWindow> {
+    const subject = recipient.profileId!;
+    if (position.kind === 'invoices') {
+        const page = await readPermissionContributionInvoicePage(manager, subject, event, position.after ?? 0, contributionPageSize);
+        return {records: await contextualizeFinancePage(manager, recipient, page.records),
+            next: page.next === null ? undefined : {kind: 'invoices', after: page.next}};
+    }
+    if (position.kind === 'settlement') {
+        const page = await readPermissionContributionSettlementPage(manager, subject, event, position.after, contributionPageSize, locale);
+        return {records: await contextualizeFinancePage(manager, recipient, page.records),
+            next: page.next === null ? undefined : {kind: 'settlement', after: page.next}};
+    }
+
+    // A controlled driver can own an offer and also be its passenger. Both records belong together.
+    const maximum = position.kind === 'drivers' ? contributionPageSize / 2 : contributionPageSize;
+    const ids = await getProfileContributionSourceIds(manager, subject, event, position, maximum + 1);
+    const selected = ids.slice(0, maximum);
+    if (!selected.length) return {records: []};
+    const sources = await getProfileContributionSources(manager, subject, event, undefined, {kind: position.kind, ids: selected});
+    const {records} = await preparePermissionContributionRecords(manager, subject, sources, recipient);
+    const last = selected.at(-1);
+    const next = ids.length <= maximum ? undefined : position.kind === 'drivers' ? {kind: position.kind, after: String(last)} as const
+        : {kind: position.kind, after: Number(last)} as const;
+    return {records, next};
+}
+
+/** Attach the selected finance records to the same independent Event context used by the own reader. */
+async function contextualizeFinancePage(manager: EntityManager, recipient: PermissionRecipient, selected: readonly SelectedFinanceContribution[]):
+    Promise<PermissionOwnContributions['records']> {
+    if (!selected.length) return [];
+    const roots = [...new Map(selected.map(row => [uuidKey(row.event.id), row.event])).values()];
+    const prepared = await getPreparedPermissionBatchOnManager(manager, recipient,
+        roots.map(resource => ({resourceType: 'event', resourceId: resource.id})));
+    if (prepared.status !== 'complete') throw new APIError('Contribution permission source unavailable', {}, 503);
+    const masks = new Map(roots.map((resource, index) => [uuidKey(resource.id), prepared.policies[index]]));
+    return selected.map(({event, record}) => {
+        validateRoot(event, event.id);
+        const mask = masks.get(uuidKey(event.id));
+        requireSource(mask);
+        return {...contributionContext('event', event, mask), ...record};
     });
 }
 
@@ -235,6 +351,111 @@ export function presentPermissionContributionContent(record: PermissionOwnContri
         coverageKnown: record.coverageKnown, settledShareNotice: record.settledShareNotice ? {...record.settledShareNotice} : null,
         coveredBy: record.coveredBy ? {...record.coveredBy} : null,
         payer: record.payer ? {share: {...record.payer.share}, components: record.payer.components.map(row => ({...row}))} : null};
+}
+
+/** Project only an actual participant, slot-owner or Driver counterpart that the current viewer may identify. */
+export function permissionContributionVisibility(record: PermissionOwnContributions['records'][number], subjectId: string,
+    sources: ProfileContributionSources, read: PermissionReadContext, visibleParticipant: boolean): PermissionContributionReviewVisibility {
+    const viewer = read.recipient.profileId;
+    const roster = read.allowedPairs.some(pair => pair.capability === 'participants.read' && pair.responsibility === 'use');
+    let all = roster;
+    let additional: readonly string[] = [];
+    let passengers: readonly string[] | undefined;
+    if (record.kind === 'packing-assignment') {
+        const assignment = sources.packing.find(row => row.id === record.sourceId);
+        requireSource(assignment);
+        if (assignment.item.requiredByAll) return {visible: false};
+    } else if (record.kind === 'event-registration') return {visible: visibleParticipant};
+    else if (record.kind === 'activity-assignment') {
+        const assignment = sources.activity.find(row => row.id === record.sourceId);
+        requireSource(assignment);
+        all ||= sameUuid(assignment.item.profileId, viewer);
+    } else if (record.kind === 'drivers-offer' || record.kind === 'drivers-passenger') {
+        const itemId = record.kind === 'drivers-offer' ? record.sourceId : record.itemId;
+        const item = sources.drivers.find(row => sameUuid(row.id, itemId));
+        requireSource(item);
+        additional = permissionDriversCounterparts(viewer, item.profileId, item.assignments.map(row => row.profileId));
+        if (record.kind === 'drivers-offer') passengers = projectPermissionParticipants(item.assignments.map(row => ({
+            profileId: row.profileId, value: row.profile.name})), viewer, roster, additional).rows;
+    }
+    const visible = projectPermissionParticipants([{profileId: subjectId, value: true}], viewer, all, additional).rows.length > 0;
+    return {visible, ...(passengers ? {passengers} : {})};
+}
+
+/** Deliver admitted context and source details while keeping ordinary navigation and proof separate. */
+export function presentPermissionContributionRecord(record: PermissionOwnContributions['records'][number], own: boolean,
+    pairs: readonly PermissionPair[] = [], passengers?: readonly string[]): NormalizedPermissionContributionRecordContract {
+    const content = presentPermissionContributionContent(record, own, pairs, passengers);
+    if (!own && content.kind === 'own-invoice') {
+        content.invoice = {...content.invoice, proofOriginalName: null, hasProof: false};
+    }
+    return {context: {title: record.title, ownerName: record.owner?.name ?? null, mayOpen: record.mayOpen,
+        ...(record.mayOpen ? {resource: {...record.resource}} : {}),
+        ...(Object.hasOwn(record, 'description') ? {description: record.description} : {})}, content};
+}
+
+/**
+ * Inspect a selected current Event registration and its disclosable saved commitments. The held
+ * actor snapshot rechecks ordinary Event Read, coordinator Use and the Event's contextual identity
+ * rule before selecting one actual row. The supplied registration selects the subject. The current
+ * coordinator remains the viewer for every source projection and independent Finance admission.
+ */
+export function readPermissionParticipantContributions(admission: ApiSessionAdmissionEvidence, eventId: string,
+    registrationId: number, locale?: string): Promise<NormalizedPermissionParticipantContributionsContract> {
+    const event = canonicalUuid(eventId);
+    return withPermissionOperationActorRead(admission, async function inspect(manager, recipient) {
+        const parent = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: event}, recipient);
+        const access = eventInformationAccess(capability => permissionReadAllows(parent, {capability, responsibility: 'use'}));
+        if (!permissionOperationAllowed(parent, 'assignments.others.manage') || !hasCompleteEventPeopleAccess(access)) {
+            throw new ApiProblem('FORBIDDEN');
+        }
+
+        // Missing and foreign rows share the exact rejection before any subject projection.
+        const registration = await getEventContributionRegistration(manager, parent.resource.resourceId, registrationId);
+        if (!registration) throw new ApiProblem('NOT_FOUND');
+        requireSource(isUuidIdentity(registration.profileId) && sameUuid(registration.profile?.id, registration.profileId));
+        const references = await getProfileContributionResourceReferences(manager, registration.profileId, parent.resource.resourceId);
+        const masks = await contributionMasks(manager, recipient, references);
+        const allowed = references.filter(reference => {
+            const mask = masks.get(contributionResourceKey(reference.resourceType, reference.resourceId));
+            requireSource(mask);
+            return preparedPermissionsAllow(mask, [{capability: 'resource.read', responsibility: 'use'}]);
+        });
+        const sources = await getProfileContributionSources(manager, registration.profileId, parent.resource.resourceId, allowed,
+            {kind: 'participant', registrationId});
+        const selected = sources.registrations[0];
+        requireSource(selected?.id === registrationId && sources.registrations.length === 1);
+        const {records: facts} = await preparePermissionContributionRecords(manager, registration.profileId, sources, recipient, masks);
+        const records = projectParticipantSources(recipient, registration.profileId, sources, facts, masks);
+
+        // The organizer's own current Event rights qualify Finance independently of the inspected Profile.
+        if (!permissionEventFinanceOrganizerAllowed(parent)) {
+            return {scope: 'event-participant', coverage: 'limited', records};
+        }
+        const eventContext = facts.find(record => record.kind === 'event-registration' && record.sourceId === registrationId);
+        requireSource(eventContext);
+        const finance = await readPermissionFinanceContributions(manager, selected, locale);
+        records.push(...finance.map(record => presentPermissionContributionRecord({...eventContext, ...record}, false)));
+        return {scope: 'event-participant', coverage: 'limited', records};
+    }, 'snapshot');
+}
+
+/** Apply current independent viewer masks and source relationships to the selected person's actual records. */
+function projectParticipantSources(recipient: PermissionRecipient, subjectId: string, sources: ProfileContributionSources,
+    facts: readonly PermissionOwnContribution[], masks: ReadonlyMap<string, PreparedPermissionMask>): NormalizedPermissionContributionRecordContract[] {
+
+    // Ordinary Open admits the root, then the actual viewer's roster and field gates select the row content.
+    return facts.flatMap(record => {
+        if (!record.mayOpen) return [];
+
+        // Reuse this same viewer's held masks by source root without consulting the selected subject's rights.
+        const mask = masks.get(contributionResourceKey(record.resource.resourceType, record.resource.resourceId));
+        requireSource(mask);
+        const allowedPairs = getPermissionPairs(record.resource.resourceType).filter(pair => preparedPermissionsAllow(mask, [pair]));
+        const visibility = permissionContributionVisibility(record, subjectId, sources,
+            {resource: record.resource, recipient, allowedPairs}, true);
+        return visibility.visible ? [presentPermissionContributionRecord(record, false, allowedPairs, visibility.passengers)] : [];
+    });
 }
 
 /**

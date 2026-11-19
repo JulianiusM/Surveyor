@@ -21,7 +21,7 @@ import {NumericProfileBase} from '../abstract/profiles';
 /**
  * One private overview override per profile and root. Absence means follow the
  * root's effective archival; explicit choices do not change shared archival or access.
- * The profile has a real FK and deletion cascade. The polymorphic root reference
+ * The preference references the retained Profile. The polymorphic root reference
  * cannot have a single FK, so normal domain deletion may leave an inert preference.
  * Overview queries discover existing roots first and only then apply their choices;
  * a retained row cannot create a card. New and duplicated roots receive new UUIDs.

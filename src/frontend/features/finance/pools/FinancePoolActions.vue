@@ -112,7 +112,7 @@ async function refresh(): Promise<void> {
 <template>
     <div class="mb-3" data-finance-pool-actions>
         <div class="frontend-action-row">
-            <ActionButton variant="primary" class="btn-sm" :state="action" @click="emit('edit', 'expense')">
+            <ActionButton variant="primary" class="btn-sm" :state="action" :unavailable-reason="expenseUnavailable" @click="emit('edit', 'expense')">
                 <i class="bi bi-plus-circle me-1" aria-hidden="true"></i>{{ messages.t('finance.addInvoiceAmount') }}
             </ActionButton>
             <ActionButton variant="outline-light" class="btn-sm" :state="action" @click="emit('edit', 'settings')">{{ messages.t('finance.poolSettings') }}</ActionButton>

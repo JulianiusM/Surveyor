@@ -6,7 +6,8 @@ import type {ActivityViewContract} from '../../../../types/shared/ApiSchemas';
 import type {EntityManager} from 'typeorm';
 import type {ActivityContentPresentation} from '../../../../types/server/ActivityTypes';
 
-import type {PermissionActivityContent, PermissionActivityParticipant, PermissionActivitySlotContent, PermissionActivityTextProjection, PermissionActivityWorkloadParticipant, PermissionParticipantSource, PermissionReadContext, SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermissionActivityContent, PermissionActivityParticipant, PermissionActivitySlotContent, PermissionActivityTextProjection,
+    PermissionActivityWorkloadParticipant, PermissionParticipantSource, PermissionReadContext, PermissionResourceReadSession, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {
     getActivityPlanById, getActivityPlanTextFields, getActivitySlotsFlat, getActivitySlotAssigneeRows, getAllRoles,
@@ -17,14 +18,14 @@ import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common
 import {projectEventParticipants} from '../../lib/util';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';
-import {permissionReadAllows, withPermissionResourceRead} from '../../permissions/reading/reading';
+import {permissionReadAllows, preparedAccessSettingsHint, withPermissionResourceRead} from '../../permissions/reading/reading';
 import {summarizeActivityParticipants} from '../participation/participants';
 import {projectActivityAssignees} from '../allocation/autoAssignment';
 import {requireRequirementConfiguration} from '../participation/requirements';
 import {toParticipantKey} from '../../../../common/activity/requirements';
 import {presentActivityView} from './presentation';
 import {prepareActivityReadView} from './viewReading';
-import {preparePermissionActivitySlotActions} from '../management/actions';
+import {maySetPermissionActivitySelfAssignment, permissionActivityBlockedActions, preparePermissionActivitySlotActions} from '../management/actions';
 
 /** Read shared text on the existing admitted snapshot, without ever fetching denied field metadata. */
 async function activityText(manager: EntityManager, context: PermissionReadContext): Promise<PermissionActivityTextProjection> {
@@ -133,7 +134,7 @@ export function readPermissionActivityContent(id: string, session: SessionLike):
 }
 
 /** Prepare the actual Activity wire view inside ordinary admission, with absent action/Access context preserved. */
-export function readPermissionActivityView(id: string, session: SessionLike,
+export function readPermissionActivityView(id: string, session: PermissionResourceReadSession,
     requestedStart?: string): Promise<ActivityViewContract> {
     if (requestedStart !== undefined && typeof requestedStart !== 'string') throw new APIError('Invalid Activity calendar window', {}, 400);
     const windowStart = requestedStart;
@@ -141,7 +142,8 @@ export function readPermissionActivityView(id: string, session: SessionLike,
 
         // The same callback owns actor admission, complete source facts and final wire preparation through commit.
         const source = await preparePermissionActivityContent(manager, context);
-        return presentActivityView(await prepareActivityReadView(manager, context, source, windowStart));
+        const view = presentActivityView(await prepareActivityReadView(manager, context, source, windowStart));
+        return {...view, ...preparedAccessSettingsHint(context)};
     });
 }
 
@@ -149,7 +151,8 @@ export function readPermissionActivityView(id: string, session: SessionLike,
  * Prepare only implemented slot editor/removal controls alongside the existing ordinary Activity view.
  * Admission, complete information calculation, role structure and finite actions share the same held
  * snapshot. The existing presenter adds explicit slot controls and an independently allowed order
- * comparison, while root, self, text and assignment-coordination controls remain absent until adopted.
+ * comparison. Own signup controls are present only when currently admitted, including their native deadline.
+ * Other root, text and assignment-coordination controls remain absent until adopted.
  */
 export function readPermissionActivitySlotActionView(id: string, session: SessionLike,
     requestedStart?: string): Promise<ActivityViewContract> {
@@ -161,7 +164,11 @@ export function readPermissionActivitySlotActionView(id: string, session: Sessio
     async function readSlotActions(manager, context) {
         const source = await preparePermissionActivityContent(manager, context);
         const view = await prepareActivityReadView(manager, context, source, windowStart);
-        return presentActivityView(view, preparePermissionActivitySlotActions(context, source, view));
+        const actions = preparePermissionActivitySlotActions(context, source, view);
+        const canSelfAssign = await maySetPermissionActivitySelfAssignment(manager, source.source.plan, context, session);
+        const blockedActions = permissionActivityBlockedActions(context, source.source.plan);
+        return {...presentActivityView(view, {...actions, ...(canSelfAssign ? {canSelfAssign} : {}), blockedActions}),
+            ...preparedAccessSettingsHint(context)};
     });
 }
 

@@ -1614,9 +1614,12 @@ describe('identity forms and guarded navigation', () => {
     });
 
     it.each([
+        ['login', '/users/login', 'Login is not enabled!'],
+        ['register', '/users/register', 'Login is not enabled!'],
         ['reset', '/users/reset-password/unread-token', 'Login is not enabled!'],
         ['oidc', '/users/oidc/login', 'OIDC provider is not enabled!'],
     ] as const)('renders the native %s configuration Error before and after mounting', async (operation, path, nativeMessage) => {
+        const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
         const disabled = {...session, shell: {...session.shell, localLoginEnabled: false}};
         const pageEntry = frontendIdentityPageEntry(operation, disabled.shell);
         const result = await render(path, {session: disabled, initialUrl: path, pageEntry});
@@ -1630,13 +1633,14 @@ describe('identity forms and guarded navigation', () => {
         expect(wrapper.get('.alert-danger').text()).toBe(nativeMessage);
         expect(wrapper.get('h1').text()).toBe('Error');
         expect(wrapper.find('form').exists()).toBe(false);
+        expect(assign).not.toHaveBeenCalled();
         expect(request).not.toHaveBeenCalled();
     });
 
-    it.each(['login', 'register'] as const)('starts native OIDC entry from disabled local %s even when the provider will deny', async operation => {
+    it.each(['login', 'register'] as const)('starts native OIDC entry from disabled local %s when the provider is enabled', async operation => {
         const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
         const {wrapper, request} = await mounted(`/users/${operation}`, async () => json({changed: true}),
-            {session: {...session, shell: {...session.shell, localLoginEnabled: false, oidcEnabled: false}}});
+            {session: {...session, shell: {...session.shell, localLoginEnabled: false, oidcEnabled: true}}});
         expect(assign).toHaveBeenCalledExactlyOnceWith('/users/oidc/login?next=%2Fusers%2Fdashboard');
         expect(wrapper.find('form').exists()).toBe(false);
         expect(request).not.toHaveBeenCalled();

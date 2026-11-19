@@ -21,6 +21,8 @@ import {Profile} from '../../src/backend/modules/database/entities/user/Profile'
 import {SurveyCombination} from '../../src/backend/modules/database/entities/surveys/SurveyCombination';
 import {SurveyResponse} from '../../src/backend/modules/database/entities/surveys/SurveyResponse';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
+import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
+import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {
     PermissionAudiencePolicy,
@@ -37,7 +39,9 @@ import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
 import {readPermissionSurveyContent, readPermissionSurveyView} from '../../src/backend/modules/survey/reading';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
+import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -183,6 +187,48 @@ describe('normalized ordinary resource reading foundation', () => {
         expect(await readPermissionPageEntry(standalone, {})).toEqual({entry: {kind: 'render'}, guest: null});
         expect(await readPermissionPageEntry({...standalone, resourceId: randomUUID()}, {})).toEqual({entry: {
             kind: 'denied', status: 404, messageKey: 'packing.notFound'}, guest: null});
+    }));
+
+    /** Explain the real current commitment only to its controlled Profile and disclose only the owner name. */
+    it('explains ordinary denial only to the holder of an exact current commitment', withIntegrationDatabaseFixture(async function deniedCommitment() {
+        const owner = await persistIntegrationProfile({name: 'Meeting organizer'});
+        const holder = await persistIntegrationProfile();
+        const outsider = await persistIntegrationProfile();
+        const event = await root(owner.id, 'event');
+        const child = await root(owner.id, 'packing', event.resourceId);
+        const elsewhere = await root(owner.id, 'packing');
+        const registrations = AppDataSource.getRepository(EventRegistration);
+        const registration = await registrations.save({event: {id: event.resourceId}, profile: {id: holder.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: elsewhere.resourceId},
+            title: 'Other list item', position: 1});
+        await AppDataSource.getRepository(PackingAssignment).insert({entity: {id: child.resourceId}, item: {id: item.id},
+            profile: {id: holder.id}});
+
+        // Membership in the parent, an assignment whose item belongs elsewhere and false Profile control never qualify.
+        const denial = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'};
+        for (const [resource, viewer] of [[event, {}], [event, actor(outsider)], [child, actor(holder)],
+            [event, {profile: {id: holder.id}, auth: {user: outsider.user!}}]] as const) {
+            expect(await readPermissionPageEntry(resource, viewer)).toEqual({entry: denial, guest: null});
+        }
+        const reply = await readPermissionPageEntry(event, actor(holder));
+        expect(contractValidator('PageEntryOutcome')(reply.entry)).toBe(true);
+        expect(reply).toEqual({entry: {...denial, commitment: {ownerName: 'Meeting organizer'}}, guest: null});
+        expect(JSON.stringify(reply)).not.toContain(owner.user!.email);
+        const request = await persistIntegrationPermissionSession(holder);
+        const admission = captureApiSessionAdmission(request);
+
+        // A still-controlled Profile cannot use a receipt from an older generation of the same Session.
+        request.session.frontendContext = 'changed-permission-page-generation';
+        await persistSession(request.session);
+        await expect(readPermissionPageEntry(event, actor(holder), admission))
+            .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+
+        // Ending the actual saved commitment removes the explanation. An explicit public Read renders normally.
+        await registrations.delete(registration.id);
+        expect(await readPermissionPageEntry(event, actor(holder))).toEqual({entry: denial, guest: null});
+        await write(event, {kind: 'audience', audience: 'everyone'}, [reading]);
+        expect(await readPermissionPageEntry(event, {})).toEqual({entry: {kind: 'render'}, guest: null});
     }));
 
     /**

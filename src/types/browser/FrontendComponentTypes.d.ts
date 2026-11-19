@@ -31,6 +31,8 @@ export type ActionButtonProps = {
     state?: FrontendActionState;
     pending?: boolean;
     disabled?: boolean;
+    /** Localized reason for a granted action whose actual actor prerequisite is missing. */
+    unavailableReason?: string;
     showSpinner?: boolean;
     unstyled?: boolean;
     variant?: string;
@@ -353,6 +355,7 @@ export type InlineCellProps = {
     value: string | number | null;
     token?: string;
     editable: boolean;
+    unavailableReason?: string;
 
     // Field affordance can be broader than its browser write guard.
     // The feature supplies that distinction; this component derives no grants.

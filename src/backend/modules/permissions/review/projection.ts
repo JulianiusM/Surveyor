@@ -16,11 +16,10 @@ import type {
     PermissionHistoricalDecision, PermissionPair, PermissionOwnContributionContext,
     PermissionSourceReference,
 } from '../../../../types/server/PermissionTypes';
-import type {PermissionOwnContributions, PermissionFinanceContribution} from '../../../../types/server/FinanceContributionTypes';
+import type {PermissionOwnContributions, PermissionFinanceContribution, PermissionOwnInvoice} from '../../../../types/server/FinanceContributionTypes';
 import type {
     PermissionLocalChangeAssessment, PermissionPreparedLocalSave, PermissionSubjectResourceChange,
     PermissionReviewRootHeader,
-    PermissionContributionReviewVisibility,
     PermissionProjectedLocalChange, PermissionReviewViewer, PermissionRegistrationContributionEffect,
     PermissionDirectedReviewEvidence, PermissionOrganizerRemovalProjection, PermissionReviewProjectionOptions,
 } from '../../../../types/server/PermissionReviewTypes';
@@ -40,14 +39,16 @@ import {samePermissionPair} from '../evaluation/resolution';
 import {qualifiesPermissionInspection, qualifiesPermissionMaintenance, loadPermissionAuthority, permissionAuthorityAllows} from '../management/administration';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {readCurrentPermissionDecisions} from '../management/policies';
-import {preparePermissionContributionRecords, presentPermissionContributionContent} from '../delivery/contributions';
+import {permissionContributionVisibility, preparePermissionContributionRecords, presentPermissionContributionContent} from '../delivery/contributions';
 import {admitFinance} from '../../invoice/reading/financeReading';
-import {projectPermissionParticipants} from '../delivery/information';
-import {permissionDriversCounterparts, preparePermissionPackingContent, preparePermissionDriversContent} from '../../lists/reading';
+import {permissionEventFinanceOrganizerAllowed} from '../../invoice/authority';
+import {preparePermissionPackingContent, preparePermissionDriversContent} from '../../lists/reading';
 import {preparePermissionActivityContent} from '../../activity/reading/reading';
 import {loadPermissionEventInformationSource, projectEventInformation} from '../../event/reading/reading';
-import {permissionOperationAllowed} from '../reading/reading';
+import {permissionOperationAllowed, readPermissionSourceContext} from '../reading/reading';
 import {permissionListItemCapabilities} from '../../lists/management/actions';
+import {maySetPermissionActivitySelfAssignment} from '../../activity/management/actions';
+import {mayCancelEventRegistration} from '../../event/participation/registrationDeadline';
 
 /** Keep typed root identity separate from any delivered identifier or referral. */
 function key(reference: PermissionResourceReference): string { return `${reference.resourceType}:${uuidKey(reference.resourceId)}`; }
@@ -76,8 +77,17 @@ function value(result: PermissionPairResult, discloseOwner: boolean): Normalized
     return {value: explanation.effectiveValue, attribution: 'limited', ...(discloseOwner ? {protectedOwner: result.protectedOwner} : {})};
 }
 
-/** Select exact changed tuples without leaking internal winning-source identities or unchanged private local cells. */
-function changes(change: PermissionSubjectResourceChange, discloseOwner: boolean): NormalizedPermissionReviewPairContract[] {
+/** Select changed tuples and explicitly edited named pairs without exposing internal winning sources. */
+function changes(change: PermissionSubjectResourceChange, discloseOwner: boolean,
+    edited?: ReadonlySet<string>, separatelyReviewed?: ReadonlySet<string>): NormalizedPermissionReviewPairContract[] {
+    if (!change.proposed) {
+
+        // Detachment ends the subject's controlled access without inventing an anonymous Profile.
+        return (change.before ?? []).filter(before => before.effectiveValue === 'allow').map(before => ({
+            pair: {capability: before.capability, responsibility: before.responsibility},
+            before: value(before, discloseOwner), proposed: {value: 'unavailable', attribution: 'limited'},
+        }));
+    }
     if (!change.before) {
 
         // A previously detached Profile had no controlled outcome. Present pairs with newly effective access.
@@ -86,14 +96,17 @@ function changes(change: PermissionSubjectResourceChange, discloseOwner: boolean
             before: {value: 'unavailable', attribution: 'limited'}, proposed: value(proposed, discloseOwner),
         }));
     }
+    const proposedPairs = change.proposed;
     return change.before.flatMap((before, index) => {
 
         // Both arrays came from the same complete requested tuple list; never pair unrelated positional results.
-        const proposed = change.proposed[index];
+        const proposed = proposedPairs[index];
         if (!proposed || before.capability !== proposed.capability || before.responsibility !== proposed.responsibility) {
             throw new APIError('Contribution comparison source unavailable', {}, 503);
         }
-        return permissionReviewPairChanged(before, proposed) ? [{pair: {capability: before.capability, responsibility: before.responsibility},
+        const pairKey = permissionPairKey(before.capability, before.responsibility);
+        return edited?.has(pairKey) || separatelyReviewed?.has(pairKey) || permissionReviewPairChanged(before, proposed)
+            ? [{pair: {capability: before.capability, responsibility: before.responsibility},
             before: value(before, discloseOwner), proposed: value(proposed, discloseOwner)}] : [];
     });
 }
@@ -116,38 +129,12 @@ function mayDiscloseGroupEffects(context: PermissionAdministrationContext, plan:
         || qualifiesPermissionMaintenance(context.authority, carried);
 }
 
-/** Reuse actual P5 participant projection for slot-owner and Drivers counterparts without widening a roster. */
-function sourceVisibility(record: PermissionOwnContributions['records'][number], subjectId: string,
-    sources: ProfileContributionSources, read: PermissionReadContext, visibleParticipant: boolean): PermissionContributionReviewVisibility {
-    const viewer = read.recipient.profileId;
-    const roster = read.allowedPairs.some(pair => pair.capability === 'participants.read' && pair.responsibility === 'use');
-    let all = roster;
-    let additional: readonly string[] = [];
-    let passengers: readonly string[] | undefined;
-    if (record.kind === 'packing-assignment') {
-        const assignment = sources.packing.find(row => row.id === record.sourceId);
-        if (!assignment) throw new APIError('Review assignment source unavailable', {}, 503);
-        if (assignment.item.requiredByAll) return {visible: false};
-    } else if (record.kind === 'event-registration') return {visible: visibleParticipant};
-    else if (record.kind === 'activity-assignment') {
-        const assignment = sources.activity.find(row => row.id === record.sourceId);
-        if (!assignment) throw new APIError('Review assignment source unavailable', {}, 503);
-        all ||= sameUuid(assignment.item.profileId, viewer);
-    } else if (record.kind === 'drivers-offer' || record.kind === 'drivers-passenger') {
-        const itemId = record.kind === 'drivers-offer' ? record.sourceId : record.itemId;
-        const item = sources.drivers.find(row => sameUuid(row.id, itemId));
-        if (!item) throw new APIError('Review offer source unavailable', {}, 503);
-        additional = permissionDriversCounterparts(viewer, item.profileId, item.assignments.map(row => row.profileId));
-        if (record.kind === 'drivers-offer') passengers = projectPermissionParticipants(item.assignments.map(row => ({
-            profileId: row.profileId, value: row.profile.name})), viewer, roster, additional).rows;
-    }
-    const visible = projectPermissionParticipants([{profileId: subjectId, value: true}], viewer, all, additional).rows.length > 0;
-    return {visible, ...(passengers ? {passengers} : {})};
-}
-
-/** Offer only this currently controlled subject's exact source action; retained reading supplies no mutation permission. */
-function remedies(record: PermissionOwnContributions['records'][number], sources: ProfileContributionSources,
-    read: PermissionReadContext, own: boolean): NormalizedPermissionReviewRemedyContract[] {
+/**
+ * Offer only this currently controlled subject's exact source action on this review's held facts.
+ * The retained-read basis does not give mutation permission. Activity and Event consult their actual timing rules.
+ */
+async function remedies(manager: EntityManager, context: PermissionReviewViewer, record: PermissionOwnContributions['records'][number],
+    sources: ProfileContributionSources, read: PermissionReadContext, own: boolean): Promise<NormalizedPermissionReviewRemedyContract[]> {
     if (!own) return [];
     if (record.kind === 'packing-assignment' && permissionOperationAllowed(read, 'self.contribute')) {
         return [{operation: 'packing-unassign', resource: record.resource, itemId: record.itemId}];
@@ -160,6 +147,20 @@ function remedies(record: PermissionOwnContributions['records'][number], sources
         if (!item) throw new APIError('Review offer source unavailable', {}, 503);
         if (sameUuid(item.profileId, read.recipient.profileId) && permissionListItemCapabilities('drivers', read, item).removeItem) {
             return [{operation: 'drivers-remove-offer', resource: record.resource, itemId: item.id}];
+        }
+    }
+    if (record.kind === 'activity-assignment' && permissionOperationAllowed(read, 'activity.assignments.own.manage')) {
+        const plan = sources.activity.find(row => row.id === record.sourceId)?.entity;
+        if (!plan || !sameUuid(plan.id, record.resource.resourceId)) throw new APIError('Review Activity source unavailable', {}, 503);
+        if (await maySetPermissionActivitySelfAssignment(manager, plan, read, context.session)) {
+            return [{operation: 'activity-leave', resource: record.resource, itemId: record.itemId}];
+        }
+    }
+    if (record.kind === 'event-registration') {
+        const event = sources.registrations.find(row => row.id === record.sourceId)?.event;
+        if (!event || !sameUuid(event.id, record.resource.resourceId)) throw new APIError('Review Event source unavailable', {}, 503);
+        if (mayCancelEventRegistration(event)) {
+            return [{operation: 'event-cancel-registration', resource: record.resource}];
         }
     }
     return [];
@@ -193,12 +194,17 @@ function registrationEffectContent(value: NonNullable<PermissionRegistrationCont
     return value;
 }
 
+/** Metadata-only Group updates do not change access or participation. */
+export function hasGroupMutationReviewEffects(plan: PermissionPreparedLocalSave): boolean {
+    return plan.groups.some(group => group.operation !== 'update' || group.members !== undefined || group.policy !== undefined);
+}
+
 /** Prove coverage from the admitted operation and current authority before consulting assessment results. */
 function hasCompleteLocalCoverage(context: PermissionAuthorityContext, plan: PermissionPreparedLocalSave): boolean {
     if (plan.association) return false;
 
     // Metadata-only Group updates and empty Saves cannot change access. Inspect the prepared writes, not the discovered subjects.
-    if (!plan.policies.length && plan.groups.every(group => group.operation === 'update' && group.members === undefined && !group.policy)) {
+    if (!plan.policies.length && !hasGroupMutationReviewEffects(plan)) {
         return true;
     }
 
@@ -257,13 +263,13 @@ export async function projectPermissionOrganizerRemoval(manager: EntityManager, 
     return {report, financeVisible};
 }
 
-/** Check the existing Finance admission. A forbidden viewer lacks this basis; source failures still refuse. */
+/** Check the same normalized organizer Finance authority used by its prepared view and exact contribution inspection. */
 async function mayDiscloseOrganizerFinance(manager: EntityManager, eventId: string, viewer: PermissionReviewViewer): Promise<boolean> {
     try {
-        await admitFinance(eventId, viewer.session, 'organizer', manager);
-        return true;
+        const current = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: eventId}, viewer.recipient);
+        return permissionEventFinanceOrganizerAllowed(current);
     } catch (error) {
-        if (!(error instanceof ApiProblem) || error.code !== 'FORBIDDEN') throw error;
+        if (!(error instanceof APIError) || error.status !== 403) throw error;
         return false;
     }
 }
@@ -283,6 +289,8 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
         warnings: complete ? [] : ['disclosure-limited']};
     const groupsVisible = local?.groupsVisible ?? independentGroups;
     const finance = new Map<string, boolean>();
+    const ownFinance = new Map<string, number | null>();
+    const canonicalGroupCells = new Map<string, readonly PermissionPair[]>();
     const groupDisclosure = new Map<string, boolean>();
 
     // This action warning and cached Finance basis depend only on the admitted organizer action and its current authority.
@@ -332,31 +340,60 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
         return admitted;
     }
 
+    /** Offer a finance action only for the same current participation row admitted by its original owner. */
+    async function ownInvoiceRemedies(record: PermissionOwnInvoice):
+        Promise<NormalizedPermissionReviewRemedyContract[]> {
+        if (!record.canRetract && !record.canClose) return [];
+        const eventId = uuidKey(record.resource.resourceId);
+
+        // Cache only the admitted registration inside this held view. Ordinary denial removes the control.
+        if (!ownFinance.has(eventId)) {
+            try {
+                const {registration} = await admitFinance(eventId, context.session, 'participant', manager);
+                ownFinance.set(eventId, registration?.id ?? null);
+            } catch (error) {
+                if (!(error instanceof ApiProblem) || error.code !== 'FORBIDDEN') throw error;
+                ownFinance.set(eventId, null);
+            }
+        }
+        if (ownFinance.get(eventId) !== record.registrationId) return [];
+        return [{operation: record.canRetract ? 'invoice-retract' : 'invoice-close', resource: record.resource,
+            poolId: record.pool.id, invoiceId: String(record.sourceId)}];
+    }
+
     /** A Group winner can reveal membership through an access delta even with source labels omitted. */
     async function sourceGroupsVisible(change: PermissionSubjectResourceChange,
-        visiblePairs?: readonly NormalizedPermissionReviewPairContract[]): Promise<boolean> {
-        const compared = [...(change.before ?? []), ...change.proposed];
-
-        // A control change qualifies Group disclosure for the actual delta, including both sides of every changed pair.
-        const winners = compared.filter(pair => !visiblePairs || visiblePairs.some(row => samePermissionPair(pair, row.pair)))
-            .flatMap(pair => pair.winners);
-        for (const source of winners) {
-            if (source.policy.kind !== 'group' || local && key(source.resource) === key(local.context.resource)) continue;
-            const id = source.policy.groupId;
-            const scope = `${key(source.resource)}:${uuidKey(id)}`;
-            if (!groupDisclosure.has(scope)) {
-                let carried: readonly PermissionPair[];
-                try {
-                    const group = await readPermissionGroupPolicyOnManager(manager, source.resource, id, PERMISSION_MAX_COMPILED_BYTES);
-                    carried = readCurrentPermissionDecisions(source.resource.resourceType, group.canonical.cells);
+        visiblePairs?: readonly NormalizedPermissionReviewPairContract[], validateOtherWinners = false): Promise<boolean> {
+        const compared = [...(change.before ?? []), ...(change.proposed ?? [])];
+        let admitted = true;
+        for (const pair of compared) {
+            const reported = !visiblePairs || visiblePairs.some(row => samePermissionPair(pair, row.pair));
+            if (!reported && !validateOtherWinners) continue;
+            for (const source of pair.winners) {
+                if (source.policy.kind !== 'group' || local && key(source.resource) === key(local.context.resource)) continue;
+                const id = source.policy.groupId;
+                const scope = `${key(source.resource)}:${uuidKey(id)}`;
+                if (!canonicalGroupCells.has(scope)) {
+                    try {
+                        const group = await readPermissionGroupPolicyOnManager(manager, source.resource, id, PERMISSION_MAX_COMPILED_BYTES);
+                        canonicalGroupCells.set(scope, readCurrentPermissionDecisions(source.resource.resourceType, group.canonical.cells));
+                    }
+                    catch (error) { throw new APIError('Review Group source unavailable', {}, 503, {cause: error}); }
                 }
-                catch (error) { throw new APIError('Review Group source unavailable', {}, 503, {cause: error}); }
-                const authority = await loadPermissionAuthority(manager, source.resource, context.recipient);
-                groupDisclosure.set(scope, qualifiesPermissionMaintenance(authority, carried));
+
+                // A named review validates upstream winners while qualifying disclosure only for the reported pairs.
+                if (!reported) continue;
+                if (!groupDisclosure.has(scope)) {
+                    const authority = await loadPermissionAuthority(manager, source.resource, context.recipient);
+                    groupDisclosure.set(scope, qualifiesPermissionMaintenance(authority, canonicalGroupCells.get(scope)!));
+                }
+                if (!groupDisclosure.get(scope)) {
+                    if (!validateOtherWinners) return false;
+                    admitted = false;
+                }
             }
-            if (!groupDisclosure.get(scope)) return false;
         }
-        return true;
+        return admitted;
     }
 
     /** Identifying context is called only after this record/subject's actual context has been admitted. */
@@ -373,12 +410,14 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
         const name = names.get(profileId);
         const directedTarget = directed?.targets.get(profileId);
         if (name === undefined) throw new APIError('Review identity source unavailable', {}, 503);
-        const affected = new Map<string, NormalizedPermissionReviewPairContract[]>();
-        for (const change of subject.access) {
-            const pairs = changes(change, own);
-            if (pairs.length) affected.set(key(change.resource), pairs);
-        }
-        if (!affected.size && !subject.controllerChanged && !subject.registrationEffects?.length) continue;
+        const evidence = subject.access.map(change => {
+            const changed = changes(change, own);
+            const localEdit = directedTarget && local && key(change.resource) === key(local.context.resource);
+            const pairs = localEdit || change.reviewPairs?.size
+                ? changes(change, own, localEdit ? directedTarget : undefined, change.reviewPairs) : changed;
+            return {change, changed, pairs};
+        });
+        if (!evidence.some(row => row.pairs.length) && !subject.controllerChanged && !subject.registrationEffects?.length) continue;
         const records = await preparePermissionContributionRecords(manager, subject.profileId, subject.sources, context.recipient);
         const all: PermissionOwnContributions['records'][number][] = [...records.records,
             ...(subject.contributions?.records.filter(row => row.kind === 'own-invoice' || row.kind === 'financial-participation') ?? [])];
@@ -390,8 +429,7 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
             const displayed = identifying(header);
             for (const record of source.records) all.push(financialRecord(record, header, displayed));
         }
-        for (const change of subject.access) {
-            const pairs = affected.get(key(change.resource)) ?? [];
+        for (const {change, changed, pairs} of evidence) {
             const effects = subject.registrationEffects?.filter(effect => key(effect.resource) === key(change.resource)) ?? [];
             const retainedRecords = all.filter(row => key(row.resource) === key(change.resource)
                 && !effects.some(effect => replacesRecord(effect, row)));
@@ -406,18 +444,18 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
                 && qualifiesPermissionMaintenance(scope.authority, readCurrentPermissionDecisions(scope.resource.resourceType, group.decisions)));
             const retained = own && retainedRecords.length > 0;
             const groupsAdmitted = !pairs.length || own || groupsVisible && await sourceGroupsVisible(change,
-                subject.controllerChanged ? pairs : undefined);
+                subject.controllerChanged || directedTarget ? pairs : undefined, directedTarget !== undefined);
             const header = headers.get(key(change.resource));
             if (!header) throw new APIError('Review context source unavailable', {}, 503);
             const participant = business && (await visibleParticipants(change.resource)).has(uuidKey(subject.profileId));
             const read: PermissionReadContext = {resource: change.resource, recipient: context.recipient,
                 allowedPairs: getPermissionPairs(change.resource.resourceType).filter(pair => preparedPermissionsAllow(selected, [pair]))};
 
-            // Keep exact visible changes to a directed pair. A different winning source for the same access does not change this effect.
-            const directedPairs = directedTarget && pairs.filter(({pair, before, proposed}) =>
-                directedTarget.has(permissionPairKey(pair.capability, pair.responsibility))
-                    && (before.value !== proposed.value || before.protectedOwner !== proposed.protectedOwner));
-            const directedRead = directedPairs?.filter(({pair}) => pair.capability === 'resource.read' && pair.responsibility === 'use');
+            // Compare both effective values for an edited pair, even when a surviving grant preserves access.
+            const directedPairs = directedTarget && pairs.filter(({pair}) =>
+                directedTarget.has(permissionPairKey(pair.capability, pair.responsibility)));
+            const directedRead = directedPairs?.filter(({pair, before, proposed}) => pair.capability === 'resource.read'
+                && pair.responsibility === 'use' && (before.value !== proposed.value || before.protectedOwner !== proposed.protectedOwner));
             if (pairs.length && groupsAdmitted && (business && (own || participant || namedEntry || groupMember) || retained)) {
                 const admitted = {context: identifying(header), subjectName: name, pairs};
                 result.accessChanges.push(admitted);
@@ -439,16 +477,17 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
             }
 
             // Remaining contribution facts are material where access or the controller actually changes.
-            for (const record of pairs.length || subject.controllerChanged ? retainedRecords : []) {
+            for (const record of changed.length || subject.controllerChanged ? retainedRecords : []) {
                 const financial = record.kind === 'own-invoice' || record.kind === 'financial-participation';
-                const visibility = sourceVisibility(record, subject.profileId, subject.sources, read, participant);
+                const visibility = permissionContributionVisibility(record, subject.profileId, subject.sources, read, participant);
                 const recordContext = financial ? own || await organizer(change.resource) : own || business && visibility.visible;
                 if (!recordContext || !groupsAdmitted && !subject.controllerChanged) continue;
                 const admitted: PermissionProjectedLocalChange['contributions'][number] = {context: identifying(header), subjectName: name,
                     content: presentPermissionContributionContent(record, own, read.allowedPairs, visibility.passengers),
-                    pairs: groupsAdmitted ? pairs : [],
+                    pairs: groupsAdmitted ? changed : [],
                     warnings: subject.controllerChanged && !subject.recipient ? ['remaining-contributions', 'no-current-controller'] : ['remaining-contributions'],
-                    remedies: remedies(record, subject.sources, read, own)};
+                    remedies: own && record.kind === 'own-invoice' ? await ownInvoiceRemedies(record)
+                        : await remedies(manager, context, record, subject.sources, read, own)};
                 result.contributions.push(admitted);
 
                 // A directed change to ordinary access can make these retained instructions material for the selected Profile.

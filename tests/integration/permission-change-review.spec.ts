@@ -1,16 +1,18 @@
 /** Actual shared Save plans/current compiled sources witness read-only consequences and atomic final persistence. */
 import {randomUUID} from 'node:crypto';
-import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import type {PermissionCell, PermissionResourceReference, PermissionAdministrationSave} from '../../src/types/server/PermissionTypes';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {NormalizedPermissionReviewValueContract} from '../../src/types/shared/ApiSchemas';
+import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {ListType} from '../../src/types/server/ListTypes';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import {readPermissionPolicyEdit, readPermissionGroupEdit} from '../../src/backend/modules/permissions/management/administration';
+import {readPermissionPolicyEdit, readPermissionGroupEdit} from '../../src/backend/modules/permissions/delivery/access';
 import {savePermissionAdministration, withPreparedPermissionLocalSave} from '../../src/backend/modules/permissions/management/commands';
 import {assessPermissionLocalSave} from '../../src/backend/modules/permissions/review/assessment';
+import {PERMISSION_AUDIENCES} from '../../src/backend/modules/permissions/catalogue/values';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
@@ -32,17 +34,23 @@ import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissio
 import {readPermissionAssociation} from '../../src/backend/modules/event/linkage';
 import {applyPreparedPermissionItemRemedy, inspectPreparedPermissionItemRemedy} from '../../src/backend/controller/entity/access';
 import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import * as mailer from '../../src/backend/modules/email';
 import {createGuest, getProfileById, removeProfileFromOwner, withMigrationProfileTransaction} from '../../src/backend/modules/database/services/UserService';
-import {issueMigrationToken} from '../../src/backend/modules/identity/profiles/lifecycle';
-import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {deactivateProfile, issueMigrationToken, prepareAccountDeletion} from '../../src/backend/modules/identity/profiles/lifecycle';
+import {captureApiActor, captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {deactivatePreparedIdentityProfile} from '../../src/backend/controller/userController';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {reviewPermissionProfileTransfer, saveReviewedPermissionProfileTransfer} from '../../src/backend/modules/permissions/review/transfer';
+import {preparePermissionAccountDeletionConfirmation, preparePermissionProfileDeactivationConfirmation,
+    reviewPermissionAccountDeletion, reviewPermissionProfileDeactivation} from '../../src/backend/modules/permissions/review/controlRemoval';
+import {createProfileEntity} from '../factories/integrationEntityFactory';
 import {observeQuery, pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
 import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
 
 const reading: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 let profiles: readonly Profile[];
+const sendPersonalNotice = vi.spyOn(mailer, 'sendPersonalPermissionChangeEmail').mockResolvedValue();
 
 /** Actual persisted controller evidence is admitted again by the production operation. */
 function actor(profile: Profile) { return {profile, auth: {user: profile.user!}}; }
@@ -74,8 +82,68 @@ describe('prepared permission change assessment', () => {
                 await persistIntegrationProfile({name: 'Committed subject'}), await persistIntegrationProfile({name: 'Known noncontributor'})];
         })();
     }, 300_000);
-    afterEach(drainIntegrationDatabaseFixtures);
-    afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+    afterEach(async () => { sendPersonalNotice.mockClear(); await drainIntegrationDatabaseFixtures(); });
+    afterAll(async () => { sendPersonalNotice.mockRestore(); await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
+
+    /** Exercise retained Profile identity, current material comparison and exact account roster at the existing writers. */
+    it('reviews Profile detachment and the exact account roster before the native removal writers', withIntegrationDatabaseFixture(async function reviewedRemoval() {
+        const selected = await persistIntegrationProfile();
+        const sibling = createProfileEntity(selected.user!, {name: 'Remaining Profile'});
+        await AppDataSource.getRepository(Profile).insert(sibling);
+        const request = await persistIntegrationPermissionSession(selected);
+        const evidence = captureApiSessionAdmission(request);
+        const resource = await root('packing', profiles[0]!);
+        await grant(resource, selected, [reading]);
+        const body = {name: selected.name};
+        const original = await reviewPermissionProfileDeactivation(body, evidence);
+        expect(original.accessChanges).not.toHaveLength(0);
+
+        // A later stored Session generation makes an admitted request a definite pre-detach rejection.
+        const staleRequest = await persistIntegrationPermissionSession(selected);
+        await captureApiActor(staleRequest);
+        const staleReview = await reviewPermissionProfileDeactivation(body, captureApiSessionAdmission(staleRequest));
+        const earlierContext = staleRequest.session.frontendContext;
+        const earlierCsrf = staleRequest.session.frontendCsrfToken;
+        rotateFrontendSessionContext(staleRequest.session);
+        await persistSession(staleRequest.session);
+        staleRequest.session.frontendContext = earlierContext;
+        staleRequest.session.frontendCsrfToken = earlierCsrf;
+        await expect(deactivatePreparedIdentityProfile(staleRequest, body,
+            {reviewToken: staleReview.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+        expect((await getProfileById(selected.id))?.userId).toBe(selected.userId);
+
+        // A material current change invalidates the previous confirmation before control is detached.
+        await grant(resource, selected, [{...reading, value: 'inherit'}]);
+        await expect(deactivateProfile(body, request.session, preparePermissionProfileDeactivationConfirmation(body, evidence,
+            {reviewToken: original.reviewToken, prospectiveGroupIds: []}))).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect((await getProfileById(selected.id))?.userId).toBe(selected.userId);
+        const current = await reviewPermissionProfileDeactivation(body, evidence);
+        expect(await deactivateProfile(body, request.session, preparePermissionProfileDeactivationConfirmation(body, evidence,
+            {reviewToken: current.reviewToken, prospectiveGroupIds: []}))).toBe('none');
+        expect(await getProfileById(selected.id)).toMatchObject({id: selected.id, userId: null});
+
+        // A newly controlled Profile changes the actual deletion scope even when the public report stays empty.
+        const remainingSession = await persistIntegrationPermissionSession(sibling);
+        const remainingEvidence = captureApiSessionAdmission(remainingSession);
+        const deletion = {username: selected.user!.username};
+        const initialDeletion = await reviewPermissionAccountDeletion(deletion, remainingEvidence);
+        const extra = createProfileEntity(selected.user!, {name: 'Newly controlled Profile'});
+        await AppDataSource.getRepository(Profile).insert(extra);
+
+        /** Use the original staged-account writer with the real current checked consequence callback. */
+        function deleteWith(reviewToken: string) {
+            const confirm = preparePermissionAccountDeletionConfirmation(deletion, remainingEvidence,
+                {reviewToken, prospectiveGroupIds: []});
+            return AppDataSource.transaction('REPEATABLE READ', manager => prepareAccountDeletion(deletion,
+                remainingSession.session, manager, confirm));
+        }
+        await expect(deleteWith(initialDeletion.reviewToken)).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect((await getProfileById(extra.id))?.userId).toBe(selected.userId);
+        const currentDeletion = await reviewPermissionAccountDeletion(deletion, remainingEvidence);
+        await deleteWith(currentDeletion.reviewToken);
+        expect(await getProfileById(sibling.id)).toMatchObject({id: sibling.id, userId: null});
+        expect(await getProfileById(extra.id)).toMatchObject({id: extra.id, userId: null});
+    }));
 
     /**
      * Review the actual Guest-to-account transfer without revealing commitments through the token.
@@ -385,6 +453,72 @@ describe('prepared permission change assessment', () => {
         expect((await readPermissionGroupEdit(resource, saved.createdGroupIds[1]!, actor(owner!))).name).toBe('Second reviewed Group');
     }));
 
+    /** Send only actual named changes, after commit, using a still-controlled Profile's existing contact. */
+    it('emails only actual committed Personal changes to the still-current Profile controller', withIntegrationDatabaseFixture(async function personalEmail() {
+        const [owner, subject] = profiles;
+        const resource = await root('packing', owner!);
+        const session = actor(owner!);
+        const target = {kind: 'personal', profileId: subject!.id} as const;
+        const audience = {kind: 'audience', audience: 'everyone'} as const;
+        const denied = {...reading, value: 'deny'} as const;
+        const baseline = await readPermissionPolicyEdit(resource, target, session);
+        const everyone = await readPermissionPolicyEdit(resource, audience, session);
+        const input: PermissionAdministrationSave = {resource, session, groups: [], policies: [
+            {target, entry: 'add', changes: [denied], editToken: baseline.editToken},
+            {target: audience, changes: [reading], editToken: everyone.editToken},
+        ]};
+        const {reviewToken, prospectiveGroupIds} = await reviewPermissionAdministrationSave(input);
+        expect(sendPersonalNotice).not.toHaveBeenCalled();
+
+        // Receipt preparation is still transactional, so its rejection rolls back without looking up contacts.
+        await expect(saveReviewedPermissionAdministration({...input, prepare: () => { throw new Error('Receipt unavailable'); }},
+            {reviewToken, prospectiveGroupIds})).rejects.toThrow('Receipt unavailable');
+        expect(sendPersonalNotice).not.toHaveBeenCalled();
+
+        // The native Save commits before the postcommit lookup for the selected target's current address.
+        const queries: string[] = [];
+        const observer = observeQuery(statement => { queries.push(statement); return false; });
+        try { await saveReviewedPermissionAdministration(input, {reviewToken, prospectiveGroupIds}); } finally { observer.stop(); }
+        const contactRead = queries.findIndex(statement => statement.includes('noticeUser'));
+        const written = queries.findLastIndex(statement => /^INSERT INTO `permission_personal_policies`/iu.test(statement));
+        expect(written).toBeGreaterThanOrEqual(0);
+        expect(queries.slice(written + 1, contactRead)).toContain('COMMIT');
+        expect(sendPersonalNotice).toHaveBeenCalledExactlyOnceWith({name: subject!.name, address: subject!.user!.email},
+            owner!.name, expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u));
+
+        // A real audience-only change with an unchanged Personal value supplies no additional address lookup or email.
+        const saved = await readPermissionPolicyEdit(resource, target, session);
+        const publicBaseline = await readPermissionPolicyEdit(resource, audience, session);
+        const unchanged: PermissionAdministrationSave = {...input, policies: [
+            {target, changes: [denied], editToken: saved.editToken},
+            {target: audience, changes: [{...reading, value: 'inherit'}], editToken: publicBaseline.editToken},
+        ]};
+        const {reviewToken: unchangedToken, prospectiveGroupIds: unchangedGroups} = await reviewPermissionAdministrationSave(unchanged);
+        await saveReviewedPermissionAdministration(unchanged, {reviewToken: unchangedToken, prospectiveGroupIds: unchangedGroups});
+        expect(sendPersonalNotice).toHaveBeenCalledTimes(1);
+
+        // A controller may detach after the permission write commits but before optional delivery starts.
+        const moving = await persistIntegrationProfile({name: 'Detached before mail'});
+        const movingTarget = {kind: 'personal', profileId: moving.id} as const;
+        const movingPolicy = await readPermissionPolicyEdit(resource, movingTarget, session);
+        const movingInput: PermissionAdministrationSave = {...input, policies: [
+            {target: movingTarget, entry: 'add', changes: [reading], editToken: movingPolicy.editToken},
+        ]};
+        const {reviewToken: movingToken, prospectiveGroupIds: movingGroups} = await reviewPermissionAdministrationSave(movingInput);
+        const committed = pauseAfterQuery(statement => statement === 'COMMIT');
+        const operation = saveReviewedPermissionAdministration(movingInput, {reviewToken: movingToken, prospectiveGroupIds: movingGroups});
+        try {
+            await requireQueryAttempt(committed.reached, operation);
+            await removeProfileFromOwner(moving.id);
+        } finally {
+            committed.release();
+            committed.stop();
+            await operation;
+        }
+        expect((await readPermissionPolicyEdit(resource, movingTarget, session)).cells).toContainEqual(reading);
+        expect(sendPersonalNotice).toHaveBeenCalledTimes(1);
+    }));
+
     /** One atomic mixed Save compares admitted effects for the selected Profile, independently of a shared display name. */
     it('keeps general effects informational while confirming directly affected Personal effects in a mixed Access save', withIntegrationDatabaseFixture(async () => {
         const [owner, directed] = profiles;
@@ -420,23 +554,24 @@ describe('prepared permission change assessment', () => {
             });
         }
 
-        // Qualification admits both records under the same displayed name. Private comparison identities stay internal.
+        // Only the exact Personal target's qualified evidence is delivered. The audience edit remains qualitative.
         const initial = await reviewPermissionAdministrationSave(input);
-        expect(initial.contributions).toEqual(expect.arrayContaining([
+        expect(initial).toMatchObject({status: 'review', disclosure: 'limited',
+            audienceChanges: [{audience: 'everyone', pair: {capability: 'resource.read', responsibility: 'use'},
+                before: 'allow', proposed: 'deny'}]});
+        expect(initial.contributions).toEqual([
             expect.objectContaining({subjectName: directed!.name,
                 content: expect.objectContaining({item: expect.objectContaining({itemDescription: 'Original directed instructions'})})}),
-            expect.objectContaining({subjectName: general.name,
-                content: expect.objectContaining({item: expect.objectContaining({itemDescription: 'Original general instructions'})})}),
-        ]));
+        ]);
+        expect(JSON.stringify(initial)).not.toContain('Original general instructions');
         expect(JSON.stringify(initial)).not.toContain(directed!.id);
         expect(JSON.stringify(initial)).not.toContain(general.id);
         const acknowledgement = {reviewToken: initial.reviewToken, prospectiveGroupIds: initial.prospectiveGroupIds};
 
-        // The general report can refresh with new information without invalidating this confirmed operation.
+        // General-only changes affect neither the delivered report nor confirmation.
         await editInstructions(generalItem!.id, 'Revised general instructions');
         const generalReport = await reviewPermissionAdministrationSave(input);
-        expect(JSON.stringify(generalReport.contributions)).toContain('Revised general instructions');
-        expect(generalReport.reviewToken).toBe(initial.reviewToken);
+        expect(generalReport).toEqual(initial);
 
         // A materially different directed assignment refuses the entire Save. Restoring it accepts despite general drift.
         await editInstructions(directedItem!.id, 'Revised directed instructions');
@@ -447,6 +582,205 @@ describe('prepared permission change assessment', () => {
         await saveReviewedPermissionAdministration(input, acknowledgement);
         expect((await readPermissionPolicyEdit(resource, audience, session)).cells).toContainEqual(denied);
         expect((await readPermissionPolicyEdit(resource, personal, session)).cells).toContainEqual(denied);
+    }));
+
+    /** Fixed Event audiences have local decisions and never require dependent scope or per-Profile consequence discovery. */
+    it('reviews every fixed Event audience qualitatively without enumerating registrations or child contributions', withIntegrationDatabaseFixture(async () => {
+        const [owner, registrant, other] = profiles;
+        const eventId = randomUUID();
+        const resource = {resourceType: 'event', resourceId: eventId} as const;
+        const session = actor(owner!);
+        await AppDataSource.getRepository(Event).insert({id: eventId, owner: {id: owner!.id}, title: 'Event audience source',
+            startDate: '2027-06-01', endDate: '2027-06-03'});
+        const child = await root('packing', owner!, eventId);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: child.resourceId},
+            title: 'Private dependent instructions'});
+        await AppDataSource.getRepository(PackingAssignment).insert({entity: {id: child.resourceId}, item: {id: item.id},
+            profile: {id: registrant!.id}});
+        await AppDataSource.getRepository(EventRegistration).save({event: {id: eventId}, profile: {id: registrant!.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await withLockedPermissionWrite(resource, [], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'guest'}, [reading]));
+        const {createdGroupIds: [groupId]} = await savePermissionAdministration({resource, session, policies: [],
+            groups: [{operation: 'create', name: 'Existing Group metadata', members: [registrant!.id], changes: []}]});
+        const group = await readPermissionGroupEdit(resource, groupId!, session);
+
+        async function draft(): Promise<PermissionAdministrationSave> {
+            const policies = await Promise.all(PERMISSION_AUDIENCES.map(async audience => {
+                const target = {kind: 'audience', audience} as const;
+                const baseline = await readPermissionPolicyEdit(resource, target, session);
+                const change: PermissionCell = {...reading, value: audience === 'guest' ? 'inherit' : 'allow'};
+                return {target, changes: [change], editToken: baseline.editToken};
+            }));
+            return {resource, session, policies, groups: []};
+        }
+
+        const original = await draft();
+        const queries: string[] = [];
+        const cohortQueries: string[] = [];
+        const observer = observeQuery((query, parameters) => {
+            queries.push(query);
+            const registrationSource = /\b(?:FROM|JOIN)\s+[`"]event_registrations[`"]/iu.test(query);
+            const requestingProfile = /[`"]?registration[`"]?\.[`"]?profile_id[`"]?\s*=\s*\?/iu.test(query)
+                && parameters?.includes(owner!.id);
+            const dependentOrContribution = /packing_lists[`"]\s+[`"]child|packing_assignments|event_invoice_/iu.test(query);
+            if (dependentOrContribution || registrationSource && !requestingProfile) cohortQueries.push(query);
+            return false;
+        });
+        try {
+            const report = await reviewPermissionAdministrationSave(original);
+            expect(report).toMatchObject({status: 'informational', disclosure: 'limited', accessChanges: [], contributions: [], warnings: [],
+                audienceChanges: PERMISSION_AUDIENCES.map(audience => ({audience, pair: {capability: 'resource.read', responsibility: 'use'},
+                    before: audience === 'guest' ? 'allow' : 'inherit', proposed: audience === 'guest' ? 'inherit' : 'allow'}))});
+            expect(queries.some(query => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/iu.test(query))).toBe(false);
+            await AppDataSource.getRepository(EventRegistration).save({event: {id: eventId}, profile: {id: other!.id},
+                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+            expect(await reviewPermissionAdministrationSave(original)).toEqual(report);
+            const rename: PermissionAdministrationSave = {...original, groups: [{operation: 'update', groupId: groupId!,
+                name: 'Changed Group metadata', editToken: group.editToken}]};
+            const combined = await reviewPermissionAdministrationSave(rename);
+            expect(combined).toMatchObject({status: 'informational', audienceChanges: report.audienceChanges, accessChanges: [], contributions: []});
+            await saveReviewedPermissionAdministration(rename, {reviewToken: combined.reviewToken, prospectiveGroupIds: []});
+        } finally {
+            observer.stop();
+        }
+        expect(queries.length).toBeGreaterThan(0);
+        expect(cohortQueries).toEqual([]);
+        expect((await readPermissionGroupEdit(resource, groupId!, session)).name).toBe('Changed Group metadata');
+        expect((await readPermissionPolicyEdit(resource, {kind: 'audience', audience: 'guest'}, session)).cells).toEqual([]);
+        expect((await readPermissionPolicyEdit(resource, {kind: 'audience', audience: 'participant'}, session)).cells).toContainEqual(reading);
+        expect(await reviewPermissionAdministrationSave(await draft())).toMatchObject({status: 'no-affected-contributions', disclosure: 'complete',
+            accessChanges: [], contributions: [], warnings: []});
+    }));
+
+    /** Actual surviving grants explain an unchanged effective result for the one edited Profile. */
+    it('shows equal effective values for a named local edit and rechecks the surviving grant before Save', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject, viewer] = profiles;
+        const resource = await root('packing', owner!);
+        const session = actor(viewer!);
+        const ownerSession = actor(owner!);
+        const target = {kind: 'personal', profileId: subject!.id} as const;
+        await grant(resource, subject!, [reading]);
+        await grant(resource, viewer!, [reading, {...reading, responsibility: 'share'},
+            {capability: 'participants.read', responsibility: 'use', value: 'deny'}]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Private assignment title', description: 'Private original instructions'});
+        await AppDataSource.getRepository(PackingAssignment).insert({entity: {id: resource.resourceId}, item: {id: item.id},
+            profile: {id: subject!.id}});
+        const groupName = 'Private surviving source';
+        const {createdGroupIds: [groupId]} = await savePermissionAdministration({resource, session: ownerSession, policies: [],
+            groups: [{operation: 'create', name: groupName, members: [subject!.id], changes: [reading]}]});
+        const baseline = await readPermissionPolicyEdit(resource, target, session);
+        const clear = {...reading, value: 'inherit'} as const;
+        const input = {resource, session, groups: [], policies: [{target, changes: [clear], editToken: baseline.editToken}]};
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report).toMatchObject({status: 'review', accessChanges: [{subjectName: subject!.name,
+            pairs: [{pair: {capability: 'resource.read', responsibility: 'use'},
+                before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}]}], contributions: []});
+        expect(JSON.stringify(report)).not.toContain(groupName);
+        expect(JSON.stringify(report)).not.toContain(groupId!);
+        expect(JSON.stringify(report)).not.toContain('Private original instructions');
+        await AppDataSource.getRepository(PackingItem).update(item.id, {description: 'Private changed instructions'});
+        expect(await reviewPermissionAdministrationSave(input)).toEqual(report);
+        const groupTarget = {kind: 'group', groupId: groupId!} as const;
+        const group = await readPermissionPolicyEdit(resource, groupTarget, ownerSession);
+        await savePermissionAdministration({resource, session: ownerSession, groups: [],
+            policies: [{target: groupTarget, changes: [clear], editToken: group.editToken}]});
+        await expect(saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: []}))
+            .rejects.toMatchObject({status: 412});
+        expect((await readPermissionPolicyEdit(resource, target, session)).cells).toContainEqual(reading);
+        expect((await reviewPermissionAdministrationSave(input)).accessChanges[0]?.pairs[0]?.proposed.value).toBe('unavailable');
+    }));
+
+    /** A bounded direct or independently changed Group row shows the outcome after the complete draft is saved. */
+    it('shows actual combined named and Group values while keeping audience-only outcomes qualitative', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject, member] = profiles;
+        const session = actor(owner!);
+        const resource = await root('packing', owner!);
+        const unrelated = await persistIntegrationProfile({name: 'Audience-only participant'});
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Unrelated broad-only instructions'});
+        await AppDataSource.getRepository(PackingAssignment).insert({entity: {id: resource.resourceId}, item: {id: item.id},
+            profile: {id: unrelated.id}});
+        const denied = {...reading, value: 'deny'} as const;
+        const clear = {...reading, value: 'inherit'} as const;
+        const description: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+        await grant(resource, subject!, [denied]);
+        const {createdGroupIds: [groupId]} = await savePermissionAdministration({resource, session, policies: [],
+            groups: [{operation: 'create', name: 'Independently edited Group', members: [member!.id], changes: [reading]}]});
+        const audience = {kind: 'audience', audience: 'everyone'} as const;
+        const personal = {kind: 'personal', profileId: subject!.id} as const;
+        const group = {kind: 'group', groupId: groupId!} as const;
+        const audienceBaseline = await readPermissionPolicyEdit(resource, audience, session);
+        const personalBaseline = await readPermissionPolicyEdit(resource, personal, session);
+        const groupBaseline = await readPermissionPolicyEdit(resource, group, session);
+        const input: PermissionAdministrationSave = {resource, session, groups: [], policies: [
+            {target: audience, changes: [reading, description], editToken: audienceBaseline.editToken},
+            {target: personal, changes: [clear], editToken: personalBaseline.editToken},
+            {target: group, changes: [clear], editToken: groupBaseline.editToken},
+        ]};
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report).toMatchObject({status: 'review', disclosure: 'limited'});
+        expect(report.audienceChanges).toHaveLength(2);
+        expect(report.accessChanges).toHaveLength(2);
+        const value = (before: NormalizedPermissionReviewValueContract['value']) => [{pair: {capability: 'resource.read', responsibility: 'use'},
+            before: {value: before, attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}];
+        expect(report.accessChanges.find(row => row.subjectName === subject!.name)?.pairs).toEqual(value('unavailable'));
+        expect(report.accessChanges.find(row => row.subjectName === member!.name)?.pairs).toEqual(value('allow'));
+        expect(JSON.stringify(report)).not.toContain(unrelated.name);
+        expect(JSON.stringify(report)).not.toContain(item.title);
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: []});
+        expect((await readPermissionPolicyEdit(resource, group, session)).cells).toEqual([]);
+        expect((await readPermissionPolicyEdit(resource, personal, session)).cells).toEqual([]);
+    }));
+
+    /** Local Participant Allow masks both Events until the same draft clears it and changes the relationship. */
+    it('shows the joint Participant and Event connection effect while excluding audience-only effects', withIntegrationDatabaseFixture(async () => {
+        const [owner, subject, unrelated] = profiles;
+        const session = actor(owner!);
+        const oldId = randomUUID(), newId = randomUUID();
+        for (const id of [oldId, newId]) {
+            await AppDataSource.getRepository(Event).insert({id, owner: {id: owner!.id}, title: 'Participant policy source',
+                startDate: '2027-06-01', endDate: '2027-06-03'});
+            await AppDataSource.getRepository(EventRegistration).save({event: {id}, profile: {id: subject!.id},
+                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        }
+        const resource = await root('packing', owner!, oldId);
+        const participant = {kind: 'audience', audience: 'participant'} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        for (const [id, value] of [[oldId, 'allow'], [newId, 'deny']] as const) {
+            const event = {resourceType: 'event', resourceId: id} as const;
+            await withLockedPermissionWrite(event, [], manager =>
+                writePermissionDecisions(manager, event, participant, [{...reading, value}]));
+        }
+        await withLockedPermissionWrite(resource, [], async manager => {
+            await replacePermissionAcceptedPairs(manager, resource, [reading]);
+            await writePermissionDecisions(manager, resource, participant, [reading]);
+        });
+        await grant(resource, unrelated!, [reading]);
+        const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: resource.resourceId},
+            title: 'Retained through the connection change'});
+        await AppDataSource.getRepository(PackingAssignment).insert([subject!, unrelated!].map(profile => ({
+            entity: {id: resource.resourceId}, item: {id: item.id}, profile: {id: profile.id},
+        })));
+        const local = await readPermissionPolicyEdit(resource, participant, session);
+        const broad = await readPermissionPolicyEdit(resource, everyone, session);
+        const association = await readPermissionAssociation(resource, session);
+        const input: PermissionAdministrationSave = {resource, session, groups: [], policies: [
+            {target: participant, changes: [{...reading, value: 'inherit'}], editToken: local.editToken},
+            {target: everyone, changes: [{capability: 'description.read', responsibility: 'use', value: 'allow'}], editToken: broad.editToken},
+        ], association: {eventId: newId, expectedEventId: oldId, optionalPairs: [reading], editToken: association.editToken}};
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report).toMatchObject({status: 'review', disclosure: 'limited'});
+        expect(report.audienceChanges).toHaveLength(2);
+        expect(report.accessChanges.find(row => row.subjectName === subject!.name)?.pairs).toContainEqual({
+            pair: {capability: 'resource.read', responsibility: 'use'},
+            before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'},
+        });
+        expect(JSON.stringify(report)).not.toContain(unrelated!.name);
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: []});
+        expect((await readPermissionAssociation(resource, session)).connection.event?.id).toBe(newId);
+        expect((await readPermissionPolicyEdit(resource, participant, session)).cells).toEqual([]);
     }));
 
     /** Current permission and saved instructions are rechecked, and exact restored values remain valid without a history revision. */
@@ -543,7 +877,7 @@ describe('prepared permission change assessment', () => {
         try { assessed = await preview(input); } finally { observer.stop(); }
         expect(queries.some(query => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/iu.test(query))).toBe(false);
         const affected = assessed.subjects.find(row => row.profileId === subject!.id)!;
-        const read = affected.access[0]!.proposed.find(row => row.capability === 'resource.read' && row.responsibility === 'use')!;
+        const read = affected.access[0]!.proposed!.find(row => row.capability === 'resource.read' && row.responsibility === 'use')!;
         expect(read.effectiveValue).toBe('allow');
         expect(read.winners.some(source => source.policy.kind === 'personal')).toBe(true);
         expect(affected.contributions!.records).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'packing-assignment', itemDescription: 'Complete saved instructions'})]));
@@ -568,7 +902,7 @@ describe('prepared permission change assessment', () => {
         expect(selected.contributions!.records).toEqual([]);
         expect(selected.access[0]!.before?.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
             .toMatchObject({effectiveValue: 'unavailable', winningValue: null});
-        expect(selected.access[0]!.proposed.find(row => row.capability === 'resource.read' && row.responsibility === 'use')!.effectiveValue).toBe('allow');
+        expect(selected.access[0]!.proposed!.find(row => row.capability === 'resource.read' && row.responsibility === 'use')!.effectiveValue).toBe('allow');
         await savePermissionAdministration(input);
         expect((await readPermissionGroupEdit(resource, groupId, actor(owner!))).memberProfileIds).toEqual([subject!.id]);
         const prospective = randomUUID();
@@ -599,7 +933,7 @@ describe('prepared permission change assessment', () => {
             const registered = assessed.subjects.find(row => row.profileId === registrant!.id)!.access.find(row => row.resource.resourceId === child.resourceId)!;
             const unregistered = assessed.subjects.find(row => row.profileId === outsider!.id)!.access.find(row => row.resource.resourceId === child.resourceId)!;
             expect(registered.before?.find(row => row.capability === 'resource.read' && row.responsibility === 'use')?.effectiveValue).toBe('allow');
-            expect(registered.proposed.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
+            expect(registered.proposed?.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
                 .toMatchObject({effectiveValue: 'unavailable', winningValue: 'deny'});
             expect(unregistered.before?.find(row => row.capability === 'resource.read' && row.responsibility === 'use'))
                 .toMatchObject({effectiveValue: 'unavailable', winningValue: null});
@@ -638,8 +972,9 @@ describe('prepared permission change assessment', () => {
         const input: PermissionAdministrationSave = {resource, session: actor(viewer!), groups: [],
             policies: [{target, editToken: baseline.editToken, changes: [{...description, value: 'deny'}]}]};
         const before = await reviewPermissionAdministrationSave(input);
-        expect(before).toMatchObject({status: 'limited', disclosure: 'limited', accessChanges: [], contributions: [],
-            warnings: ['disclosure-limited']});
+        expect(before).toMatchObject({status: 'informational', disclosure: 'limited', accessChanges: [], contributions: [], warnings: [],
+            audienceChanges: [{audience: 'everyone', pair: {capability: 'description.read', responsibility: 'use'},
+                before: 'allow', proposed: 'deny'}]});
 
         // A new privately discovered participant does lose description access. The underlying assessment still sees it.
         const hidden = await persistIntegrationProfile({name: 'Restricted new participant'});
@@ -650,11 +985,11 @@ describe('prepared permission change assessment', () => {
         const assessment = await preview(input);
         const change = assessment.subjects.find(subject => subject.profileId === hidden.id)?.access[0];
         expect(change?.before?.find(pair => pair.capability === 'description.read' && pair.responsibility === 'use')?.effectiveValue).toBe('allow');
-        expect(change?.proposed.find(pair => pair.capability === 'description.read' && pair.responsibility === 'use')?.effectiveValue).toBe('unavailable');
+        expect(change?.proposed?.find(pair => pair.capability === 'description.read' && pair.responsibility === 'use')?.effectiveValue).toBe('unavailable');
         expect(await reviewPermissionAdministrationSave(input)).toEqual(before);
     }));
 
-    /** Participant information discloses real source rows, not every privately discovered subject or an Everyone assignment. */
+    /** A mixed review discloses only the qualified named participant, independently of the general audience. */
     it('limits names to actual Packing participants or current independently qualified policy and Group contexts', withIntegrationDatabaseFixture(async () => {
         const [owner, participant, viewer] = profiles;
         const groupOnly = await persistIntegrationProfile({name: 'Private Group-only subject'});
@@ -675,9 +1010,13 @@ describe('prepared permission change assessment', () => {
         await AppDataSource.getRepository(PackingAssignment).save([
             {entity: {id: resource.resourceId}, item: {id: ordinary.id}, profile: {id: participant!.id}},
             {entity: {id: resource.resourceId}, item: {id: common.id}, profile: {id: everyone.id}}]);
+        const subject = {kind: 'personal', profileId: participant!.id} as const;
+        await grant(resource, participant!, [reading]);
         const baseline = await readPermissionPolicyEdit(resource, audience, actor(viewer!));
+        const personal = await readPermissionPolicyEdit(resource, subject, actor(viewer!));
         const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
-            {target: audience, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+            {target: audience, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken},
+            {target: subject, changes: [{...reading, value: 'deny'}], editToken: personal.editToken}], groups: []};
         const privateAssessment = await preview(input);
         for (const profile of [groupOnly, creator, everyone]) expect(privateAssessment.subjects.some(row => row.profileId === profile.id)).toBe(true);
         const report = await reviewPermissionAdministrationSave(input);
@@ -692,8 +1031,7 @@ describe('prepared permission change assessment', () => {
         const ownerBaseline = await readPermissionPolicyEdit(resource, audience, actor(owner!));
         const qualified = await reviewPermissionAdministrationSave({...input, session: actor(owner!),
             policies: [{...input.policies[0]!, editToken: ownerBaseline.editToken}]});
-        expect(qualified.accessChanges.some(row => row.subjectName === groupOnly.name)).toBe(true);
-        expect(qualified.accessChanges.some(row => row.subjectName === creator.name)).toBe(false);
+        expect(qualified).toMatchObject({status: 'informational', disclosure: 'limited', accessChanges: [], contributions: []});
 
         // A report and its confirmation must not distinguish a change to instructions outside the viewer's authority.
         await AppDataSource.getRepository(PackingItem).update(common.id, {title: 'Revised private Everyone instructions'});
@@ -721,9 +1059,13 @@ describe('prepared permission change assessment', () => {
         const slot = await AppDataSource.getRepository(ActivitySlot).save({id: randomUUID(), entity: {id}, profile: {id: creator.id},
             title: 'Actual assigned work', day: '2027-06-02'});
         await AppDataSource.getRepository(ActivityAssignment).save({entity: {id}, item: {id: slot.id}, profile: {id: participant!.id}});
+        const subject = {kind: 'personal', profileId: participant!.id} as const;
+        await grant(resource, participant!, [reading]);
         const baseline = await readPermissionPolicyEdit(resource, audience, actor(viewer!));
+        const personal = await readPermissionPolicyEdit(resource, subject, actor(viewer!));
         const input: PermissionAdministrationSave = {resource, session: actor(viewer!), policies: [
-            {target: audience, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken}], groups: []};
+            {target: audience, changes: [{...reading, value: 'deny'}], editToken: baseline.editToken},
+            {target: subject, changes: [{...reading, value: 'deny'}], editToken: personal.editToken}], groups: []};
         const privateAssessment = await preview(input);
         expect(privateAssessment.subjects.some(row => row.profileId === registrant.id)).toBe(true);
         const report = await reviewPermissionAdministrationSave(input);
@@ -854,6 +1196,15 @@ describe('prepared permission change assessment', () => {
         const report = await reviewPermissionAdministrationSave(input);
         expect(report.accessChanges.some(row => row.subjectName === subject!.name)).toBe(true);
         expect(report.disclosure).toBe('limited');
+        const limitedSession = actor(owner!);
+        const limitedBaseline = await readPermissionPolicyEdit(resource, target, limitedSession);
+        const limited = await reviewPermissionAdministrationSave({...input, session: limitedSession,
+            policies: [{...input.policies[0]!, editToken: limitedBaseline.editToken}]});
+        expect(limited.accessChanges.find(row => row.subjectName === subject!.name)?.pairs).toContainEqual({
+            pair: {capability: 'description.read', responsibility: 'use'},
+            before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'},
+        });
+        expect(JSON.stringify(limited)).not.toContain(groupId);
         await expect(readPermissionPolicyEdit(event, {kind: 'audience', audience: 'everyone'}, actor(viewer!)))
             .rejects.toMatchObject({status: 503});
 

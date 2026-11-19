@@ -13,6 +13,7 @@ import * as controller from '../controller/driversController';
 import * as service from '../modules/database/services/DriverService';
 import type {DriversList} from '../modules/database/entities/drivers/DriversList';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
+import {readPermissionListView} from '../modules/lists/reading';
 
 /** Drivers retains its read snapshot and receipt preparation while sharing actual routes. */
 export const driversFlow = createGuestFlow<'drivers', DriversList>({
@@ -30,6 +31,9 @@ export const driversFlow = createGuestFlow<'drivers', DriversList>({
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('drivers', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
     profiles: {detail: true, duplicate: false, header: true},
+
+    /** Bind the shared list projection to the requested Drivers resource. */
+    ordinaryDetail(id, reader) { return readPermissionListView('drivers', id, reader); },
     formContext: controller.driversFormContext,
     readCreateContext: controller.readDriversCreateContext,
     requireCreation: controller.requireDriversCreation,

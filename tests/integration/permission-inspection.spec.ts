@@ -143,7 +143,7 @@ describe('guarded permission inspection', () => {
         const request = {resource, recipient: viewer(manager.id)};
         const inspection = await inspectPermissionAccess(request);
         expect(inspection.effective.find(result => result.capability === reading.capability && result.responsibility === 'use'))
-            .toMatchObject({effectiveValue: 'unavailable', attribution: {status: 'limited'}});
+            .toMatchObject({effectiveValue: 'unavailable', attribution: {status: 'visible', sources: []}});
         expect(new Set(inspection.personal.map(policy => policy.target.profileId))).toEqual(new Set([manager.id, denied.id, guestProfile.id]));
         expect(inspection.personal.find(policy => policy.target.profileId === guestProfile.id))
             .toEqual({target: {kind: 'personal', profileId: guestProfile.id}, name: guestProfile.name, decisions: []});
@@ -160,7 +160,10 @@ describe('guarded permission inspection', () => {
         // Check the entire serialized inspection boundary for actual hidden identity and credential values.
         const wire = JSON.stringify(inspection);
         for (const secret of [hiddenMember.id, guest.token, guest.email!, manager.user!.email]) expect(wire).not.toContain(secret);
-        expect(inspection.effective.every(result => result.attribution.status === 'limited')).toBe(true);
+        expect(inspection.effective.find(result => result.capability === sharing.capability && result.responsibility === 'share'))
+            .toMatchObject({effectiveValue: 'allow', attribution: {status: 'visible', sources: [
+                {origin: 'local', policy: {kind: 'personal', profileId: manager.id}},
+            ]}});
         await expect(inspectPermissionGroupMembers(request, populated.id)).rejects.toMatchObject({status: 403});
         await expect(inspectPermissionGroupMembers(request, empty.id)).rejects.toMatchObject({status: 403});
     }));
@@ -242,8 +245,9 @@ describe('guarded permission inspection', () => {
             .toBe('unavailable');
         expect(guestResult.effective.find(result => result.capability === reading.capability && result.responsibility === 'use')?.effectiveValue)
             .toBe('allow');
-        expect(Object.keys(guestResult).sort()).toEqual(['effective', 'id', 'name']);
-        expect(guestResult.effective.every(result => result.attribution.status === 'limited')).toBe(true);
+        expect(Object.keys(guestResult).sort()).toEqual(['controlled', 'effective', 'id', 'name']);
+        expect(guestResult.effective.find(result => result.capability === reading.capability && result.responsibility === 'use'))
+            .toMatchObject({attribution: {status: 'visible', sources: [{origin: 'local', policy: {kind: 'audience', audience: 'guest'}}]}});
         await expect(inspectPermissionRecipient(request, unknown.id)).rejects.toMatchObject({status: 404});
     }));
 

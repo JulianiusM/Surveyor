@@ -74,14 +74,13 @@ function assertDraft(draft: PermissionPolicyDraft): void {
 }
 
 /**
- * Return the complete finite Use-only task recipe for a supported list/plan host and preset ID.
- * Packing/Drivers/Activity gain their explicitly selected reading/action capabilities; Activity
- * additionally reads shared text. Unsupported hosts or unknown tasks throw RangeError. Contents
- * are not filtered to an actor's editable subset, so missing authority cannot redefine the task.
+ * Return the complete finite Use-only task recipe for a supported host and preset ID.
+ * Event consumes the shared reading, self-contribution and assignment coordination recipes.
+ * Activity additionally reads shared text. Unsupported hosts or tasks throw RangeError.
  */
 export function getPermissionTaskPreset(resourceType: PermissionResourceType,
     id: PermissionTaskPresetId): PermissionTaskPreset {
-    if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity') {
+    if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity' && resourceType !== 'event') {
         throw new RangeError('Manual permission task presets are not defined for this resource.');
     }
 
@@ -94,6 +93,7 @@ export function getPermissionTaskPreset(resourceType: PermissionResourceType,
             capabilities.push(resourceType === 'activity' ? 'activity.assignments.own.manage' : 'self.contribute');
             break;
         case 'own-item-authoring':
+            if (resourceType === 'event') throw new RangeError('Event has no own-item authoring preset.');
             capabilities.push('items.add', 'items.own.manage');
             break;
         case 'assignment-coordination':

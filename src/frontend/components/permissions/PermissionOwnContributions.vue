@@ -14,7 +14,6 @@ const {messages} = useFrontend();
 
 <template>
     <section data-permission-own-contributions>
-        <h3>{{ messages.t('permissions.ownContributions.heading') }}</h3>
         <p v-if="!contributions.records.length">{{ messages.t('permissions.ownContributions.none') }}</p>
 
         <!-- Ordinary Open and proof serve independent guarded actions over their own admitted references. -->

@@ -52,6 +52,8 @@ schemas:
         type: integer
         minimum: 0
         description: Distinct omitted Profiles in this actual item roster, after permitted own rows. Absent on Everyone rows.
+      blockedActions:
+        $ref: ./common.yaml#/schemas/ListItemBlockedActions
       capabilities:
         type: object
         additionalProperties: false
@@ -104,6 +106,10 @@ schemas:
         const: packing
       id:
         $ref: ./common.yaml#/schemas/Uuid
+      preparedAccess:
+        type: boolean
+        const: true
+        description: The current controlled Profile qualifies for the prepared Access Settings drawer.
       title:
         type: string
       description:
@@ -124,6 +130,8 @@ schemas:
         type: boolean
       inheritedArchived:
         type: boolean
+      blockedActions:
+        $ref: ./common.yaml#/schemas/ListBlockedActions
       capabilities:
         type: object
         additionalProperties: false

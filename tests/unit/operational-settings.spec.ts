@@ -15,8 +15,6 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {SettingsStore} from '../../src/backend/modules/settings';
 
 const directories: string[] = [];
-const noticeEnabledKey = 'PERMISSION_ACCESS_CHANGE_NOTICES_ENABLED';
-const noticeRetentionKey = 'PERMISSION_ACCESS_CHANGE_NOTICE_RETENTION_MS';
 const keys = ['PERMISSION_STORAGE_BATCH_SIZE', 'PERMISSION_SOURCE_BATCH_SIZE',
     'PERMISSION_CLEANUP_BATCH_SIZE', 'PERMISSION_CLEANUP_MAX_BATCH_SIZE', 'PERMISSION_SOURCE_TEMPLATE_CACHE_MAX_ENTRIES',
     'IDENTITY_LOOKUP_BATCH_SIZE',
@@ -53,8 +51,7 @@ async function readSettings(csv: string, forceCsv = false) {
 function ordinaryEnvironment() {
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('SETTINGS_FILE', '');
-    for (const key of [...keys, 'PERMISSION_READ_CONCURRENCY', 'PERMISSION_READ_QUEUE_LIMIT', 'PERMISSION_READ_WAIT_MS',
-        noticeEnabledKey, noticeRetentionKey]) {
+    for (const key of [...keys, 'PERMISSION_READ_CONCURRENCY', 'PERMISSION_READ_QUEUE_LIMIT', 'PERMISSION_READ_WAIT_MS']) {
         vi.stubEnv(key, ''); vi.stubEnv('E2E_' + key, '');
     }
 }
@@ -93,48 +90,32 @@ describe('shared operator settings', () => {
             permissionPolicyCacheMaxPendingLoads: 4096, permissionReadConcurrency: 8,
             permissionReadQueueLimit: 4096, permissionReadWaitMs: 2000, permissionReadBatchSize: 128, maintenanceJobIntervalMs: 3600000,
             permissionPolicyCacheEntryOverheadBytes: 128, permissionPolicyCachePreparedOverheadBytes: 256,
-            permissionAccessChangeNoticesEnabled: false, permissionAccessChangeNoticeRetentionMs: null,
             oidcLinkByEmail: false, oidcAllowEmailRebinding: false, authLoginAccountLimit: 10});
     });
 
-    /** Verify that an explicit notice opt-in and a positive lifetime use the existing settings overlays and CSV writer. */
-    it('requires explicit notice opt-in separately from the configured lifetime', async () => {
+    /** Existing files with retired in-app keys can still load and round-trip supported SMTP settings. */
+    it('ignores retired in-app notice settings and preserves SMTP configuration', async () => {
         ordinaryEnvironment();
-        const csv = `${noticeRetentionKey},62\n`;
-
-        // A usable lifetime alone preserves the built-in disabled state.
-        expect((await readSettings(csv)).settings.value).toMatchObject({permissionAccessChangeNoticesEnabled: false,
-            permissionAccessChangeNoticeRetentionMs: 62});
-
-        // Explicit activation uses the existing Boolean coercion. CSV serialization keeps the selected lifetime.
-        vi.stubEnv(noticeEnabledKey, 'yes');
-        const {settings, file} = await readSettings(csv);
-        expect(settings.value).toMatchObject({permissionAccessChangeNoticesEnabled: true, permissionAccessChangeNoticeRetentionMs: 62});
-        await settings.write(file);
-        expect(await readFile(file, 'utf8')).toContain(`${noticeEnabledKey},true\n${noticeRetentionKey},62\n`);
-
-        // An operator can suspend notices without resetting the justified lifetime.
-        vi.stubEnv(noticeEnabledKey, 'false');
-        expect((await readSettings(`${noticeEnabledKey},true\n${csv}`)).settings.value).toMatchObject({
-            permissionAccessChangeNoticesEnabled: false, permissionAccessChangeNoticeRetentionMs: 62});
-    });
-
-    /** Refuse unusable notice lifetimes without failing the loading of ordinary settings or email options. */
-    it('keeps requested notices disabled when the final retention configuration is absent or invalid', async () => {
-        ordinaryEnvironment();
+        const retired = ['PERMISSION_ACCESS_CHANGE_NOTICES_ENABLED', 'PERMISSION_ACCESS_CHANGE_NOTICE_RETENTION_MINUTES',
+            'PERMISSION_ACCESS_CHANGE_NOTICE_RETENTION_MS'];
+        vi.stubEnv('SMTP_POOL', 'false');
+        for (const key of retired) vi.stubEnv(key, 'yes');
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
         try {
-            const csv = `${noticeEnabledKey},true\nSMTP_POOL,false\n`;
-            expect((await readSettings(csv, true)).settings.value).toMatchObject({initialized: true, smtpPool: false,
-                permissionAccessChangeNoticesEnabled: false, permissionAccessChangeNoticeRetentionMs: null});
+            const csv = ['SMTP_POOL,true', ...retired.map(key => `${key},yes`)].join('\n');
+            const {settings, file} = await readSettings(csv);
+            expect(settings.value).toMatchObject({initialized: true, smtpPool: false});
+            expect(settings.value).not.toHaveProperty('permissionAccessChangeNoticesEnabled');
+            expect(settings.value).not.toHaveProperty('permissionAccessChangeNoticeRetentionMs');
 
-            // Validation happens after the overlay, so an invalid environment value cannot fall back to a valid CSV duration.
-            for (const invalid of ['0', '-1', '1.5', 'Infinity', '9007199254740992']) {
-                vi.stubEnv(noticeRetentionKey, invalid);
-                expect((await readSettings(`${csv}${noticeRetentionKey},62\n`)).settings.value).toMatchObject({
-                    initialized: true, permissionAccessChangeNoticesEnabled: false, permissionAccessChangeNoticeRetentionMs: null});
+            // Old CSV rows use the ordinary unknown-setting path and are omitted from later writes.
+            await settings.write(file);
+            const rewritten = await readFile(file, 'utf8');
+            expect(rewritten).toContain('SMTP_POOL,false\n');
+            for (const key of retired) {
+                expect(warning).toHaveBeenCalledWith('Unknown setting:', key);
+                expect(rewritten).not.toContain(key);
             }
-            expect(warning).toHaveBeenCalledWith(expect.stringContaining(noticeRetentionKey));
         } finally {
             warning.mockRestore();
         }

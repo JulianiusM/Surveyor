@@ -29,8 +29,11 @@ import {frontendOverviewPath, frontendOverviewPageEntry} from '../../../common/l
 import OverviewRegion from './OverviewRegion.vue';
 import AppAccordionButton from '../../components/navigation/AppAccordionButton.vue';
 import RefreshButton from '../../components/feedback/RefreshButton.vue';
+import PreparedContributionPanel from '../../components/permissions/PreparedContributionPanel.vue';
+import type {PreparedOverviewContributionHost} from '../../../types/browser/FrontendOverviewTypes';
 
 const context = useFrontend();
+defineProps<PreparedOverviewContributionHost>();
 const {messages} = context;
 const route = useRoute();
 const router = useRouter();
@@ -57,6 +60,8 @@ async function followAdmission(outcome: PageEntryOutcomeContract | null): Promis
 usePageTitle(() => messages.value.t('overview.documentTitle'), true);
 const hidden = ref<Record<string, boolean>>({});
 const open = ref<Record<string, boolean>>({participant: true, owner: true});
+const contributionsOpen = ref(false);
+watch(context.epoch, () => { contributionsOpen.value = false; }, {flush: 'sync'});
 
 // Retain only admission receipts. Numeric membership remains owned by QueryClient,
 // so denial/eviction cannot leave a second server snapshot alive in the parent.
@@ -227,6 +232,19 @@ function hiddenHref(collection: string): string {
                 }}</RouterLink>
             </p>
             <template v-else>
+                <section v-if="ownContributions" class="accordion accordion-dark mb-4">
+                    <div class="accordion-item">
+                        <h2 class="accordion-header">
+                            <AppAccordionButton :expanded="contributionsOpen" controls="overview-own-contributions"
+                                data-permission-own-toggle @click="contributionsOpen = !contributionsOpen">
+                                {{ messages.t('permissions.ownContributions.heading') }}
+                            </AppAccordionButton>
+                        </h2>
+                        <div v-if="contributionsOpen" id="overview-own-contributions" class="accordion-body">
+                            <PreparedContributionPanel :own="ownContributions" />
+                        </div>
+                    </div>
+                </section>
                 <section
                     v-for="collection in ['participant', 'owner'] as const"
                     :key="collection"

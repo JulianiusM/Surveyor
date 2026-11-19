@@ -17,6 +17,7 @@
 import {uuidKey} from '../../../common/lib/uuid';
 import type {ActivityOrderInputContract, ActivitySlotViewContract, ActivityViewContract} from '../../../types/shared/ApiSchemas';
 import type {ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField} from '../../../types/browser/FrontendActivityTypes';
+import type {EntitySettingsOpening} from '../../../types/browser/FrontendEntityTypes';
 
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
@@ -58,7 +59,7 @@ const key = computed(() => windowStart.value
     ? [...activityKeys.detail(context.session.value?.context, planId.value), {windowStart: windowStart.value}]
     : activityKeys.detail(context.session.value?.context, planId.value));
 const tab = ref('schedule');
-const settingsOpen = ref(false);
+const settingsOpen = ref<EntitySettingsOpening>(false);
 const editor = ref<ActivityPageEditorIdDay | null>(null);
 const roleSlotId = ref<string | null>(null);
 const review = shallowRef<ActivityAssignmentReview | null>(null);
@@ -151,6 +152,11 @@ watch([planId, context.epoch], () => {
     windowStart.value = typeof route.query.windowStart === 'string' ? route.query.windowStart : '';
     previewAbort?.abort();
 });
+
+// A still-readable plan can independently withdraw Access while its drawer is open.
+watch(() => data.value?.preparedAccess, allowed => {
+    if (allowed !== true && settingsOpen.value === 'prepared-access') settingsOpen.value = false;
+}, {flush: 'sync'});
 watch(tabs, reconcileSelectedTab);
 
 /**
@@ -385,9 +391,9 @@ async function confirmAssignment(): Promise<void> {
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="!!data?.capabilities?.manageSettings"
+            :settings-available="data?.preparedAccess === true || !!data?.capabilities?.manageSettings"
             :settings-disabled="blocked"
-            @settings="settingsOpen = true"
+            @settings="settingsOpen = data?.preparedAccess === true ? 'prepared-access' : 'legacy'"
         >
             <template #actions><RefreshButton v-if="!denied" :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
@@ -467,10 +473,11 @@ async function confirmAssignment(): Promise<void> {
         </div>
     </section>
     <ActivitySettings
-        v-if="settingsOpen && !denied"
+        v-if="settingsOpen && !denied && (settingsOpen === 'legacy' || data?.preparedAccess === true)"
         :key="planId"
         :plan-id="planId"
         :plan-title="data?.title"
+        :prepared-access="settingsOpen === 'prepared-access'"
         :metadata-available="data?.capabilities ? !!(data.capabilities.editTitle || data.capabilities.editDescription || data.capabilities.editDates) : undefined"
         @close="settingsOpen = false"
         @saved="refresh"

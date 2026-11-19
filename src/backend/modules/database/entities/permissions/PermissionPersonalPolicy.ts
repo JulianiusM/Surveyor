@@ -13,8 +13,8 @@ import {Profile} from '../user/Profile';
 
 /**
  * Stores a numeric policy row unique by resource type/UUID and its required Profile subject.
- * Deleting that Profile cascades the row; an empty policy still retains its existing header identity
- * and optional creator attribution. Canonical and derived fields share the inline policy embedding.
+ * Detaching account or guest control preserves the subject and its Personal policy. An empty policy
+ * retains its header identity and attribution. Canonical and derived fields share the inline embedding.
  */
 @Entity('permission_personal_policies')
 @Index('uk_permission_personal_subject', ['resourceType', 'resourceId', 'profile'], {unique: true})
@@ -22,7 +22,7 @@ export class PermissionPersonalPolicy extends NumericBase {
     @RelationId((policy: PermissionPersonalPolicy) => policy.profile)
     profileId!: string;
 
-    // A personal policy has no subject-less lifetime; Profile deletion removes its row.
+    // The stored subject has an independent lifetime from its controlling account or guest.
     @ManyToOne(() => Profile, {nullable: false, onDelete: 'CASCADE', onUpdate: 'CASCADE'})
     @JoinColumn({name: 'profile_id', referencedColumnName: 'id'})
     profile!: Profile;

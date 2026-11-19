@@ -54,8 +54,8 @@ beforeAll(async () => {
             capabilities: Object.entries(actual.PERMISSION_CAPABILITIES).filter(([id]) => id !== 'event.attachments.read')
                 .map(([id, definition]) => ({id, owner: definition.owner})),
             responsibilities: values.PERMISSION_RESPONSIBILITIES.map(id => ({id, ...values.PERMISSION_RESPONSIBILITY_DEFINITIONS[id]})),
-            pairs: [...actual.PERMISSION_CATALOGUE.allocatedPairs.map(({id, capability, responsibility}) => ({id, capability, responsibility,
-                ...(capability === 'event.attachments.read' ? {retired: true as const} : {})})),
+            pairs: [...actual.PERMISSION_CATALOGUE.allocatedPairs.map(({id, capability, responsibility, retired}) => ({id, capability, responsibility,
+                ...(retired || capability === 'event.attachments.read' ? {retired: true as const} : {})})),
                 {id: 1001, capability: 'retired.earlier.read', responsibility: 'historical', retired: true}]});
         return {...actual, PERMISSION_CATALOGUE: current,
 

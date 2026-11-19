@@ -13,38 +13,48 @@ import type {EventInvoicePool} from '../../database/entities/event/EventInvoiceP
 import {
     getInvoiceWithRegistration, getPoolInformationReferences, getShareWithRegistration,
 } from '../../database/services/EventInvoiceService';
-import {getEventById} from '../../database/services/EventService';
+import {getEventById, getRegistrationFor} from '../../database/services/EventService';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
-import {withPermissionActorRead} from '../../permissions/reading/reading';
+import {withPermissionActorRead, withPermissionOperationActorRead} from '../../permissions/reading/reading';
 import {getInvoiceProofPath} from '../proofs/proofs';
-import {readAdmittedFinanceView} from './financeReading';
-import {capturePermissionAdministrationSession} from '../../permissions/management/administration';
+import {readFinanceViewForAudience} from './financeReading';
+import {requirePermissionEventFinanceOrganizer} from '../authority';
 import {requireApiProfileId} from '../../api/session';
+import {ApiProblem} from '../../api/errors';
 
-/** Prepare the actual finance response after its independent audience admission,
- * then protect Event contact fields on that same source snapshot. Event page Read
- * is not an additional prerequisite and the live route remains on its current owner. */
+/** Prepare organizer Finance through its temporary Event authority and participant Finance through actual registration. */
 export function readPermissionEventFinance(eventId: string, session: SessionLike,
-    audience: FinanceViewContract['audience'] = 'participant', locale?: string): Promise<FinanceViewContract> {
-    requireApiProfileId(session);
-    const actor = capturePermissionAdministrationSession(session);
+    audience?: FinanceViewContract['audience'], locale?: string): Promise<FinanceViewContract>;
 
-    // Capture identity before waiting, then reuse one held manager for audience,
-    // complete accounting inputs and the independently evaluated contact projection.
-    return withPermissionActorRead(actor, async (manager, recipient) => {
+/** The prepared organizer transport must pass its originally captured stored Session. */
+export function readPermissionEventFinance(eventId: string, session: ApiSessionAdmissionEvidence,
+    audience: 'organizer', locale?: string): Promise<FinanceViewContract>;
+
+/** Keep audience, accounting and optional contact information on the same admitted snapshot. */
+export function readPermissionEventFinance(eventId: string, session: SessionLike | ApiSessionAdmissionEvidence,
+    audience: FinanceViewContract['audience'] = 'participant', locale?: string): Promise<FinanceViewContract> {
+    const transported = 'sessionId' in session;
+    if (audience === 'participant') requireApiProfileId(transported ? session.identity : session);
+
+    /** Keep accounting and independently qualified contacts on the admitted Finance snapshot. */
+    async function readFinance(manager: EntityManager, recipient: PermissionRecipient): Promise<FinanceViewContract> {
 
         // Resolve the stored root key before the finance DBAL uses indexed physical equality.
         let actualId: string | undefined;
         try { [actualId] = await resolveRootIdentityIds(manager, 'event', [eventId]); }
         catch (error) { throw new APIError('Finance source identity unavailable', {}, 503, {cause: error}); }
         if (!actualId) throw new APIError('Event not found', {}, 404);
-        const view = await readAdmittedFinanceView(manager, actualId, actor, audience, locale);
+        if (audience === 'organizer') await requirePermissionEventFinanceOrganizer(manager, actualId, recipient);
+        const registration = recipient.profileId === null ? null : await getRegistrationFor(recipient.profileId, actualId, manager);
+        const view = await readFinanceViewForAudience(manager, actualId, registration?.id, audience, locale);
         return projectPermissionInvoiceFinanceInformation(manager, actualId, recipient, view);
-    });
+    }
+    return transported ? withPermissionOperationActorRead(session, readFinance)
+        : withPermissionActorRead(session.profile ? session : {}, readFinance, 'snapshot');
 }
 
 /** Prove current financial ownership from the saved invoice, pool, Event and registration graph.
@@ -123,6 +133,33 @@ export function readPermissionOwnInvoiceProof(eventId: string | undefined, poolI
 
         // The source owner still enforces the existing readable-file confinement and actual submitter relationship.
         return getInvoiceProofPath(source.invoice, source.registration.id, false);
+    });
+}
+
+/** Serve the current participant's proof or use the same organizer gate as the existing Finance panel. */
+export function readPermissionEventInvoiceProof(eventId: string, poolId: string, invoiceId: number,
+    admission: ApiSessionAdmissionEvidence): Promise<string> {
+    if (!isUuidIdentity(eventId) || !isUuidIdentity(poolId) || !Number.isSafeInteger(invoiceId) || invoiceId < 1) {
+        throw new ApiProblem('NOT_FOUND');
+    }
+    return withPermissionOperationActorRead(admission, async (manager, recipient) => {
+        const [actualId] = await resolveRootIdentityIds(manager, 'event', [eventId]);
+        if (!actualId) throw new ApiProblem('NOT_FOUND');
+
+        // Without a selected Profile only the organizer route applies. Qualify it before inspecting proof existence.
+        if (recipient.profileId === null) await requirePermissionEventFinanceOrganizer(manager, actualId, recipient);
+        const [pool, duplicate] = await getPoolInformationReferences(poolId, manager);
+        if (!pool || duplicate || !sameUuid(pool.eventId, actualId)) throw new ApiProblem('NOT_FOUND');
+        const invoice = await getInvoiceWithRegistration(pool.id, invoiceId, manager);
+        if (!invoice?.proofPath || invoice.registration && !sameUuid(invoice.registration.eventId, actualId)) throw new ApiProblem('NOT_FOUND');
+
+        // The recorded payer can still open their own proof after ordinary Event Read changes.
+        if (recipient.profileId !== null) {
+            const registration = await getRegistrationFor(recipient.profileId, actualId, manager);
+            if (registration && invoice.registrationId === registration.id) return getInvoiceProofPath(invoice, registration.id, false);
+            await requirePermissionEventFinanceOrganizer(manager, actualId, recipient);
+        }
+        return getInvoiceProofPath(invoice, undefined, true);
     });
 }
 

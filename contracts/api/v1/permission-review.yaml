@@ -2,7 +2,7 @@
 schemas:
   NormalizedPermissionReviewWarning:
     type: string
-    enum: [disclosure-limited, remaining-contributions, no-current-controller, registration-removal-finance]
+    enum: [disclosure-limited, remaining-contributions, no-current-controller, registration-removal-finance, event-overbooking]
   NormalizedPermissionReviewAcknowledgement:
     type: object
     additionalProperties: false
@@ -245,13 +245,48 @@ schemas:
       scope: {type: string, const: own-current-sources}
       records:
         type: array
-        items:
-          type: object
-          additionalProperties: false
-          required: [context, content]
-          properties:
-            context: {$ref: '#/schemas/NormalizedPermissionReviewContext'}
-            content: {$ref: '#/schemas/NormalizedPermissionReviewContributionContent'}
+        items: {$ref: '#/schemas/NormalizedPermissionContributionRecord'}
+  NormalizedPermissionContributionRecord:
+    type: object
+    additionalProperties: false
+    required: [context, content]
+    properties:
+      context: {$ref: '#/schemas/NormalizedPermissionReviewContext'}
+      content: {$ref: '#/schemas/NormalizedPermissionReviewContributionContent'}
+  NormalizedPermissionOwnContributionQuery:
+    type: object
+    additionalProperties: false
+    properties:
+      eventId: {$ref: './common.yaml#/schemas/Uuid'}
+      cursor: {$ref: '#/schemas/NormalizedPermissionOwnContributionCursor'}
+  NormalizedPermissionOwnContributionCursor:
+    type: string
+    minLength: 1
+    maxLength: 1024
+    pattern: '^[A-Za-z0-9_-]+$'
+  NormalizedPermissionOwnContributionPage:
+    type: object
+    additionalProperties: false
+    required: [scope, records, nextCursor]
+    properties:
+      scope: {type: string, const: own-current-sources}
+      records:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionContributionRecord'}
+      nextCursor:
+        anyOf:
+          - {$ref: '#/schemas/NormalizedPermissionOwnContributionCursor'}
+          - {type: 'null'}
+  NormalizedPermissionParticipantContributions:
+    type: object
+    additionalProperties: false
+    required: [scope, coverage, records]
+    properties:
+      scope: {type: string, const: event-participant}
+      coverage: {type: string, const: limited}
+      records:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionContributionRecord'}
   NormalizedPermissionOwnInvoiceProofReference:
     type: object
     additionalProperties: false
@@ -265,7 +300,7 @@ schemas:
     additionalProperties: false
     required: [operation, resource, itemId]
     properties:
-      operation: {type: string, enum: [packing-unassign, drivers-leave, drivers-remove-offer]}
+      operation: {type: string, enum: [packing-unassign, drivers-leave, drivers-remove-offer, activity-leave]}
       resource: {$ref: './common.yaml#/schemas/NormalizedPermissionResource'}
       itemId: {$ref: './common.yaml#/schemas/Uuid'}
   NormalizedPermissionReviewRegistrationRemedy:
@@ -304,6 +339,15 @@ schemas:
       pairs: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewPair'}}
       warnings: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewWarning'}}
       remedies: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewRemedy'}}
+  NormalizedPermissionReviewAudienceChange:
+    type: object
+    additionalProperties: false
+    required: [audience, pair, before, proposed]
+    properties:
+      audience: {$ref: './common.yaml#/schemas/NormalizedPermissionAudience'}
+      pair: {$ref: './common.yaml#/schemas/NormalizedPermissionPair'}
+      before: {$ref: './common.yaml#/schemas/NormalizedPermissionLocalValue'}
+      proposed: {$ref: './common.yaml#/schemas/NormalizedPermissionLocalValue'}
   NormalizedPermissionChangeReview:
     type: object
     additionalProperties: false
@@ -311,8 +355,20 @@ schemas:
     properties:
       reviewToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
       prospectiveGroupIds: {$ref: '#/schemas/NormalizedPermissionReviewAcknowledgement/properties/prospectiveGroupIds'}
-      status: {type: string, enum: [review, no-affected-contributions, limited]}
+      status: {type: string, enum: [review, no-affected-contributions, limited, informational]}
       disclosure: {type: string, enum: [complete, limited]}
+      audienceChanges:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionReviewAudienceChange'}
+        description: Exact changed local audience settings for qualitative review. These values do not establish individual effective outcomes.
+      eventCapacity:
+        type: object
+        additionalProperties: false
+        required: [limit, currentDemand, proposedDemand]
+        properties:
+          limit: {type: integer, minimum: 0}
+          currentDemand: {type: integer, minimum: 0}
+          proposedDemand: {type: integer, minimum: 0}
       accessChanges: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewAccessChange'}}
       contributions: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewContribution'}}
       warnings: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewWarning'}}

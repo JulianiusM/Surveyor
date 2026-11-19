@@ -10,7 +10,8 @@ import type {EntityDetailView, EntityRouteView, GuestFlow, GuestFlowConfig, Gues
 import {Router, type Request} from 'express';
 import {getAccountPageEntry, registerGuestWithSession} from '../controller/userController';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
-import {captureApiActor, prepareGuestIdentityReplies, requireApiContext} from '../modules/api/session';
+import {captureApiActor, captureApiSessionAdmission, prepareGuestIdentityReplies, requireApiContext} from '../modules/api/session';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import {ApiProblem} from '../modules/api/errors';
 import {
     decodeApiMultipartData, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
@@ -31,7 +32,7 @@ import type {RegistrationEmailDelivery} from '../../types/server/IdentityTypes';
 import type {SessionLike, PermissionResourceReference} from '../../types/server/PermissionTypes';
 
 import {APIError} from '../modules/lib/errors';
-import {withPermissionResourceRead} from '../modules/permissions/reading/reading';
+import {ordinaryPermissionSession, readPermissionHeaderPath, readPermissionResourceEntry} from '../modules/permissions/reading/reading';
 import type {EntityBase} from '../../types/server/UserTypes';
 import type {EntityType} from '../../types/shared/UtilityTypes';
 
@@ -39,15 +40,61 @@ import type {EntityType} from '../../types/shared/UtilityTypes';
 /** One normalized ordinary page entry for both document and typed entry delivery at coherent cutover.
  * Session/Profile presence and Event registration supply no blanket admission. Separate identity creation,
  * registration, manager-only Access and retained-contribution flows keep their own specific contexts. */
-export async function readPermissionPageEntry(resource: PermissionResourceReference, session: SessionLike): Promise<GuestFlowResourceEntry> {
+export async function readPermissionPageEntry(resource: PermissionResourceReference, session: SessionLike,
+    admission?: ApiSessionAdmissionEvidence): Promise<GuestFlowResourceEntry> {
     const type = resource.resourceType;
     try {
-        return await withPermissionResourceRead({resource, session}, async () => ({entry: {kind: 'render'}, guest: null}));
+        return {entry: await readPermissionResourceEntry({resource, session}, admission), guest: null};
     } catch (error) {
         if (!(error instanceof APIError) || error.status !== 403 && error.status !== 404) throw error;
         return {entry: {kind: 'denied', status: error.status,
             messageKey: error.status === 404 ? `${type}.notFound` : 'api:errors.FORBIDDEN'}, guest: null};
     }
+}
+
+/**
+ * Bind the prepared ordinary entry, detail and header to the existing generated operations for one
+ * entity. Identity transport validates the request, then each read independently uses common
+ * resource permission admission. The separately composed guest, management and mutation paths
+ * do not enter this router. Registration of normalized routes belongs to coherent cutover.
+ */
+export function createPreparedOrdinaryApiRouter<Type extends EntityType, Root extends EntityBase>(
+    flow: GuestFlow<Type, Root>): Router {
+    const {entityType, parameter, operations, ordinaryDetail} = flow.config;
+    const router = Router();
+    const resourcePath = `/:${parameter}`;
+
+    /** Deliver the same normal permission receipt available to the document consumer. */
+    router.get(`${resourcePath}/entry`, asyncHandler(async function getOrdinaryEntry(request, response) {
+        const admission = captureApiSessionAdmission(request);
+        const actor = await requireApiContext(request, response);
+        validateOperationRequest(request, operations.resourceEntry.operation);
+        if (request.query.view !== 'detail') throw new ApiProblem('FORBIDDEN');
+        const resource = {resourceType: entityType, resourceId: String(request.params[parameter])};
+        operations.resourceEntry.send(request, response, await readPermissionPageEntry(resource, ordinaryPermissionSession(actor), admission));
+    }));
+
+    /** Admit direct detail independently and deliver only its feature owner's current view. */
+    router.get(resourcePath, asyncHandler(async function getOrdinaryDetail(request, response) {
+        const admission = captureApiSessionAdmission(request);
+        const actor = await requireApiContext(request, response);
+        validateOperationRequest(request, operations.detail.operation);
+        if (request.query.view === 'admin') throw new ApiProblem('FORBIDDEN');
+        const view = await ordinaryDetail(String(request.params[parameter]), ordinaryPermissionSession(actor, admission), request.query);
+        operations.detail.send(request, response, view);
+    }));
+
+    /** Apply the same ordinary Read to the confined header bytes. */
+    router.get(`${resourcePath}/header`, asyncHandler(async function getOrdinaryHeader(request, response) {
+        const admission = captureApiSessionAdmission(request);
+        const actor = await requireApiContext(request, response);
+        validateOperationRequest(request, operations.header);
+        const resource = {resourceType: entityType, resourceId: String(request.params[parameter])};
+        const storedPath = await readPermissionHeaderPath({resource, session: ordinaryPermissionSession(actor, admission)});
+        await sendStoredApiBinary(request, response, operations.header, 200, settings.value.headerImgDir, storedPath);
+    }));
+
+    return router;
 }
 
 /** Bind one generated operation to its exact result type for shared HTTP delivery. */

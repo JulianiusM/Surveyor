@@ -149,4 +149,3 @@ export function summarizeActivityParticipants(requirementConfig: RequirementConf
 
     return participantList;
 }
-

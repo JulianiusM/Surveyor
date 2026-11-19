@@ -45,7 +45,7 @@ const owner = props.owner ?? useFinanceInvoiceReview(props, {
      * This view callback does not acknowledge delivery, clear an inline row's draft or submit another
      * invoice operation; a supplied row owner retains its own callbacks instead.
      */
-    close: () => emit('close'), 
+    close: () => emit('close'),
 
     /**
      * Forward the fallback review owner's confirmed semantic notice key to the parent Finance presentation owner.

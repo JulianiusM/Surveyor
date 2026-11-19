@@ -3,6 +3,26 @@
 # Feature contracts reference these owners rather than copying common wire shapes or borrowing another feature's name.
 # Declared structure and safe projections complement the server's independent authorization and business operations.
 schemas:
+  PermissionOperationBlockedReason:
+    type: string
+    enum: [profile, fullAccount, relationship]
+  ListBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      selfAssign: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      addItem: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+  ListItemBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      removeItem: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      editTitle: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      editDescription: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      editCapacity: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      removeAssignments: {$ref: '#/schemas/PermissionOperationBlockedReason'}
   NormalizedPermissionGroupName:
     type: string
     minLength: 1
@@ -214,6 +234,37 @@ schemas:
                   id: {$ref: '#/schemas/Uuid'}
                   title: {type: string}
       editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionEventConnectionInventoryQuery:
+    description: Seek the next bounded page of current connections for one admitted Event.
+    type: object
+    additionalProperties: false
+    properties:
+      cursor: {$ref: '#/schemas/NormalizedPermissionEventConnectionCursor'}
+  NormalizedPermissionEventConnectionCursor:
+    type: string
+    minLength: 1
+    maxLength: 1024
+    pattern: '^[A-Za-z0-9_-]+$'
+  NormalizedPermissionEventConnectionInventory:
+    description: Actual current Event connections and independent ordinary-open availability.
+    type: object
+    additionalProperties: false
+    required: [connections, mayUnlink, nextCursor]
+    properties:
+      connections:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [connection, mayOpen]
+          properties:
+            connection: {$ref: '#/schemas/NormalizedPermissionAssociationBaseline/properties/connection'}
+            mayOpen: {type: boolean}
+      mayUnlink: {type: boolean}
+      nextCursor:
+        anyOf:
+          - {$ref: '#/schemas/NormalizedPermissionEventConnectionCursor'}
+          - {type: 'null'}
   NormalizedPermissionAssociationChange:
     description: Normal attach, replace or unlink intent; omitted optional pairs differ from an explicit empty selection.
     type: object
@@ -288,13 +339,40 @@ schemas:
     unevaluatedProperties: false
   NormalizedPermissionEffectivePair:
     type: object
-    description: Current actor outcome only; neither a selected audience's effective result nor upstream attribution.
+    description: Current recipient outcome with only independently admitted local winning-source labels.
     allOf:
       - $ref: '#/schemas/NormalizedPermissionPair'
       - type: object
         required: [value]
         properties:
           value: {type: string, enum: [allow, unavailable]}
+          attribution:
+            type: object
+            additionalProperties: false
+            required: [status]
+            properties:
+              status: {type: string, enum: [visible, limited]}
+              sources:
+                type: array
+                items:
+                  oneOf:
+                    - type: object
+                      additionalProperties: false
+                      required: [kind]
+                      properties:
+                        kind: {type: string, enum: [owner, personal]}
+                    - type: object
+                      additionalProperties: false
+                      required: [kind, audience]
+                      properties:
+                        kind: {const: audience}
+                        audience: {$ref: '#/schemas/NormalizedPermissionAudience'}
+                    - type: object
+                      additionalProperties: false
+                      required: [kind, name]
+                      properties:
+                        kind: {const: group}
+                        name: {type: string}
     unevaluatedProperties: false
   NormalizedPermissionAccessEditor:
     description: One session-admitted local Access snapshot, independent of ordinary resource Read.
@@ -346,6 +424,7 @@ schemas:
     required: [profile, effective]
     properties:
       profile: {$ref: '#/schemas/PublicProfileReference'}
+      controlled: {type: boolean, description: Whether the saved Profile has a current account or Guest controller.}
       effective:
         type: array
         items: {$ref: '#/schemas/NormalizedPermissionEffectivePair'}
@@ -532,6 +611,13 @@ schemas:
           kind: {const: denied, type: string}
           status: {type: integer, minimum: 400, maximum: 599}
           messageKey: {type: string, minLength: 1, maxLength: 128}
+          commitment:
+            description: Private guidance for the current Profile's own saved commitment on an ordinarily unreadable resource.
+            type: object
+            additionalProperties: false
+            required: [ownerName]
+            properties:
+              ownerName: {type: [string, 'null'], minLength: 1, maxLength: 50}
   DecimalId:
     description: Canonical positive decimal handle for a legacy numeric record; converted only at its owning server boundary.
     type: string
@@ -2328,6 +2414,9 @@ schemas:
             type: boolean
           duplicate:
             type: boolean
+          duplicateRequiresAccount:
+            type: boolean
+            const: true
           remove:
             type: boolean
           archive:

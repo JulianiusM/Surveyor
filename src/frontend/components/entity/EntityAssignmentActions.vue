@@ -21,12 +21,14 @@ const emit = defineEmits<EntityAssignmentActionsEmits>();
 
 <template>
     <template v-if="assigned">
-        <ActionButton v-if="available" class="btn-sm" variant="outline-danger" :disabled="disabled" :pending="pending"
+        <ActionButton v-if="available || unavailableReason" class="btn-sm" variant="outline-danger" :disabled="disabled" :pending="pending"
+            :unavailable-reason="unavailableReason"
             @click="emit('toggle')">{{ removeLabel }}</ActionButton>
         <span v-if="full" class="badge bg-secondary ms-1">{{ fullLabel }}</span>
     </template>
     <span v-else-if="everyone" class="badge bg-info ms-1">{{ everyone }}</span>
-    <ActionButton v-else-if="available && !full" class="btn-sm" variant="outline-success" :disabled="disabled" :pending="pending"
+    <ActionButton v-else-if="(available || unavailableReason) && !full" class="btn-sm" variant="outline-success" :disabled="disabled" :pending="pending"
+        :unavailable-reason="unavailableReason"
         @click="emit('toggle')">{{ assignLabel }}</ActionButton>
     <span v-else-if="full" class="badge bg-secondary">{{ fullLabel }}</span>
 </template>

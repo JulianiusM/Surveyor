@@ -75,7 +75,7 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 
 import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
 import { defaultPermissionValues as activityDefaultValues, readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
-import { getEntityPropertyPresentation } from './entity/properties';
+import {entityDuplicateAvailability, getEntityPropertyPresentation} from './entity/properties';
 import {normalizeActivityProperties} from '../modules/activity/management/metadata';
 import {rootHeaderToken} from '../modules/entityHeader';
 import type {RequirementPageSection} from '../../types/shared/ActivityRequirementTypes';
@@ -97,7 +97,7 @@ import settings from '../modules/settings';
 import {
     quickAddSlot, updateSlotDescription, updateSlotAttr, activitySlotFieldPermission, applyActivityProperties,
     authorizeSelfAssignment, addActivityRole, updateRoleAssignments, assignActivityAssignmentRole,
-    unassignActivityAssignmentRole,
+    unassignActivityAssignmentRole, activityPermissions, activitySelfAssignmentDeadlineClosed,
 } from '../modules/activity/participation/slots';
 import type {CivilDateWindow} from '../../types/shared/CivilDateTypes';
 import type {
@@ -550,12 +550,6 @@ async function requireActivityPlan(id: string, manager?: EntityManager): Promise
     return plan;
 }
 
-/** Current method authority remains separate from detail-page admission. */
-async function activityPermissions(plan: ActivityPlan, session: SessionLike, manager?: EntityManager): Promise<PermView> {
-    return evaluateSubject({kind: 'entity', entity: {entityType: 'activity', entityId: plan.id,
-            ownerId: plan.ownerId, eventId: plan.eventId}}, session, undefined, manager);
-}
-
 /** Match the item method's independent creator grant and parent fallback. */
 async function activityItemPermissions(plan: ActivityPlan, slot: ActivitySlot, session: SessionLike, manager?: EntityManager): Promise<PermView> {
     return evaluateSubject({kind: 'item', item: {entityType: 'activitySlot', entityId: slot.id,
@@ -842,7 +836,7 @@ export async function readActivitySettings(id: string, session: SessionLike): Pr
         settingsToken: comparisonToken('activity-settings', uuidKey(plan.id), session, {eventId: plan.eventId ?? null, header: plan.headerImg ?? null,
             ...(access ? {...activityDefaultValues(access.defaults), newAdmin: null} : {})}),
         capabilities: {editHeader: permissions.has(entityMethodPermission('editHeader')), linkEvent: permissions.has(entityMethodPermission('changeEvent')),
-            managePermissions: permissions.has('MANAGE_PERMISSIONS'), duplicate: Boolean(session.auth?.user && permissions.has('DATA_DUPLICATE')),
+            managePermissions: permissions.has('MANAGE_PERMISSIONS'), ...entityDuplicateAvailability(permissions.has('DATA_DUPLICATE'), session),
             remove: owns, manageArchive: archive.canManage, archive: archive.canArchive, restore: archive.canRestore,
             manageAutomation: archive.canManageAutomation, export: permissions.has('DATA_EXPORT')},
         currentEvent, archive: {direct: archive.directArchived, inherited: Boolean(archive.inheritedFromEventId),
@@ -1054,7 +1048,7 @@ export async function setActivityAssignment(id: string, slotId: string, body: Ac
     await requireActivitySlot(id, slotId, session);
 
     // Match the shared binding-deadline admission for both joining and leaving.
-    if (plan.bindingDeadline && plan.bindingDeadline.getTime() <= Date.now() && !permissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
+    if (activitySelfAssignmentDeadlineClosed(plan) && !permissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
     const operation = body.assigned ? 'assign' : 'unassign';
     await authorizeSelfAssignment(id, slotId, profileId, operation, body.role);
 
@@ -1064,8 +1058,7 @@ export async function setActivityAssignment(id: string, slotId: string, body: Ac
         if (!sameUuid(currentPlan.id, id)) throw new ApiProblem('NOT_FOUND');
         const currentPermissions = await activityPermissions(currentPlan, session, manager);
         if (!currentPermissions.has('ACCESS_VIEW')) throw new ApiProblem('FORBIDDEN');
-        if (currentPlan.bindingDeadline && currentPlan.bindingDeadline.getTime() <= Date.now()
-            && !currentPermissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
+        if (activitySelfAssignmentDeadlineClosed(currentPlan) && !currentPermissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
     }
     if (body.assigned) await assignActivityAssignmentRole(slotId, profileId, body.role ?? 'default', body.overlapConfirmation, admitAssignment);
     else await unassignActivityAssignmentRole(slotId, profileId, body.role, admitAssignment);

@@ -9,11 +9,24 @@ import type {ActivitySlotPatchContract} from '../../../../types/shared/ApiSchema
 import type {ActivityContentPresentation, ActivitySlotActionContext, ActivitySlotViewActions, ActivityViewContent} from '../../../../types/server/ActivityTypes';
 import type {PermissionReadContext, SessionLike} from '../../../../types/server/PermissionTypes';
 import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
+import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
+import type {EntityManager} from 'typeorm';
 
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {comparisonToken} from '../../api/transport';
 import {APIError} from '../../lib/errors';
-import {permissionOperationAllowed} from '../../permissions/reading/reading';
+import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted} from '../../permissions/reading/reading';
+import {activityPermissions, activitySelfAssignmentDeadlineClosed} from '../participation/slots';
+
+/**
+ * Use the same current own-action and native timing conditions for the prepared schedule, warning and write.
+ * The normalized permission is required even when the native deadline owner allows a late action.
+ */
+export async function maySetPermissionActivitySelfAssignment(manager: EntityManager, plan: ActivityPlan, context: PermissionReadContext,
+    session: SessionLike): Promise<boolean> {
+    if (!context.recipient.profileId || !permissionOperationAllowed(context, 'activity.assignments.own.manage')) return false;
+    return !activitySelfAssignmentDeadlineClosed(plan) || (await activityPermissions(plan, session, manager)).has('MANAGE_ASSIGNMENTS');
+}
 
 /**
  * Verify actual slot/root scope and compare its saved attribution with the admitted Profile.
@@ -26,6 +39,27 @@ export function permissionActivitySlotOwned(context: PermissionReadContext, slot
         || !sameUuid(slot.entityId, context.resource.resourceId)
         || slot.profileId != null && !isUuidIdentity(slot.profileId)) throw new APIError('Activity action source unavailable', {}, 503);
     return Boolean(context.recipient.profileId && sameUuid(slot.profileId, context.recipient.profileId));
+}
+
+/** Advertise an unmet actor prerequisite for the current non-deadline Activity controls. */
+export function permissionActivityBlockedActions(context: PermissionReadContext, plan: ActivityPlan) {
+    const selfAssign = !activitySelfAssignmentDeadlineClosed(plan) && permissionOperationGranted(context, 'activity.assignments.own.manage')
+        ? permissionOperationBlockedReason(context, 'activity.assignments.own.manage') : undefined;
+    const addSlot = permissionOperationGranted(context, 'items.add') ? permissionOperationBlockedReason(context, 'items.add') : undefined;
+    return selfAssign || addSlot ? {...(selfAssign ? {selfAssign} : {}), ...(addSlot ? {addSlot} : {})} : undefined;
+}
+
+/** Prepare blocked controls shared by the actual nonowned slots, once for this root's current grants. */
+function permissionActivityNonownedSlotBlockers(context: PermissionReadContext): ActivitySlotViewActions['blockedActions'] {
+    if (!permissionOperationGranted(context, 'items.own.manage')) return undefined;
+    const reason = permissionOperationBlockedReason(context, 'items.own.manage');
+    if (!reason) return undefined;
+    const blocked = {...(!permissionOperationGranted(context, 'items.remove') ? {remove: reason} : {}),
+        ...(!permissionOperationGranted(context, 'items.title.edit') ? {editTitle: reason} : {}),
+        ...(!permissionOperationGranted(context, 'items.description.edit') ? {editDescription: reason} : {}),
+        ...(!permissionOperationGranted(context, 'activity.slots.capacity') ? {editCapacity: reason} : {}),
+        ...(!permissionOperationGranted(context, 'activity.slots.times.edit') ? {editMeta: reason} : {})};
+    return Object.keys(blocked).length ? blocked : undefined;
 }
 
 /**
@@ -70,6 +104,7 @@ export function preparePermissionActivitySlotActions(context: PermissionReadCont
     }
     const session: SessionLike = context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {};
     const actions = new Map<string, ActivitySlotViewActions>();
+    const nonownedBlockers = permissionActivityNonownedSlotBlockers(context);
     for (const slot of view.slots) {
         const source = saved.get(uuidKey(slot.id));
         const roles = slot.roles.map(role => Number(role.id));
@@ -81,11 +116,13 @@ export function preparePermissionActivitySlotActions(context: PermissionReadCont
         const editCapacity = Object.hasOwn(values, 'maxAssignees');
 
         // Only current finite Uses supply controls; no legacy metadata wrapper or pending coordination is fabricated.
+        const owned = permissionActivitySlotOwned(context, source);
+        const remove = permissionOperationAllowed(context, 'items.remove') || permissionOperationAllowed(context, 'items.own.manage', owned);
+        const blockedActions = owned ? undefined : nonownedBlockers;
         actions.set(slot.id, {capabilities: {editTitle, editCapacity,
             editDescription: Object.hasOwn(values, 'description'), editMeta: Object.hasOwn(values, 'startTime'),
-            inlineMetadataAdmission: editTitle || editCapacity, editRoles: Object.hasOwn(values, 'roles'),
-            remove: permissionOperationAllowed(context, 'items.remove')
-                || permissionOperationAllowed(context, 'items.own.manage', permissionActivitySlotOwned(context, source))},
+            inlineMetadataAdmission: editTitle || editCapacity, editRoles: Object.hasOwn(values, 'roles'), remove},
+        ...(blockedActions ? {blockedActions} : {}),
         editToken: comparisonToken('activity-slot', uuidKey(source.id), session, values)});
     }
 

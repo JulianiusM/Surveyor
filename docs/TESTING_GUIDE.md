@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: source-reviewed feature bundles, explicit CI/full selection, shared fixture lifetimes and build/report orchestration; runtime results remain in the permission implementation record
-source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/database/__index__.ts; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/permission-rework/AUTHORIZATION.md
+source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/database/__index__.ts; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-prepared-evaluation.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/permission-rework/AUTHORIZATION.md
 next-review: test-layout-command-or-help-validation-change
 -->
 
@@ -258,6 +258,13 @@ the shared thirty-second default. Investigated schema preparation may declare a 
 fixture hook; an explicitly long behavior case declares its own budget. These local allowances are not application
 performance targets and do not change database settings. The runner configuration owns shared defaults.
 
+The [prepared permission performance case](../tests/integration/permission-prepared-evaluation.spec.ts) uses the
+same disposable integration project and runs 608 calls across its typical and stress fixtures. It reports p50,
+p95, p99, maximum, sample counts and SQL statements under `[permission-performance]`, with fixture creation outside
+the samples. A fixture-only 10-second cache lease keeps the immediate repeat wave comparable. The assertions cover
+exact Allow and Deny outcomes, SQL-free ordinary reuse and bounded fresh graph reads. Wall-clock samples describe
+the local engine and load. The case does not measure HTTP or impose a latency threshold.
+
 A runner timeout does not cancel an asynchronous SQL operation or its cleanup. Adversarial fixtures that temporarily
 change shared schema register their complete case through the existing database-test support owner, then drain those
 operations before and after each case and before releasing connections. The original test still receives its result
@@ -502,7 +509,7 @@ npm run test:all      # one build, complete Vitest/browser/source workflows and 
 The maintainer approved retaining `tests/e2e/frontend-authentication-disabled.spec.ts` as a specific E2E exception
 on 2026-11-06; the [permission authorization record](permission-rework/AUTHORIZATION.md) owns that scoped decision.
 Its objective is to verify the public application when both local login and OIDC are disabled, including the
-session's published feature flags, login/register redirects, rendered recovery/activation refusals and the login
+session's published feature flags, direct login/register refusals, rendered provider/recovery/activation refusals and the login
 API's structured disabled response. It provides no authenticated business-grant coverage.
 
 The test sends HTTP requests to the real built server. Routes, session storage, authentication middleware, command

@@ -3,7 +3,8 @@
   "preparedAt": "2026-10-27T21:29:50.330765+00:00",
   "localDate": "2026-10-27",
   "timezone": "Europe/Berlin",
-  "purpose": "One current authority/status view with exact preserved historical records, visible replies and explicitly attributed reconstruction of unavailable later packet scopes.",
+  "purpose": "One recovered authority/status view with historical records, visible replies and explicitly attributed reconstruction of unavailable later packet scopes.",
+  "localRedaction": "RF01 passages redacted by maintainer direction on 2026-11-19. The manifest identifies the original archive member and the local copy.",
   "authorityOrder": [
     "Visible maintainer directions at their identified scope",
     "Independently hash-matched historical request/model/register members and exact related source objects",
@@ -6641,9 +6642,9 @@
     {
       "id": "RF01",
       "userMessage": "U016",
-      "replyText": "approved, but only if it holds up to privacy scrutiny according to EU GDPR under all circumstances without broad enabling assumptions.",
-      "replyLine": "- RF01: approved, but only if it holds up to privacy scrutiny according to EU GDPR under all circumstances without broad enabling assumptions.",
-      "recordedDisposition": "Conditionally approved; the stated GDPR condition is not established by approval or by this reconstruction.",
+      "replyText": "[Redacted by maintainer direction]",
+      "replyLine": "- RF01: [Redacted by maintainer direction]",
+      "recordedDisposition": "Superseded by current repository direction for RF01.",
       "kind": "Product authority",
       "proposalScopeWarning": "An approval preserves the actual earlier request's scope. An approval-only answer does not authenticate a later reconstruction of unavailable proposal text."
     },
@@ -6980,12 +6981,12 @@
       "id": "RF01",
       "sourceMessage": "U016",
       "kind": "Product authority",
-      "visibleUserReply": "approved, but only if it holds up to privacy scrutiny according to EU GDPR under all circumstances without broad enabling assumptions.",
-      "visibleUserReplyLine": "- RF01: approved, but only if it holds up to privacy scrutiny according to EU GDPR under all circumstances without broad enabling assumptions.",
-      "currentDisposition": "Conditionally approved; the stated GDPR condition is not established by approval or by this reconstruction.",
-      "suppliedBaseDisposition": "Conditional approval; unestablished legal prerequisites",
-      "suppliedBaseScopeSummary": "Durable access-change receipt cannot operate without genuine context-specific GDPR compliance; not proven.",
-      "scopeEvidenceClass": "Explicit visible user direction plus attributable historical context",
+      "visibleUserReply": "[Redacted by maintainer direction]",
+      "visibleUserReplyLine": "- RF01: [Redacted by maintainer direction]",
+      "currentDisposition": "Superseded by current repository direction for RF01.",
+      "suppliedBaseDisposition": "[Redacted by maintainer direction]",
+      "suppliedBaseScopeSummary": "[Redacted by maintainer direction]",
+      "scopeEvidenceClass": "Source location retained with maintainer-directed redaction",
       "exactOriginalPostR38RequestRecovered": false,
       "originalRequestSource": null,
       "sourceWarning": "Detailed base-only summaries remain attributed reconstructions. Their preservation does not authenticate missing proposal text, grant new scope, erase an approval or create a new approval request."
@@ -7025,8 +7026,8 @@
       "visibleUserReply": "approved.",
       "visibleUserReplyLine": "- PN01: approved.",
       "currentDisposition": "Approved",
-      "suppliedBaseDisposition": "Approved; legal condition retained",
-      "suppliedBaseScopeSummary": "Minimal generic expiring notice; no historical actor/resource snapshots; processing conditional on independently established lawful basis, minimization and required protection.",
+      "suppliedBaseDisposition": "Approved",
+      "suppliedBaseScopeSummary": "Minimal generic expiring notice without historical actor/resource snapshots.",
       "scopeEvidenceClass": "Approval status directly visible; detailed proposal scope available as supplied reconstruction only",
       "exactOriginalPostR38RequestRecovered": false,
       "originalRequestSource": null,
@@ -7348,8 +7349,8 @@
     },
     {
       "topic": "RF01/PN01 notices",
-      "status": "RF01 remains conditional; no universal GDPR sufficiency established",
-      "basis": "Explicit RF01 condition; PN01 status preserved with attributed missing-packet scope"
+      "status": "RF01 direction is recorded in current repository authorization",
+      "basis": "PN01 status preserved with attributed missing-packet scope"
     },
     {
       "topic": "RF02 intervention workflow",
@@ -7422,7 +7423,7 @@
     "Original lost r49/r50/r51 containers, their complete late evidence and original current concept/index/caller bytes",
     "Original r39 reported undelivered/presumed lost and older v21 gap",
     "Complete caller/output/adoption tracing and actual installed legacy data",
-    "RF01 legal condition and external-owner work are not satisfied by documentary recovery"
+    "External-owner work remains outside this documentary recovery"
   ],
   "canonicalArtifacts": [
     {
@@ -7475,12 +7476,12 @@
       "bytes": 118683,
       "sha256": "3e42d50764f11e2a0dadab668a73a5b0c9ed7f60782c20fc2f3437d3d06ad8e8"
     },
-    "decisionRecordFidelity": "Preserved available original/historical objects and visible replies; full missing native history not certified",
+    "decisionRecordFidelity": "Preserved available historical objects and visible replies at their recorded scope, subject to the explicit local redaction",
     "settledContractSuitableForTechnicalPlanning": true,
     "unconditionalWholeFeatureCompletionCertified": false,
     "unposedConceptualInput": "Initial optional inherited capability/responsibility selections, including optional initialization/conversion for existing associations where not independently settled",
     "conditionalOrEvidenceLimits": [
-      "RF01 condition unestablished; PN01 processing prerequisites still required",
+      "RF01 delivery design belongs to the current repository direction",
       "Missing original later proposal packets; direct approvals preserved",
       "Actual installed legacy source/data evidence and resulting real conflicts if any"
     ],

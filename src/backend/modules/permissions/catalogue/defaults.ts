@@ -1,8 +1,8 @@
 /**
  * Owns selected normalized permission starters for creation and new Event associations.
- * Packing, Drivers and Activity recipes state their chosen local audience cells explicitly; Event
- * creation maps the current legacy defaults and retains unresolved cells for the Event rework.
- * Separate inheritance starters distinguish optional accepted pairs from mandatory positive floors.
+ * Each host recipe states its chosen local audience cells explicitly. Event creation uses its
+ * finite v054 business declarations. Linked-tool inheritance distinguishes optional accepted
+ * pairs from the two mandatory positive floors.
  * These pure fresh drafts support creation/recovery/Duplicate preparation without evaluating an
  * actor, saving policy or resetting an existing resource/association.
  */
@@ -15,15 +15,15 @@ import type {
     PermissionAudienceInitializer,
     PermissionCell,
     PermissionCreationDefaults,
+    PermissionEventPolicyStarter,
     PermissionInheritanceDefaults,
     PermissionListPlanResourceType,
     PermissionPolicyDraft
 } from '../../../../types/server/PermissionTypes';
 
-import {getPermissionPairs, isPermissionPairApplicable} from './catalogue';
+import {getEventPermissionOperationPairs, getPermissionOperation, getPermissionPairs} from './catalogue';
 import {PERMISSION_AUDIENCES} from './values';
 import {isMandatoryPermissionPair} from '../evaluation/resolution';
-import {getInitialPerms, hasPerm, PERM} from '../../lib/permissions';
 
 // This explicit starter snapshot preserves the selected coordinator defaults and
 // finite common coverage. Reading future catalogue entries must not expand these choices.
@@ -63,36 +63,38 @@ const profileActivityActions: readonly PermissionCapabilityId[] = [
     'activity.assignments.ownSlots.manage',
 ];
 
-// TODO(PERMISSION-EVENT-REWORK-DEFAULTS): replace this provisional mapping when the Event rework selects the
-// initial policy and catalogue. Legacy ACCESS_CREATE is retained only in the native mask because it guards no
-// Event operation. Attachment-card Use grants neither the child's own Read nor connection authority.
-const eventCreationUseByLegacyBit: ReadonlyMap<number, readonly PermissionCapabilityId[]> = new Map([
-    [PERM.ACCESS_VIEW, ['resource.read']],
-    [PERM.ACCESS_REGISTRATION, ['event.registration.use']],
-    [PERM.ACCESS_ITEMS, ['event.attachments.read']],
-    [PERM.ACCESS_PARTICIPANTS, ['participants.read', 'event.attendance.read', 'event.contacts.read', 'event.dietary.read']],
+// All four initial values are settled for these twenty-one Event declarations.
+// Later catalogue additions remain unresolved until their own starter is selected.
+const eventCreationCapabilities = new Set<PermissionCapabilityId>([
+    'resource.read', 'description.read', 'participants.read', 'self.contribute', 'assignments.others.manage',
+    'resource.title.edit', 'resource.description.edit', 'resource.header.edit', 'resource.archive.manage',
+    'resource.duplicate', 'resource.export', 'connections.read', 'connections.manage',
+    'event.attendance.read', 'event.contacts.read', 'event.dietary.read', 'event.attachments.read',
+    'event.configure', 'event.overbooking.allow', 'event.messages.send', 'event.participation.endCollectively',
 ]);
-const selectedEventCreationUses = new Set<PermissionCapabilityId>([
-    'resource.header.edit', 'connections.read', 'connections.manage',
-    ...[...eventCreationUseByLegacyBit.values()].flat(),
-]);
+
+// E30-04 selects only these common optional Uses for genuine Event-linked tool creation.
+const commonEventToolInheritance: readonly PermissionCapabilityId[] = [
+    'resource.read', 'description.read', 'participants.read', 'assignments.others.manage',
+    'resource.title.edit', 'resource.description.edit', 'resource.header.edit', 'resource.archive.manage', 'resource.duplicate',
+];
 
 /**
  * Select the explicitly authored audience Allow recipe for a creation host already admitted by the caller.
- * Event translates actual initial masks. Other selected list/plan hosts share description/profile
- * reading and add only their finite feature-specific actions. Returned capability selections are
- * local initializer inputs rather than effective rights or accepted upstream Event sources.
+ * Event starts with the selected registration policy. List/plan hosts share description/profile
+ * reading and add their finite feature-specific actions. These are local initializer inputs.
  */
-function creationAllows(resourceType: PermissionResourceType): readonly PermissionAudienceInitializer[] {
+function creationAllows(resourceType: PermissionResourceType, eventStarter: PermissionEventPolicyStarter): readonly PermissionAudienceInitializer[] {
 
-    // Legacy Public permissions reached visitors using a Profile. Keep Participation on its own source
-    // and read both native defaults from the existing owner so another numeric mask cannot drift here.
     if (resourceType === 'event') {
-        const legacy = getInitialPerms('event');
-        const sources = [{audience: 'profile', mask: legacy.public}, {audience: 'participant', mask: legacy.participant}] as const;
-        return sources.map(({audience, mask}) => ({audience,
-            allowedCapabilities: [...eventCreationUseByLegacyBit].flatMap(([bit, capabilities]) => hasPerm(mask ?? 0, bit) ? capabilities : []),
-        }));
+        const profile: readonly PermissionCapabilityId[] = ['resource.read', 'self.contribute'];
+        if (eventStarter === 'casual') {
+            return [{audience: 'everyone', allowedCapabilities: ['description.read']},
+                {audience: 'profile', allowedCapabilities: [...profile, 'participants.read', 'event.attachments.read']}];
+        }
+        return [{audience: 'everyone', allowedCapabilities: ['description.read']},
+            {audience: 'profile', allowedCapabilities: profile},
+            {audience: 'participant', allowedCapabilities: ['event.attachments.read']}];
     }
 
     // Build a fresh Profile selection so feature-specific additions cannot change the shared starter arrays.
@@ -109,14 +111,13 @@ function creationAllows(resourceType: PermissionResourceType): readonly Permissi
 
 /**
  * Check whether a host/pair has an explicitly selected creation value in the finite starter recipe.
- * Only the original independent responsibilities participate. Event uses the provisional mapping
- * and separately selected Inherit cells; list/plan hosts distinguish shared/feature management coverage from Use
- * coverage. False means unresolved, never an implicit Inherit inferred from broader policy validity.
+ * Only the original independent responsibilities participate. Event uses its finite declared
+ * scope; list/plan hosts distinguish management from Use coverage. False means unresolved.
  */
 function knownCreationStarter(resourceType: PermissionResourceType, pair: PermissionPair): boolean {
     if (!selectedStarterResponsibilities.includes(pair.responsibility)) return false;
     if (resourceType === 'event') {
-        return pair.responsibility === 'use' && selectedEventCreationUses.has(pair.capability);
+        return eventCreationCapabilities.has(pair.capability);
     }
 
     const moduleCapabilities = moduleCreationCapabilities[resourceType];
@@ -138,21 +139,25 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
 
 /**
  * Build fresh audience-policy initialization drafts for the supplied resource type.
- * Packing/Drivers/Activity use explicit settled recipes; Event combines its current default mapping,
- * selected Inherit values and unresolved pairs. Unsupported hosts throw RangeError. Each applicable selected cell
- * gets Allow or deliberate Inherit, with omissions tracked separately rather than silently
- * defaulted. The result supports creation/recovery/Duplicate without evaluating or writing policy,
- * and must never reset an existing root's authority.
+ * Each finite starter supplies Allow or deliberate Inherit. Event selects only its business
+ * declarations. Unsupported hosts throw RangeError. The result supports creation, recovery and
+ * Duplicate as fresh drafts without evaluating or writing policy.
  */
-export function createPermissionCreationDefaults(resourceType: PermissionResourceType): PermissionCreationDefaults {
-    const pairs = getPermissionPairs(resourceType);
+export function createPermissionCreationDefaults(resourceType: 'event', eventStarter?: PermissionEventPolicyStarter): PermissionCreationDefaults;
+export function createPermissionCreationDefaults(resourceType: PermissionResourceType): PermissionCreationDefaults;
+export function createPermissionCreationDefaults(resourceType: PermissionResourceType,
+    eventStarter: PermissionEventPolicyStarter = 'registration'): PermissionCreationDefaults {
+    if (eventStarter !== 'registration' && (eventStarter !== 'casual' || resourceType !== 'event')) {
+        throw new RangeError('Unsupported Event policy starter.');
+    }
+    const pairs = resourceType === 'event' ? getEventPermissionOperationPairs() : getPermissionPairs(resourceType);
 
     // A universal policy identity does not select new module-owned creation behavior.
     // Only the explicitly chosen recipes may initialize saved authority at creation.
     if (resourceType !== 'event' && !moduleCreationCapabilities[resourceType]) {
         throw new RangeError('Permission creation defaults have not been selected for this resource.');
     }
-    const allowedByAudience = creationAllows(resourceType);
+    const allowedByAudience = creationAllows(resourceType, eventStarter);
     const unresolved: PermissionPair[] = [];
     const policies: PermissionPolicyDraft[] = [];
 
@@ -177,10 +182,8 @@ export function createPermissionCreationDefaults(resourceType: PermissionResourc
 
 /**
  * Build the selected finite new-Event-association starter for a Packing, Drivers or Activity host.
- * Other hosts throw RangeError. Only explicit shared pairs/responsibilities enter the recipe,
- * and each must also apply to Event. Optional accepted pairs remain separate from mandatory
- * positive connection floors. Return fresh engineering inputs without evaluating a source,
- * persisting authority or initializing an existing association.
+ * Other hosts throw RangeError. Only exact shared Use operations available at both hosts enter
+ * the recipe. Optional accepted pairs remain separate from mandatory positive connection floors.
  */
 export function createPermissionInheritanceDefaults(resourceType: PermissionListPlanResourceType): PermissionInheritanceDefaults {
     if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity') {
@@ -188,14 +191,16 @@ export function createPermissionInheritanceDefaults(resourceType: PermissionList
     }
     const optionalPairs: PermissionPair[] = [];
     const mandatoryPairs: PermissionPair[] = [];
+    const supportedUses = [...commonEventToolInheritance, resourceType === 'activity' ? 'resource.export' : 'self.contribute'];
 
-    // Accept only exact same-identity pairs. Each responsibility is selected independently;
-    // an evaluator still needs the current winning Event result and its registration/group/named qualification.
+    // Each pair is selected independently from actual common operations at both hosts.
     for (const pair of getPermissionPairs(resourceType)) {
-        if (!currentSharedCapabilities.includes(pair.capability) || !selectedStarterResponsibilities.includes(pair.responsibility)) continue;
-        if (!isPermissionPairApplicable('event', pair)) throw new RangeError('The inheritance starter contains an unsupported shared capability.');
-        if (isMandatoryPermissionPair(pair)) mandatoryPairs.push({...pair});
-        else optionalPairs.push({...pair});
+        const mandatory = isMandatoryPermissionPair(pair);
+        if (pair.responsibility !== 'use' || !mandatory && !supportedUses.includes(pair.capability)) continue;
+        if (!getPermissionOperation('event', pair.capability) || !getPermissionOperation(resourceType, pair.capability)) {
+            throw new RangeError('The inheritance starter contains an unsupported shared capability.');
+        }
+        (mandatory ? mandatoryPairs : optionalPairs).push({...pair});
     }
 
     // Required connection inputs remain separate positive-only floors. A local optional

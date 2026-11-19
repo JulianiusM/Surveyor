@@ -497,7 +497,20 @@ export async function deletePermissionGroup(manager: EntityManager, ref: Permiss
 export async function readCurrentPermissionAcceptedPairs(manager: EntityManager,
     reference: PermissionResourceReference): Promise<readonly PermissionStoredPair[]> {
     const ref = await requirePermissionWriteResource(manager, reference);
-    const rows = await readPermissionResourceRows(manager, PermissionAcceptance, [ref], undefined, true);
+    return readPermissionAcceptedPairs(manager, ref, true);
+}
+
+/** Read exact accepted tuples on the admitted snapshot without taking write locks. */
+export async function readPermissionAcceptedPairsOnManager(manager: EntityManager, reference: PermissionResourceReference,
+): Promise<readonly PermissionStoredPair[]> {
+    requirePermissionTransaction(manager);
+    return readPermissionAcceptedPairs(manager, reference, false);
+}
+
+/** Select the same physical accepted tuples for both held snapshot and bound write callers. */
+async function readPermissionAcceptedPairs(manager: EntityManager, reference: PermissionResourceReference,
+    locked: boolean): Promise<readonly PermissionStoredPair[]> {
+    const rows = await readPermissionResourceRows(manager, PermissionAcceptance, [reference], undefined, locked);
     return rows.map(row => ({capability: row.capability, responsibility: row.responsibility}));
 }
 

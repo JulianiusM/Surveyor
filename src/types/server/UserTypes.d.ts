@@ -58,6 +58,23 @@ export interface ProfileContributionSources {
     readonly registrations: readonly EventRegistration[];
 }
 
+/** A seek position for one family of actual nonfinancial relationships on the current Profile. */
+export type ProfileContributionPosition =
+    {readonly kind: 'packing' | 'activity' | 'registrations'; readonly after?: number}
+    | {readonly kind: 'drivers'; readonly after?: string};
+
+/** Exact admitted source selection on the same snapshot before graph hydration. */
+export type ProfileContributionSelection =
+    | {readonly kind: ProfileContributionPosition['kind']; readonly ids: readonly (number | string)[]}
+    | {readonly kind: 'participant'; readonly registrationId: number};
+
+/** Raw relation keys from source-only seeks and Event child selection before feature admission. */
+export interface ProfileContributionSourceKey {
+    readonly id: string | number;
+}
+
+export type ProfileContributionResourceKey = {readonly id: string};
+
 /** Card appearance cannot infer private parent archival or lifecycle authority. */
 export type EntityCardAppearance = Partial<Pick<EntityCardContract, 'archived' | 'inheritedArchived' | 'automation'>>;
 
@@ -333,7 +350,12 @@ export interface OverviewReadResult {
     archiveSnapshot: Map<string, ArchiveSnapshotEntry>;
     visibility: Map<string, PersonalVisibility>;
     contextEvents: Entity[];
+    accessEntries?: OverviewRegionContract['accessEntries'];
+    accessPagination?: OverviewRegionContract['accessPagination'];
 }
+
+/** Selected manager-only Overview identity and title, before prepared wire projection. */
+export type OverviewAccessEntryRow = Pick<OverviewDisplayRow, 'id' | 'title'> & {type: EntityType};
 
 /**
  * Shared controller projection for one bounded Overview region. The versioned adapter
@@ -373,6 +395,12 @@ export interface ProfileReferenceFact {
     readonly id: string;
     readonly userId: number | null;
     readonly guestId: string | null;
+}
+
+/** Current contact for one already selected Profile, including its current ownership for delivery revalidation. */
+export interface ProfilePermissionNoticeContact extends ProfileReferenceFact {
+    readonly name: string;
+    readonly email: string | null;
 }
 
 /** Mechanical reference-scope failures are interpreted by the owning feature, not by DBAL. */

@@ -28,18 +28,25 @@ import type {
     EventPickerOptionContract,
     EventPickerOptionsContract,
     EventPickerQueryContract,
-    EventRegistrationInputContract,
+    EventRegistrationDateBaselineContract,
+    EventRegistrationReviewCommandContract,
     EventViewContract,
     NormalizedPermissionChangeReviewContract,
+    PreparedEventRegistrationLinksContract,
 } from '../shared/ApiSchemas';
 import type {SessionLike, PermView} from './PermissionTypes';
-import type {PermissionReadContext} from './PermissionTypes';
+import type {PermissionPair, PermissionReadContext} from './PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 import type {PermissionEventRegistrationChange} from './PermissionReviewTypes';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
+import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
 import type {EntityManager} from 'typeorm';
 
 import type {EventRegistrationDietary} from '../../backend/modules/database/entities/event/EventRegistrationDietary';
 import type {EntityType} from '../shared/UtilityTypes';
+
+/** Test one independent saved Event information family on the already admitted reader boundary. */
+export type EventInformationCapabilityCheck = (capability: PermissionPair['capability']) => boolean;
 
 /** Ordinary saved facts shared by admitted Event pages, participant exports and guarded permission outputs. */
 export type EventOrdinaryFacts = Readonly<Required<Pick<EventViewContract,
@@ -52,13 +59,13 @@ export type EventViewContent = Pick<EventViewContract,
     'id' | 'title' | 'description' | 'startDate' | 'endDate' | 'location' | 'bindingDeadline' | 'timezone'
     | 'maxParticipants' | 'requireDietaryInfo' | 'allowDietComment' | 'allowRegDateUpdatesAfterDeadline'
     | 'allowRegCancelationAfterDeadline' | 'allowRegDietUpdateAfterDeadline' | 'registrationCount' | 'isFull' | 'registration'
-    | 'information' | 'hasInvoicePools'>;
+    | 'information' | 'hasInvoicePools' | 'ownCancellationClosed'>;
 
 /** Current admitted image and archival facts supplied by the existing root owner. */
 export type EventViewAppearance = Pick<EventViewContract, 'headerUrl' | 'headerVersion' | 'archive'>;
 
 /** Separately admitted action context; omission preserves a pure read projection. */
-export type EventViewActions = Pick<EventViewContract, 'capabilities'>;
+export type EventViewActions = Pick<EventViewContract, 'capabilities' | 'participationActions'>;
 
 /** One already admitted participant row; omitted information remains absent from the actual browser representation. */
 export interface EventParticipantViewSource extends EventParticipantPdfRow {
@@ -125,7 +132,7 @@ export interface EventParticipantsPdfProjection {
     readonly participants: readonly EventParticipantPdfRow[];
     readonly dateTotals?: Readonly<Record<string, number>>;
     readonly totals?: Readonly<Record<string, number>>;
-    readonly hiddenParticipantCount?: number;
+    readonly participantCoverageComplete?: boolean;
     readonly generatedAt: string;
 }
 
@@ -133,7 +140,7 @@ export interface EventParticipantsPdfProjection {
 export type EventParticipantPdfColumn = 'name' | 'email' | 'dates' | 'dietary' | 'information';
 
 /** Information-only projections remain renderable; actual export metadata must come from the same admitted source. */
-export type PermissionEventPdfSource = import('./PermissionTypes').PermissionEventInformation
+export type PermissionEventPdfSource = Omit<import('./PermissionTypes').PermissionEventParticipantExport, keyof EventOrdinaryFacts>
     & Partial<EventOrdinaryFacts>;
 
 /** Minimal pdfmake layout-node view needed to distinguish header/final row borders; absent table/body remains valid. */
@@ -180,6 +187,7 @@ export interface EventAttendanceSavePlan {
     readonly dietComment: string | null;
     readonly bindingDeadline: number | null;
     readonly deadlinePassed: boolean;
+    readonly overbooking?: {readonly limit: number; readonly currentDemand: number; readonly proposedDemand: number};
     readonly deadlineLink: {readonly id: string; readonly expiresAt: number | null;
         readonly usedCount: number; readonly maxUses: number} | null;
 }
@@ -190,10 +198,7 @@ export type EventRegistrationRemovalTarget = {readonly profileId: string} | {rea
 
 /** Captured initiating operation. Own cancellation always uses the active Profile; only organizer
  * removal accepts a numeric target. Existing API schemas supply the input and DecimalId grammar. */
-export type EventRegistrationReviewCommand = {
-    readonly kind: 'save';
-    readonly input: EventRegistrationInputContract;
-} | {readonly kind: 'cancel'} | {readonly kind: 'remove'; readonly registrationId: string};
+export type EventRegistrationReviewCommand = Readonly<EventRegistrationReviewCommandContract>;
 
 /** Continue the exact attendance operation from its fresh held transaction and permitted consequence review. */
 export type EventRegistrationReviewAction<Result> = (manager: EntityManager, event: Event,
@@ -227,6 +232,16 @@ export type EventRegistrationLinkPatch = {
     expiresAt?: Date | null;
     maxUses?: number;
 };
+
+/** The current selected accepted dates and comparison scope allowed for organizer correction. */
+export type PermissionEventRegistrationDateBaseline = Readonly<EventRegistrationDateBaselineContract>;
+
+/** The actual Event, selected row and Session generation retained while a date operation is prepared. */
+export type PermissionEventRegistrationDateAction = (manager: EntityManager, event: Event, registration: EventRegistration,
+    evidence: ApiSessionAdmissionEvidence) => Promise<PermissionEventRegistrationDateBaseline>;
+
+/** Finite deadline-link terms visible to a current Event coordinator. */
+export type PermissionEventDeadlineLinkManagement = Pick<PreparedEventRegistrationLinksContract, 'items'>;
 
 /**
  * Callback on the Event DBAL owner's read snapshot or write transaction, including its nullable selected row.
@@ -263,14 +278,29 @@ export interface EventPropertyPreparation {
     readonly dates: EventPropertyDateInput;
 }
 
-/** Finite ordinary Event editor; deadline, dietary and other separately owned settings are absent. */
+/** Finite ordinary Event editor with the source writer's current wall deadline and zone input. */
 export type PermissionEventMetadataValues = Partial<Pick<Event,
-    'title' | 'description' | 'location' | 'startDate' | 'endDate' | 'maxParticipants'>>;
+    'title' | 'description' | 'location' | 'startDate' | 'endDate' | 'bindingDeadline' | 'maxParticipants'
+    | 'allowRegDateUpdatesAfterDeadline' | 'allowRegCancelationAfterDeadline'
+    | 'requireDietaryInfo' | 'allowDietComment' | 'allowRegDietUpdateAfterDeadline'>> & {deadlineTz?: string};
 
 /** Same-snapshot finite values and their actor/resource current-value evidence, without parent or roster context. */
 export interface PermissionEventMetadataBaseline {
     readonly values: Readonly<PermissionEventMetadataValues>;
     readonly editToken: string;
+}
+
+/** The separately prepared offering workflow can carry its approved capacity receipt. */
+export interface PermissionEventMetadataOfferingReview {
+    readonly capacityReviewToken?: string;
+}
+
+/** Capacity-rule warning for the currently supported accepted-registration count. */
+export interface PermissionEventCapacityReview {
+    readonly currentLimit: number | null;
+    readonly proposedLimit: number;
+    readonly committed: number;
+    readonly reviewToken: string;
 }
 
 /** Actual held Event and fresh permission inputs for its finite editor projection. */

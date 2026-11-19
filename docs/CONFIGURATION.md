@@ -207,18 +207,9 @@ CSV/environment precedence and validation as other settings, and changes require
 RAM only; its periodic purge is registered through the existing shared job owner and never creates a cache or loads
 sources. Expiry, eviction, oversized values and failed accounting can require a later ordinary reload.
 
-### In-app access-change notices
-
-| Setting | Type | Built-in default | Used for | Production rule |
-|---|---|---|---|---|
-| `PERMISSION_ACCESS_CHANGE_NOTICES_ENABLED` | Boolean | `false` | Explicit deployment opt-in for in-app access-change notices. | Enable only for the processing contexts covered by the deployment's privacy assessment and with a valid finite lifetime configured. |
-| `PERMISSION_ACCESS_CHANGE_NOTICE_RETENTION_MS` | Positive safe integer milliseconds | Unset | Deployment-justified maximum notice lifetime. | Supply the period from the actual assessment. An absent or invalid lifetime keeps notices disabled and allows ordinary startup. |
-
-The settings loader prepares these values for the notice workflow. The workflow requires a deployment-specific
-processing assessment before recipient discovery, storage, or presentation. Email delivery uses the separate
-SMTP and feature settings below.
-
 ### SMTP and email branding
+
+Prepared Personal permission-change emails use the existing SMTP sender and relay.
 
 | Setting | Type | Built-in default | Used for | Production rule |
 |---|---|---|---|---|

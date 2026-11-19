@@ -11,9 +11,12 @@ import type {
     NormalizedPermissionAccessSaveResultContract,
     NormalizedPermissionPersonalEntryChangeContract,
     NormalizedPermissionChangeReviewContract, NormalizedPermissionReviewAcknowledgementContract,
-    NormalizedPermissionOwnContributionsContract, NormalizedPermissionOwnInvoiceProofReferenceContract,
+    NormalizedPermissionOwnContributionsContract, NormalizedPermissionOwnContributionPageContract,
+    NormalizedPermissionOwnContributionQueryContract, NormalizedPermissionOwnInvoiceProofReferenceContract,
+    NormalizedPermissionParticipantContributionsContract,
     NormalizedPermissionPairContract, NormalizedPermissionReviewContextContract, NormalizedPermissionReviewContributionContentContract,
-    NormalizedPermissionReviewItemRemedyContract, MutationResultContract, ListAssignmentResultContract, ProfileWorkflowCompletionContract,
+    NormalizedPermissionReviewItemRemedyContract, NormalizedPermissionReviewRegistrationRemedyContract, NormalizedPermissionReviewInvoiceRemedyContract,
+    MutationResultContract, ListAssignmentResultContract, ProfileWorkflowCompletionContract,
 } from '../shared/ApiSchemas';
 import type {ProfileWorkflowPresentation} from '../shared/IdentityPresentationTypes';
 import type {FrontendMetadataSnapshot, FrontendRequestScope, FrontendValueGetter} from './FrontendUiTypes';
@@ -23,6 +26,7 @@ import type {FrontendCreationCollector, FrontendCreationOptions} from './Fronten
 import type {PermissionCreationDrafts} from '../../frontend/composables/entity/permissionCreationDraft';
 import type {Ref, UnwrapNestedRefs} from 'vue';
 import type {PublicProfileReferenceContract} from '../shared/ApiSchemas';
+import type {NormalizedPermissionResourceContract} from '../shared/ApiSchemas';
 
 /** Undefined means no selected starter, distinct from an explicit local Inherit. No existing resource/token is manufactured. */
 export type PermissionCreationDraftValues = Record<string, NormalizedPermissionLocalValueContract | undefined>;
@@ -130,10 +134,13 @@ export interface PermissionConsequenceReview {
     mixedPersonal?: boolean;
 }
 
+/** Resolve the ordinary route of an admitted resource projected by a review or contribution reader. */
+export type PermissionContributionOpenUrl = (resource: NonNullable<NormalizedPermissionReviewContextContract['resource']>) => string;
+
 /** The host presents the applicable catalogue label and normal Open destination for admitted review contexts. */
 export interface PermissionConsequencePresentation {
     capabilityLabel(pair: NormalizedPermissionPairContract): string;
-    openUrl(resource: NonNullable<NormalizedPermissionReviewContextContract['resource']>): string;
+    openUrl: PermissionContributionOpenUrl;
 }
 
 /** Render the server's admitted facts without repeating its authorization or exposing comparison material. */
@@ -142,6 +149,7 @@ export interface PermissionChangeReviewProps {
     presentation: PermissionConsequencePresentation;
     effectiveLabels: PermissionAccessEditorLabels['effective'];
     responsibilityLabels: PermissionAccessEditorLabels['responsibilities'];
+    audienceLabels?: Pick<PermissionAccessEditorLabels, 'audiences' | 'values'>;
     informational?: boolean;
     mixedPersonal?: boolean;
 }
@@ -169,17 +177,49 @@ export interface PermissionContributionDetailsProps {
 
 /** Display one admitted retained-own response with separately guarded opening and proof navigation. */
 export interface PermissionOwnContributionsProps {
-    contributions: NormalizedPermissionOwnContributionsContract;
-    openUrl: PermissionConsequencePresentation['openUrl'];
-    proofUrl: NonNullable<PermissionContributionDetailsProps['proofUrl']>;
+    contributions: Pick<NormalizedPermissionOwnContributionsContract, 'records'>;
+    openUrl: PermissionContributionOpenUrl;
+    proofUrl?: PermissionContributionDetailsProps['proofUrl'];
 }
+
+/** The staged Overview host can read only the captured current Profile and its selected Event filter. */
+export interface PreparedOwnContributionOperations extends Pick<PermissionOwnContributionsProps, 'openUrl'> {
+    proofUrl: NonNullable<PermissionContributionDetailsProps['proofUrl']>;
+    read(query: NormalizedPermissionOwnContributionQueryContract, scope: FrontendRequestScope,
+        signal: AbortSignal): Promise<NormalizedPermissionOwnContributionPageContract>;
+}
+
+/** The staged Event organizer host can inspect only its admitted current registration row. */
+export interface PreparedParticipantContributionOperations extends Pick<PermissionOwnContributionsProps, 'openUrl'> {
+    read(eventId: string, registrationId: string, scope: FrontendRequestScope,
+        signal: AbortSignal): Promise<NormalizedPermissionParticipantContributionsContract>;
+}
+
+/** Share source rendering and stale-scope retirement without mixing the two read qualifications. */
+export type PreparedContributionPanelProps =
+    {own: PreparedOwnContributionOperations; participant?: undefined}
+    | {own?: undefined; participant: {operations: PreparedParticipantContributionOperations; eventId: string; registrationId: string}};
 
 /** The source owner's independent command and current own-state reader share the same finite descriptor. */
 export interface PermissionItemRemedyOperations {
     apply(input: NormalizedPermissionReviewItemRemedyContract, scope: FrontendRequestScope):
         Promise<MutationResultContract | ListAssignmentResultContract>;
     inspect(input: NormalizedPermissionReviewItemRemedyContract, scope: FrontendRequestScope): Promise<boolean>;
+    registration?: PermissionRegistrationRemedyOperations;
+    /** Open the Finance host's original exact-invoice confirmation. The Access command never submits it. */
+    openFinanceReview?: (input: NormalizedPermissionReviewInvoiceRemedyContract, scope: FrontendRequestScope) => void;
 }
+
+/** Registration cancellation uses its own reviewed Event command and post-uncertainty exact current-state read. */
+export interface PermissionRegistrationRemedyOperations {
+    review(input: NormalizedPermissionReviewRegistrationRemedyContract, scope: FrontendRequestScope): Promise<NormalizedPermissionChangeReviewContract>;
+    apply(input: NormalizedPermissionReviewRegistrationRemedyContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<MutationResultContract>;
+    inspect(input: NormalizedPermissionReviewRegistrationRemedyContract, scope: FrontendRequestScope): Promise<boolean>;
+}
+
+/** An Access host can offer these prepared original source operations when it supplies their adapters. */
+export type PermissionAccessRemedy = NormalizedPermissionReviewItemRemedyContract | NormalizedPermissionReviewRegistrationRemedyContract;
 
 /** Prepared host operations reuse actual qualified readers and one complete ordinary Save. No client recipient branch is accepted. */
 export interface PermissionAccessMaintenanceOperations {
@@ -191,6 +231,14 @@ export interface PermissionAccessMaintenanceOperations {
     save(input: NormalizedPermissionAccessSaveContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
         scope: FrontendRequestScope): Promise<NormalizedPermissionAccessSaveResultContract>;
 }
+
+/** The existing four Settings hosts that can mount the prepared Access editor. */
+export type PreparedAccessResourceType = Exclude<NormalizedPermissionResourceContract['resourceType'], 'survey'>;
+
+/** The exact Access route is selected independently of ordinary entity Open. */
+export type PreparedAccessResource = Omit<NormalizedPermissionResourceContract, 'resourceType'> & {
+    resourceType: PreparedAccessResourceType;
+};
 
 /** Caller-localized maintenance wording contains no transport or implementation labels. */
 export interface PermissionAccessMaintenanceLabels {

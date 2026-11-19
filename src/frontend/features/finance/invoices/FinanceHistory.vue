@@ -159,6 +159,7 @@ function recorderName(invoice: Invoice): string {
                     <FinanceInvoiceRow v-for="invoice in ordered" :key="`${rowSource}:${invoice.id}`"
                         :invoice="invoice" :visible="visible.includes(invoice)" :recorder-name="recorderName(invoice)"
                         :admin="admin" :read-only="readOnly" :disabled="disabled"
+                        :retroactive-unavailable="retroactiveUnavailable"
                         :event-id="eventId" :pool="pool" :refresh-saved="refreshSaved"
                         @retract="emit('retract', $event)" @close-invoice="emit('closeInvoice', $event)"
                         @review="(row, action) => emit('review', row, action)">

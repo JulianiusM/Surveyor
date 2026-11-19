@@ -4,12 +4,18 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-19
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: withdrawn mistaken proposals; exact handover and latest maintainer dispositions; no new concept questions
+verification-scope: withdrawn proposals and current Personal notification disposition
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: demonstrated-internal-concept-contradiction-or-new-maintainer-direction
 -->
+
+## Withdrawn RF01 notice proposals
+
+The maintainer rejected N1 and RF1–RF3, then replaced RN1–RN3 and the earlier in-app design. The
+[current amendment](AUTHORIZATION.md#operative-amendment-event-preparation-and-personal-change-notifications--2026-11-19)
+selects email for actual Personal cell changes and inline own-commitment guidance after ordinary denial.
 
 ## Current result — 2026-10-30
 
@@ -27,7 +33,7 @@ whole-feature readiness. Current explicit P0/P1 authority is in [authorization](
 | R1: add all child-only capabilities to Event as source-only entries across four responsibilities | Rejected. EC01/OI01 make common identities reusable; IH04 expressly keeps module-only definitions local. | Withdraw. Shared capability validity and host interpretation must be separated. No Event proxy for module-owned text/roles/ordering/coordination. |
 | R2: reapprove compatibility Read to mirror old bypasses | Maintainer directs actual handover. OI02 explicitly preserves legitimate ongoing behavior with approved exceptions, including AE01/MC01. | Withdraw. Apply exact maps/exceptions; no compatibility grant from entry or Event-owner shortcut. |
 | R3: first-detail-GET interest fact and Profile×resource interaction ledger | Rejected; replace with actual handover. Historical scope expressly denies approved read history. | Withdraw. No invented GET write, visit ledger, indefinite evidence lifetime or anonymous tracking scheme. Use known affected subjects/source relationships for actual access-change work. |
-| R4: generic private notice plus proposed retention/cleanup details | “Better.” RF01 remains conditional; PN01 is approved with its attributed generic/finite scope. | Preserve the actual response without inflating it. Neither a 30-day duration nor automatic trigger, regrant scheme or scheduler is approved. Implement the actual PN01 lifecycle only within its actual conditions when authorized. |
+| R4: generic private notice plus proposed retention/cleanup details | “Better.” PN01 held the earlier attributed generic, finite scope. | The latest Personal change amendment supersedes this delivery design. |
 
 ## Earlier D1–D3 proposals and current direction
 
@@ -42,10 +48,9 @@ details are retained in [consolidated history](history/HISTORY.md#handover-corre
 - **D2:** preserve actual legitimate current behavior with the handover's approved finite exceptions. Dynamic
   sources remain dynamic. Existing associations are separate from new starters; source validity is not proof that
   an unused old bit was a consumed grant. No new generic item ACL/root promotion or data deletion follows.
-- **D3:** keep the notice after interaction even without contribution. Contribution presence does not determine
-  eligibility. Use actual known affected subjects and source facts; do not promise identifying arbitrary prior
-  visitors or invent read history. Apply RF01/PN01's actual processing and finite lifecycle conditions instead of
-  excluding the feature because no assessment existed before the task.
+- **D3:** the earlier direction covered known affected noncontributors after interaction. The current Personal
+  change scope uses actual named edits for email and current saved commitments for ordinary denial guidance.
+  Both preserve the prohibition on visit tracking.
 
 ## Engineering evidence and unselected mechanics
 
@@ -57,10 +62,8 @@ The exact independently grantable scope of four agent-created Event splits remai
 removed from the corrected catalogue. Preserve their current guarded domain operations rather than declaring new
 keys approved or asking to reapprove unrelated Event work. Later adaptation retains each existing owner.
 
-PN01 selects a justified finite lifetime and appropriate deletion, not a number or a particular job architecture.
-Its processing assessment is implementation work within the retained RF01 condition. “Better” cannot certify
-every deployment or override that condition. Do not let the absence of a previous assessment justify dropping a
-required feature. No notice-specific processing is active now.
+The replacement RF01 contract uses the original Save and mail owners without a separate notice job or
+receipt store. Production route adoption remains independently governed.
 
 ## Question policy and history
 

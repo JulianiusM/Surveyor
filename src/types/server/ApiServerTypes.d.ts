@@ -226,6 +226,7 @@ export interface AdminApiInput<Operation extends AdminApiOperation> {
     body: AdminApiBody<Operation>;
     query: Request['query'];
     ifMatch?: string;
+    originalSession?: ApiSessionAdmissionEvidence;
 }
 
 /**
@@ -264,6 +265,7 @@ export interface AdminApiRead<Operation extends AdminApiOperation> {
 export type AdminApiCommand<Operation extends AdminApiOperation> = {
     operation: Operation;
     requireProfile: boolean;
+    captureOriginalSession?: true;
 
     /**
      * Normalize the actual decoded request body at this operation's established transport position.

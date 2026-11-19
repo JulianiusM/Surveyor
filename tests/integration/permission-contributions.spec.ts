@@ -9,11 +9,13 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
+import type {NormalizedPermissionContributionRecordContract} from '../../src/types/shared/ApiSchemas';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
+import {readPreparedPermissionOwnContributionPage, readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
+import {readPreparedEventParticipantContributions} from '../../src/backend/controller/eventController';
 import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/eventPoolController';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
@@ -43,6 +45,7 @@ import {EventInvoiceSurcharge} from '../../src/backend/modules/database/entities
 import {deleteRegistration, withLockedRegistration} from '../../src/backend/modules/database/services/EventService';
 import {readEventRegistrationFinanceReview} from '../../src/backend/modules/invoice/reading/contributions';
 import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {observeQuery} from '../support/queryScheduling';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture,
 } from '../support/database';
@@ -85,6 +88,109 @@ describe('nonfinancial retained-own permission component', () => {
         await drainIntegrationDatabaseFixtures();
         await closeIntegrationDatabase();
     });
+
+    /** Traverse the same large Event while bounding the selected base source keys and keeping cursor scope private. */
+    it('pages live own assignments inside one Event before loading their source graphs', withIntegrationDatabaseFixture(async function pagedOwnSources() {
+        const [owner, viewer, peer] = profiles;
+        const event = await root('event', owner!);
+        const other = await root('event', owner!);
+        const list = await root('packing', owner!, event.resourceId);
+        const outside = await root('packing', owner!, other.resourceId);
+        const items = await AppDataSource.getRepository(PackingItem).save(Array.from({length: 25}, (_, index) =>
+            ({id: randomUUID(), entity: {id: index === 24 ? outside.resourceId : list.resourceId}, title: 'Own task ' + index})));
+        await AppDataSource.getRepository(PackingAssignment).insert(items.map((item, index) => ({
+            entity: {id: index === 24 ? outside.resourceId : list.resourceId}, item: {id: item.id}, profile: {id: viewer!.id},
+        })));
+        const request = await persistIntegrationPermissionSession(viewer!);
+        const admission = captureApiSessionAdmission(request);
+        const query = {eventId: event.resourceId};
+        const sql: string[] = [];
+        const observer = observeQuery(statement => { sql.push(statement); return false; });
+        let first;
+        let later;
+        try {
+            first = await readPreparedPermissionOwnContributionPage(admission, query);
+            expect(first.records).toHaveLength(20);
+            expect(first.nextCursor).toEqual(expect.any(String));
+            later = await readPreparedPermissionOwnContributionPage(admission, {...query, cursor: first.nextCursor!});
+        } finally { observer.stop(); }
+        expect(later!.records).toHaveLength(4);
+        expect(sql.filter(statement => /FROM .*packing_assignments.*source/iu.test(statement)))
+            .toSatisfy((statements: string[]) => statements.length === 2 && statements.every(statement => /LIMIT 21/iu.test(statement)));
+        expect([...first!.records, ...later!.records].map(row => row.content.kind === 'packing-assignment' ? row.content.item.itemTitle : null).sort())
+            .toEqual(Array.from({length: 24}, (_, index) => 'Own task ' + index).sort());
+        expect([...first!.records, ...later!.records].every(row => row.context.mayOpen === false && !Object.hasOwn(row.context, 'resource'))).toBe(true);
+        await expect(readPreparedPermissionOwnContributionPage(admission, {eventId: other.resourceId, cursor: first!.nextCursor!}))
+            .rejects.toMatchObject({code: 'VALIDATION_FAILED'});
+        const peerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(peer!));
+        await expect(readPreparedPermissionOwnContributionPage(peerAdmission, {...query, cursor: first!.nextCursor!}))
+            .rejects.toMatchObject({code: 'VALIDATION_FAILED'});
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(readPreparedPermissionOwnContributionPage(admission, query)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+    }));
+
+    /** Organizer scope is one active Event row and each displayed source uses the actual coordinator's information rights. */
+    it('inspects one current Event registration with constant limited coverage and independent source privacy', withIntegrationDatabaseFixture(async function oneParticipant() {
+        const [owner, viewer, subject] = profiles;
+        const event = await root('event', owner!);
+        const other = await root('event', owner!);
+        const eventRows = await AppDataSource.getRepository(EventRegistration).save([event, other].map(resource => ({
+            event: {id: resource.resourceId}, profile: {id: subject!.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03',
+        })));
+        const sibling = await AppDataSource.getRepository(EventRegistration).save({event: {id: event.resourceId},
+            profile: {id: subject!.id}, arrivalDate: '2027-06-02', departureDate: '2027-06-03'});
+        await AppDataSource.getRepository(EventRegistrationDietary).save([eventRows[0]!, sibling].map((row, index) => ({
+            registration: {id: row.id}, choice: 'ALLERGIES', additionalInfo: index ? 'Same Profile sibling note' : 'Exact selected registration note',
+        })));
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const participants = {capability: 'participants.read', responsibility: 'use', value: 'allow'} as const;
+        const coordination = {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'} as const;
+        await grant(event, viewer!, [read, participants, coordination]);
+        const visible = await root('packing', owner!, event.resourceId);
+        const hidden = await root('packing', owner!, event.resourceId);
+        await grant(visible, viewer!, [read, participants]);
+        const items = await AppDataSource.getRepository(PackingItem).save([visible, hidden].map((resource, index) =>
+            ({id: randomUUID(), entity: {id: resource.resourceId}, title: index ? 'Hidden contributor instructions' : 'Visible contributor instructions'})));
+        const assignments = await AppDataSource.getRepository(PackingAssignment).save(items.map((item, index) => ({
+            entity: {id: index ? hidden.resourceId : visible.resourceId}, item: {id: item.id}, profile: {id: subject!.id},
+        })));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(viewer!));
+        const id = String(eventRows[0]!.id);
+        const report = await readPreparedEventParticipantContributions(event.resourceId, id, admission);
+        expect(report).toMatchObject({scope: 'event-participant', coverage: 'limited'});
+        expect(JSON.stringify(report)).toContain('Visible contributor instructions');
+        expect(JSON.stringify(report)).not.toContain('Hidden contributor instructions');
+        expect(JSON.stringify(report)).not.toContain('arrivalDate');
+        await grant(event, viewer!, [{...participants, value: 'inherit'},
+            {capability: 'event.contacts.read', responsibility: 'use', value: 'allow'}]);
+        expect(await readPreparedEventParticipantContributions(event.resourceId, id, admission)).toEqual(report);
+        await grant(event, viewer!, [{capability: 'event.dietary.read', responsibility: 'use', value: 'allow'}]);
+
+        // The selected registration ID reaches SQL before its dietary rows are hydrated.
+        const hydrationParameters: (readonly unknown[])[] = [];
+        const observer = observeQuery((statement, parameters) => {
+            if (/FROM `event_registrations` `registration`.*JOIN `event_registration_dietary` `dietary`/iu.test(statement)) {
+                hydrationParameters.push(parameters ?? []);
+            }
+            return false;
+        });
+        let dietaryReport;
+        try {
+            dietaryReport = await readPreparedEventParticipantContributions(event.resourceId, id, admission);
+        } finally { observer.stop(); }
+        expect(hydrationParameters).toEqual([expect.arrayContaining([eventRows[0]!.id])]);
+        expect(hydrationParameters[0]).not.toContain(sibling.id);
+        expect(JSON.stringify(dietaryReport)).toContain('Exact selected registration note');
+        expect(JSON.stringify(dietaryReport)).not.toContain('Same Profile sibling note');
+        await AppDataSource.getRepository(PackingAssignment).delete(assignments[1]!.id);
+        expect(await readPreparedEventParticipantContributions(event.resourceId, id, admission)).toEqual(dietaryReport);
+        await expect(readPreparedEventParticipantContributions(event.resourceId, String(eventRows[1]!.id), admission))
+            .rejects.toMatchObject({code: 'NOT_FOUND'});
+        await AppDataSource.getRepository(EventRegistration).delete(eventRows[0]!.id);
+        await expect(readPreparedEventParticipantContributions(event.resourceId, id, admission))
+            .rejects.toMatchObject({code: 'NOT_FOUND'});
+    }));
 
     /** Retain all exact own instructions despite ordinary Deny, while preventing peer and independent-information leakage. */
     it('retains saved own records, empty offers and unoffered assigned roles independently of ordinary entry', withIntegrationDatabaseFixture(async () => {
@@ -217,11 +323,12 @@ describe('nonfinancial retained-own permission component', () => {
             settledShareNotice: {label: expect.any(String), description: expect.any(String)},
             coveredBy: {registrationId: payer!.id, name: owner!.name}, payer: null});
         expect(result.records.find(row => row.kind === 'own-invoice')).toMatchObject({sourceId: invoice.id,
+            registrationId: subject!.id, canRetract: false, canClose: false,
             invoice: {amount: '12.34', correctedAmount: '11.34', recordedByName: 'Original recorder',
                 proof: {eventId: event.resourceId, poolId: pool.id, invoiceId: invoice.id}}});
         expect(result.records.find(row => row.kind === 'financial-participation' && row.pool.id === organizerPool.id))
             .toMatchObject({membership: {basis: 'current', factor: 0, isExempt: true}, payer: null});
-        for (const hidden of ['PRIVATE', peer!.name, '42.00', 'participantEmail', 'proofPath', 'proofUrl', 'canRetract', 'canClose']) {
+        for (const hidden of ['PRIVATE', peer!.name, '42.00', 'participantEmail', 'proofPath', 'proofUrl']) {
             expect(JSON.stringify(result)).not.toContain(hidden);
         }
 
@@ -238,9 +345,29 @@ describe('nonfinancial retained-own permission component', () => {
             content: {invoice: {amount: '12.34', correctedAmount: '11.34', hasProof: true}},
         });
         expect(prepared.records.every(row => !Object.hasOwn(row.context, 'resource'))).toBe(true);
-        for (const hidden of ['Outside Event', 'sourceId', 'proofPath', 'proofUrl', '/PRIVATE-proof-storage']) {
+        for (const hidden of ['Outside Event', 'sourceId', 'proofPath', 'proofUrl', '/PRIVATE-proof-storage', 'canRetract', 'canClose']) {
             expect(JSON.stringify(prepared)).not.toContain(hidden);
         }
+        /** Ignore the randomized cursor bytes but preserve each observable page boundary and whether it has a successor. */
+        async function contributionPages(): Promise<NormalizedPermissionContributionRecordContract[][]> {
+            const pages: NormalizedPermissionContributionRecordContract[][] = [];
+            let cursor: string | undefined;
+            for (let index = 0; index < 5; index++) {
+                const page = await readPreparedPermissionOwnContributionPage(admission, {eventId: event.resourceId, cursor});
+                pages.push(page.records);
+                cursor = page.nextCursor ?? undefined;
+                if (!cursor) break;
+            }
+            expect(cursor).toBeUndefined();
+            return pages;
+        }
+        const pages = await contributionPages();
+        const paged = pages.flat();
+        expect(paged).toHaveLength(prepared.records.length);
+        expect(paged).toEqual(expect.arrayContaining(prepared.records));
+        await AppDataSource.getRepository(EventInvoicePool).insert({id: randomUUID(), event: {id: event.resourceId},
+            name: 'Private unrelated pool', status: 'ORGANIZER_ONLY', assignAll: false});
+        expect(await contributionPages()).toEqual(pages);
         expect((await readPreparedPermissionOwnContributions(admission)).records).toEqual(expect.arrayContaining([
             expect.objectContaining({content: {kind: 'packing-assignment', item: {itemTitle: 'Outside Event', itemDescription: null}}}),
         ]));

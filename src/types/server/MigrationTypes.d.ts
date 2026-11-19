@@ -5,6 +5,184 @@
  * a target database or authorize data loss. Migration owners retain operation order, no-loss preflight and execution.
  */
 
+import type {PermissionCapabilityId, PermissionPair, PermissionResourceReference} from './PermissionTypes';
+import type {ProfileReferenceFact} from './UserTypes';
+
+/** The four roots whose current stored legacy sources have an approved conversion. */
+export type PermissionConversionHost = 'event' | 'packing' | 'drivers' | 'activity';
+
+/** One explicitly mapped legacy mask source; unsupported positive meaning is reported separately. */
+export interface PermissionConversionCells {
+    cells: readonly PermissionConversionCell[];
+    unresolved: readonly string[];
+}
+
+/** A legacy positive cell never carries a Deny or retired key. */
+export interface PermissionConversionCell extends Readonly<PermissionPair> {
+    readonly value: 'allow';
+}
+
+/** A root with its actual owner and optional real Event relation, loaded before conversion. */
+export interface PermissionConversionRoot {
+    type: PermissionConversionHost;
+    id: string;
+    ownerId: string;
+    eventId: string | null;
+}
+
+/** Direct lookup of a typed item, including its actual containing root reference. */
+export interface PermissionConversionItemReference {
+    id: string;
+    parentId: string | null;
+}
+
+/** Physical legacy policy evidence. Dates are SQL text so microseconds survive the driver. */
+export interface PermissionConversionSource {
+    id: number;
+    resourceType: string;
+    resourceId: string;
+    profileId: string | null;
+    audience: string | null;
+    createdBy: number | null;
+    mask: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** Operator confirmation applies only to a particular proved legacy conflict in this preparation. */
+export interface PermissionConversionConfirmation {
+    readonly decision: 'CV1' | 'CV4' | 'CV5';
+    readonly fingerprint: string;
+}
+
+/** Exact private preparation scope of an available individual acceptance. */
+export interface PermissionConversionOffer extends PermissionConversionConfirmation {
+    readonly source: Readonly<PermissionConversionSource>;
+    readonly affectedProfileIds?: readonly string[];
+}
+
+/** Private evidence for an original Finance source not fully covered in its mapped Profile scope. */
+export interface PermissionConversionFinanceCommandGap {
+    readonly affectedProfileIds: readonly string[];
+}
+
+/** Exact admitted source evidence for private reconciliation after a read-only refusal. */
+export type PermissionConversionRefusalEvidence = {
+    readonly kind: 'legacy-policy';
+    readonly sourceTable: 'entity_permissions' | 'entity_admin_assignments';
+    readonly sourceRowId: number;
+    readonly resource: Readonly<PermissionResourceReference>;
+    readonly confirmations?: readonly PermissionConversionOffer[];
+    readonly accepted?: readonly PermissionConversionConfirmation['decision'][];
+    readonly financeCommands?: PermissionConversionFinanceCommandGap;
+} | {
+    readonly kind: 'association';
+    readonly child: Readonly<PermissionResourceReference>;
+    readonly eventId: string;
+    readonly pair: Readonly<PermissionPair>;
+    readonly conflictingNamedSourceId?: number;
+} | {
+    readonly kind: 'profile-control';
+    readonly resource: Readonly<PermissionResourceReference>;
+    readonly profileId: string;
+};
+
+/** A preflight refusal can retain private evidence outside its ordinary message and serialization. */
+export interface PermissionConversionRefusal extends Error {
+    readonly conversionEvidence?: PermissionConversionRefusalEvidence;
+}
+
+/** Validate all held original rows before disposition comparison can consider their combined authority. */
+export interface PermissionConversionSourceConflict {
+    readonly root: PermissionConversionRoot;
+    readonly source: PermissionConversionSource;
+    readonly unresolved: readonly string[];
+}
+
+/** One currently controlled Profile on an affected Event and its exact original/proposed entry results. */
+export interface PermissionConversionEventAuthority {
+    readonly profile: ProfileReferenceFact;
+    readonly participant: boolean;
+    readonly oldEntry: boolean;
+    readonly oldFinanceRead: boolean;
+    readonly oldFinanceCommand: boolean;
+    readonly proposedEntry: boolean;
+    readonly proposedFinance: boolean;
+}
+
+/** One prepared target policy header and its exact inline stored data. */
+export interface PermissionConversionPolicy {
+    root: PermissionConversionRoot;
+    sourceIds: readonly number[];
+    id: number;
+    profileId: string | null;
+    audience: 'profile' | 'fullAccount' | 'participant' | null;
+    createdBy: number | null;
+    createdAt: string | null;
+    updatedAt: string | null;
+    canonical: string;
+    layout: string;
+    allow: Buffer;
+    deny: Buffer;
+}
+
+/** Working header for one mapped subject; accumulated cells always retain their finite source set. */
+export interface PermissionConversionPolicyDraft {
+    root: PermissionConversionRoot;
+    sourceRows: PermissionConversionSource[];
+    profileId: string | null;
+    audience: PermissionConversionPolicy['audience'];
+    cells: Map<string, PermissionConversionCell>;
+}
+
+/** A supported optional association pair on a concrete existing child, never a copied grant. */
+export interface PermissionConversionAcceptance {
+    root: PermissionConversionRoot;
+    pair: PermissionPair;
+}
+
+/** Complete read-only plan before any permission conversion writes on the held transaction. */
+export interface PermissionConversionPlan {
+    policies: readonly PermissionConversionPolicy[];
+    acceptances: readonly PermissionConversionAcceptance[];
+    originals: readonly PermissionConversionSource[];
+    /** Exact predecessor rows proposed for system-only O1 deletion. */
+    orphanedSources: readonly PermissionConversionSource[];
+}
+
+/** Raw prepared target columns; the preflight checks physical bytes before accepting continuation. */
+export interface PermissionConversionStoredPolicy {
+    id: number;
+    resourceType: string;
+    resourceId: string;
+    subject: string;
+    createdBy: number | null;
+    createdAt: string;
+    updatedAt: string;
+    canonical: unknown;
+    layout: string;
+    allowBytes: unknown;
+    denyBytes: unknown;
+}
+
+/** Raw pair keys retain their binary storage until the preflight admits the symbolic values. */
+export interface PermissionConversionStoredAcceptance {
+    resourceType: string;
+    resourceId: string;
+    capability: unknown;
+    responsibility: unknown;
+}
+
+/** Independently inspected target state, with missing rows separated from exact existing matches. */
+export interface PermissionConversionPreflight {
+    plan: PermissionConversionPlan;
+    missingPolicies: readonly PermissionConversionPolicy[];
+    missingAcceptances: readonly PermissionConversionAcceptance[];
+}
+
+/** Literal per-host legacy bit meanings used by the prepared migration only. */
+export type PermissionConversionBitMap = Readonly<Record<number, readonly PermissionCapabilityId[]>>;
+
 /** Raw FK-name row used by the historical Activity role action conversion. */
 export type ActivityRoleConstraintName = {
     name: string;

@@ -9,8 +9,9 @@
  */
 
 import type {
-    CurrentProfileMigrationAction, IdentityNameEvidence, IdentityTokenPreparation, IdentityUsernameEvidence, PreparedOwnerCleanup,
-    ProfileCleanupPreparation, ProfileMigrationReview, ProfileMigrationReviewAction, ProfileOwnerCleanup, ReviewedProfileMigrationAction,
+    ControlledProfileAction, CurrentProfileMigrationAction, IdentityNameEvidence, IdentityTokenPreparation, IdentityUsernameEvidence, PreparedOwnerCleanup,
+    ProfileCleanupPreparation, ProfileDeactivationReview, ProfileMigrationReview, ProfileMigrationReviewAction, ProfileOwnerCleanup, ProfileRemovalReviewAction,
+    ReviewedProfileMigrationAction,
 } from '../../../../types/server/IdentityTypes';
 import type {Request} from 'express';
 import type {EntityManager} from 'typeorm';
@@ -232,7 +233,7 @@ async function cleanupFormerOwner(owner: User | Guest | null | undefined, manage
 const deactivationOwnershipRejections = new WeakSet<ApiProblem>();
 
 /**
- * Recognize only the exact pre-detach ownership rejection tagged by this feature's guard boundary.
+ * Recognize only the exact pre-detach admission rejection tagged by this feature's guard boundary.
  * Require the actual ApiProblem object to belong to the weak set; another error with the same public
  * code after mutation does not qualify. This permits the controller's known-denial classification
  * without retaining requests or mislabeling later SQL, cleanup, mail or ambiguous completion failures.
@@ -242,18 +243,21 @@ export function isDeactivationOwnershipRejection(error: unknown): boolean {
 }
 
 /**
- * Detach the selected Profile after exact name confirmation and locked current-owner revalidation.
- * Keep its domain rows and tag only the guard's own pre-detach ownership rejection. The detach commits
- * through the migration/Profile owner, then former-owner cleanup and mail run in their established order.
- * These later failures do not roll back detach; controller Profile reselection/Session save remain their
- * own completion steps. Return the resulting owner-cleanup classification, not a domain-data deletion.
+ * Validate the same deactivation input and owner before either reviewing consequences or detaching.
+ * Only the prepared path adds its admitted stored Session and held view through the existing identity entry.
  */
-export async function deactivateProfile(body: IdentityNameEvidence, session: Request['session']): Promise<ProfileOwnerCleanup> {
+function withProfileDeactivation<Result>(body: IdentityNameEvidence, session: SessionLike,
+    operation: ControlledProfileAction<Result>, admission?: ApiSessionAdmissionEvidence): Promise<Result> {
     const {name} = body;
-    if (!name || name !== session.profile?.name) {
-        throw new ValidationError('users/profile/delete', 'Invalid profile deactivation verification', {name},
-            {cause: 'PROFILE_DEACTIVATION_CONFIRMATION_INVALID'});
+
+    /** Keep original form recovery for both stored-Session and held-Profile name checks. */
+    function requireName(currentName: string | undefined): void {
+        if (!name || name !== currentName) {
+            throw new ValidationError('users/profile/delete', 'Invalid profile deactivation verification', {name},
+                {cause: 'PROFILE_DEACTIVATION_CONFIRMATION_INVALID'});
+        }
     }
+    if (!admission) requireName(session.profile?.name);
     if (!session.profile) throw new ExpectedError('No active profile!', 'error', 401);
 
     /**
@@ -262,7 +266,7 @@ export async function deactivateProfile(body: IdentityNameEvidence, session: Req
      * SQL/transaction/later failures receive no such tag. Delegate the admitted detach to UserService on
      * this manager; the enclosing transaction still owns commit and subsequent cleanup is deliberately separate.
      */
-    async function detachOwnedProfile(manager: EntityManager, profile: Profile | null) {
+    async function withOwnedProfile(manager: EntityManager, profile: Profile | null): Promise<Result> {
 
         // Tag only the synchronous business guard's own expected rejection.
         // SQL, transaction and later cleanup failures never acquire this identity.
@@ -274,10 +278,69 @@ export async function deactivateProfile(body: IdentityNameEvidence, session: Req
             }
             throw error;
         }
+
+        // Prepared Session evidence carries only identities. Confirm the actual held name.
+        if (admission) requireName(profile.name);
+        return operation(manager, profile);
+    }
+
+    /** Recognize only native stored-generation denials as definite rejections before detach. */
+    async function validateStoredIdentity(manager: EntityManager): Promise<void> {
+        try { await requireLockedApiSessionGeneration(manager, admission!); }
+        catch (error) {
+            if (error instanceof ApiProblem && (error.code === 'SESSION_CONTEXT_CHANGED' || error.code === 'AUTH_REQUIRED')) {
+                deactivationOwnershipRejections.add(error);
+            }
+            throw error;
+        }
+    }
+    return userService.withMigrationProfileTransaction(session.profile.id, withOwnedProfile,
+        {userId: session.auth?.user?.id, guestId: session.auth?.guest?.id}, undefined, admission && {
+            id: admission.sessionId, validate: validateStoredIdentity,
+        });
+}
+
+/** Prepare the held stored identity that both preview and deliberate confirmation must use. */
+function captureRemovalAdmission(input: ApiSessionAdmissionEvidence): ApiSessionAdmissionEvidence {
+    if (!input.recognized) throw new ApiProblem('AUTH_REQUIRED');
+    return Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
+}
+
+/** Project the exact Profile about to be detached without exposing full identity or credential rows. */
+function removalProfile(profile: Profile) {
+    return {id: profile.id, userId: profile.userId ?? null, guestId: profile.guestId ?? null};
+}
+
+/** Review the exact deactivation on its existing identity transaction without mutating control. */
+export function reviewProfileDeactivation<Result>(body: IdentityNameEvidence, input: ApiSessionAdmissionEvidence,
+    review: ProfileRemovalReviewAction<Result>): Promise<Result> {
+    const admission = captureRemovalAdmission(input);
+    return withProfileDeactivation(body, admission.identity,
+        (manager, profile) => review(manager, [removalProfile(profile)]), admission);
+}
+
+/**
+ * Compare prepared consequences before the existing detach on the held manager. Legacy callers keep
+ * their original entry. After detach, cleanup, mail and controller Session reselection remain separate.
+ */
+export async function deactivateProfile(body: IdentityNameEvidence, session: Request['session'],
+    review?: ProfileDeactivationReview): Promise<ProfileOwnerCleanup> {
+    const admission = review && captureRemovalAdmission(review.admission);
+
+    /** Use the exact Profile already checked for deactivation. Confirmation does not own the writer. */
+    async function detach(manager: EntityManager, profile: Profile) {
+        if (review) {
+
+            // Only errors from the guarded confirmation are known to precede the detach.
+            try { await review.confirm(manager, [removalProfile(profile)]); }
+            catch (error) {
+                if (error instanceof ApiProblem) deactivationOwnershipRejections.add(error);
+                throw error;
+            }
+        }
         return userService.removeProfileFromOwner(profile.id, manager);
     }
-    const previousOwner = await userService.withMigrationProfileTransaction(session.profile.id, detachOwnedProfile,
-        {userId: session.auth?.user?.id, guestId: session.auth?.guest?.id});
+    const previousOwner = await withProfileDeactivation(body, admission?.identity ?? session, detach, admission);
 
     // Only guard/detach share that commit. Existing cleanup/mail and the later
     // controller selection/local save retain their order and partial failures.
@@ -446,15 +509,43 @@ export async function migrateProfile<Result>(receiver: number | ApiSessionAdmiss
  * deliveries for after commit; Session completion and any later provider handoff remain with the controller.
  */
 export async function prepareAccountDeletion(body: IdentityUsernameEvidence, session: Request['session'],
-    manager: EntityManager): Promise<PreparedIdentityEmail[]> {
+    manager: EntityManager, confirm?: ProfileRemovalReviewAction<void>): Promise<PreparedIdentityEmail[]> {
 
     // The caller supplies fresh locked Session evidence. Provider tokens neither
     // weaken deletion confirmation nor create a second persistence boundary.
     requireAccountDeletion(body, session);
     const owner = await userService.lockIdentityOwner({userId: session.auth?.user?.id, guestId: session.auth?.guest?.id}, manager);
     if (!owner) throw new ApiProblem('AUTH_REQUIRED');
+    if (confirm) {
+        requireAccountDeletion(body, {auth: owner instanceof User ? {user: owner} : {guest: owner}});
+        const references = await userService.readOwnedProfileReferences(manager, ownerReference(owner));
+        await confirm(manager, references);
+    }
     const emails = deletionEmail(owner);
     if (owner instanceof User) await userService.deleteUser(owner.id, manager);
     else await userService.deleteGuest(owner.id, manager);
     return emails;
+}
+
+/** Convert a held owner to the existing minimal Profile roster query's input. */
+function ownerReference(owner: User | Guest): Pick<Profile, 'userId' | 'guestId'> {
+    return owner instanceof User ? {userId: owner.id} : {guestId: owner.id};
+}
+
+/** Review the original deletion intent on a held view without removing the principal or saving a Session. */
+export function reviewAccountDeletion<Result>(body: IdentityUsernameEvidence, input: ApiSessionAdmissionEvidence,
+    review: ProfileRemovalReviewAction<Result>): Promise<Result> {
+    const admission = captureRemovalAdmission(input);
+    const session = admission.identity;
+    if (session.auth?.user && session.auth.guest) throw new ApiProblem('AUTH_REQUIRED');
+
+    /** Acquire the existing owner fence before the first consistent read. */
+    async function reviewLocked(manager: EntityManager) {
+        const owner = await userService.lockIdentityOwner({userId: session.auth?.user?.id, guestId: session.auth?.guest?.id}, manager);
+        if (!owner) throw new ApiProblem('AUTH_REQUIRED');
+        await requireLockedApiSessionGeneration(manager, admission);
+        requireAccountDeletion(body, {auth: owner instanceof User ? {user: owner} : {guest: owner}});
+        return review(manager, await userService.readOwnedProfileReferences(manager, ownerReference(owner)));
+    }
+    return userService.withIdentitySessionTransaction(admission.sessionId, reviewLocked, true);
 }

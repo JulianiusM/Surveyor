@@ -6,7 +6,8 @@
  * attendance or financial mutations. */
 
 import {eventMethodPermission} from '../modules/permissions/legacy/declarations';
-import type {Request} from 'express';
+import type {Request, Response} from 'express';
+import {Router} from 'express';
 import * as eventController from '../controller/eventController';
 
 import * as invoiceController from '../controller/eventPoolController';
@@ -15,14 +16,66 @@ import {paramHandler} from '../middleware/paramHandler';
 import {isLoggedIn, requirePermission} from '../middleware/permissionMiddleware';
 import * as eventService from '../modules/database/services/EventService';
 import {createInvoiceSharesPdf} from '../modules/invoice/reading/exports';
-import {createParticipantsPdf} from '../modules/event/reading/exports';
+import {readPermissionEventInvoiceProof} from '../modules/invoice/reading/reading';
+import {createParticipantsPdf, createPermissionParticipantsPdf} from '../modules/event/reading/exports';
+import {readPermissionEventParticipantExport} from '../modules/event/reading/reading';
+import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
 import {getResource} from '../modules/lib/util';
 import type {EntityDescriptor} from '../../types/server/PermissionTypes';
+import type {InvoiceSharesPdfData} from '../../types/server/InvoicePoolTypes';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
-import {captureApiActor} from '../modules/api/session';
+import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
+import {ApiProblem} from '../modules/api/errors';
 import {handleApiProblem} from '../modules/api/problem';
 import {createGuestFlowHeaderRouter, createGuestFlowRouter} from '../middleware/guestFlowFactory';
 import {eventFlow} from './eventFlow';
+import {isUuidIdentity} from '../../common/lib/uuid';
+
+const participantExportPath = '/:id/export/participants';
+const invoiceSharesPath = '/:id/export/invoice-pools/:poolId/shares';
+const invoiceProofPath = '/:eventId/invoice-pools/:poolId/invoices/:invoiceId/proof';
+
+/** Send the existing saved share document and download filename for either admitted route. */
+async function sendInvoiceSharesPdf(res: Response, data: InvoiceSharesPdfData): Promise<void> {
+    const pdf = createInvoiceSharesPdf(data, data.pdfOptions);
+    res.set('Cache-Control', 'no-store').attachment(`invoice-pool-${data.pool.id}-shares.pdf`);
+    res.send(await pdf.getBuffer());
+}
+
+/** Prepare current Event document paths without mounting them in the live router. */
+export function createPreparedEventDocumentRouter(): Router {
+    const prepared = Router();
+
+    /** Render only the fields admitted from the current Event and the original Session. */
+    prepared.get(participantExportPath, asyncHandler(async function exportPermittedEventParticipants(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        const actor = await captureApiActor(req);
+        const id = String(req.params.id);
+        if (!isUuidIdentity(id)) throw new ApiProblem('NOT_FOUND');
+
+        // Document navigation does not send a JSON context header. The held reader rechecks this captured Session.
+        const data = await readPermissionEventParticipantExport(id, ordinaryPermissionSession(actor, admission));
+        const document = await createPermissionParticipantsPdf(data).getBuffer();
+        res.set('Cache-Control', 'private, no-store').contentType('application/pdf').send(document);
+    }), handleApiProblem);
+
+    /** Share the temporary organizer admission and same-snapshot saved ledger used by Finance. */
+    prepared.get(invoiceSharesPath, asyncHandler(async function exportPermittedInvoiceShares(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        const data = await invoiceController.readPreparedInvoiceSharesPdfData(
+            String(req.params.id), String(req.params.poolId), req.query, admission);
+        await sendInvoiceSharesPdf(res, data);
+    }), handleApiProblem);
+
+    /** Keep the proof's own payer boundary and file confinement through the prepared reader. */
+    prepared.get(invoiceProofPath, asyncHandler(async function downloadPermittedInvoiceProof(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        const file = await readPermissionEventInvoiceProof(String(req.params.eventId),
+            String(req.params.poolId), Number(req.params.invoiceId), admission);
+        res.set('Cache-Control', 'private, no-store').sendFile(file);
+    }), handleApiProblem);
+    return prepared;
+}
 
 const router = createGuestFlowRouter(eventFlow);
 
@@ -34,7 +87,7 @@ router.use(createGuestFlowHeaderRouter(eventFlow));
 
 /** Open saved proofs as ordinary document links. The controller owns current
  * actor, pool and invoice admission before resolving the confined stored file. */
-router.get('/:eventId/invoice-pools/:poolId/invoices/:invoiceId/proof',
+router.get(invoiceProofPath,
     asyncHandler(async function downloadInvoiceProof(req, res) {
         const actor = await captureApiActor(req);
         const file = await invoiceController.readEventInvoiceProof(String(req.params.eventId), String(req.params.poolId), String(req.params.invoiceId), actor);
@@ -59,7 +112,7 @@ function eventPermission(req: Request): EntityDescriptor {
 }
 
 /** Render the complete admitted participant export through the Event reading owner; this GET changes no attendance. */
-router.get('/:id/export/participants', requirePermission(eventPermission, eventMethodPermission('exportParticipants')),
+router.get(participantExportPath, requirePermission(eventPermission, eventMethodPermission('exportParticipants')),
     asyncHandler(async function exportParticipants(req, res) {
 
         // Read the existing projection; exporting never changes registrations.
@@ -68,15 +121,13 @@ router.get('/:id/export/participants', requirePermission(eventPermission, eventM
     }));
 
 /** Deliver this Event's closed saved share ledger after its separate management grant, retaining export layout options. */
-router.get('/:id/export/invoice-pools/:poolId/shares', isLoggedIn,
+router.get(invoiceSharesPath, isLoggedIn,
     requirePermission(eventPermission, eventMethodPermission('manageAssignments')),
     asyncHandler(async function exportInvoiceShares(req, res) {
 
         // Reuse the complete saved ledger regardless of browser display filters.
         const data = await invoiceController.getInvoiceSharesPdfData(getResource(req, 'event'), String(req.params.poolId), req.query);
-        const pdf = createInvoiceSharesPdf(data, data.pdfOptions);
-        res.set('Cache-Control', 'no-store').attachment(`invoice-pool-${data.pool.id}-shares.pdf`);
-        res.send(await pdf.getBuffer());
+        await sendInvoiceSharesPdf(res, data);
     }));
 
 export default router;

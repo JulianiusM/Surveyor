@@ -66,12 +66,14 @@ export function presentListView<Type extends ListType>(content: PermissionListCo
             ...(item.participants ? {assignees: assignees.map((person, index) => ({name: person.name,
                 ...(command ? {assignmentId: command.assignmentIds[index] ?? null} : {})}))} : {}),
             ...(item.participants && item.participants.hiddenCount > 0 ? {hiddenParticipantCount: item.participants.hiddenCount} : {}),
-            ...(command ? {capabilities: command.capabilities, editToken: command.editToken} : {})};
+            ...(command ? {capabilities: command.capabilities, editToken: command.editToken,
+                ...(command.blockedActions ? {blockedActions: command.blockedActions} : {})} : {})};
     });
 
     // The ordinary source owns content/canonical counters; explicit context alone adds action flags and comparison evidence.
     return {entityType: content.resource.resourceType, id: content.resource.resourceId, title: content.title,
         ...(Object.hasOwn(content, 'description') ? {description: content.description} : {}),
         ...appearance, counters: {...content.counters}, items,
-        ...(actions ? {capabilities: actions.capabilities, orderToken: actions.orderToken} : {})} as ListViewFor<Type>;
+        ...(actions ? {capabilities: actions.capabilities, orderToken: actions.orderToken,
+            ...(actions.blockedActions ? {blockedActions: actions.blockedActions} : {})} : {})} as ListViewFor<Type>;
 }

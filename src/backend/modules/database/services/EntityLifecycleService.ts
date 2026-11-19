@@ -188,7 +188,8 @@ export async function rootPhysicallyReferencesEvent(manager: EntityManager, ref:
  * projection is the SQL counterpart of isEffectivelyArchived. Integration cases
  * compare both paths so pagination cannot silently introduce a different policy.
  */
-export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, type: EntityType): void {
+export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, type: EntityType,
+    eventDisplayScope?: string): void {
     const descriptor = getRootDescriptor(type);
     const alias = query.alias;
     if (descriptor.linked) {
@@ -196,7 +197,13 @@ export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: Sel
         // Parent and FK share ordinary canonical UUID storage, so inherited state needs only their native equality.
         query.leftJoin(Event, 'overviewArchiveParent', `overviewArchiveParent.id = ${alias}.event_id`)
             .addSelect(`${alias}.event_id`, 'eventId')
-            .addSelect(`(${alias}.archived_at IS NOT NULL OR overviewArchiveParent.archived_at IS NOT NULL)`, 'effectiveArchived');
+        if (eventDisplayScope) {
+            query.leftJoin(eventDisplayScope, 'overviewArchiveReadable', 'overviewArchiveReadable.id = overviewArchiveParent.id');
+        }
+
+        // Ordinary placement can inherit archive state only through an independently admitted display parent.
+        const parent = eventDisplayScope ? 'overviewArchiveReadable.id IS NOT NULL AND ' : '';
+        query.addSelect(`(${alias}.archived_at IS NOT NULL OR (${parent}overviewArchiveParent.archived_at IS NOT NULL))`, 'effectiveArchived');
     } else {
         query.addSelect('NULL', 'eventId')
             .addSelect(`(${alias}.archived_at IS NOT NULL)`, 'effectiveArchived');
@@ -348,21 +355,67 @@ export async function updateEventAssociation(manager: EntityManager, ref: Archiv
         .of(canonicalUuid(ref.id)).set(eventId === null ? null : canonicalUuid(eventId));
 }
 
+/** List Event-linkable roots in the same physical type order for read and write-side traversal. */
+function eventChildTypes(manager: EntityManager): EntityType[] {
+    return (Object.keys(roots) as EntityType[]).sort().filter(type => getRootEventColumn(manager, type) !== null);
+}
+
+/** Select one ordered physical seek window from the actual Event foreign key for a supported child type. */
+async function readEventChildKeys(manager: EntityManager, eventId: string, type: EntityType, limit: number,
+    after?: string): Promise<UtilityIdentityRow[]> {
+    const eventColumn = getRootEventColumn(manager, type);
+    if (!eventColumn) throw new TypeError('Resource has no Event relationship');
+    const query = getRootRepository(manager, type).createQueryBuilder('child').select('child.id', 'id')
+        .where(`child.${manager.dataSource.driver.escape(eventColumn)} = :eventId`, {eventId})
+        .orderBy('child.id', 'ASC').limit(limit);
+    if (after !== undefined) query.andWhere({id: MoreThan(after)});
+    return query.getRawMany<UtilityIdentityRow>();
+}
+
+/** Read an already admitted Event's current relationship keys, without counts or ordinary child fields. */
+export async function readEventConnectionChildPage(manager: EntityManager, eventId: string, limit: number,
+    position?: ArchiveReference): Promise<readonly ArchiveReference[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Connection inventory requires a snapshot');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > BATCH_SIZE) throw new TypeError('Invalid connection inventory window');
+    const types = eventChildTypes(manager);
+    if (position && (!types.includes(position.type) || !isUuidIdentity(position.id))) throw new TypeError('Invalid Event child cursor');
+    const start = position ? types.indexOf(position.type) : 0;
+    const page: ArchiveReference[] = [];
+
+    // Prefer the rest of the current type, then fill the one page across succeeding types.
+    for (const type of types.slice(start)) {
+        const children = await readEventChildKeys(manager, eventId, type, limit - page.length,
+            position?.type === type ? position.id : undefined);
+        for (const child of children) {
+            if (!isUuidIdentity(child.id)) throw new RootIdentityScopeError();
+            page.push({type, id: child.id});
+        }
+        if (page.length === limit) break;
+    }
+    return page;
+}
+
+/** Resolve one selected child only through its current physical Event relationship. */
+export async function readEventConnectionChildIdentity(manager: EntityManager, eventId: string,
+    reference: ArchiveReference): Promise<string | undefined> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Connection selection requires a snapshot');
+    const eventColumn = getRootEventColumn(manager, reference.type);
+    if (!eventColumn) return undefined;
+    const rows = await getRootRepository(manager, reference.type).createQueryBuilder('child').select('child.id', 'id')
+        .where(rootIdentityWhere([reference.id])).andWhere(`child.${manager.dataSource.driver.escape(eventColumn)} = :eventId`, {eventId})
+        .getRawMany<UtilityIdentityRow>();
+    if (rows.length > 1 || rows[0] && !sameUuid(rows[0].id, reference.id)) throw new RootIdentityScopeError();
+    return rows[0]?.id;
+}
+
 /** Enumerate current physical child keys in bounded pages using the source-owned Event relationship. */
 async function forEachEventChildReference(manager: EntityManager, eventId: string, operation: EventChildReferenceAction): Promise<void> {
 
     // The root owner and real relationship metadata determine which physical tables can link to Events.
-    for (const type of (Object.keys(roots) as EntityType[]).sort()) {
-        const repository = getRootRepository(manager, type);
-        const eventColumn = getRootEventColumn(manager, type);
-        if (!eventColumn) continue;
+    for (const type of eventChildTypes(manager)) {
         let previous: string | undefined;
         while (true) {
-            const query = repository.createQueryBuilder('child').select('child.id', 'id')
-                .where(`child.${manager.dataSource.driver.escape(eventColumn)} = :eventId`, {eventId})
-                .orderBy('child.id', 'ASC').limit(BATCH_SIZE);
-            if (previous) query.andWhere({id: MoreThan(previous)});
-            const children = await query.getRawMany<UtilityIdentityRow>();
+            const children = await readEventChildKeys(manager, eventId, type, BATCH_SIZE, previous);
             if (!children.length) break;
 
             for (const child of children) await operation({type, id: child.id});

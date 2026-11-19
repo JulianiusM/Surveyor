@@ -518,8 +518,8 @@ whether the organizer leaves **Paid by participant (optional)** at **No particip
 the participant who paid. The unassigned default contributes shared costs without personal invoice credit. A selected
 registration must belong to both the event and the pool, checked by the named business operation under the root lock;
 it reuses existing invoice-credit, own-history, receipt-access, and own-invoice Close behavior. Recorder attribution
-remains independent of the selected payer. Its profile reference uses `SET NULL` on deletion while the recorded name
-snapshot remains. Creation sends no email. Adding a cost to a closed pool invalidates the calculation without changing
+remains independent of the selected payer. Detaching Profile control retains its reference and recorded name.
+Creation sends no email. Adding a cost to a closed pool invalidates the calculation without changing
 its saved settlements. Organizer costs are external inputs to pool-local rollback and remain saved. Optional participant
 attribution uses the existing registration relationship and requires no schema or migration change.
 
@@ -636,7 +636,8 @@ A drivers-list row represents a ride offered by the profile that created it. Pas
 
 ### Users, guests, and profiles
 
-Identity services manage activation, password reset, OIDC links, guest tokens/recovery, profile creation/default selection, profile migration, and deletion. Relationships throughout the collaboration domains use profiles as the human actor.
+Identity services manage activation, password reset, OIDC links, guest tokens/recovery, Profile creation and selection,
+Profile transfers and detachment, and account closure. Collaboration records retain the Profile as their human actor.
 
 Registration and reset share the authored `NewPassword` rule: at least 15 Unicode code points and at most 72 UTF-8
 bytes, without character-category requirements. Generated credential limits feed the common password evaluator and

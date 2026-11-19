@@ -27,6 +27,45 @@ import {addCivilDays, parseCivilDate} from '../../../common/lib/civilDate';
 import type {CustomHelpers, ErrorReport} from 'joi';
 
 /**
+ * Format a possibly stored deadline instant as the seconds-bearing datetime-local value expected by the edit
+ * parser. Falsy or invalid value yields null. For a valid Date/string conversion, use the supplied timezone when
+ * Intl accepts it, otherwise format in UTC, including the existing fallback for absent zones. Assemble named
+ * year/month/day/time parts without locale punctuation; this is a display conversion only and neither validates an
+ * edit nor changes saved deadlines.
+ */
+export function deadlineInputValue(value: unknown, timezone: unknown): string | null {
+
+    // Missing/invalid instants have no edit value. Formatting never turns them
+    // into a default date or rewrites the persisted deadline.
+    if (!value) return null;
+    const date = new Date(value as string | Date);
+    if (!Number.isFinite(date.getTime())) return null;
+
+    // Use the selected zone when Intl accepts it; the existing UTC fallback
+    // keeps a valid instant editable even if its stored zone is unsupported.
+    let formatter: Intl.DateTimeFormat;
+    try {
+        formatter = new Intl.DateTimeFormat('en-CA', {timeZone: String(timezone || 'UTC'), hourCycle: 'h23',
+            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'});
+    } catch {
+        formatter = new Intl.DateTimeFormat('en-CA', {timeZone: 'UTC', hourCycle: 'h23',
+            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'});
+    }
+
+    // Build the datetime-local wall value from named parts, independent of
+    // locale punctuation or the server's own display zone.
+    const parts = new Map(formatter.formatToParts(date).map(
+
+        /**
+         * Index one Intl date/time part by its semantic type for punctuation-independent wall-time assembly. Retain
+         * the formatter's value exactly; timezone selection and invalid-instant handling occur before this
+         * conversion.
+         */
+        part => [part.type, part.value]));
+    return `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}T${parts.get('hour')}:${parts.get('minute')}:${parts.get('second')}`;
+}
+
+/**
  * Validate a stored calendar-date string for Joi without applying the server's local timezone.
  * Use the common civil-date parser and reject impossible or pre-1000 years through helpers.error.
  * Return the original exact string on success rather than a Date or normalized replacement; containing

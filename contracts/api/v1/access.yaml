@@ -1,0 +1,121 @@
+# Prepared Access ports for four existing editing hosts. Business authority and reviewed drafts remain shared.
+schemas:
+  NormalizedPermissionAccessSelection:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, target]
+        properties:
+          kind: {const: policy}
+          target: {$ref: './common.yaml#/schemas/NormalizedPermissionPolicyTarget'}
+      - type: object
+        additionalProperties: false
+        required: [kind, groupId]
+        properties:
+          kind: {const: group}
+          groupId: {$ref: './common.yaml#/schemas/Uuid'}
+      - type: object
+        additionalProperties: false
+        required: [kind, profileId]
+        properties:
+          kind: {const: recipient}
+          profileId: {$ref: './common.yaml#/schemas/Uuid'}
+  NormalizedPermissionAccessRead:
+    oneOf:
+      - {$ref: './common.yaml#/schemas/NormalizedPermissionAccessEditor'}
+      - {$ref: './common.yaml#/schemas/NormalizedPermissionPolicyBaseline'}
+      - {$ref: './common.yaml#/schemas/NormalizedPermissionGroupEditor'}
+      - {$ref: './common.yaml#/schemas/NormalizedPermissionRecipientEditor'}
+  NormalizedPermissionAccessCandidateSearch:
+    type: object
+    additionalProperties: false
+    required: [kind, purpose, query]
+    properties:
+      kind: {const: candidates}
+      purpose: {$ref: './common.yaml#/schemas/NormalizedPermissionCandidatePurpose'}
+      query: {type: string, maxLength: 200}
+  NormalizedPermissionAccessReviewInput:
+    oneOf:
+      - {$ref: './common.yaml#/schemas/NormalizedPermissionAccessSave'}
+      - {$ref: '#/schemas/NormalizedPermissionAccessCandidateSearch'}
+  NormalizedPermissionAccessReviewOutput:
+    oneOf:
+      - {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+      - {$ref: './common.yaml#/schemas/EntityAdministratorProfileOptions'}
+  NormalizedPermissionAccessConfirmation:
+    type: object
+    additionalProperties: false
+    required: [draft, acknowledgement]
+    properties:
+      draft: {$ref: './common.yaml#/schemas/NormalizedPermissionAccessSave'}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+paths:
+  /access/{resourceType}/{resourceId}:
+    parameters:
+      - name: resourceType
+        in: path
+        required: true
+        schema: {type: string, enum: [activity, event, packing, drivers]}
+      - name: resourceId
+        in: path
+        required: true
+        schema: {$ref: './common.yaml#/schemas/Uuid'}
+    get:
+      operationId: getPreparedResourceAccess
+      summary: Read the current Access drawer or one selected baseline
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - name: X-Surveyor-Access-Selection
+          in: header
+          required: false
+          description: JSON-encoded NormalizedPermissionAccessSelection. Omit for the drawer.
+          schema: {type: string, minLength: 2, maxLength: 384}
+      responses:
+        '200':
+          description: The requested currently authorized Access projection
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionAccessRead'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    post:
+      operationId: reviewPreparedResourceAccess
+      summary: Review an Access draft or search qualified candidates without writing
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionAccessReviewInput'}
+      responses:
+        '200':
+          description: Current consequences or bounded candidates for the supplied purpose
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionAccessReviewOutput'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    patch:
+      operationId: savePreparedResourceAccess
+      summary: Confirm and atomically save the reviewed Access draft
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionAccessConfirmation'}
+      responses:
+        '200':
+          description: The result of the same checked draft after commit
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/NormalizedPermissionAccessSaveResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}

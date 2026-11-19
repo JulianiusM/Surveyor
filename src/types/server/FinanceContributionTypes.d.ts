@@ -14,6 +14,47 @@ import type {
 import type {InvoiceFinancialComponent} from './InvoicePoolTypes';
 import type {InvoiceSettledShareNoticePresentation} from './InvoicePoolTypes';
 import type {PermissionOwnContribution, PermissionOwnContributionContext} from './PermissionTypes';
+import type {ProfileContributionPosition} from './UserTypes';
+import type {Event} from '../../backend/modules/database/entities/event/Event';
+import type {EventInvoicePool} from '../../backend/modules/database/entities/event/EventInvoicePool';
+import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
+
+/** A private seek independent of the resource ID, with a separate window for saved rows within one pool. */
+export interface ContributionSettlementPosition {
+    readonly poolId: string;
+    readonly registrationId: number;
+    readonly afterShare?: number;
+}
+
+/** Current families use their native stable source keys; encrypted browser continuations carry this position. */
+export type ContributionPagePosition = ProfileContributionPosition
+    | {readonly kind: 'invoices'; readonly after?: number}
+    | {readonly kind: 'settlement'; readonly after?: ContributionSettlementPosition};
+
+/** Finance projects the exact selected source before the shared owner adds its own admitted Event context. */
+export interface SelectedFinanceContribution {
+    readonly record: PermissionFinanceContribution;
+    readonly event: Event;
+}
+
+/** Current exact settlement candidate and a single lookahead across eligible saved relationships. */
+export interface SelectedContributionSettlementPool {
+    readonly pool: EventInvoicePool;
+    readonly registration: EventRegistration;
+    readonly hasLater: boolean;
+}
+
+/** Finance's exact bounded rows plus its own native source seek. */
+export interface SelectedFinanceContributionPage<Position> {
+    readonly records: SelectedFinanceContribution[];
+    readonly next: Position | null;
+}
+
+/** The shared feature window after composing current resource context and before encrypting the seek. */
+export interface PermissionOwnContributionWindow {
+    readonly records: PermissionOwnContributions['records'];
+    readonly next?: ContributionPagePosition;
+}
 
 /** Internal handle consumed by the existing guarded own-invoice proof reader, never a filesystem path. */
 export interface PermissionContributionProof {
@@ -44,7 +85,8 @@ export type PermissionContributionPayer = Readonly<Omit<NormalizedPermissionRevi
 
 /** Financial facts without their containing Event context, supplied only after module relationship validation. */
 export type PermissionFinanceContribution = {readonly pool: PermissionContributionPool} & (
-    {readonly kind: 'own-invoice'; readonly sourceId: number; readonly invoice: PermissionContributionInvoice}
+    {readonly kind: 'own-invoice'; readonly sourceId: number; readonly invoice: PermissionContributionInvoice;
+        readonly registrationId: number; readonly canRetract: boolean; readonly canClose: boolean}
     | {readonly kind: 'financial-participation'; readonly sourceId: string;
         readonly membership: PermissionContributionMembership | null;
         readonly allocation: PermissionContributionAllocation | null;
@@ -54,6 +96,9 @@ export type PermissionFinanceContribution = {readonly pool: PermissionContributi
         readonly coveredBy: Readonly<NormalizedPermissionReviewCoverageContract> | null;
         readonly payer: PermissionContributionPayer | null}
 );
+
+/** Exact own invoice with retained context and private original action-eligibility evidence. */
+export type PermissionOwnInvoice = PermissionOwnContributionContext & Extract<PermissionFinanceContribution, {kind: 'own-invoice'}>;
 
 /** Actual input to Finance's registration review. Save carries the exact writer row or a new-row absence;
  * removal carries only the matching existing source IDs selected by the owning Event operation. */

@@ -26,7 +26,7 @@ import type {Request, RequestHandler, Response, Router} from 'express';
 import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityAdminApiConfiguration, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration, UserSearchApiConfiguration} from '../../types/server/ApiServerTypes';
 import type {SessionLike} from '../../types/server/PermissionTypes';
 import type {EntityType} from '../../types/shared/UtilityTypes';
-import {requireApiContext} from '../modules/api/session';
+import {captureApiSessionAdmission, requireApiContext} from '../modules/api/session';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../modules/api/transport';
@@ -80,11 +80,13 @@ function commandHandler<Operation extends AdminApiOperation>(parameter: string,
 
     /** Admit, decode and deliver one existing command without replay or postcommit reads. */
     async function executeCommand(request: Request, response: Response): Promise<void> {
+        const originalSession = configuration.captureOriginalSession ? captureApiSessionAdmission(request) : undefined;
         const actor = await requireApiContext(request, response, configuration.requireProfile);
 
         // Feature normalization retains its original position before generated body validation.
         validateOperationRequest(request, configuration.operation, configuration.normalize);
         const input = operationInput<Operation>(request, parameter, actor);
+        if (originalSession) input.originalSession = originalSession;
 
         // Packing/Event and Survey metadata keep their established result-first delivery.
         if (configuration.delivery === 'result') {

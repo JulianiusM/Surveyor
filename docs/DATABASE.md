@@ -253,8 +253,8 @@ Migration `1789862400000-AddEntityArchival.ts` introduces the matching entity sc
 
 Existing rows begin directly active and unpaused, with no preference rows. The migration does not backfill archival
 from dates; the application job owns eligibility. Its conditional additions also support the documented fresh-schema
-synchronization followed by migration-history bootstrap. The preference profile FK copies the actual `profiles.id`
-type/collation and cascades on profile deletion; polymorphic target validity is enforced by the services.
+synchronization followed by migration-history bootstrap. The preference Profile FK copies the actual `profiles.id`
+type and collation. The services enforce polymorphic target validity.
 
 Inherited archival is computed from the current event relation, never copied to children. Metadata projections use a
 consistent `REPEATABLE READ` snapshot. Manual lifecycle changes and personal visibility writes lock the parent event
@@ -265,7 +265,7 @@ serialize with the preference transaction; deletion does not call the archival s
 The polymorphic target reference has no cascading FK. A preference may remain stored after its entity is deleted,
 but it cannot create an overview entry or authorize access: discovery starts from existing entities, and new preference
 writes require an existing target and current membership. Normal creation and duplication allocate fresh UUIDs.
-Deleting the profile still removes its preferences through the real profile FK.
+Detaching account or guest control keeps the Profile and its stored preferences.
 
 Automatic updates repeat the current date, direct-state, pause, and standalone predicates after selecting candidates.
 Restore clears direct archival and pauses an independent automatic schedule atomically. Linked activities acquire no

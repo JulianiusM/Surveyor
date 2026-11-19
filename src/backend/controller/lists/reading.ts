@@ -38,6 +38,7 @@ import * as lifecycleService from '../../modules/database/services/EntityLifecyc
 import {evaluateEntities, isOwner, entityPermissionKey} from '../../modules/permissions/legacy/evaluation';
 import type {PermView, SessionLike} from '../../../types/server/PermissionTypes';
 import {completeDefaults, defaultPermissionValues, readEntitySettingsAccess} from '../entity/access';
+import {entityDuplicateAvailability} from '../entity/properties';
 import {listItemPermissions, authorizeListRead, mayOpenListSettings} from './authority';
 
 /**
@@ -335,7 +336,7 @@ export async function readListSettings<Root extends ListReadRoot, Item extends L
                 editHeader: operations.mayPerform(permissions, 'editHeader'),
                 linkEvent: operations.mayPerform(permissions, 'changeEvent'),
                 managePermissions: operations.mayPerform(permissions, 'managePermissions'),
-                duplicate: Boolean(session.auth?.user && operations.mayPerform(permissions, 'duplicate')),
+                ...entityDuplicateAvailability(operations.mayPerform(permissions, 'duplicate'), session),
 
                 // Deletion is profile-owned, including guest owners.
                 remove: owner,

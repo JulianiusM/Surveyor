@@ -75,8 +75,21 @@ export async function requireCurrentApiSession(manager: EntityManager, evidence:
 
 /** Check the configured store on the manager whose Session row is already held by the caller's identity entry. */
 export async function requireLockedApiSessionGeneration(manager: EntityManager, evidence: ApiSessionAdmissionEvidence): Promise<void> {
+    await requireStoredApiSessionGeneration(manager, evidence);
+}
+
+/** Observe captured session generation through its configured store on the supplied transaction. */
+async function requireStoredApiSessionGeneration(manager: EntityManager, evidence: ApiSessionAdmissionEvidence): Promise<void> {
     const stored = await readStoredSession(userService.createSessionStore(manager), evidence.sessionId);
     assertStoredAdmission(evidence, stored);
+}
+
+/** Revalidate a captured Session as the first read of an Access snapshot without acquiring a write lock. */
+export async function requireSnapshotApiSession(manager: EntityManager, evidence: ApiSessionAdmissionEvidence): Promise<void> {
+
+    // An uninitialized cookie-free request has no existing Session generation to compare.
+    if (!evidence.recognized && !evidence.cookiePresent) return;
+    await requireStoredApiSessionGeneration(manager, evidence);
 }
 
 /** Check ordinary request admission while retaining its existing stored-row observation and read-only Session lifecycle. */

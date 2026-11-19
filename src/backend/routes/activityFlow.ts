@@ -13,6 +13,7 @@ import * as controller from '../controller/activityController';
 import * as service from '../modules/database/services/ActivityService';
 import type {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
+import {readPermissionActivityView} from '../modules/activity/reading/reading';
 
 /** Activity preserves its opaque address and inherited root/default commit order. */
 export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
@@ -26,6 +27,11 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('activity', root, actor, manager); },
     detailAddress: 'requested', guestAddress: 'requested',
     profiles: {detail: true, duplicate: false, header: true},
+
+    /** Preserve the ordinary Activity calendar query within the normalized view. */
+    ordinaryDetail(id, reader, query) {
+        return readPermissionActivityView(id, reader, typeof query.windowStart === 'string' ? query.windowStart : undefined);
+    },
     formContext: controller.activityFormContext,
     readCreateContext: controller.readActivityCreateContext,
 

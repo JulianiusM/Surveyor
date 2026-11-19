@@ -787,7 +787,7 @@ Invoice data is sensitive. A proof file may contain personal addresses, bank or 
 
 - Participants can view their own invoice history and proofs.
 - Organizers with **Manage Assignments** can view every invoice and proof in the event’s invoice pools.
-- Unassigned organizer expenses and their optional proofs appear in the organizer ledger without a participant history entry. If an organizer selects **Paid by participant (optional)**, the invoice and its optional receipt also appear in that participant's own history under the existing access rules. The recorded organizer name remains independently on the invoice if its profile is later deleted.
+- Unassigned organizer expenses and their optional proofs appear in the organizer ledger without a participant history entry. If an organizer selects **Paid by participant (optional)**, the invoice and its optional receipt also appear in that participant's own history under the existing access rules. The saved organizer name remains on the invoice if the organizer later deactivates the profile.
 - Other participants cannot view another person’s invoice amount, description, proof, correction, or rejection reason.
 - Participants in an open pool can see the names needed to manage takeover relationships, but not another participant’s invoice ledger.
 - Upload the minimum evidence required and avoid unrelated personal information.

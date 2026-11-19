@@ -275,14 +275,12 @@ export function buildPermissionParticipantsPdfDefinition(data: PermissionEventPd
             ...(participant.attendance !== undefined ? {arrivalDate: participant.attendance.arrivalDate ?? '—',
                 departureDate: participant.attendance.departureDate ?? '—'} : {}),
             ...(participant.dietaryChoices !== undefined ? {dietaryChoices: participant.dietaryChoices} : {})})),
-        ...(data.dateTotals !== undefined ? {dateTotals: {...data.dateTotals,
-            ...(data.participants.hiddenCount === 0 ? {Total: data.participants.rows.length} : {})}} : {}),
+        ...(data.dateTotals !== undefined ? {dateTotals: data.dateTotals} : {}),
         ...(data.dietary !== undefined ? {totals: data.dietary.totals} : {}),
-        hiddenParticipantCount: data.participants.hiddenCount, generatedAt: new Date().toISOString(),
+        participantCoverageComplete: data.participantCoverageComplete, generatedAt: new Date().toISOString(),
     };
 
-    // Whole denied columns disappear, while admitted mixed rows keep their own
-    // field omissions and the hidden count remains separate from visible totals.
+    // Whole denied columns disappear, while admitted mixed rows keep their own field omissions.
     const columns = participantPdfColumns.filter(column => column === 'name'
         || column === 'email' && projection.participants.some(row => row.email !== undefined)
         || column === 'dates' && projection.participants.some(row => row.arrivalDate !== undefined || row.departureDate !== undefined)
@@ -306,10 +304,8 @@ function composeParticipantsPdf(data: EventParticipantsPdfProjection,
         ...(data.dateTotals !== undefined ? [buildTotalsStack(data.dateTotals)] : []),
         ...(data.totals !== undefined ? [{text: 'Dietary totals', style: 'subsectionTitle', margin: [0, 4, 0, 4]} as Content,
             buildTotalsStack(data.totals)] : []),
-        ...(data.hiddenParticipantCount ? [{text: `+${data.hiddenParticipantCount} participants you don't have the permission to view`,
-            fontSize: FONT_SIZE_SMALL, color: '#6b7280'} as Content] : []),
         {
-            table: participantsTable(data.participants, columns, !data.hiddenParticipantCount, legacy),
+            table: participantsTable(data.participants, columns, legacy || data.participantCoverageComplete === true, legacy),
             layout: {
                 hLineWidth: (i: number, node: PdfTableNode) => (i === 0 || i === 1 || i === (node.table?.body?.length || 0) ? 1 : 0.5),
                 vLineWidth: () => 0.5,

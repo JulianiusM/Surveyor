@@ -22,11 +22,12 @@
 
 import type {ProofMaintenanceLockOperation, InvoicePoolLockAction, InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare, InvoiceProofOperation, InvoiceFilePathRow, InvoiceFileIdentityRow, InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow, InvoiceTakeoverRow, InvoicePendingTakeoverRow, InvoiceParticipantName} from '../../../../types/server/InvoicePoolTypes';
 
-import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
-import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial} from 'typeorm';
+import type {DatabaseTransactionEntry, DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
+import type {ContributionSettlementPosition, SelectedContributionSettlementPool} from '../../../../types/server/FinanceContributionTypes';
+import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial, type SelectQueryBuilder} from 'typeorm';
 
 import {formatAmount, invoiceCostTotals, toAmount} from '../../../../common/lib/invoiceCosts';
-import {canonicalUuid} from '../../../../common/lib/uuid';
+import {canonicalUuid, sameUuid} from '../../../../common/lib/uuid';
 import {generateUniqueId} from '../../lib/identity/generation';
 
 import {AppDataSource} from '../dataSource';
@@ -40,11 +41,12 @@ import {EventPoolTakeover} from '../entities/event/EventPoolTakeover';
 import {EventRegistration} from '../entities/event/EventRegistration';
 import {Profile} from '../entities/user/Profile';
 import {InvoiceProofFile} from '../entities/event/InvoiceProofFile';
+import {PermissionStorageScopeError} from '../errors';
 
 import { getRegistrationsForEvent, lockEvent } from './EventService';
 
 /** Load the pool and its relation collections from one repeatable-read database snapshot. */
-async function loadPool(poolId: string) {
+async function loadPool(poolId: string, heldManager?: EntityManager) {
 
     /** Read relation collections separately without mixing their revisions or multiplying joined rows. */
     async function readSnapshot(manager: EntityManager) {
@@ -65,7 +67,7 @@ async function loadPool(poolId: string) {
     }
 
     // All relation queries see the same revision, settings, and saved shares until this read finishes.
-    return AppDataSource.transaction("REPEATABLE READ", readSnapshot);
+    return heldManager ? readSnapshot(heldManager) : AppDataSource.transaction("REPEATABLE READ", readSnapshot);
 }
 
 /**
@@ -76,6 +78,7 @@ export async function withLockedPool<T>(
     poolId: string,
     operation: InvoicePoolLockAction<T>,
     eventId?: string,
+    enterTransaction?: DatabaseTransactionEntry<T>,
 ): Promise<T> {
 
     /** Retain the root lock throughout the caller's checks and writes. */
@@ -92,7 +95,8 @@ export async function withLockedPool<T>(
     }
 
     // Commit or roll back the complete operation; never release the lock between its checks and persistence.
-    return AppDataSource.transaction("READ COMMITTED", runLocked);
+    return AppDataSource.transaction("READ COMMITTED", manager => enterTransaction
+        ? enterTransaction(manager, () => runLocked(manager)) : runLocked(manager));
 }
 
 /** Hold one pool row for the supplied transaction; the feature interprets a missing root. */
@@ -447,10 +451,129 @@ export async function listPools(eventId: string, manager?: EntityManager) {
  * The feature selects actual payer/beneficiary counterparts; no contact, dietary or account relation
  * is loaded. A missing Profile remains null for source validation rather than a fabricated person.
  */
-export async function getFinanceParticipantNames(eventId: string, manager: EntityManager): Promise<InvoiceParticipantName[]> {
-    return manager.getRepository(EventRegistration).createQueryBuilder('registration')
+export async function getFinanceParticipantNames(eventId: string, manager: EntityManager,
+    registrationIds?: readonly number[]): Promise<InvoiceParticipantName[]> {
+    if (registrationIds && !registrationIds.length) return [];
+    const query = manager.getRepository(EventRegistration).createQueryBuilder('registration')
         .leftJoin('registration.profile', 'profile').select('registration.id', 'id').addSelect('profile.name', 'name')
-        .where({event: {id: canonicalUuid(eventId)}}).orderBy('registration.id', 'ASC').getRawMany<InvoiceParticipantName>();
+        .where({event: {id: canonicalUuid(eventId)}});
+    if (registrationIds) query.andWhereInIds([...registrationIds]);
+    return query.orderBy('registration.id', 'ASC').getRawMany<InvoiceParticipantName>();
+}
+
+/**
+ * Read a seek window of the specified Profile's attributed invoices before mounting any pool
+ * collections. Containment remains available for validation and proof stays an internal handle.
+ */
+export function readContributionInvoices(manager: EntityManager, profileId: string, eventId: string | undefined, after: number,
+    limit: number): Promise<EventInvoice[]> {
+    const query = manager.getRepository(EventInvoice).createQueryBuilder('contributionInvoice')
+        .innerJoinAndSelect('contributionInvoice.registration', 'contributionRegistration')
+        .leftJoin('contributionInvoice.pool', 'contributionPool')
+        .addSelect(['contributionPool.id', 'contributionPool.name', 'contributionPool.description', 'contributionPool.status',
+            'contributionPool.needsRecalculation', 'contributionPool.calculationRevision'])
+        .leftJoin('contributionPool.event', 'invoiceEvent').addSelect('invoiceEvent.id')
+        .leftJoinAndSelect('contributionRegistration.event', 'contributionEvent')
+        .leftJoin('contributionEvent.owner', 'contributionOwner').addSelect(['contributionOwner.id', 'contributionOwner.name'])
+        .leftJoin('contributionRegistration.profile', 'contributionProfile').addSelect(['contributionProfile.id', 'contributionProfile.name'])
+        .leftJoin('contributionInvoice.recordedByProfile', 'contributionRecorder').addSelect(['contributionRecorder.id', 'contributionRecorder.name'])
+        .where('contributionRegistration.profile_id = :contributionProfile', {contributionProfile: canonicalUuid(profileId)})
+        .andWhere('contributionInvoice.id > :contributionAfter', {contributionAfter: after});
+    if (eventId !== undefined) query.andWhere('contributionRegistration.event_id = :contributionEvent',
+        {contributionEvent: canonicalUuid(eventId)});
+    return query.orderBy('contributionInvoice.id', 'ASC').limit(limit).getMany();
+}
+
+/**
+ * Seek one actual registered Event and pool before reading its saved inputs. A cursor with shares
+ * left can revisit exactly that pool and registration. Otherwise the next pair is strictly later.
+ */
+export async function readContributionSettlementPool(manager: EntityManager, profileId: string, eventId: string | undefined,
+    after?: ContributionSettlementPosition): Promise<SelectedContributionSettlementPool | null> {
+    const subject = canonicalUuid(profileId);
+    const query = manager.getRepository(EventInvoicePool).createQueryBuilder('contributionPool')
+        .innerJoin(EventRegistration, 'contributionRegistration',
+            'contributionRegistration.event_id = contributionPool.event_id AND contributionRegistration.profile_id = :contributionProfile',
+            {contributionProfile: subject})
+        .select('contributionPool.id', 'poolId').addSelect('contributionRegistration.id', 'registrationId');
+    constrainSettlementContributionScope(manager, query);
+    if (eventId !== undefined) query.andWhere('contributionPool.event_id = :contributionEvent', {contributionEvent: canonicalUuid(eventId)});
+    if (after) {
+        const relation = after.afterShare === undefined ? '>' : '>=';
+        query.andWhere('(contributionPool.id > :afterPool OR (contributionPool.id = :afterPool AND contributionRegistration.id '
+            + relation + ' :afterRegistration))', {afterPool: canonicalUuid(after.poolId), afterRegistration: after.registrationId});
+    }
+    const [selected, later] = await query.orderBy('contributionPool.id', 'ASC').addOrderBy('contributionRegistration.id', 'ASC')
+        .limit(2).getRawMany<Pick<ContributionSettlementPosition, 'poolId' | 'registrationId'>>();
+    if (!selected) return null;
+    const registrationId = Number(selected.registrationId);
+    const pool = await manager.getRepository(EventInvoicePool).findOneBy({id: selected.poolId});
+    const registration = await manager.getRepository(EventRegistration).createQueryBuilder('registration')
+        .leftJoinAndSelect('registration.event', 'event').leftJoin('event.owner', 'owner')
+        .addSelect(['owner.id', 'owner.name']).where('registration.id = :selectedId AND registration.profile_id = :subject',
+            {selectedId: registrationId, subject}).getOne();
+    if (!Number.isSafeInteger(registrationId) || !pool || !registration || !sameUuid(pool.eventId, registration.eventId)) {
+        throw new PermissionStorageScopeError();
+    }
+    return {pool, registration, hasLater: later !== undefined};
+}
+
+/**
+ * Limit seek candidates to registrations with actual relevant settlement facts. A private unrelated
+ * pool cannot create an empty page or signal a later candidate. Closed pools follow saved JSON
+ * evidence and any surviving share, while open pools follow the actual live source relationships.
+ */
+function constrainSettlementContributionScope(manager: EntityManager, query: SelectQueryBuilder<EventInvoicePool>): void {
+    const shares = manager.getRepository(EventInvoiceShare).createQueryBuilder('contributionShare').select('1')
+        .where('contributionShare.pool_id = contributionPool.id AND contributionShare.registration_id = contributionRegistration.id');
+    const assignments = manager.getRepository(EventPoolAssignment).createQueryBuilder('contributionAssignment').select('1')
+        .where('contributionAssignment.pool_id = contributionPool.id AND contributionAssignment.registration_id = contributionRegistration.id');
+    const adjustments = manager.getRepository(EventInvoiceSurcharge).createQueryBuilder('contributionAdjustment').select('1')
+        .where('contributionAdjustment.pool_id = contributionPool.id AND contributionAdjustment.registration_id = contributionRegistration.id');
+    const coverage = manager.getRepository(EventPoolTakeover).createQueryBuilder('contributionCoverage').select('1')
+        .where('contributionCoverage.pool_id = contributionPool.id AND (contributionCoverage.payer_registration_id = contributionRegistration.id'
+            + ' OR contributionCoverage.beneficiary_registration_id = contributionRegistration.id)');
+
+    // JSON_CONTAINS applies actual numeric settlement identities without expanding or rewriting the snapshots.
+    const frozenAssignments = "JSON_EXTRACT(contributionPool.calculation_snapshot, '$.assignments')";
+    const frozenAdjustments = "JSON_EXTRACT(contributionPool.calculation_snapshot, '$.surcharges')";
+    const frozenContributions = "JSON_EXTRACT(contributionPool.calculation_snapshot, '$.explanation.contributions')";
+    const frozenCoverage = "JSON_EXTRACT(contributionPool.calculation_snapshot, '$.takeovers')";
+    const participant = "JSON_OBJECT('registrationId', contributionRegistration.id)";
+    const payer = "JSON_OBJECT('payerRegistrationId', contributionRegistration.id)";
+    const beneficiary = "JSON_OBJECT('beneficiaryRegistrationId', contributionRegistration.id)";
+    query.andWhere('(' + [
+        'EXISTS (' + shares.getQuery() + ')',
+        "(contributionPool.status <> 'CLOSED' AND (contributionPool.assign_all = 1 OR EXISTS (" + assignments.getQuery()
+            + ') OR EXISTS (' + adjustments.getQuery() + ') OR EXISTS (' + coverage.getQuery() + ')))',
+        "(contributionPool.status = 'CLOSED' AND (JSON_CONTAINS(" + frozenAssignments + ', ' + participant
+            + ') OR JSON_CONTAINS(' + frozenAdjustments + ', ' + participant
+            + ') OR JSON_CONTAINS(' + frozenContributions + ', ' + participant
+            + ") OR CASE WHEN JSON_TYPE(" + frozenCoverage + ") = 'ARRAY' THEN JSON_CONTAINS(" + frozenCoverage + ', ' + payer
+            + ') OR JSON_CONTAINS(' + frozenCoverage + ', ' + beneficiary
+            + ') ELSE JSON_CONTAINS(' + frozenContributions + ', ' + payer + ') END))',
+    ].join(' OR ') + ')');
+}
+
+/**
+ * Hydrate only this registration's financial dependencies and one seek window of saved shares.
+ * The closed pool's immutable calculation snapshot stays the finance owner's source of applied facts.
+ */
+export async function readContributionSettlementDetails(manager: EntityManager, pool: EventInvoicePool, registration: EventRegistration,
+    afterShare: number, maximum: number): Promise<void> {
+    const where = {pool: {id: pool.id}, registration: {id: registration.id}};
+    pool.invoices = [];
+    pool.shares = await manager.getRepository(EventInvoiceShare).find({
+        where: {...where, id: MoreThan(afterShare)}, relations: {registration: true}, order: {id: 'ASC'}, take: maximum,
+    });
+    const closed = pool.status === 'CLOSED';
+    pool.assignments = closed ? [] : await manager.getRepository(EventPoolAssignment).find({where, relations: {registration: true}});
+    pool.surcharges = closed ? [] : await manager.getRepository(EventInvoiceSurcharge).find({where, relations: {registration: true}});
+    pool.takeovers = closed ? [] : await manager.getRepository(EventPoolTakeover).find({
+        where: [{pool: {id: pool.id}, payerRegistration: {id: registration.id}},
+            {pool: {id: pool.id}, beneficiaryRegistration: {id: registration.id}}],
+        relations: {payerRegistration: true, beneficiaryRegistration: true}, order: {id: 'ASC'},
+    });
 }
 
 /** Persist validated pool settings and optional explicit assignments as one creation transaction. */
@@ -577,8 +700,8 @@ export async function refreshPoolTotals(manager: EntityManager, poolId: string) 
 }
 
 /** Load the complete pool graph through the existing repeatable-read snapshot for feature-level ownership checks. */
-export async function getPoolWithInvoices(poolId: string) {
-    return loadPool(poolId);
+export async function getPoolWithInvoices(poolId: string, manager?: EntityManager) {
+    return loadPool(poolId, manager);
 }
 
 /** Return this pool's APPROVED invoice rows only, without choosing disclosure or advancing their status. */

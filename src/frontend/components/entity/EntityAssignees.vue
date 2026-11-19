@@ -36,6 +36,8 @@ const {messages} = useFrontend();
                         :aria-label="removeLabel" @click="emit('remove', assignee.assignmentId)">&times;</ActionButton>
                 </slot>
             </template>
+            <ActionButton v-else-if="unavailableReason" class="btn-sm" variant="outline-danger"
+                :aria-label="removeLabel" :unavailable-reason="unavailableReason">&times;</ActionButton>
         </li>
         <li v-if="hiddenCount !== undefined && hiddenCount > 0" class="text-secondary" data-hidden-participants>{{
             messages.t('common.hiddenParticipants', {count: hiddenCount})

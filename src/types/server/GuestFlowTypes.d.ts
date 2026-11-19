@@ -45,7 +45,7 @@ import type {Request, Response} from 'express';
 
 import type {EntityBase, EntityViewAdmission} from './UserTypes';
 import type {EntityManager} from 'typeorm';
-import type {SessionLike} from './PermissionTypes';
+import type {PermissionResourceReadSession, SessionLike} from './PermissionTypes';
 import type {EventLinkOption} from './EventTypes';
 import type {FrontendBootstrap} from '../shared/FrontendTypes';
 
@@ -205,6 +205,13 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
 
     /** Transport identity prerequisites are separate from each operation's actual permission admission. */
     profiles: {detail: boolean; duplicate: boolean; header: boolean};
+
+    /**
+     * Project the prepared ordinary detail through the common permission reader. The route supplies
+     * a verified reader and its generated query; the feature owns only its source and projection.
+     */
+    ordinaryDetail(id: string, session: PermissionResourceReadSession, query: Readonly<Record<string, unknown>>):
+        Promise<GuestFlowSchemas[Type]['detail']>;
 
     /**
      * Return this feature's existing form definitions for an already admitted creation-entry branch.

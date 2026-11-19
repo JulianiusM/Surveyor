@@ -5,11 +5,24 @@
  * and may offer the report's source actions through the slot after supplying their actual qualified adapters.
  */
 import type {PermissionChangeReviewProps} from '../../../types/browser/FrontendPermissionTypes';
+import {computed} from 'vue';
+import {permissionAudiences} from '../../../common/generated/domainChoices';
 import {useFrontend} from '../../app/context';
 import PermissionContributionDetails from './PermissionContributionDetails.vue';
 
-defineProps<PermissionChangeReviewProps>();
+const props = defineProps<PermissionChangeReviewProps>();
 const {messages} = useFrontend();
+
+/** Group the changed settings in catalogue order without estimating an affected population. */
+const audiences = computed(function collectAudienceChanges() {
+    return permissionAudiences.flatMap(
+
+        /** Include a heading only when this audience has an actual changed setting. */
+        function changedAudience(audience) {
+            const changes = props.report.audienceChanges?.filter(change => change.audience === audience) ?? [];
+            return changes.length ? [{audience, changes}] : [];
+        });
+});
 
 // Map the finite server vocabulary to user-facing text. Comparisons and storage identities stay off screen.
 const sourceEffectLabels = {
@@ -22,6 +35,7 @@ const warningLabels = {
     'remaining-contributions': 'permissions.changeReview.remaining',
     'no-current-controller': 'permissions.changeReview.noController',
     'registration-removal-finance': 'permissions.changeReview.registrationRemovalFinance',
+    'event-overbooking': 'permissions.changeReview.eventOverbooking',
 } as const;
 </script>
 
@@ -29,12 +43,32 @@ const warningLabels = {
     <section class="mt-3" data-permission-consequence-review>
         <h3>{{ messages.t('permissions.changeReview.heading') }}</h3>
         <p v-if="mixedPersonal">{{ messages.t('permissions.changeReview.mixedPersonal') }}</p>
-        <p v-else-if="informational">{{ messages.t('permissions.changeReview.pointInTime') }}</p>
+        <p v-else-if="informational && !audiences.length">{{ messages.t('permissions.changeReview.pointInTime') }}</p>
+        <template v-if="audiences.length && audienceLabels">
+            <h4>{{ messages.t('permissions.changeReview.audienceHeading') }}</h4>
+            <p>{{ messages.t('permissions.changeReview.audienceEffects') }}</p>
+            <p>{{ messages.t('permissions.changeReview.audienceCommitments') }}</p>
+            <section v-for="{audience, changes} in audiences" :key="audience" class="mb-3">
+                <h5>{{ audienceLabels.audiences[audience] }}</h5>
+                <ul class="mb-0">
+                    <li v-for="change in changes" :key="`${change.pair.capability}:${change.pair.responsibility}`">
+                        {{ presentation.capabilityLabel(change.pair) }} · {{ responsibilityLabels[change.pair.responsibility] }}.
+                        {{ messages.t('permissions.changeReview.audienceValue', {
+                            before: audienceLabels.values[change.before], proposed: audienceLabels.values[change.proposed],
+                        }) }}
+                    </li>
+                </ul>
+            </section>
+        </template>
         <p v-if="report.status === 'no-affected-contributions'">{{ messages.t('permissions.changeReview.none') }}</p>
-        <p v-else-if="report.disclosure === 'limited' && !report.accessChanges.length && !report.contributions.length">{{ messages.t('permissions.changeReview.noneVisible') }}</p>
+        <p v-else-if="!audiences.length && report.status !== 'informational' && report.disclosure === 'limited'
+            && !report.accessChanges.length && !report.contributions.length">{{ messages.t('permissions.changeReview.noneVisible') }}</p>
         <ul v-if="report.warnings.length" class="text-warning">
             <li v-for="warning in report.warnings" :key="warning">{{ messages.t(warningLabels[warning]) }}</li>
         </ul>
+        <p v-if="report.eventCapacity">{{ messages.t('permissions.changeReview.eventCapacity', {
+            current: report.eventCapacity.currentDemand, proposed: report.eventCapacity.proposedDemand, limit: report.eventCapacity.limit,
+        }) }}</p>
 
         <!-- Both lists carry the same viewer-qualified context and effective pairs. Only retained records have source content. -->
         <article v-for="(entry, index) in [...report.accessChanges, ...report.contributions]" :key="index" class="mb-3">
