@@ -5,12 +5,14 @@
  * parent, images, people, assignments, Groups and links never enter the response or a later creation command.
  */
 
-import type {SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermissionResourceReadSession} from '../../../../types/server/PermissionTypes';
 import type {PermissionCreationResourceType, PermissionDuplicateFor, PermissionDuplicateResults} from '../../../../types/server/PermissionCreationTypes';
+import {isUuidIdentity} from '../../../../common/lib/uuid';
 import {APIError} from '../../lib/errors';
 import {presentPackingDuplicateItems} from '../../lists/presentation';
 import {prepareActivityDuplicateSlots} from '../../activity/reading/presentation';
 import {projectEventDuplicateFields} from '../../event/reading/presentation';
+import {readPermissionEventConnectionSelection} from '../../event/reading/discovery';
 import * as packing from '../../database/services/PackingService';
 import * as drivers from '../../database/services/DriverService';
 import * as activity from '../../database/services/ActivityService';
@@ -21,7 +23,7 @@ import {permissionCreationContext} from '../management/creation';
 
 /** Read the source's finite copied surface on one ordinary permission snapshot, independent from later account-only creation. */
 export function readPermissionDuplicate<Type extends PermissionCreationResourceType>(type: Type, id: string,
-    session: SessionLike): Promise<PermissionDuplicateFor<Type>> {
+    session: PermissionResourceReadSession, destinationEventId?: unknown): Promise<PermissionDuplicateFor<Type>> {
     if (type !== 'packing' && type !== 'drivers' && type !== 'activity' && type !== 'event') throw new TypeError('Unsupported Duplicate source');
     return withPermissionResourceRead({resource: {resourceType: type, resourceId: id}, session}, async (manager, context) => {
         if (!permissionReadAllows(context, {capability: 'resource.duplicate', responsibility: 'use'})) {
@@ -45,7 +47,11 @@ export function readPermissionDuplicate<Type extends PermissionCreationResourceT
                 : await activity.getActivityPlanById(context.resource.resourceId, manager);
         if (!root) throw new APIError('Resource not found', {}, 404);
         const common = {title: root.title, ...projectPermissionDescription(context, root.description), eventId: null,
-            formContext: permissionCreationContext(type)};
+            formContext: permissionCreationContext(type),
+            ...(destinationEventId === undefined ? {} : {
+                selectedEvent: isUuidIdentity(destinationEventId)
+                    ? await readPermissionEventConnectionSelection(manager, context.recipient, destinationEventId) : null,
+            })};
 
         // Packing copies its ordered supported items; Drivers starts without
         // offers. Neither path queries assignments or source permission rows.

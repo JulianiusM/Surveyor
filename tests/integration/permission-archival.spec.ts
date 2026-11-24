@@ -9,7 +9,7 @@ import type {ArchiveReference, PermissionArchiveReference} from '../../src/types
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {randomUUID} from 'node:crypto';
-import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
@@ -172,17 +172,26 @@ describe('prepared normalized archival', () => {
         await getRootRepository(AppDataSource.manager, 'survey').save({id, owner: {id: owner.id}, title: 'Native Survey'});
         await grant({resourceType: 'survey', resourceId: id}, editor, [reading, managing]);
         const editorSession = {profile: editor, auth: {user: editor.user!}};
-        await expect(archiveEntity(reference, {}, editorSession)).rejects.toMatchObject({status: 403});
         const ownerSession = {profile: owner, auth: {user: owner.user!}};
-        const archived = await archiveEntity(reference, {}, ownerSession);
-        expect(archived).toMatchObject({directArchived: true, hasAutomaticSchedule: false});
-        expect((await state(reference)).autoArchivePaused).toBe(false);
+        const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+        try {
+            await expect(archiveEntity(reference, {}, editorSession)).rejects.toMatchObject({status: 403});
+            const archived = await archiveEntity(reference, {}, ownerSession);
+            expect(archived).toMatchObject({directArchived: true, hasAutomaticSchedule: false});
+            expect((await state(reference)).autoArchivePaused).toBe(false);
+            await expect(restoreEntity(reference, {}, editorSession)).rejects.toMatchObject({status: 403});
+            expect((await state(reference)).archivedAt).not.toBeNull();
 
-        // Restoration preserves the native pause presentation and never creates a schedule for Survey.
-        expect(await restoreEntity(reference, {}, ownerSession)).toMatchObject({
-            directArchived: false, hasAutomaticSchedule: false, autoArchivePaused: archived!.autoArchivePaused,
-        });
-        expect(await state(reference)).toMatchObject({archivedAt: null, autoArchivePaused: false});
-        expect(await getRootRepository(AppDataSource.manager, 'survey').findOneBy({id})).not.toBeNull();
+            // Restoration preserves the native pause presentation and never creates a schedule for Survey.
+            expect(await restoreEntity(reference, {}, ownerSession)).toMatchObject({
+                directArchived: false, hasAutomaticSchedule: false, autoArchivePaused: archived!.autoArchivePaused,
+            });
+            expect(await state(reference)).toMatchObject({archivedAt: null, autoArchivePaused: false});
+            expect(await getRootRepository(AppDataSource.manager, 'survey').findOneBy({id})).not.toBeNull();
+            expect(queries.mock.calls.some(([sql]) => /\bFOR UPDATE\b/iu.test(sql))).toBe(true);
+            expect(queries.mock.calls.some(([sql]) => /\b(?:entity_permissions|entity_admin_assignments)\b/iu.test(sql))).toBe(false);
+        } finally {
+            queries.mockRestore();
+        }
     }));
 });

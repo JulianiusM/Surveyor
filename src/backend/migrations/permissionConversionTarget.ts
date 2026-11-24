@@ -1,17 +1,23 @@
 /**
  * Compares the prepared legacy conversion plan against the real normalized predecessor schema.
- * This is read-only TypeORM migration preparation. Exact existing target contents can be
- * recognized without replacing them; unmapped target writes, keys and side effects refuse.
- * O1 has a separate write preparation entry. No target writer or registration occurs here.
+ * Exact existing target contents can be recognized without replacing them. Incompatible storage,
+ * unmapped target writes and unsafe side effects refuse. Complete writes reconcile their plan within
+ * a fresh transaction owned by this module.
  */
 
-import type {QueryResult, QueryRunner} from 'typeorm';
+import type {DataSource, QueryResult, QueryRunner} from 'typeorm';
 import type {PermissionConversionAcceptance, PermissionConversionPolicy, PermissionConversionPreflight,
     PermissionConversionRoot, PermissionConversionSource, PermissionConversionStoredAcceptance, PermissionConversionStoredPolicy
 } from '../../types/server/MigrationTypes';
 import {migrationIdentifier} from '../modules/database/utils/migrations/columns';
 import {getMigrationChecks, getMigrationTableEngines, migrationIndexMatches} from '../modules/database/utils/migrations/metadata';
-import {decodePermissionIdentifier, readStoredPermissionCanonical, storePermissionCanonical} from '../modules/database/utils/permissionPolicyEncoding';
+import {
+    decodePermissionIdentifier, encodePermissionIdentifier, readStoredPermissionCanonical, storePermissionCanonical,
+} from '../modules/database/utils/permissionPolicyEncoding';
+import {
+    frozenPermissionStorageSchema, inspectFrozenPermissionStorageTable, PERMISSION_STORAGE_TABLES,
+} from './1794787200000-CanonicalUuidPermissionStorage';
+import {hasExactConfirmationColumn} from './1794960000000-AddPermissionLinkConfirmation';
 import {legacyPermissionOrphanOwningTable, legacyPermissionTables, prepareLegacyPermissionConversion} from './permissionConversion';
 
 const tables = {
@@ -28,62 +34,46 @@ function refuseTarget(reason: string): never {
 
 /** Check actual predecessor storage at the named target tables without synchronizing or changing schema. */
 async function admitTargetSchema(runner: QueryRunner): Promise<void> {
-    const names = [...Object.values(tables), ...unconvertedTargets];
-    const engines = await getMigrationTableEngines(runner, names);
-    if (engines.length !== names.length || engines.some(row => row.engine?.toLowerCase() !== 'innodb')) {
+    const engines = await getMigrationTableEngines(runner, PERMISSION_STORAGE_TABLES);
+    if (engines.length !== PERMISSION_STORAGE_TABLES.length
+        || PERMISSION_STORAGE_TABLES.some(name => !engines.some(row => row.tableName === name && row.engine?.toLowerCase() === 'innodb'))) {
         refuseTarget('missing or incompatible table engine');
     }
-    const checks = await getMigrationChecks(runner, Object.values(tables), 'legacy permission conversion');
+    const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'legacy permission conversion');
+    const definitions = await frozenPermissionStorageSchema(runner, await runner.getTable('profiles'));
+    const writtenTables = new Set<string>(Object.values(tables));
 
     // Unknown triggers could write unrelated business state during a future conversion.
     const triggers: unknown[] = await runner.query(`SELECT 1 FROM information_schema.TRIGGERS
         WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE IN (?, ?, ?) LIMIT 1`, Object.values(tables));
     if (triggers.length) refuseTarget('unreviewed trigger on a permission table');
 
-    // Check the frozen key order and required payload storage at each target this plan could populate.
-    for (const [family, table] of Object.entries(tables)) {
-        const metadata = await runner.getTable(table);
+    // Apply the predecessor's exact owned-column and reference rules to the current schema even if its migration was recorded.
+    for (const definition of definitions) {
+        const metadata = await runner.getTable(definition.name);
         if (!metadata) refuseTarget('missing permission table');
-        const created = metadata.findColumnByName('created_at');
-        const updated = metadata.findColumnByName('updated_at');
-        if (created?.type !== 'timestamp' || updated?.type !== 'timestamp'
-            || created.precision !== 6 || updated.precision !== 6 || created.isNullable || updated.isNullable) {
-            refuseTarget('incompatible permission tracking columns');
+        await inspectFrozenPermissionStorageTable(runner, definition, checks, metadata);
+        if (!writtenTables.has(definition.name)) continue;
+
+        // Only the expected MariaDB policy JSON check is understood on a table this migration will populate.
+        if (checks.some(check => check.tableName === definition.name
+            && (definition.name === tables.acceptance || check.clause.replace(/[\s`]/gu, '').toLowerCase() !== 'json_valid(policy_json)'))) {
+            refuseTarget('unreviewed permission constraint');
+        }
+        const unplannedColumn = metadata.columns.some(column => !definition.findColumnByName(column.name)
+            && !column.isNullable && column.default == null && !column.asExpression);
+        if (unplannedColumn || metadata.foreignKeys.length !== definition.foreignKeys.length) {
+            refuseTarget('unreviewed permission write dependency');
         }
 
-        // MariaDB JSON uses a single built-in validity check; other checks need separate evidence.
-        const tableChecks = checks.filter(check => check.tableName === table);
-        const jsonChecks = tableChecks.filter(check => check.clause.replace(/[\s`]/gu, '').toLowerCase() === 'json_valid(policy_json)');
-        if (tableChecks.length !== jsonChecks.length) refuseTarget('unreviewed permission constraint');
-        if (family === 'acceptance') {
-            const capability = metadata.findColumnByName('capability');
-            const responsibility = metadata.findColumnByName('responsibility');
-            if (capability?.type !== 'varbinary' || capability.length !== '384' || capability.isNullable
-                || responsibility?.type !== 'varbinary' || responsibility.length !== '96' || responsibility.isNullable
-                || !await migrationIndexMatches(runner, table, 'PRIMARY', ['resource_type', 'resource_id', 'capability', 'responsibility'], true)) {
-                refuseTarget('incompatible relationship pair identity or encoding');
+        // Hydrated TypeORM metadata omits physical index direction and expression information.
+        if (!await migrationIndexMatches(runner, definition.name, 'PRIMARY', definition.primaryColumns.map(column => column.name), true)) {
+            refuseTarget('incompatible normalized permission primary key');
+        }
+        for (const index of definition.indices) {
+            if (!await migrationIndexMatches(runner, definition.name, index.name!, index.columnNames, index.isUnique)) {
+                refuseTarget('incompatible normalized permission subject key');
             }
-            continue;
-        }
-
-        const id = metadata.findColumnByName('id');
-        const json = metadata.findColumnByName('policy_json');
-        const allow = metadata.findColumnByName('policy_allow');
-        const deny = metadata.findColumnByName('policy_deny');
-        const layout = metadata.findColumnByName('policy_layout');
-        const validJsonStorage = json?.type === 'json' || json?.type === 'longtext' && jsonChecks.length === 1;
-        const subject = family === 'personal' ? 'profile_id' : 'audience';
-        if (!id?.isPrimary || !id.isGenerated || id.type !== 'int' || id.unsigned || !validJsonStorage || json?.isNullable
-            || allow?.type !== 'longblob' || allow.isNullable || deny?.type !== 'longblob' || deny.isNullable
-            || layout?.type !== 'varchar' || layout.length !== '64' || layout.isNullable
-            || !await migrationIndexMatches(runner, table, 'PRIMARY', ['id'], true)
-            || !await migrationIndexMatches(runner, table, 'uk_permission_' + family + '_subject', ['resource_type', 'resource_id', subject], true)) {
-            refuseTarget('incompatible normalized policy columns or identity');
-        }
-        if (family === 'personal' && !metadata.foreignKeys.some(key => key.columnNames.join() === 'profile_id'
-            && key.referencedTableName === 'profiles' && key.referencedColumnNames.join() === 'id'
-            && key.onDelete === 'CASCADE' && key.onUpdate === 'CASCADE')) {
-            refuseTarget('incompatible normalized named Profile lifetime');
         }
     }
 }
@@ -128,14 +118,18 @@ function pairKey(type: string, id: string, capability: string, responsibility: s
     return JSON.stringify([type, id, capability, responsibility]);
 }
 
+/** Preserve the exact typed root and the complete pair when comparing conversion plans. */
+function plannedAcceptanceKey({root, pair}: PermissionConversionAcceptance): string {
+    return pairKey(root.type, root.id, pair.capability, pair.responsibility);
+}
+
 /** Retain only the stored binary pairs that exactly match the approved relationship plan. */
 async function matchedAcceptances(runner: QueryRunner,
     expected: readonly PermissionConversionAcceptance[]): Promise<PermissionConversionAcceptance[]> {
     const actual: PermissionConversionStoredAcceptance[] = await runner.query(`SELECT resource_type AS resourceType,
         resource_id AS resourceId, capability, responsibility FROM permission_acceptances
         ORDER BY resource_type, resource_id, capability, responsibility`);
-    const pending = new Map(expected.map(entry => [pairKey(entry.root.type, entry.root.id,
-        entry.pair.capability, entry.pair.responsibility), entry]));
+    const pending = new Map(expected.map(entry => [plannedAcceptanceKey(entry), entry]));
     const matched: PermissionConversionAcceptance[] = [];
     for (const row of actual) {
         const key = pairKey(row.resourceType, row.resourceId, decodePermissionIdentifier(row.capability, 'capability'),
@@ -150,11 +144,12 @@ async function matchedAcceptances(runner: QueryRunner,
 
 /**
  * Inspect source and target on one held migration transaction without DDL or DML.
- * Missing and already exact rows are distinguished; target Groups or Links, extra
- * rows and any nonmatching values must survive unchanged for separate reconciliation.
- * Existing admitted data supplies the entire optional set, including an empty set.
+ * A pristine target receives the complete plan. A fully matching policy population
+ * preserves its current optional set, including an empty set. Partial populations
+ * cannot establish whether missing selections were deliberate and must survive unchanged.
  */
 export async function preflightLegacyPermissionConversion(runner: QueryRunner): Promise<PermissionConversionPreflight> {
+    if (!await hasExactConfirmationColumn(runner)) refuseTarget('missing Session Permission Link confirmation column');
     const plan = await prepareLegacyPermissionConversion(runner);
     await admitTargetSchema(runner);
 
@@ -170,7 +165,8 @@ export async function preflightLegacyPermissionConversion(runner: QueryRunner): 
     if (!matched.length && missing.length === plan.policies.length) {
         return {plan, missingPolicies: missing, missingAcceptances: plan.acceptances};
     }
-    return {plan: {...plan, acceptances: matched}, missingPolicies: missing, missingAcceptances: []};
+    if (missing.length) refuseTarget('incomplete normalized policy continuation');
+    return {plan: {...plan, acceptances: matched}, missingPolicies: [], missingAcceptances: []};
 }
 
 /** A failed write preparation leaves the held transaction to the migration caller. */
@@ -235,4 +231,76 @@ export async function prepareLegacyPermissionConversionForWrite(runner: QueryRun
     const result = await preflightLegacyPermissionConversion(runner);
     await removeVerifiedLegacyPermissionOrphans(runner, result.plan.orphanedSources);
     return result;
+}
+
+/**
+ * Insert one conversion family in bounded plain INSERT batches and require exact affected counts.
+ * The table, columns and row clause are static at each call, and all row values remain bound.
+ */
+async function insertConversionRows(runner: QueryRunner, table: string, columns: readonly string[],
+    rowClause: string, rows: readonly (readonly unknown[])[]): Promise<void> {
+    const batchSize = 100;
+    for (let start = 0; start < rows.length; start += batchSize) {
+        const batch = rows.slice(start, start + batchSize);
+
+        // An existing or concurrently authored row must fail, never get overwritten by a retry.
+        const inserted: QueryResult = await runner.query(`INSERT INTO ${migrationIdentifier(table)}
+            (${columns.map(migrationIdentifier).join(', ')}) VALUES ${batch.map(() => rowClause).join(', ')}`, batch.flat(), true);
+        if (inserted.affected !== batch.length) refuseTarget('conversion insert count differs from the plan');
+    }
+}
+
+/** Prepare bound policy columns with explicit original tracking, leaving initializer clocks to the database. */
+async function insertConversionPolicies(runner: QueryRunner, rows: readonly PermissionConversionPolicy[], personal: boolean): Promise<void> {
+    const table = personal ? tables.personal : tables.audience;
+    const subjectColumns = personal ? ['profile_id', 'created_by'] : ['audience'];
+    const columns = ['id', 'resource_type', 'resource_id', ...subjectColumns,
+        'created_at', 'updated_at', 'policy_json', 'policy_layout', 'policy_allow', 'policy_deny'];
+    const clause = `(?, ?, ?, ${personal ? '?, ?' : '?'}, COALESCE(?, CURRENT_TIMESTAMP(6)), COALESCE(?, CURRENT_TIMESTAMP(6)), ?, ?, ?, ?)`;
+
+    // Both policy families have their own numerical identities and scope.
+    const values = rows.map(row => [row.id, row.root.type, row.root.id,
+        ...(personal ? [row.profileId, row.createdBy] : [row.audience]),
+        row.createdAt, row.updatedAt, row.canonical, row.layout, row.allow, row.deny]);
+    await insertConversionRows(runner, table, columns, clause, values);
+}
+
+/**
+ * Apply and reconcile the selected conversion on one held DML transaction.
+ * The caller retains ownership of commit and rollback. The body checks the actual installed storage,
+ * then reconciles all target writes and retained source rows before the caller can commit.
+ */
+export async function writeLegacyPermissionConversion(runner: QueryRunner): Promise<void> {
+    const initial = await prepareLegacyPermissionConversionForWrite(runner);
+    await insertConversionPolicies(runner, initial.missingPolicies.filter(row => row.audience !== null), false);
+    await insertConversionPolicies(runner, initial.missingPolicies.filter(row => row.profileId !== null), true);
+    await insertConversionRows(runner, tables.acceptance, ['resource_type', 'resource_id', 'capability', 'responsibility'],
+        '(?, ?, ?, ?)', initial.missingAcceptances.map(({root, pair}) => [root.type, root.id,
+            encodePermissionIdentifier(pair.capability, 'capability'), encodePermissionIdentifier(pair.responsibility, 'responsibility')]));
+
+    // Check every complete target row, actual optional pair and surviving original before acknowledging success.
+    const final = await preflightLegacyPermissionConversion(runner);
+    const removed = new Set(initial.plan.orphanedSources);
+    const expectedOriginals = initial.plan.originals.filter(row => !removed.has(row));
+    const expectedAcceptances = new Set(initial.plan.acceptances.map(plannedAcceptanceKey));
+    if (final.missingPolicies.length || final.missingAcceptances.length || final.plan.orphanedSources.length
+        || final.plan.acceptances.length !== expectedAcceptances.size
+        || final.plan.acceptances.some(entry => !expectedAcceptances.has(plannedAcceptanceKey(entry)))
+        || JSON.stringify(final.plan.originals) !== JSON.stringify(expectedOriginals)) {
+        refuseTarget('conversion did not reconcile with the retained source and target plan');
+    }
+}
+
+/**
+ * Run the data conversion against an admitted, initialized datasource with writers stopped.
+ * The caller must establish release eligibility and apply any required schema work first. TypeORM's
+ * ordinary transaction owner commits only the reconciled data and rolls it back on refusal or failure.
+ * This entry uses the existing conversion plan and writes no migration records or completion markers.
+ */
+export async function runLegacyPermissionConversion(dataSource: DataSource): Promise<void> {
+    await dataSource.transaction(async manager => {
+        const runner = manager.queryRunner;
+        if (!runner?.isTransactionActive) refuseTarget('a fresh conversion transaction is required');
+        await writeLegacyPermissionConversion(runner);
+    });
 }

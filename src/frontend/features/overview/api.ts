@@ -8,6 +8,7 @@
 
 import type {
     ApiPathMap,
+    NormalizedPermissionOwnContributionQueryContract,
     OverviewCardContract,
     OverviewRegionContract,
     OverviewVisibilityInputContract,
@@ -18,6 +19,7 @@ import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes'
 import type {FrontendApi} from '../../app/transport/api';
 import type {LocationQuery} from 'vue-router';
 import {validateOverviewRegion} from '../../../../.generated/api/v1/browser/validateOverviewRegion.mjs';
+import {validateNormalizedPermissionOwnContributionPage} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionOwnContributionPage.mjs';
 import {
     validateOverviewVisibilityResult,
 } from '../../../../.generated/api/v1/browser/validateOverviewVisibilityResult.mjs';
@@ -46,7 +48,7 @@ export function overviewQueryParameters(values: LocationQuery, collection: Overv
     }
 
     return {collection, region, q: field('q'), type: field('type') as OverviewRegionContract['type'] | undefined,
-        page: field('page'), childPage: field('childPage'), eventId: field('event')};
+        page: field('page'), childPage: field('childPage'), eventId: field('event'), accessPage: field('accessPage')};
 }
 
 /**
@@ -62,6 +64,20 @@ export class OverviewApi {
      * construction creates no collection snapshot or personal visibility preference.
      */
     constructor(private readonly transport: FrontendApi) {}
+
+    /** Read only this visit's selected contribution page using its current controlled Profile. */
+    async contributions(query: NormalizedPermissionOwnContributionQueryContract, scope: FrontendRequestScope, signal: AbortSignal) {
+        const transport = this.transport;
+
+        function readPage() {
+            return transport.client.GET('/overview/contributions', {
+                params: {query, header: transport.headers(scope)}, signal, cache: 'no-store',
+            });
+        }
+
+        return (await transport.readJson('overview/contributions', scope, readPage, 'getOverviewContributions',
+            validateNormalizedPermissionOwnContributionPage, signal, undefined, true)).data;
+    }
 
     /**
      * Read one generated collection/region/filter query under the caller's actor and optional cancellation signal.

@@ -341,6 +341,7 @@ function applyEnvOverrides(target: Settings): void {
     const entries = Object.entries(keyMap) as SettingEnvironmentEntry[];
 
     for (const [csvKey, settingsKey] of entries) {
+
         // Prefer E2E_ prefixed variables when running in E2E mode
         let raw;
         if (process.env.NODE_ENV === 'e2e') {

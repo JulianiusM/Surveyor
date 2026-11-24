@@ -4,10 +4,11 @@ documentation-metadata
 audience: novice users; organizers; participants
 owner: dashboard feature maintainers
 status: current
-last-verified: 2026-10-12
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Reviewed pilot-language content at its fixed release-owned source; article bodies, declared anchors and image bytes preserved during promotion.
+verification-scope: current managed collections, separate Access entry, and delegated duplication; other overview guidance retained
 source-anchors: src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/UserService.ts; src/backend/controller/userController.ts; tests/integration/entity-overview.spec.ts; tests/unit/application-utilities.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/; src/common/locales/
+heading-anchors: 1:your-overview; 2:open-your-overview; 2:check-the-active-profile; 2:understand-the-two-collections; 2:find-an-item; 3:search; 3:filter-by-type; 2:read-and-open-a-card; 2:open-an-event-s-linked-entities; 2:find-archived-and-hidden-items; 2:hide-or-show-an-item-only-for-yourself; 2:archive-or-restore-for-everyone; 2:use-owner-actions; 2:create-a-new-item; 2:navigation-at-a-glance; 2:troubleshooting; 3:an-expected-item-is-missing; 3:an-overview-page-could-not-load; 3:duplicate-or-delete-is-missing; 3:both-collections-are-empty; 2:related-guides
 next-review: overview-or-navigation-visible-UI-change
 -->
 
@@ -40,9 +41,11 @@ Your overview contains two separate collections. Both can contain surveys, activ
 | Collection | What it contains |
 |---|---|
 | **Your participation** | Items in which the active profile participates. The action that creates participation depends on the feature, such as voting, registering, or accepting an assignment. |
-| **Administrable entities** | Items that the active profile owns or has been added to as an administrator. Available actions depend on the profile's permissions; an administrator does not automatically become the owner. |
+| **Administrable entities** | Items the active profile owns or has permission to manage. Each card shows the actions available to that profile. |
 
 The same item can appear in both collections when the active profile both participates in it and administers it.
+
+If you can manage permissions for an item whose page you cannot open, it can appear under **Administrable entities** with **Open Access settings**. Use that button to review its permissions directly from the overview.
 
 Events appear alongside independent surveys, plans, and lists in one card grid. When a linked plan or list belongs to the same collection and main or hidden section as its event, find it through the event's **Show linked entities** action. Each collection includes only your relevant linked items: registering for an event does not automatically add every attached plan or list to **Your participation**.
 
@@ -138,16 +141,16 @@ Events and standalone activity plans can also be archived automatically after th
 
 Archival preserves registrations, answers, assignments, invoice data, images, proofs, and existing permissions. It does not delete files or prevent normal authorized use. Invoice retention and deliberate deletion continue under their existing policies. Your personal visibility choices survive authoritative archive and restore actions.
 
-## Use owner actions
+## Duplicate or delete an item
 
 The **Administrable entities** collection can show these buttons on a card:
 
 - **Duplicate** opens a creation form based on the existing item. Review the copied values before creating the new item; the original is not changed.
 - **Delete** asks **Delete this item?** and then permanently removes the item when confirmed.
 
-These card buttons appear only when the active profile is the item owner. A profile that can administer an item but does not own it can still open the card, but does not receive **Duplicate** or **Delete** on the overview card. Additional administration controls depend on the feature and its access settings.
+On Event, Activity, Packing, and Drivers cards, **Duplicate** opens the form when your active profile has the required permission and a full account. On Activity plans, Packing lists, and Drivers lists, a guest with the permission sees a disabled button that explains the account requirement. A survey owner can open the form and needs a full account to save the copy. Only the owner can delete an item.
 
-The feature page's **Entity settings** → **Actions** also offers **Duplicate** when the active full-account profile has **Data Duplicate**, and **Delete permanently** for the owner. This can give a delegated profile access to duplication without showing an owner-only card button. The same dialog contains authorized exports where the feature supports them.
+On the feature page, **Entity settings** → **Actions** shows the actions currently available to you, including duplication, permanent deletion, and supported exports.
 
 A duplicate starts without the original's direct archival, automation pause, or personal visibility choices. When it is created under an archived event, it inherits that event's archival. Old dates on a new standalone plan or event can make it eligible for automatic archival.
 
@@ -197,7 +200,7 @@ Select **Retry** beside the error. If you are no longer signed in, sign in again
 
 ### Duplicate or Delete is missing
 
-Those buttons are shown on **Administrable entities** cards only when the active profile owns the item. Being an administrator without being the owner does not add the card buttons. Check the active profile, then open the item to see any feature-specific administration controls available to that profile.
+Check which profile is active. On Activity plans, Packing lists, and Drivers lists, a disabled **Duplicate** button means your current profile has permission and you need a full account. Only the owner can delete an item or duplicate a survey. Open the item or choose **Open Access settings** if offered.
 
 ### Both collections are empty
 

@@ -6,20 +6,17 @@
  */
 
 import type {
-    ActivityCreateContextContract,
-    ActivityDuplicateContract,
-    DriversCreateContextContract,
-    DriversDuplicateContract,
-    EntityCreationContextContract,
     EntryNoticeContract,
-    EventCreateContextContract,
-    EventDuplicateContract,
     EventPickerOptionContract,
     EventResourceEntryContract,
     GuestEntryContract,
     HelpPageDataContract,
     OverviewRegionContract,
-    PackingDuplicateContract,
+    NormalizedActivityDuplicateContract,
+    NormalizedDriversDuplicateContract,
+    NormalizedEventDuplicateContract,
+    NormalizedPackingDuplicateContract,
+    NormalizedPermissionCreationContextContract,
     PageEntryOutcomeContract,
     PasswordResetCheckContract,
     ProblemContract,
@@ -124,30 +121,30 @@ export interface FrontendBootstrap {
     packingError?: PackingPageError;
 
     /** Only admitted creation/duplication forms receive these public form definitions and copied values. */
-    packingCreateContext?: EntityCreationContextContract;
+    packingCreateContext?: NormalizedPermissionCreationContextContract;
 
     /** An initial event query is resolved by the shared selection owner before drafting. */
     packingSelectedEvent?: EventPickerOptionContract | null;
-    packingDuplicate?: PackingDuplicateContract;
+    packingDuplicate?: NormalizedPackingDuplicateContract;
 
     /** Drivers shares guest admission and form definitions; copied lists contain no rides. */
-    driversCreateContext?: DriversCreateContextContract;
+    driversCreateContext?: NormalizedPermissionCreationContextContract;
     driversSelectedEvent?: EventPickerOptionContract | null;
-    driversDuplicate?: DriversDuplicateContract;
+    driversDuplicate?: NormalizedDriversDuplicateContract;
 
     /** Standalone Survey forms copy recurring choices without ballots or image bytes. */
     surveyCreateContext?: SurveyCreateContextContract;
     surveyDuplicate?: SurveyDuplicateContract;
 
     /** Activity duplication copies dated slots without assignments or review history. */
-    activityCreateContext?: ActivityCreateContextContract;
+    activityCreateContext?: NormalizedPermissionCreationContextContract;
     activitySelectedEvent?: EventPickerOptionContract | null;
-    activityDuplicate?: ActivityDuplicateContract;
+    activityDuplicate?: NormalizedActivityDuplicateContract;
 
     /** Event document admission never carries the complete invoice aggregate. */
     eventEntry?: EventResourceEntryContract;
-    eventCreateContext?: EventCreateContextContract;
-    eventDuplicate?: EventDuplicateContract;
+    eventCreateContext?: NormalizedPermissionCreationContextContract;
+    eventDuplicate?: NormalizedEventDuplicateContract;
     personalLink?: string;
 
     /** Controller-projected regions hydrate under their ordinary identity-scoped query keys. */

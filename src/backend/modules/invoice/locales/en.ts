@@ -400,7 +400,6 @@ export const englishInvoiceCatalog = {
     theSettlementChangedReloadBeforeSendingEmails: "The settlement changed. Reload before sending emails.",
     logInToViewInvoiceProofs: "Log in to view invoice proofs",
     invoiceProofNotFound: "Invoice proof not found",
-    youDoNotHavePermissionToViewThisProof: "You do not have permission to view this proof",
     invalidProofPath: "Invalid proof path",
     proofFileNotFound: "Proof file not found",
     logInToChangeAnInvoice: "Log in to change an invoice",

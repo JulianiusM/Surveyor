@@ -1,14 +1,14 @@
 /**
- * Prepares the Activity nonpersonal workload editor on the existing guarded Activity action path.
- * The editor exposes saved role and stay requirements only to current workload managers. Saves compare
- * the complete editable values and reuse the existing role/duration checks and persistence transaction.
- * Oversized plans keep bounded read-only pages. Personal overrides and raw calculation data stay private.
+ * Qualifies the native linked Activity requirements workspace and prepares the separate nonpersonal workload editor.
+ * The linked workspace requires actual Activity and Event roster access. The nonpersonal editor only exposes
+ * saved role and stay requirements and uses compared writes on the existing guarded Activity transaction.
  */
 
 import type {EntityManager} from 'typeorm';
 import type {ActivityNonpersonalRequirementInput, ActivityNonpersonalRequirementSection, ActivityNonpersonalRequirementUpdate,
     ActivityPermissionRequirementsBaseline, PermissionActivityContext} from '../../../../types/server/ActivityTypes';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {PermissionEventInformationSource, PermissionReadContext} from '../../../../types/server/PermissionTypes';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 
 import {uuidKey} from '../../../../common/lib/uuid';
@@ -17,7 +17,8 @@ import {ApiProblem} from '../../api/errors';
 import {comparisonToken, requireComparisonToken} from '../../api/transport';
 import {getRequirementConfiguration, getRequirementPage} from '../../database/services/ActivityRequirementService';
 import {getAllRoles} from '../../database/services/ActivityService';
-import {permissionOperationAllowed} from '../../permissions/reading/reading';
+import {loadPermissionEventInformationSource} from '../../event/reading/reading';
+import {permissionOperationAllowed, permissionReadAllows} from '../../permissions/reading/reading';
 import settings from '../../settings';
 import {applyActivityNonpersonalRequirements, isActivityOversized, requireActivityRequirementWork} from '../participation/requirements';
 import {withPermissionActivityAction} from './authority';
@@ -25,6 +26,27 @@ import {withPermissionActivityAction} from './authority';
 const editableFields: readonly (keyof ActivityNonpersonalRequirementInput)[] = [
     'assignmentMode', 'generalRequiredShifts', 'roundingMode', 'roleRequirements', 'stayRequirements',
 ];
+
+/** Qualify the local action and roster independently before loading the linked Event's information. */
+function mayReadActivityRequirementWorkspaceLocal(context: PermissionReadContext): boolean {
+    return permissionOperationAllowed(context, 'activity.requirements.manage')
+        && permissionReadAllows(context, {capability: 'participants.read', responsibility: 'use'});
+}
+
+/** Admit the native workspace only when the already-resolved parent supplies both protected information families. */
+export function mayReadActivityRequirementWorkspace(context: PermissionReadContext,
+    eventAccess: PermissionEventInformationSource['access'] | null): boolean {
+    return eventAccess?.participants === true && eventAccess.attendance && mayReadActivityRequirementWorkspaceLocal(context);
+}
+
+/** Require the native workspace on the editor's held Activity and return only current Event override targets. */
+export async function requireActivityRequirementsWorkspace(manager: EntityManager,
+    {plan, read}: PermissionActivityContext): Promise<ReadonlySet<string>> {
+    if (!plan.eventId || !mayReadActivityRequirementWorkspaceLocal(read)) throw new ApiProblem('FORBIDDEN');
+    const source = await loadPermissionEventInformationSource(manager, plan.eventId, read.recipient);
+    if (!mayReadActivityRequirementWorkspace(read, source.access)) throw new ApiProblem('FORBIDDEN');
+    return new Set(source.registrations.map(registration => uuidKey(registration.profileId)));
+}
 
 /** Capture the complete permitted input, validating shared row formats before converting role IDs for the writer. */
 function captureRequirements(input: ActivityNonpersonalRequirementInput): ActivityNonpersonalRequirementUpdate {

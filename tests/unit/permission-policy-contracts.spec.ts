@@ -14,9 +14,9 @@ import type {PermissionCapabilityId, PermissionPair, PermissionPolicyTarget, Per
 
 import {describe, expect, it} from 'vitest';
 import {
-    createPermissionCatalogue, getEventPermissionOperationPairs, getPermissionCapabilities, getPermissionCapability, getPermissionOperation,
+    createPermissionCatalogue, getPermissionCapabilities, getPermissionCapability, getPermissionOperation,
     getPermissionPairs, isPermissionCapabilityApplicable, isPermissionPairApplicable, PERMISSION_CAPABILITIES,
-    PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS, getPermissionManagementResponsibility, readStoredPermissionPairs,
+    PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS, getPermissionManagementResponsibility, isPermissionVisibleInEditor,
 } from '../../src/backend/modules/permissions/catalogue/catalogue';
 import {
     PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES,
@@ -275,12 +275,18 @@ describe('finite permission catalogue contracts', () => {
      * Compare the independent historical subset against current allocation history without freezing catalogue
      * size.
      */
-    it('retains every historical pair identity while allowing any number of appended declarations', () => {
+    it('retains historical pair identities except the explicitly removed provisional Event allocations', () => {
 
         // This fixture freezes earlier meanings, never the current catalogue's size
         // or vocabulary. New capabilities/roles do not require updating this test.
         for (const pair of historicalPairIdentities.pairs) {
-            expect(PERMISSION_CATALOGUE.allocation(pair.capability, pair.responsibility)?.id).toBe(pair.id);
+            const allocation = PERMISSION_CATALOGUE.allocation(pair.capability, pair.responsibility);
+            if (pair.id >= 156 && pair.id <= 179) {
+                expect(allocation).toBeUndefined();
+                expect(PERMISSION_CATALOGUE.allocatedPairs.some(entry => entry.id === pair.id)).toBe(false);
+            } else {
+                expect(allocation?.id).toBe(pair.id);
+            }
         }
     });
 
@@ -301,16 +307,15 @@ describe('finite permission catalogue contracts', () => {
     it('allocates v054 Event declarations without remapping retired provisional cells', () => {
         const retired = ['event.location.edit', 'event.dates.edit', 'event.capacity.edit',
             'event.registration.use', 'event.registration.manage', 'event.admin.access'];
-        for (const [index, capability] of retired.entries()) {
-            for (const [offset, responsibility] of (['use', 'share', 'appoint', 'pass'] as const).entries()) {
-                expect(PERMISSION_CATALOGUE.allocation(capability, responsibility)).toMatchObject({id: 156 + index * 4 + offset, retired: true});
-                expect(PERMISSION_CATALOGUE.pair(capability, responsibility)).toBeUndefined();
+        for (const capability of retired) {
+            for (const responsibility of ['use', 'share', 'appoint', 'pass'] as const) {
+                expect(PERMISSION_CATALOGUE.allocation(capability, responsibility)).toBeUndefined();
             }
         }
-        expect(readStoredPermissionPairs('event', retired.map(capability => ({capability, responsibility: 'use'})))).toEqual([]);
-        expect(new Set(getEventPermissionOperationPairs().map(pair => pair.capability))).toEqual(new Set(eventCapabilities));
-        expect(getEventPermissionOperationPairs()).toHaveLength(84);
         expect(PERMISSION_CATALOGUE.pair('event.configure', 'use')?.id).toBe(184);
+        expect(PERMISSION_CATALOGUE.pair('event.overbooking.allow', 'use')?.id).toBe(188);
+        expect(getPermissionPairs('event')).toContainEqual({capability: 'event.overbooking.allow', responsibility: 'use'});
+        expect(getPermissionOperation('event', 'event.overbooking.allow')).toBeNull();
         expect(PERMISSION_CATALOGUE.pair('event.participation.endCollectively', 'pass')?.id).toBe(199);
     });
 
@@ -334,6 +339,27 @@ describe('finite permission catalogue contracts', () => {
             expect(isPermissionCapabilityApplicable(resourceType, capability)).toBe(true);
             expect(getPermissionCapability(capability)).toBeDefined();
         }
+    });
+
+    it('preserves Event and owning feature permissions while omitting unused shared editor choices', () => {
+        for (const [resourceType, capability] of [
+            ['packing', 'resource.export'], ['drivers', 'resource.export'], ['activity', 'self.contribute'],
+        ] as const) {
+            expect(isPermissionVisibleInEditor(resourceType, capability)).toBe(false);
+            expect(getPermissionPairs(resourceType)).toContainEqual({capability, responsibility: 'use'});
+        }
+        for (const resourceType of Object.values(ENTITIES)) {
+            for (const capability of getPermissionCapabilities(resourceType)) {
+                if (resourceType === 'event' || getPermissionCapability(capability).owner === resourceType) {
+                    expect(isPermissionVisibleInEditor(resourceType, capability)).toBe(true);
+                }
+            }
+        }
+
+        expect(isPermissionVisibleInEditor('activity', 'resource.export')).toBe(true);
+        expect(isPermissionVisibleInEditor('packing', 'description.read')).toBe(true);
+        expect(isPermissionVisibleInEditor('drivers', 'self.contribute')).toBe(true);
+        expect(isPermissionVisibleInEditor('packing', 'drivers.items.order')).toBe(false);
     });
 
     /** Contrast valid common Event policy identities with missing Event and foreign-feature operation bindings. */
@@ -541,12 +567,13 @@ describe('approved local creation defaults', () => {
     });
 
     /** Check every Event declaration and responsibility against the selected registration starter. */
-    it('starts Event with exactly four audience Use Allows and all other declared cells Inherit', () => {
+    it('starts Event with four audience Use Allows and exposes unselected catalogue pairs', () => {
         const result = createPermissionCreationDefaults('event');
         const expectedPairs = eventCapabilities.flatMap(capability =>
             (['use', 'share', 'appoint', 'pass'] as const).map(responsibility => pairKey({capability, responsibility})));
-        expect(result.completeness).toBe('complete');
-        expect(result.unresolved).toEqual([]);
+        expect(result.completeness).toBe('partial');
+        expect(result.unresolved).toEqual(getPermissionPairs('event').filter(pair => !expectedPairs.includes(pairKey(pair))));
+        expect(result.unresolved).toContainEqual({capability: 'items.own.manage', responsibility: 'use'});
         expect(result.policies.map(policy => policy.target)).toEqual(PERMISSION_AUDIENCES.map(audience => ({kind: 'audience', audience})));
         for (const policy of result.policies) {
             if (policy.target.kind !== 'audience') throw new Error('An Event creation initializer must select an audience.');

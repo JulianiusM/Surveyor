@@ -7,31 +7,28 @@
  */
 
 import type {
-    ActivityCreateContextContract,
-    ActivityCreateInputContract,
     ActivityCreatedContract,
-    ActivityDuplicateContract,
     ActivityViewContract,
     ApiOperationMap,
-    DriversCreateContextContract,
-    DriversCreateInputContract,
     DriversCreatedContract,
-    DriversDuplicateContract,
     DriversListViewContract,
-    EntityCreationContextContract,
     EntityCreationEntryContract,
     EntityResourceEntryContract,
     EntityCreationResultContract,
-    EventCreateContextContract,
-    EventCreateInputContract,
     EventCreatedContract,
-    EventDuplicateContract,
     EventPickerOptionsContract,
     EventViewContract,
     GuestEntryContract,
     MutationResultContract,
-    PackingCreateInputContract,
-    PackingDuplicateContract,
+    NormalizedActivityCreateInputContract,
+    NormalizedActivityDuplicateContract,
+    NormalizedDriversCreateInputContract,
+    NormalizedDriversDuplicateContract,
+    NormalizedEventCreateInputContract,
+    NormalizedEventDuplicateContract,
+    NormalizedPackingCreateInputContract,
+    NormalizedPackingDuplicateContract,
+    NormalizedPermissionCreationContextContract,
     PackingListViewContract,
     SurveyCreateContextContract,
     SurveyCreateInputContract,
@@ -46,8 +43,16 @@ import type {Request, Response} from 'express';
 import type {EntityBase, EntityViewAdmission} from './UserTypes';
 import type {EntityManager} from 'typeorm';
 import type {PermissionResourceReadSession, SessionLike} from './PermissionTypes';
-import type {EventLinkOption} from './EventTypes';
 import type {FrontendBootstrap} from '../shared/FrontendTypes';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
+import type {ApiActor} from './ApiServerTypes';
+
+/** Read the matched document's own resource view with the original stored Session admission. */
+export type GuestFlowDocumentEntryReader = (id: string, view: EntityRouteView, actor: ApiActor,
+    admission: ApiSessionAdmissionEvidence, registrationToken?: string) => Promise<GuestFlowResourceEntry>;
+
+/** Read the existing administrator document when this host offers a distinct organizer entry. */
+export type GuestFlowOrganizerEntryReader = (id: string, actor: PermissionResourceReadSession) => Promise<GuestFlowResourceEntry>;
 
 /**
  * Select the already decoded multipart data member for the configured resource kind.
@@ -88,17 +93,17 @@ export interface GuestFlowResponse<Result> {
  */
 export interface GuestFlowSchemas {
     packing: {
-        context: EntityCreationContextContract;
-        input: PackingCreateInputContract;
+        context: NormalizedPermissionCreationContextContract;
+        input: NormalizedPackingCreateInputContract;
         created: EntityCreationResultContract;
-        duplicate: PackingDuplicateContract;
+        duplicate: NormalizedPackingDuplicateContract;
         detail: PackingListViewContract;
     };
     drivers: {
-        context: DriversCreateContextContract;
-        input: DriversCreateInputContract;
+        context: NormalizedPermissionCreationContextContract;
+        input: NormalizedDriversCreateInputContract;
         created: DriversCreatedContract;
-        duplicate: DriversDuplicateContract;
+        duplicate: NormalizedDriversDuplicateContract;
         detail: DriversListViewContract;
     };
     survey: {
@@ -109,17 +114,17 @@ export interface GuestFlowSchemas {
         detail: SurveyViewContract;
     };
     activity: {
-        context: ActivityCreateContextContract;
-        input: ActivityCreateInputContract;
+        context: NormalizedPermissionCreationContextContract;
+        input: NormalizedActivityCreateInputContract;
         created: ActivityCreatedContract;
-        duplicate: ActivityDuplicateContract;
+        duplicate: NormalizedActivityDuplicateContract;
         detail: ActivityViewContract;
     };
     event: {
-        context: EventCreateContextContract;
-        input: EventCreateInputContract;
+        context: NormalizedPermissionCreationContextContract;
+        input: NormalizedEventCreateInputContract;
         created: EventCreatedContract;
-        duplicate: EventDuplicateContract;
+        duplicate: NormalizedEventDuplicateContract;
         detail: EventViewContract;
     };
 }
@@ -141,9 +146,8 @@ export interface GuestFlowCreateEntry<Context> extends Omit<EntityCreationEntryC
 }
 
 /**
- * Carry the existing feature controller's precommit receipt preparation and upload-retention notifications into common creation transport.
- * The configured feature decides which notification it uses and at which established persistence boundary.
- * These callbacks transfer delivery/file cleanup ownership without implementing a second transaction or inferring rollback from a rejected response.
+ * Carry the feature controller's precommit receipt preparation into common creation transport.
+ * The callback creates no second transaction and sends no response by itself.
  */
 export interface GuestFlowCreationLifecycle<Type extends EntityType> {
 
@@ -154,12 +158,6 @@ export interface GuestFlowCreationLifecycle<Type extends EntityType> {
      */
     prepare(result: GuestFlowSchemas[Type]['created']): void;
 
-    /**
-     * Notify shared transport that this feature's existing persistence boundary now owns the uploaded image.
-     * The notification prevents generic temporary-upload cleanup from deleting committed or uncertain owned bytes.
-     * It performs no filesystem mutation, commit, response send or speculative compensation.
-     */
-    retainImage(): void;
 }
 
 /**
@@ -218,7 +216,7 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
      * The generated Context remains feature-specific and may be empty where the actual feature has no additional definitions.
      * This read creates no resource and supplies no creation authority on its own.
      */
-    formContext(): GuestFlowSchemas[Type]['context'];
+    formContext?(): GuestFlowSchemas[Type]['context'];
 
     /**
      * Optionally return initial form context after this feature's actual account/creation admission for actor.
@@ -226,6 +224,10 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
      * Its omission means no such configured route, not a fallback context or relaxed creation requirement.
      */
     readCreateContext?(actor: SessionLike): GuestFlowSchemas[Type]['context'];
+
+    /** Bind prebirth reads to the command's original Session evidence when the host uses normalized policies. */
+    readPreparedCreateEntry?(admission: ApiSessionAdmissionEvidence, returnTo?: unknown,
+        eventId?: unknown): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>>;
 
     /**
      * Enforce this feature's existing creation prerequisite for the captured actor before multipart upload allocation.
@@ -235,18 +237,11 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
     requireCreation(actor: SessionLike): void;
 
     /**
-     * Optionally resolve input to one currently permitted initial Event choice for actor, or null when no admissible choice is available.
-     * Creation entry invokes this only after account entry is rendered and preserves optional requested-context semantics.
-     * This hook reads a form seed and never attaches a new resource or consumes Event registration context.
-     */
-    selectEvent?(input: unknown, actor: SessionLike): Promise<EventLinkOption | null>;
-
-    /**
      * Optionally read the feature's real admitted Event discovery result for unknown query input and captured actor.
      * The feature's existing picker owner validates filters, selection, cursor and disclosed labels before transport sends its generated envelope.
      * The hook creates no association or general Event-page authority from a visible choice.
      */
-    searchEvents?(query: unknown, actor: SessionLike): Promise<EventPickerOptionsContract>;
+    searchEvents?(query: unknown, actor: SessionLike, admission: ApiSessionAdmissionEvidence): Promise<EventPickerOptionsContract>;
 
     /**
      * Execute this feature's existing creation operation once with generated input, optional received image and captured actor.
@@ -254,9 +249,9 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
      * The factory preserves configured ownership/commit ordering and does not infer rollback, delete a created root or replay uncertain work.
      */
     create(input: GuestFlowSchemas[Type]['input'], file: Express.Multer.File | undefined, actor: SessionLike,
-        lifecycle: GuestFlowCreationLifecycle<Type>): Promise<GuestFlowSchemas[Type]['created']>;
+        lifecycle: GuestFlowCreationLifecycle<Type>, admission: ApiSessionAdmissionEvidence): Promise<GuestFlowSchemas[Type]['created']>;
     creation: {
-        imageOwnership: 'success' | 'controller-entry' | 'controller-notification';
+        imageOwnership: 'success' | 'controller-entry';
         receipt: 'after-success' | 'controller';
         location: boolean;
     };
@@ -266,7 +261,7 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
      * Duplication keeps its independent grant and public form projection rather than borrowing detail or account-only creation admission.
      * Return only the generated copy surface; this read creates no resource, image or relationship.
      */
-    duplicate(id: string, actor: SessionLike, eventId?: unknown): Promise<GuestFlowSchemas[Type]['duplicate']>;
+    duplicate(id: string, actor: ApiActor, eventId: unknown, admission: ApiSessionAdmissionEvidence): Promise<GuestFlowSchemas[Type]['duplicate']>;
 
     /**
      * Read this resource's actual protected feature projection for id, actor, optional detail/admin intent and query.
@@ -350,7 +345,8 @@ export interface GuestFlow<Type extends EntityType, Root extends EntityBase> {
      * Return the actual page outcome, feature context only for render and optional selectedEvent only under configured requested-context semantics.
      * No resource, identity or Event relationship is created, and rejected Event choices disclose no protected label.
      */
-    readCreateEntry(actor: SessionLike, returnTo?: unknown, eventId?: unknown): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>>;
+    readCreateEntry(actor: SessionLike, returnTo?: unknown, eventId?: unknown,
+        admission?: ApiSessionAdmissionEvidence): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>>;
 
     /**
      * Read existence and the requested detail/admin/guest entry branch for id and captured actor under the configured Root lifetime.

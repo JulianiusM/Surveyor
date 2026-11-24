@@ -46,6 +46,7 @@ export type SurveyBallotProps = {
     combinations: SurveyCombinationContract[];
     answers: Record<string, string>;
     profileName: string;
+    canSubmit: boolean;
     disabled: boolean;
     action: FrontendActionState;
 };

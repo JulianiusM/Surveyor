@@ -3,7 +3,7 @@
 # Feature files retain their actual request/response ownership; this root supplies one version, session security
 # declaration and exported contract inventory without importing private implementation types or defining business authority.
 openapi: 3.1.1
-x-surveyor-api-compatibility: v1-2026-10-20-decimal-contracts
+x-surveyor-api-compatibility: v1-2026-11-24-event-deadline-link-tokens
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: Surveyor API
@@ -17,8 +17,26 @@ servers:
 security:
   - sessionCookie: []
 paths:
+  /access/creation-profiles/{resourceType}:
+    $ref: ./access.yaml#/paths/~1access~1creation-profiles~1{resourceType}
   /access/{resourceType}/{resourceId}:
     $ref: ./access.yaml#/paths/~1access~1{resourceType}~1{resourceId}
+  /access/{resourceType}/{resourceId}/association:
+    $ref: ./access.yaml#/paths/~1access~1{resourceType}~1{resourceId}~1association
+  /access/{resourceType}/{resourceId}/inheritance:
+    $ref: ./access.yaml#/paths/~1access~1{resourceType}~1{resourceId}~1inheritance
+  /access/events/{eventId}/connections/{resourceType}/{resourceId}:
+    $ref: ./access.yaml#/paths/~1access~1events~1{eventId}~1connections~1{resourceType}~1{resourceId}
+  /access/contribution-remedies:
+    $ref: ./access.yaml#/paths/~1access~1contribution-remedies
+  /access/{resourceType}/{resourceId}/links:
+    $ref: ./permission-links.yaml#/paths/management
+  /access/{resourceType}/{resourceId}/links/{linkId}:
+    $ref: ./permission-links.yaml#/paths/selected
+  /access/{resourceType}/{resourceId}/links/{linkId}/copy:
+    $ref: ./permission-links.yaml#/paths/copy
+  /permission-links/claim:
+    $ref: ./permission-links.yaml#/paths/claim
   /events/{eventId}/finance/pools/{poolId}/preview:
     $ref: ./finance.yaml#/paths/~1events~1{eventId}~1finance~1pools~1{poolId}~1preview
   /events/{eventId}/finance/pools/{poolId}/close:
@@ -109,18 +127,6 @@ paths:
     $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1metadata
   /activity-plans/{planId}/settings:
     $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1settings
-  /activity-plans/{planId}/event:
-    $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1event
-  /activity-plans/{planId}/default-permissions:
-    $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1default-permissions
-  /activity-plans/{planId}/admins:
-    $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1admins
-  /activity-plans/{planId}/admins/{profileId}/edit-baseline:
-    $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1admins~1{profileId}~1edit-baseline
-  /activity-plans/{planId}/admins/{profileId}:
-    $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1admins~1{profileId}
-  /activity-plans/{planId}/profiles:
-    $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1profiles
   /activity-plans/{planId}/header/edit-baseline:
     $ref: ./activity.yaml#/paths/~1activity-plans~1{planId}~1header~1edit-baseline
   /activity-plans/{planId}/header:
@@ -211,18 +217,6 @@ paths:
     $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1item-order
   /drivers-lists/{listId}/assignments/{assignmentId}:
     $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1assignments~1{assignmentId}
-  /drivers-lists/{listId}/event:
-    $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1event
-  /drivers-lists/{listId}/default-permissions:
-    $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1default-permissions
-  /drivers-lists/{listId}/admins:
-    $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1admins
-  /drivers-lists/{listId}/admins/{profileId}/edit-baseline:
-    $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1admins~1{profileId}~1edit-baseline
-  /drivers-lists/{listId}/admins/{profileId}:
-    $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1admins~1{profileId}
-  /drivers-lists/{listId}/profiles:
-    $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1profiles
   /drivers-lists/{listId}/header/edit-baseline:
     $ref: ./drivers.yaml#/paths/~1drivers-lists~1{listId}~1header~1edit-baseline
   /drivers-lists/{listId}/header:
@@ -251,6 +245,8 @@ paths:
     $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1entry
   /overview:
     $ref: ./overview.yaml#/paths/overview
+  /overview/contributions:
+    $ref: ./overview.yaml#/paths/contributions
   /overview/{entityType}/{entityId}/visibility:
     $ref: ./overview.yaml#/paths/visibility
   /auth/login:
@@ -317,18 +313,6 @@ paths:
     $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1item-order
   /packing-lists/{listId}/assignments/{assignmentId}:
     $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1assignments~1{assignmentId}
-  /packing-lists/{listId}/event:
-    $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1event
-  /packing-lists/{listId}/default-permissions:
-    $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1default-permissions
-  /packing-lists/{listId}/admins:
-    $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1admins
-  /packing-lists/{listId}/admins/{profileId}/edit-baseline:
-    $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1admins~1{profileId}~1edit-baseline
-  /packing-lists/{listId}/admins/{profileId}:
-    $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1admins~1{profileId}
-  /packing-lists/{listId}/profiles:
-    $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1profiles
   /packing-lists/{listId}/header/edit-baseline:
     $ref: ./packing.yaml#/paths/~1packing-lists~1{listId}~1header~1edit-baseline
   /packing-lists/{listId}/header:
@@ -351,32 +335,20 @@ paths:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1metadata
   /events/{eventId}/settings:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1settings
-  /events/{eventId}/registration:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1registration
   /events/{eventId}/registration/review:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1registration~1review
   /events/{eventId}/participants:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1participants
-  /events/{eventId}/registrations/{registrationId}:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1registrations~1{registrationId}
   /events/{eventId}/registrations/{registrationId}/dates:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1registrations~1{registrationId}~1dates
+  /events/{eventId}/registrations/{registrationId}/contributions:
+    $ref: ./events.yaml#/paths/~1events~1{eventId}~1registrations~1{registrationId}~1contributions
   /events/{eventId}/links:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1links
   /events/{eventId}/links/{linkId}:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1links~1{linkId}
   /events/{eventId}/things-to-do:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1things-to-do
-  /events/{eventId}/default-permissions:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1default-permissions
-  /events/{eventId}/admins/{profileId}/edit-baseline:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1admins~1{profileId}~1edit-baseline
-  /events/{eventId}/admins:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1admins
-  /events/{eventId}/admins/{profileId}:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1admins~1{profileId}
-  /events/{eventId}/profiles:
-    $ref: ./events.yaml#/paths/~1events~1{eventId}~1profiles
   /events/{eventId}/header/edit-baseline:
     $ref: ./events.yaml#/paths/~1events~1{eventId}~1header~1edit-baseline
   /events/{eventId}/header:
@@ -414,8 +386,6 @@ components:
       $ref: ./common.yaml#/parameters/ItemId
     IfMatch:
       $ref: ./common.yaml#/parameters/IfMatch
-    EventIfMatch:
-      $ref: ./common.yaml#/parameters/EventIfMatch
     IfNoneMatch:
       $ref: ./common.yaml#/parameters/IfNoneMatch
     HelpDocument:
@@ -472,10 +442,6 @@ components:
       $ref: ./common.yaml#/schemas/ListOrderBaseline
     ListItemOrderInput:
       $ref: ./common.yaml#/schemas/ListItemOrderInput
-    EntityEventChangeInput:
-      $ref: ./common.yaml#/schemas/EntityEventChangeInput
-    EntityEventChangeResult:
-      $ref: ./common.yaml#/schemas/EntityEventChangeResult
     EntityAdministratorProfileOption:
       $ref: ./common.yaml#/schemas/EntityAdministratorProfileOption
     EntityAdministratorProfileOptions:
@@ -630,20 +596,10 @@ components:
       $ref: ./activity.yaml#/schemas/ActivityRoleAssignmentsInput
     ActivityEventOptions:
       $ref: ./activity.yaml#/schemas/ActivityEventOptions
-    ActivityEventChange:
-      $ref: ./activity.yaml#/schemas/ActivityEventChange
-    ActivityEventChanged:
-      $ref: ./activity.yaml#/schemas/ActivityEventChanged
     ActivityDefaultsBaseline:
       $ref: ./activity.yaml#/schemas/ActivityDefaultsBaseline
     ActivityAdminBaseline:
       $ref: ./activity.yaml#/schemas/ActivityAdminBaseline
-    ActivityAdminInput:
-      $ref: ./activity.yaml#/schemas/ActivityAdminInput
-    ActivityAdminPatch:
-      $ref: ./activity.yaml#/schemas/ActivityAdminPatch
-    ActivityProfileOptions:
-      $ref: ./activity.yaml#/schemas/ActivityProfileOptions
     ActivityHeaderBaseline:
       $ref: ./activity.yaml#/schemas/ActivityHeaderBaseline
     SurveyCreateContext:
@@ -724,14 +680,6 @@ components:
       $ref: ./drivers.yaml#/schemas/DriversOrderEditBaseline
     DriversItemOrder:
       $ref: ./drivers.yaml#/schemas/DriversItemOrder
-    DriversEventChange:
-      $ref: ./drivers.yaml#/schemas/DriversEventChange
-    DriversEventChanged:
-      $ref: ./common.yaml#/schemas/EntityEventChangeResult
-    DriversProfileOption:
-      $ref: ./drivers.yaml#/schemas/DriversProfileOption
-    DriversProfileOptions:
-      $ref: ./drivers.yaml#/schemas/DriversProfileOptions
     DriversAdmin:
       $ref: ./drivers.yaml#/schemas/DriversAdmin
     DriversAdminInput:
@@ -792,6 +740,8 @@ components:
       $ref: ./events.yaml#/schemas/EventRegistration
     EventRegistrationInput:
       $ref: ./events.yaml#/schemas/EventRegistrationInput
+    EventDeadlineReturnToken:
+      $ref: ./events.yaml#/schemas/EventDeadlineReturnToken
     EventRegistrationDates:
       $ref: ./events.yaml#/schemas/EventRegistrationDates
     EventRegistrationDateBaseline:
@@ -876,6 +826,8 @@ components:
       $ref: ./profiles.yaml#/schemas/ProfileCreateInput
     ProfileUpdateInput:
       $ref: ./profiles.yaml#/schemas/ProfileUpdateInput
+    ReviewedProfileMigrationInput:
+      $ref: ./profiles.yaml#/schemas/ReviewedProfileMigrationInput
     ProfileSwitchInput:
       $ref: ./auth.yaml#/schemas/ProfileSwitchInput
     GuestRegistrationInput:
@@ -980,10 +932,6 @@ components:
       $ref: ./packing.yaml#/schemas/PackingOrderEditBaseline
     PackingItemOrder:
       $ref: ./packing.yaml#/schemas/PackingItemOrder
-    PackingEventChange:
-      $ref: ./packing.yaml#/schemas/PackingEventChange
-    PackingEventChanged:
-      $ref: ./common.yaml#/schemas/EntityEventChangeResult
     EventPickerQuery:
       $ref: ./events.yaml#/schemas/EventPickerQuery
     EventPickerOption:
@@ -998,10 +946,6 @@ components:
       $ref: ./events.yaml#/schemas/EventPickerOption
     PackingEventOptions:
       $ref: ./events.yaml#/schemas/EventPickerOptions
-    PackingProfileOption:
-      $ref: ./packing.yaml#/schemas/PackingProfileOption
-    PackingProfileOptions:
-      $ref: ./packing.yaml#/schemas/PackingProfileOptions
     PackingAdmin:
       $ref: ./packing.yaml#/schemas/PackingAdmin
     PackingAdminInput:
@@ -1116,6 +1060,18 @@ components:
       $ref: ./access.yaml#/schemas/NormalizedPermissionAccessReviewOutput
     NormalizedPermissionAccessConfirmation:
       $ref: ./access.yaml#/schemas/NormalizedPermissionAccessConfirmation
+    NormalizedPermissionAssociationConfirmation:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionAssociationConfirmation
+    NormalizedPermissionRemedyPresence:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionRemedyPresence
+    NormalizedPermissionRemedyInspection:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionRemedyInspection
+    NormalizedPermissionRemedyConfirmation:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionRemedyConfirmation
+    NormalizedPermissionRemedyInspectionResult:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionRemedyInspectionResult
+    NormalizedPermissionRemedyResult:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionRemedyResult
     NormalizedPermissionPolicyMutation:
       $ref: ./common.yaml#/schemas/NormalizedPermissionPolicyMutation
     NormalizedPermissionCellSave:
@@ -1128,6 +1084,10 @@ components:
       $ref: ./common.yaml#/schemas/NormalizedPermissionCreationSettings
     NormalizedPermissionCreationContext:
       $ref: ./common.yaml#/schemas/NormalizedPermissionCreationContext
+    NormalizedPermissionCreationEntry:
+      $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
+    NormalizedPermissionCreationProfileSearch:
+      $ref: ./access.yaml#/schemas/NormalizedPermissionCreationProfileSearch
     NormalizedPackingCreateInput:
       $ref: ./common.yaml#/schemas/NormalizedPackingCreateInput
     NormalizedDriversCreateInput:
@@ -1188,6 +1148,12 @@ components:
       $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkClaimConfirmation
     NormalizedPermissionLinkClaimResult:
       $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkClaimResult
+    PermissionLinkCredential:
+      $ref: ./permission-links.yaml#/schemas/PermissionLinkCredential
+    PermissionLinkToken:
+      $ref: ./permission-links.yaml#/schemas/PermissionLinkToken
+    PermissionLinkClaimInput:
+      $ref: ./permission-links.yaml#/schemas/PermissionLinkClaimInput
     NormalizedPermissionReviewAcknowledgement:
       $ref: ./permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement
     NormalizedPermissionReviewValue:

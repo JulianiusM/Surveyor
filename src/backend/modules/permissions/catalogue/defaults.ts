@@ -21,7 +21,7 @@ import type {
     PermissionPolicyDraft
 } from '../../../../types/server/PermissionTypes';
 
-import {getEventPermissionOperationPairs, getPermissionOperation, getPermissionPairs} from './catalogue';
+import {getPermissionOperation, getPermissionPairs} from './catalogue';
 import {PERMISSION_AUDIENCES} from './values';
 import {isMandatoryPermissionPair} from '../evaluation/resolution';
 
@@ -139,8 +139,8 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
 
 /**
  * Build fresh audience-policy initialization drafts for the supplied resource type.
- * Each finite starter supplies Allow or deliberate Inherit. Event selects only its business
- * declarations. Unsupported hosts throw RangeError. The result supports creation, recovery and
+ * Each finite starter supplies Allow or deliberate Inherit for its selected pairs. Unselected catalogue
+ * pairs remain unresolved. Unsupported hosts throw RangeError. The result supports creation, recovery and
  * Duplicate as fresh drafts without evaluating or writing policy.
  */
 export function createPermissionCreationDefaults(resourceType: 'event', eventStarter?: PermissionEventPolicyStarter): PermissionCreationDefaults;
@@ -150,7 +150,7 @@ export function createPermissionCreationDefaults(resourceType: PermissionResourc
     if (eventStarter !== 'registration' && (eventStarter !== 'casual' || resourceType !== 'event')) {
         throw new RangeError('Unsupported Event policy starter.');
     }
-    const pairs = resourceType === 'event' ? getEventPermissionOperationPairs() : getPermissionPairs(resourceType);
+    const pairs = getPermissionPairs(resourceType);
 
     // A universal policy identity does not select new module-owned creation behavior.
     // Only the explicitly chosen recipes may initialize saved authority at creation.

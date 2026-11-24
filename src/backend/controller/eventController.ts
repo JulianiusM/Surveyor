@@ -23,7 +23,6 @@
 import type {
     EntityAccessContract,
     EntityAdministratorBaselineContract,
-    EntityAdministratorProfileOptionsContract,
     EntityHeaderBaselineContract,
     EntityPermissionDefaultsBaselineContract,
     EventAutomaticArchivalInputContract,
@@ -35,8 +34,6 @@ import type {
     EventMetadataPatchContract,
     EventMetadataValuesContract,
     EventParticipantsContract,
-    EventRegistrationDatesContract,
-    EventRegistrationInputContract,
     EventRegistrationLinkContract,
     EventRegistrationLinkInputContract,
     EventRegistrationLinksContract,
@@ -49,7 +46,7 @@ import type {
 } from '../../types/shared/ApiSchemas';
 import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
 
-import type {SaveOpts, PermissionCleanupAdmission, PermBundle, PermView, SessionLike} from '../../types/server/PermissionTypes';
+import type {SaveOpts, PermissionAuthorityAction, PermissionCleanupAdmission, PermBundle, PermView, SessionLike} from '../../types/server/PermissionTypes';
 import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
 import {projectEventOrdinaryFacts, projectEventRegistration, projectEventDuplicateFields, presentEventView,
     presentEventParticipants} from '../modules/event/reading/presentation';
@@ -57,14 +54,14 @@ import type {EventChildType, EventManagementAction, EventMethod, EventRegistrati
     EventSettingsContext} from '../../types/server/EventTypes';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 
-import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, defaultPermissionValues, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
+import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, completeDefaults, defaultPermissionValues, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
 import { getEntityPropertyPresentation } from './entity/properties';
 
 import {eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields} from '../modules/permissions/legacy/declarations';
 import {can, evaluateSubject, isOwner} from '../modules/permissions/legacy/evaluation';
 import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
 import {
-    registerAttendance as registerEventAttendance, cancelRegistration, updateRegistrationDates,
+    registerAttendance as registerEventAttendance,
     eventCapacityReached, listDeadlineBypassLinks, createDeadlineBypassLink, revokeDeadlineBypassLink,
     reviewEventRegistration, saveReviewedEventRegistration,
 } from '../modules/event/participation/registration';
@@ -75,9 +72,12 @@ import {Request} from 'express';
 import {comparisonToken, requireFieldComparison} from '../modules/api/transport';
 import {contractValidator} from '../modules/api/contracts';
 import {readPermissionParticipantContributions} from '../modules/permissions/delivery/contributions';
+import {permissionAuthorityReadContext, withPermissionOperationAuthority} from '../modules/permissions/management/administration';
+import {permissionReadAllows, readPermissionSourceContext} from '../modules/permissions/reading/reading';
+import {requirePermissionEventChildHost} from '../modules/event/reading/reading';
 import {
-    archiveEntity, classifyArchiveCommandError, getArchivePresentations, getArchiveView, restoreEntity,
-    setAutomaticArchival,
+    archiveEntity, archivePermissionEntity, classifyArchiveCommandError, getArchivePresentations, getArchiveView,
+    requireLockedArchiveRoot, restoreEntity, restorePermissionEntity, setAutomaticArchival, setPermissionAutomaticArchival,
 } from '../modules/entityArchival';
 
 import path from 'node:path';
@@ -98,7 +98,7 @@ import * as adminService from '../modules/database/services/EntityAdminService';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
 import * as activityController from './activityController';
 import * as driversController from './driversController';
-import {deletePackingList} from './packingController';
+import {deleteEntity as deletePackingEntity, deletePackingList} from './packingController';
 import * as activityService from '../modules/database/services/ActivityService';
 import * as driverService from '../modules/database/services/DriverService';
 import * as packingService from '../modules/database/services/PackingService';
@@ -112,7 +112,7 @@ import {ENTITIES} from '../../common/lib/entityIdentity';
 import {projectEventParticipants, getResource} from '../modules/lib/util';
 import {convertToSingleList, getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
 import {rewriteISOToZone} from '../modules/lib/calendar';
-import {uuidKey} from '../../common/lib/uuid';
+import {sameUuid, uuidKey} from '../../common/lib/uuid';
 import {projectEntityCard} from '../modules/lib/presentation/entityCards';
 import {summarizeEventParticipants} from '../modules/event/participation/participants';
 import {requireSessionProfileId} from '../modules/lib/identity/session';
@@ -320,11 +320,11 @@ export async function fetchForView(event: Event, req: Request) {
 }
 
 /** Delete the owned Event after independently admitting every cascading tool. */
-async function deleteEntity(event: Event, session: SessionLike) {
+async function deleteEntity(eventId: string, session: SessionLike, manager?: EntityManager) {
     const admitOwnership: PermissionCleanupAdmission = function requireOwnedDeletion(_manager, current) {
         if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
     };
-    return deleteRootWithPermissionState({type: 'event', id: event.id},
+    return deleteRootWithPermissionState({type: 'event', id: eventId},
         async function removeStoredEvent(manager, current) {
 
             // The held row supplies both the physical DELETE key and the file
@@ -332,7 +332,7 @@ async function deleteEntity(event: Event, session: SessionLike) {
             const stored = requireEvent(await eventService.getEventById(current.id, manager));
             await eventService.deleteEvent(current.id, manager);
             return stored.headerImg ?? undefined;
-        }, undefined, admitOwnership, admitOwnership);
+        }, manager, admitOwnership, admitOwnership);
 }
 
 /** Coordinate admitted attendance with its captured actor and explicit token context. */
@@ -628,29 +628,6 @@ export async function readEventSettings(id: string, session: SessionLike): Promi
         });
 }
 
-/** Registration retains its capacity/deadline/dietary checks and transactional token consumption. */
-export async function saveEventRegistration(id: string, body: EventRegistrationInputContract, session: SessionLike) {
-    requireSessionProfileId(session);
-    const event = requireEvent(await eventService.getEventById(id));
-    if (!mayPerformEventMethod(await eventPermissions(event, session), 'register')) throw new ApiProblem('FORBIDDEN');
-
-    // The captured actor is passed explicitly; no mutable Express session is consulted after admission.
-    await registerAttendance(event, body, {session});
-    return {changed: true};
-}
-
-/** Cancellation retains profile admission, deadline policy and an absent-attendance no-op. */
-export async function cancelEventRegistration(id: string, session: SessionLike) {
-    requireSessionProfileId(session);
-    const event = requireEvent(await eventService.getEventById(id));
-
-    // The Event root has no parent eventId, so its participant middleware
-    // adds no attendance requirement. Repeated own-profile cancellation succeeds;
-    // the shared operation still rejects a closed deadline before its scoped delete.
-    await cancelRegistration(event, session);
-    return {changed: true};
-}
-
 /** Admit the finite review command through the existing registration input and numeric ID grammars. */
 function validateRegistrationReviewCommand(command: EventRegistrationReviewCommand): void {
     switch (command?.kind) {
@@ -707,22 +684,6 @@ export async function readEventParticipants(id: string, session: SessionLike): P
         email: participant.email ?? null, dietaryChoices: participant.dietaryChoices ?? []}))});
 }
 
-/** Organizer edits retain date validation and event-scoped persistence. */
-export async function editEventRegistration(id: string, registrationId: string,
-    body: EventRegistrationDatesContract, session: SessionLike) {
-    const event = await requireEventMethod(id, session, 'manageRegistrations');
-    await updateRegistrationDates(event, registrationId, body);
-    return {changed: true};
-}
-
-/** Organizer removal remains distinct from self-cancellation and its deadline policy. */
-export async function removeEventRegistration(id: string, registrationId: string, session: SessionLike) {
-    const event = await requireEventMethod(id, session, 'manageRegistrations');
-    const changed = await deleteRegistration(event, registrationId);
-    if (!changed) throw new ApiProblem('NOT_FOUND');
-    return {changed};
-}
-
 /** Coordinate manager-only bearer-link reads with the shared registration lifecycle projection. */
 export async function readEventRegistrationLinks(id: string, session: SessionLike): Promise<EventRegistrationLinksContract> {
     const event = await requireEventMethod(id, session, 'manageRegistrations');
@@ -735,7 +696,7 @@ export async function readEventRegistrationLinks(id: string, session: SessionLik
 /** Coordinate account-only link issuance with the requested bounded Uses count. */
 export async function addEventRegistrationLink(id: string, body: EventRegistrationLinkInputContract, session: SessionLike) {
     const event = await requireEventMethod(id, session, 'manageRegistrations');
-    return createDeadlineBypassLink(event, body, session);
+    return createDeadlineBypassLink(event.id, body, session);
 }
 
 /** Revocation uses the existing event-scoped write and never grants roster or registration authority. */
@@ -798,7 +759,7 @@ export async function deleteEventChild(id: string, entityType: EventChildType, e
         // it keeps child-only locking and acquires no late Event lock.
         if (entityType === 'packing') return await deletePackingList(entityId, session, child.eventId, admitChildScope);
         const header = entityType === 'activity'
-            ? await activityController.deleteEntity(child as import('../modules/database/entities/activity/ActivityPlan').ActivityPlan, session, admitChildScope)
+            ? await activityController.deleteEntity(child, session, undefined, admitChildScope)
             : await driversController.deleteEntity(child as import('../modules/database/entities/drivers/DriversList').DriversList, session, undefined, admitChildScope);
         if (header) removeImage(header);
         return {changed: true};
@@ -835,6 +796,68 @@ export async function setEventChildArchived(id: string, entityType: EventChildTy
     } catch (error) {
         throw classifyArchiveCommandError(error, archived);
     }
+}
+
+/** Reuse the Event card admission on the child's lifecycle transaction and enforce the actual saved relationship. */
+function admitPreparedEventChild(eventId: string, view: EntityDetailView): PermissionAuthorityAction<void> {
+
+    /** Qualify the current Event, requested view and selected child's independent Read under their held sources. */
+    return async function admitHeldEventChild(manager, context) {
+        const root = requireLockedArchiveRoot(context.write);
+        if (!sameUuid(root.eventId, eventId)) throw new ApiProblem('NOT_FOUND');
+        const host = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: root.eventId!}, context.recipient);
+        requirePermissionEventChildHost(host, view === 'admin');
+
+        // A child denied ordinary Read cannot be selected just by knowing its identifier.
+        if (!permissionReadAllows(permissionAuthorityReadContext(context), {capability: 'resource.read', responsibility: 'use'})) {
+            throw new ApiProblem('NOT_FOUND');
+        }
+    };
+}
+
+/** Run the child's existing permanent-delete writer after held host and actual ownership admission. */
+export async function deletePreparedEventChild(eventId: string, entityType: EventChildType, entityId: string,
+    input: ApiSessionAdmissionEvidence, view: EntityDetailView = 'detail'): Promise<void> {
+    requireSessionProfileId(input.identity);
+    const admitHost = admitPreparedEventChild(eventId, view);
+    const removeChild = {activity: activityController.deleteEntity, drivers: driversController.deleteEntity, packing: deletePackingEntity};
+    let deleting = false;
+
+    try {
+        const header = await withPermissionOperationAuthority({resourceType: entityType, resourceId: entityId}, input, [],
+            async function deleteHeldEventChild(manager, context) {
+                await admitHost(manager, context);
+                const root = requireLockedArchiveRoot(context.write);
+                if (!sameUuid(context.recipient.profileId, root.ownerId)) throw new ApiProblem('FORBIDDEN');
+
+                // The native child writer retains its own deletion and file selection on this manager.
+                deleting = true;
+                return removeChild[entityType](root, context.session, manager);
+            });
+
+        // Release the stored file only after the child and its permission cleanup have committed.
+        if (header) removeImage(header);
+    } catch (error) {
+        if (!deleting) throw error;
+        throw new ApiProblem('WORKFLOW_OUTCOME_UNKNOWN');
+    }
+}
+
+/** Apply the child's native direct archive/restore command after rechecking its actual Event host. */
+export function setPreparedEventChildArchived(eventId: string, entityType: EventChildType, entityId: string,
+    archived: boolean, input: ApiSessionAdmissionEvidence, view: EntityDetailView = 'detail',
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    const reference = {type: entityType, id: entityId};
+    const admitHost = admitPreparedEventChild(eventId, view);
+    return archived ? archivePermissionEntity(reference, input, prepare, undefined, admitHost)
+        : restorePermissionEntity(reference, input, prepare, admitHost);
+}
+
+/** Route a hosted scheduling command through the shared source rules, including linked-child ineligibility. */
+export function setPreparedEventChildAutomaticArchival(eventId: string, entityType: EventChildType, entityId: string,
+    body: EventAutomaticArchivalInputContract, input: ApiSessionAdmissionEvidence, view: EntityDetailView = 'detail',
+    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    return setPermissionAutomaticArchival({type: entityType, id: entityId}, body, input, prepare, admitPreparedEventChild(eventId, view));
 }
 
 /** Recheck this Event host's current relationship, entry method and attendance/management scope on the child write.
@@ -920,12 +943,6 @@ export async function setEventAdmin(id: string, profileId: string, mask: number 
         });
 }
 
-/** Reuse secure account-profile search; no guest credentials or raw addresses enter options. */
-export async function searchEventProfiles(id: string, query: string, session: SessionLike): Promise<EntityAdministratorProfileOptionsContract> {
-    await requireEventMethod(id, session, 'managePermissions');
-    return searchEntityProfiles(query);
-}
-
 /** Method-only image writers receive a reference hash without protected image bytes. */
 export async function readEventHeaderBaseline(id: string, session: SessionLike): Promise<EntityHeaderBaselineContract> {
     const event = await requireEventMethod(id, session, 'editHeader');
@@ -980,7 +997,17 @@ export async function removeEvent(id: string, session: SessionLike) {
 
     // Reuse the original deletion operation after this adapter's owner check;
     // header cleanup retains its established position after record deletion.
-    const header = await deleteEntity(event, actor);
+    const header = await deleteEntity(event.id, actor);
     if (header) removeImage(header);
     return {changed: true};
+}
+
+/** Admit permanent Event deletion on the original Session and reuse the same ownership and cascade owner. */
+export async function removePreparedEvent(id: string, admission: ApiSessionAdmissionEvidence): Promise<void> {
+    requireSessionProfileId(admission.identity);
+    const header = await withPermissionOperationAuthority({resourceType: 'event', resourceId: id}, admission, [],
+        (manager, context) => deleteEntity(context.resource.resourceId, context.session, manager));
+
+    // The existing file lifecycle starts only after the owning database transaction commits.
+    if (header) removeImage(header);
 }

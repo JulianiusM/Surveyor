@@ -59,6 +59,7 @@ function description(warning: ActivityWarningContract): string {
                 </li>
             </ul>
             <p v-if="blocked" class="small text-danger mt-2 mb-0">{{ messages.t('activity.warningBlocked') }}</p>
+            <p v-if="confirmVisible === false" class="small text-secondary mt-2 mb-0">{{ messages.t('activity.assignmentUnavailableHint') }}</p>
         </div>
         <template #footer>
             <ActionButton
@@ -68,11 +69,13 @@ function description(warning: ActivityWarningContract): string {
                 :disabled="pending"
                 @click="emit('close')">{{ messages.t('common.cancel') }}</ActionButton>
             <ActionButton
+                v-if="confirmVisible !== false"
                 id="assignmentWarningConfirm"
                 type="button"
                 variant="warning"
                 :pending="pending"
                 :disabled="pending || blocked || confirmDisabled"
+                :unavailable-reason="confirmUnavailableReason"
                 @click="emit('confirm')">{{ confirmLabel ?? messages.t('activity.continueAnyway') }}</ActionButton>
         </template>
     </AppDialog>

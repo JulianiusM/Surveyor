@@ -8,10 +8,10 @@
 
 import type {DriversAssignmentResultContract, MutationResultContract} from '../../src/types/shared/ApiSchemas';
 import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
-import type {TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor, SharedEntityRoutingCallsActorBody} from '../../src/types/tests/TestDomainTypes';
+import type {TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingCallsActorBody} from '../../src/types/tests/TestDomainTypes';
 import type {ApiActor} from '../../src/types/server/ApiServerTypes';
 
-import type {GuestFlow} from '../../src/types/server/GuestFlowTypes';
+import type {GuestFlow, GuestFlowOrganizerEntryReader} from '../../src/types/server/GuestFlowTypes';
 import type {EntityBase} from '../../src/types/server/UserTypes';
 import type {EntityType} from '../../src/types/shared/UtilityTypes';
 import type {Request} from 'express';
@@ -24,11 +24,13 @@ import fs from 'node:fs/promises';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {attachAssignRoleRoutes, attachAssignRoutes} from '../../src/backend/middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from '../../src/backend/middleware/entityHeaderUpdateHandler';
-import {createUserSearchApiRouter} from '../../src/backend/middleware/adminApiFactory';
+import * as creation from '../../src/backend/controller/entity/creation';
+import {createPreparedAccessApiRouter} from '../../src/backend/routes/api/v1/access';
 import {
     createGuestFlow, createGuestFlowApiRouter, createGuestFlowRouter, createGuestFlowHeaderRouter,
-    createGuestFlowGuestRouter,
+    createGuestFlowGuestRouter, createPermissionResourceDocumentRouter, createPreparedOrdinaryApiRouter,
 } from '../../src/backend/middleware/guestFlowFactory';
+import {renderFrontendError} from '../../src/backend/middleware/frontendDocuments';
 import {paramHandler} from '../../src/backend/middleware/paramHandler';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {activityFlow} from '../../src/backend/routes/activityFlow';
@@ -40,11 +42,17 @@ import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import settings from '../../src/backend/modules/settings';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
+import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
+import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
+import * as users from '../../src/backend/modules/database/services/UserService';
+import * as renderer from '../../src/backend/modules/frontendRenderer';
+import * as permissionReading from '../../src/backend/modules/permissions/reading/reading';
 import {prepareFileUploader} from '../../src/backend/modules/lib/files/fileCommons';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {receiveApiUpload} from '../../src/backend/modules/api/transport';
 import {createAccessLogger} from '../../src/backend/modules/lib/transport/http';
 import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
-import {ExpectedError} from '../../src/backend/modules/lib/errors';
+import {APIError, ExpectedError} from '../../src/backend/modules/lib/errors';
 
 const entityId = '84305c09-5386-47bc-b62d-520b8a8edbb2';
 const itemId = '52a92e09-e6c5-47ce-9eea-6329be8415f4';
@@ -222,6 +230,140 @@ describe('shared entity routing components', () => {
         expect(load.mock.calls).toEqual([[uppercase], [itemId]]);
     });
 
+    /** Verify the same ordinary entry decision through real canonical HTTP adapters and existing Session middleware. */
+    it('redirects only anonymous confirmed Read denials to each canonical guest document', async () => {
+        const missingId = 'b3dec6e8-d20b-4e79-8ae3-180e6da6ffbe';
+        const failedId = 'd7bc89ad-6184-4e5b-807f-c43fa73d0ba1';
+        const uncontrolledId = '16f0a093-9ce5-4ec1-aeef-7439e8deb2fa';
+        const context = 'fixture-anonymous-context';
+        const refused = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'} as const;
+        const admittedRead = vi.spyOn(permissionReading, 'readPermissionResourceEntry').mockImplementation(async ({resource}) => {
+            if (resource.resourceId === missingId) throw new APIError('Resource not found', {}, 404);
+            if (resource.resourceId === failedId) throw new APIError('Private failure detail', {}, 503);
+            if (resource.resourceId === uncontrolledId) throw new APIError('Profile control changed', {}, 403);
+            return resource.resourceId === itemId ? {kind: 'render'} : refused;
+        });
+        vi.spyOn(packingFlow.config, 'loadRoot').mockResolvedValue(Object.assign(new PackingList(), {id: entityId}));
+        vi.spyOn(users, 'getProfilesForUser').mockResolvedValue([]);
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(renderer, 'renderFrontend').mockImplementation(async (res, _url, state) => {
+            res.json(state.eventEntry ?? {entry: state.pageEntry, guest: state.guestEntry ?? null});
+        });
+
+        /** Mount the same route factories as the release; only the held read and final renderer are controlled. */
+        function mountFlow<Type extends EntityType, Root extends EntityBase>(app: express.Express,
+            flow: GuestFlow<Type, Root>, apiBase: string, organizer?: GuestFlowOrganizerEntryReader): void {
+            app.use(`/${flow.config.entityType}`, createPermissionResourceDocumentRouter(flow, organizer), renderFrontendError);
+            app.use(`/api/v1/${apiBase}`, createPreparedOrdinaryApiRouter(flow, organizer));
+        }
+
+        const organizer = vi.fn<GuestFlowOrganizerEntryReader>(async () => ({entry: refused, guest: null}));
+        const anonymous = await routingFixture(app => {
+            mountFlow(app, packingFlow, 'packing-lists');
+            mountFlow(app, driversFlow, 'drivers-lists');
+            mountFlow(app, activityFlow, 'activity-plans');
+            mountFlow(app, eventFlow, 'events', organizer);
+
+            // Context by itself gives a valid existing anonymous Session generation, without a principal or Profile.
+            app.get('/fixture/anonymous-context', asyncHandler(async function initializeAnonymous(req, res) {
+                req.session.frontendContext = context;
+                req.session.frontendCsrfToken = 'fixture-anonymous-csrf';
+                await persistSession(req.session);
+                res.sendStatus(204);
+            }));
+        });
+
+        for (const [host, collection] of [['packing', 'packing-lists'], ['drivers', 'drivers-lists'],
+            ['activity', 'activity-plans'], ['event', 'events']]) {
+            const target = `/${host}/${entityId}/guest`;
+            const document = await fetch(`${anonymous.origin}/${host}/${entityId}?locale=de`, {redirect: 'manual'});
+            expect(document.status).toBe(302);
+            expect(document.headers.get('Location')).toBe(`${target}?locale=de`);
+            expect(document.headers.get('Cache-Control')).toBe('private, no-store');
+            expect(document.headers.has('Set-Cookie')).toBe(false);
+            const entry = await fetch(`${anonymous.origin}/api/v1/${collection}/${entityId}/entry?view=detail`,
+                {headers: anonymous.headers()});
+            expect(entry.status).toBe(200);
+            expect(await entry.json()).toEqual({entry: {kind: 'redirect', url: target, notice: null}, guest: null});
+            expect(entry.headers.has('Set-Cookie')).toBe(false);
+        }
+
+        const initialized = await fetch(`${anonymous.origin}/fixture/anonymous-context`);
+        expect(initialized.status).toBe(204);
+        const cookie = initialized.headers.get('Set-Cookie')?.split(';')[0];
+        if (!cookie) throw new Error('Missing initialized anonymous Session cookie');
+        const opaqueToken = 'Opaque +&/?#';
+        const tokenQuery = new URLSearchParams({regToken: opaqueToken});
+        const eventEntry = `/api/v1/events/${entityId}/entry?view=detail`;
+        const existingSession = await fetch(`${anonymous.origin}${eventEntry}&${tokenQuery}`,
+            {headers: anonymous.headers({Cookie: cookie, 'X-Surveyor-Context': context})});
+        const eventGuest = `/event/${entityId}/guest?${tokenQuery}`;
+        expect(await existingSession.json()).toEqual({entry: {kind: 'redirect', url: eventGuest, notice: null}, guest: null});
+        expect(existingSession.headers.has('Set-Cookie')).toBe(false);
+        const copiedEvent = await fetch(`${anonymous.origin}/event/${entityId}?${tokenQuery}&locale=de`,
+            {headers: {Cookie: cookie}, redirect: 'manual'});
+        expect(copiedEvent.status).toBe(302);
+        expect(copiedEvent.headers.get('Location')).toBe(`${eventGuest}&locale=de`);
+        expect(copiedEvent.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(copiedEvent.headers.get('Referrer-Policy')).toBe('no-referrer');
+        expect(copiedEvent.headers.has('Set-Cookie')).toBe(false);
+        expect(admittedRead.mock.calls.at(-1)?.[1]).toMatchObject({recognized: true, identity: {frontendContext: context}});
+
+        const oversizedEvent = await fetch(`${anonymous.origin}/event/${entityId}?regToken=${'x'.repeat(257)}&locale=de`, {redirect: 'manual'});
+        expect(oversizedEvent.status).toBe(302);
+        expect(oversizedEvent.headers.get('Location')).toBe(`/event/${entityId}/guest?locale=de`);
+        expect(oversizedEvent.headers.get('Referrer-Policy')).toBe('no-referrer');
+
+        const publicEntry = {entry: {kind: 'render'}, guest: null};
+        for (const [id, status, result] of [[itemId, 200, publicEntry],
+            [missingId, 404, {entry: {kind: 'denied', status: 404, messageKey: 'event.notFound'}, guest: null}],
+            [uncontrolledId, 403, {entry: refused, guest: null}]] as const) {
+            const document = await fetch(`${anonymous.origin}/event/${id}?${tokenQuery}`, {redirect: 'manual'});
+            expect(document.status).toBe(status);
+            expect(await document.json()).toEqual(result);
+            const entry = await fetch(`${anonymous.origin}/api/v1/events/${id}/entry?view=detail&${tokenQuery}`,
+                {headers: anonymous.headers()});
+            expect(entry.status).toBe(200);
+            expect(await entry.json()).toEqual(result);
+        }
+        const failedDocument = await fetch(`${anonymous.origin}/event/${failedId}`, {redirect: 'manual'});
+        expect(failedDocument.status).toBe(503);
+        expect(await failedDocument.text()).not.toContain('Private failure detail');
+        const failedEntry = await fetch(`${anonymous.origin}/api/v1/events/${failedId}/entry?view=detail`, {headers: anonymous.headers()});
+        expect(failedEntry.status).toBe(500);
+        expect(await failedEntry.json()).toMatchObject({code: 'INTERNAL_ERROR'});
+
+        // A private Event's anonymous organizer visit needs the same identity entry. Public Read alone cannot admit organizer.
+        const organizerDocument = await fetch(`${anonymous.origin}/event/${entityId}/admin?${tokenQuery}&locale=de`, {redirect: 'manual'});
+        expect(organizerDocument.status).toBe(302);
+        expect(organizerDocument.headers.get('Location')).toBe(`${eventGuest}&locale=de`);
+        expect(organizerDocument.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(organizerDocument.headers.get('Referrer-Policy')).toBe('no-referrer');
+        const organizerEntry = await fetch(`${anonymous.origin}/api/v1/events/${entityId}/entry?view=admin&${tokenQuery}`,
+            {headers: anonymous.headers()});
+        expect(await organizerEntry.json()).toEqual({entry: {kind: 'redirect', url: eventGuest, notice: null}, guest: null});
+        const publicOrganizer = await fetch(`${anonymous.origin}/event/${itemId}/admin`, {redirect: 'manual'});
+        expect(publicOrganizer.status).toBe(403);
+        expect(await publicOrganizer.json()).toEqual({entry: refused, guest: null});
+        const publicOrganizerEntry = await fetch(`${anonymous.origin}/api/v1/events/${itemId}/entry?view=admin`, {headers: anonymous.headers()});
+        expect(await publicOrganizerEntry.json()).toEqual({entry: refused, guest: null});
+
+        const signedIn: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})}};
+        const authenticated = await routingFixture(app => mountFlow(app, eventFlow, 'events'), signedIn);
+        for (const profile of [undefined, Object.assign(new Profile(), {id: itemId})]) {
+            if (profile) {
+                signedIn.auth = {guest: Object.assign(new Guest(), {id: entityId})};
+                signedIn.profile = profile;
+            }
+            const document = await fetch(`${authenticated.origin}/event/${entityId}?${tokenQuery}`, {redirect: 'manual'});
+            expect(document.status).toBe(403);
+            expect(await document.json()).toEqual({entry: refused, guest: null});
+            const entry = await fetch(`${authenticated.origin}${eventEntry}&${tokenQuery}`, {headers: authenticated.headers()});
+            expect(entry.status).toBe(200);
+            expect(await entry.json()).toEqual({entry: refused, guest: null});
+        }
+    });
+
     /**
      * Receive real multipart files through production uploaders with authored extension/MIME controls.
      * Deliberate allocation and disk-stream failures must produce private-safe internal diagnostics, separately from
@@ -343,26 +485,12 @@ describe('shared entity routing components', () => {
     it('admits and validates scoped searches before spending the shared limiter budget', async () => {
         const actor: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})},
             profile: Object.assign(new Profile(), {id: entityId, userId: 7})};
-        const observed: Array<SharedEntityRoutingObservedIdActor> = [];
-        const fixture = await routingFixture(app => {
-            const router = express.Router();
-            createUserSearchApiRouter<'packing'>(router, {
-                entityType: 'packing', parameter: 'listId',
-                search: {operation: 'searchPackingProfiles', requireProfile: false,
-
-                    /** Record the admitted transport values and return an empty projection without simulating permissions or ORM reads. */
-                    async read({id, actor: captured, query}) {
-
-                        // Persistence/grants are outside this component boundary.
-                        // Observe only values crossing the actual transport owner.
-                        observed.push({id, actor: captured as ApiActor, query: String(query.q)});
-                        return {data: []};
-                    }},
-            });
-            app.use('/api/v1/packing-lists', router);
-        }, actor);
-        const url = `${fixture.origin}/api/v1/packing-lists/${entityId}/profiles?q=Camp`;
-        const first = await fetch(url, {headers: fixture.headers()});
+        const search = vi.spyOn(creation, 'searchPreparedCreationProfiles').mockResolvedValue([]);
+        const fixture = await routingFixture(app => app.use('/api/v1', createPreparedAccessApiRouter()), actor);
+        const url = `${fixture.origin}/api/v1/access/creation-profiles/packing`;
+        const headers = fixture.headers({'Content-Type': 'application/json'});
+        const body = JSON.stringify({query: 'Camp'});
+        const first = await fetch(url, {method: 'POST', headers, body});
         expect(first.status).toBe(200);
         expect(await first.json()).toEqual([]);
         const remaining = Number(first.headers.get('ratelimit-remaining'));
@@ -370,24 +498,28 @@ describe('shared entity routing components', () => {
 
         // Neither stale context nor an undeclared actor selector may spend the
         // admitted search budget or reach the scoped business projection.
-        const changed = await fetch(url, {headers: fixture.headers({'X-Surveyor-Context': 'obsolete-context'})});
+        const changed = await fetch(url, {method: 'POST', headers: {...headers, 'X-Surveyor-Context': 'obsolete-context'}, body});
         expect(changed.status).toBe(409);
         expect((await changed.json()).code).toBe('SESSION_CONTEXT_CHANGED');
         expect(changed.headers.get('ratelimit-remaining')).toBeNull();
-        const invalid = await fetch(`${url}&profileId=${itemId}`, {headers: fixture.headers()});
+        const invalid = await fetch(url, {method: 'POST', headers, body: JSON.stringify({query: 'Camp', profileId: itemId})});
         expect(invalid.status).toBe(400);
         expect((await invalid.json()).code).toBe('VALIDATION_FAILED');
         expect(invalid.headers.get('ratelimit-remaining')).toBeNull();
-        expect(observed).toHaveLength(1);
+        expect(search).toHaveBeenCalledTimes(1);
 
 
-        // A later valid search alone consumes the next unit and reaches the same captured actor object.
-        const accepted = await fetch(url, {headers: fixture.headers()});
+        // A later valid search alone consumes the next unit and reaches the same held-admission boundary.
+        const accepted = await fetch(url, {method: 'POST', headers, body});
         expect(accepted.status).toBe(200);
         expect(await accepted.json()).toEqual([]);
         expect(Number(accepted.headers.get('ratelimit-remaining'))).toBe(remaining - 1);
-        expect(observed).toEqual([{id: entityId, actor, query: 'Camp'}, {id: entityId, actor, query: 'Camp'}]);
-        expect(observed.every(call => call.actor === actor)).toBe(true);
+        expect(search).toHaveBeenCalledTimes(2);
+        for (const [type, admission, query] of search.mock.calls) {
+            expect(type).toBe('packing');
+            expect(admission).toMatchObject({sessionId: expect.any(String), identity: {}});
+            expect(query).toBe('Camp');
+        }
     });
 
     /**
@@ -408,26 +540,21 @@ describe('shared entity routing components', () => {
     });
 
     /**
-     * Drive real multipart creation through an Activity flow whose feature hook explicitly hands off image ownership then fails.
-     * Invalid JSON must clean bytes before feature entry, whereas that later rejection must retain the notified path.
-     * The callback models existing staged creation; it performs no root/default writes or rollback proof.
+     * Verify that transport cleans invalid multipart uploads and leaves an image handed to the controller
+     * with that owner's existing commit and cleanup decisions.
      */
-    it('cleans invalid creation uploads and retains a notified Activity image after a later feature failure', async () => {
+    it('cleans invalid creation uploads and leaves an admitted Activity image with its owner', async () => {
         const actor: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})},
             profile: Object.assign(new Profile(), {id: entityId, userId: 7})};
         let calls = 0;
         let retainedPath: string | undefined;
         const flow = createGuestFlow({...activityFlow.config,
 
-            /** Capture the admitted actor/file, signal the feature's image handoff and reject its later modeled defaults stage. */
-            async create(_input, file, captured, lifecycle) {
+            /** Model a controller-owned failure after successful transport admission. */
+            async create(_input, file, captured) {
                 expect(captured).toBe(actor);
                 calls++;
                 retainedPath = file?.path;
-
-                // This outside feature hook models its existing root commit
-                // notification followed by a separate defaults-stage rejection.
-                lifecycle.retainImage();
                 throw new ApiProblem('FORBIDDEN');
             },
         });
@@ -442,10 +569,10 @@ describe('shared entity routing components', () => {
         await expect.poll(() => fs.readdir(fixture.directory)).toEqual([]);
 
 
-        // Valid reception reaches the simulated handoff; later failure cannot reclaim bytes explicitly retained there.
+        // An admitted upload belongs to the configured controller, including when delivery fails.
         const form = imageUpload();
         form.set('data', JSON.stringify({title: 'Plan', description: '', startDate: '2026-10-26', endDate: '2026-10-26',
-            eventId: null, slots: [], defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}}));
+            eventId: null, slots: [], permissions: {policies: [], groups: []}}));
         const laterFailure = await fetch(`${fixture.origin}/api/v1/activity-plans`, {
             method: 'POST', headers: fixture.headers(), body: form});
         expect(laterFailure.status).toBe(403);

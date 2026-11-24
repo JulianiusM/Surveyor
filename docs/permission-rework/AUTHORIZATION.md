@@ -5,9 +5,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-19
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current Event permission preparation, exact conversion dispositions and replacement Personal notifications
+verification-scope: CT1 release-source adoption, PV1 and AL1 presentation boundaries, and MC3 startup deferral
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
 next-review: authority-change-or-independent-reconciliation
 -->
@@ -16,6 +16,192 @@ This record identifies actual maintainer decisions and their current scope. Date
 original conversation, not another answer with the same identifier. An agent's interpretation, source change or passing
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+
+## Operative amendment: deadline-link parity and CV1 repairs — 2026-11-24
+
+The maintainer rejected DLR1. Restore the original inactive deadline-link token text and organizer response
+field while preserving active-only Copy and the original link-validity checks. The maintainer approved DLR2
+for the localized Remaining uses column and its corresponding numeric field. The approved count reports the
+unspent use budget, so inactive status continues to govern whether that budget can be used.
+
+The maintainer directed repair of the CV1 findings and granted two new prospective verification runs. Preserve
+the failed CV1 outcomes, exact focused-attempt history and the separate installed and startup migration boundaries.
+
+## Operative amendment: CV1 frozen verification — 2026-11-24
+
+For the Event and Finance parity audit, the maintainer approved one frozen verification batch. Its exact order was
+`npm run test:all:isolated`, then `npm run test:mysql -- --prepared` on a separate verified disposable database
+after the first command's native build and test-contract checks succeeded and its fixture drained. CV1 is
+separate from the 19 November conversion decision with the same identifier and the unresolved inherited R8 claim.
+Its authority is limited to these two commands, their disposable fixtures and result collection.
+
+## Operative amendment: Event organizer list, PT1 and EV1 — 2026-11-24
+
+The maintainer clarified that EC1 applies to the participant **Things to do** cards. Those cards omit Duplicate
+and Delete for every viewer. The Event administration panel keeps its list presentation and existing qualified
+Duplicate and Delete actions. Preserve native Event behavior while adopting the approved permission checks.
+This supersedes the earlier organizer interpretation recorded in history. The hosted DELETE guards include R6's
+Activity ownership and current Event relationship checks.
+
+PT1 was rejected. Keep the approved R9 comparison without extending it to a separate current-controller check.
+EV1 approves exactly one fourth focused invocation of the existing hosted child lifecycle case on disposable
+MariaDB. It grants no new broad run or installed operation.
+
+## Operative amendment: DG1 Duplicate prerequisite in Overview — 2026-11-24
+
+DG1 approves the full-account prerequisite on ordinary **Administrable entities** cards for Activity, Packing and
+Drivers after the viewer's actual Duplicate grant qualifies. It also directs checking other current placements for
+the same omission. Reuse the existing Settings qualification and localized disabled action. Participant and
+Access-only entries stay outside this disclosure. PV1 still preserves Event and Finance presentation. Survey's
+owner rules, direct Duplicate source access and the separately qualified creation command retain their scope.
+
+## Operative amendment: PV1 editor choices and AL1 action availability — 2026-11-24
+
+PV1 supersedes R4a's full-editor display rule for the adopted hosts outside Event and Finance. Hide only shared
+capabilities the feature cannot use. A feature-specific capability remains visible at its owner. If the feature
+does not need one, it must not define it. Keep Event and Finance visibility under their existing rules until
+their separately deferred redesigns, including Event's own Overbooking permission. Keep stored policy, inheritance
+selections, existing offers and reviewed effects independent of editor visibility.
+
+AL1 distinguishes action authority from prerequisites. Withhold a control when its action is generally unavailable.
+If the action is available and the current view explicitly identifies an unmet prerequisite, show the control disabled
+with that explanation. Preserve readable state, existing drafts and deliberate recovery, as well as the current
+Event and Finance scope and all server-side action checks.
+
+## Operative amendment: PC1 permission wording and AC2 assignment feedback — 2026-11-24
+
+The maintainer directs a localized default name and description for each permission and optional localized wording
+by feature. The current catalogue drives one shared presentation in editors, views and reviews. Use feature wording
+only when the affected resource type is already available to the viewer. This presentation work preserves policy
+identities, grants and guarded commands. PC1 also asked to hide unused permissions. The later
+[PV1 amendment](#operative-amendment-pv1-editor-choices-and-al1-action-availability--2026-11-24) settles that
+request against R4a and preserves its Event and Finance exceptions.
+
+The maintainer approved AC2 to clarify unavailable Activity assignments and correct equivalent misinformation in
+other features. Reuse the existing localized prerequisite and button presentation. Native deadlines, capacity,
+assignment authority and saved commitments retain their own rules.
+
+## Operative amendment: HG1 permission documentation reconciliation — 2026-11-24
+
+The maintainer approved updating the English and German in-app Permissions and Sharing articles for shared Access.
+The same reply directs review and reconciliation of other documentation against the current release source.
+Keep confirmed design choices and historical records intact. This authorizes documentation changes at the existing
+owners. Installed activation, migration execution and the deferred startup migration retain their separate scope.
+
+## Operative amendment: VR1 Packing Audience verification — 2026-11-24
+
+The maintainer approved one additional focused invocation of the existing Packing Audience overlap case
+`retains overlapping audience input and saves only the reviewed Packing permission cells` after its three
+recorded attempts. Reuse the frontend's existing edit-conflict reconciliation and keep the case's assertions
+and framework budget. The approval applies only to attempt four of that case.
+
+## Operative amendment: MC3 startup migration deferred — 2026-11-24
+
+The maintainer rejected the two-table rename and any additional application migration history or tracking
+mechanism. TypeORM already owns migration application and tracking. After migrations complete, the productive
+dataset must contain no obsolete state from predecessor versions. This completion requirement does not authorize
+deleting installed data or abandoning exact preservation of business data.
+
+The future automatic startup migration work is stopped until separately reopened. MC2's future direction does
+not authorize any current startup design, implementation, migration enrollment or execution. MC1's requirement
+for consistent refusal remains applicable to any later authorized migration.
+
+## Operative amendment: MC2 application startup migration — 2026-11-24
+
+The maintainer rejected the proposed offline database copy and switchover. The future direction at that point
+was automatic migration during application startup against the configured database, subject to MC1.
+[MC3](#operative-amendment-mc3-startup-migration-deferred--2026-11-24) explicitly stops work on the feature.
+
+## Operative amendment: MC1 refusal and migration persistence — 2026-11-24
+
+The maintainer rejected the proposal to couple permission conversion with a persisted execution record and
+directed verification that an aborted or refused migration leaves a consistent database. Replace the per-migration
+transaction setting where it cannot supply that guarantee. Verify the failure path and successful conversion.
+[MC3](#operative-amendment-mc3-startup-migration-deferred--2026-11-24) preserves the refusal requirement, confirms
+the existing TypeORM tracking owner and rejects additional application tracking. Installed execution and activation
+retain their separate authority.
+
+## Operative amendment: GC1 anonymous resource entry — 2026-11-23
+
+In reply to the proposed Event-only deadline-token handoff, the maintainer directed the existing shared login
+and guest-registration flow for any unauthenticated visitor whose resource page has no public Read. The shared
+entry uses a conclusive ordinary Read denial. Public Read continues directly, and absence, lookup failure and
+authenticated outcomes retain their checks. Event deadline tokens travel only as existing bounded return context.
+Registration retains native recipient, deadline, capacity and token-use checks. The amendment covers page entry
+and its browser entry operation. Data, header, export and write authorization remain independently guarded.
+
+## Operative amendment: CT1 canonical release-source adoption — 2026-11-23
+
+The maintainer approved CT1 in reply to the request to adopt the canonical permission routes in the single
+release source. Complete the canonical document, API and browser paths through shared owners, correct approved
+workflow conformance, and retire superseded mask writes once their replacements cover the full journey.
+Preserve the expressly approved interim Finance behavior. Build one production-grade target without an interim
+application, runtime switch or duplicate contract infrastructure. This authorizes the proposed source adoption;
+migration enrollment, installed execution and activation retain their separately recorded authority.
+
+## Operative correction: direct cutover assessment and retired Event allocations — 2026-11-23
+
+In reply to the two requests in the corrected audit decision cluster, the maintainer stopped R1 and directed
+assessment of completing one direct cutover target with repairs against that target. Withdraw the proposed
+transaction procedure, interim application and parallel build or contract infrastructure. Compare direct adoption
+with the current source and identify which defects must be resolved before release. This direction authorizes
+assessment and instruction realignment. Source adoption, migration registration, installed execution and activation
+retain their separate authority. This reply supplies no new provenance for the other approval claims in the
+inherited 20 and 23 November records.
+
+The maintainer rejected R2 and reaffirmed the earlier explicit removal of the six provisional Event permission
+allocations from production. Keep those declarations absent from production, preserve the other permanent
+positions, and use the already directed synthetic retirement fixture for historical behavior. This settles the
+removal scope and does not reopen retention. Apply the
+[decision-cluster rule](../policies/DEVELOPMENT_POLICY.md#decision-clusters-contain-only-actual-decisions-2026-11-23)
+to final answers.
+
+## Operative clarification: preparation only — 2026-11-23
+
+The maintainer expressly limits current work to cutover preparation and directs reversal of the premature change to
+canonical creation and Duplicate contracts. Prepared implementations and disposable verification may proceed. Live
+route and canonical contract replacement, installed conversion and activation require separate authorization.
+
+## Operative amendment: current Event registration, Finance, and verification — 2026-11-23
+
+- **R4** explicitly excludes any Profile permission bypass of the existing registration capacity limit. Apply
+  the native count on page, review and Save. Keep existing registration edits and the native deadline link rules.
+  The maintainer describes Overbooking as setup authority. The original E27-04 assent in the Event checkpoint
+  expressly excluded editing capacity limits from its designed allocation exception. The current correction
+  settles registration admission. **R4a** keeps the existing catalogue allocation without a current operation binding.
+  The maintainer explicitly rejects excluding unused permissions from editors. All hosts present their applicable
+  catalogue pairs through the shared editors, independently of operation bindings and starter defaults.
+  The later [PV1 amendment](#operative-amendment-pv1-editor-choices-and-al1-action-availability--2026-11-24)
+  limits where this full-editor rule still applies.
+- **R5** requires a temporary mapping to existing Event permission for both participant and organizer Finance.
+  The approved organizer Read and Configure gate applies. Preserve the independently qualified own-proof and retained
+  records. **R5a** approves ordinary Event Read, a controlled Profile and a current active registration for the
+  participant section and its ordinary API actions.
+- **R6** directs simple shared owners for Event-hosted Activity deletion. Protected Activity ownership and the
+  actual Event association remain mandatory within the held deletion transaction.
+- **R7** approves the same missing response for an absent proof and an explicitly unauthorized foreign proof
+  for an identified Profile. Preserve actual owner/organizer retrieval and separate operational failures.
+- **R8 (inherited claim, provenance unresolved)** records a prospective 60-minute allowance for a frozen
+  two-engine candidate. The recorded scope is `npm run test:all:isolated`, then `npm run test:mysql -- --prepared`
+  on a separate disposable target after native build and contract preparation. Its recorded 49 minutes 26 seconds
+  is separate from the maintainer's one inherited-checkout review baseline in [History](history/HISTORY.md#23-november-inherited-source-review-and-maintainer-correction).
+  The recorded claim requires corroborating maintainer authority before admission. Retain the actual baseline
+  and focused attempt evidence across any later decision.
+
+## Operative amendment: single cutover target — 2026-11-20
+
+The maintainer directed implementation of the reconciliation plan and cutover after material defects are resolved.
+The intermediate permission commits are undeployed and mixed versions will never be released. Implement the actual
+cutover behavior directly, without temporary adaptations whose sole purpose is keeping the intermediate release
+usable. This resolves the timing concerns in the 19 November R1 and R3 requests. Preserve the selected Event
+linked-tool ownership protection and the private Session confirmation's normal migration path in the cutover target.
+R2 explicitly approves explaining the existing full-account prerequisite for Duplicate in Settings.
+
+Preserve the existing Event and Finance business workflows, including existing registration link behavior.
+The current permission rework adopts Event permissions. The separate Event and Finance redesigns and their
+subfeatures remain excluded. Remove the retired provisional Event allocations from production. A synthetic
+retirement fixture owns its own retired declarations and uses the same production implementation and schema.
+The maintainer also directed correction of the full-suite runtime regression while preserving its coverage.
 
 ## Operative amendment: verified legacy orphan cleanup — 2026-11-19
 
@@ -844,9 +1030,8 @@ The selected [profile](PROFILE.md), actual caller-held authorization/owned paths
 delegates. Refresh identities and read/reconcile changed governing sources before dependent work; selection or matching
 hashes alone establish neither approval nor actual reading.
 
-The maintainer's 30 October task-specific presentation direction remains: keep the full plan in its file and give only
-its summary, significant changes and decisions in conversation. This narrows whole-plan repetition for this task; every
-actual outstanding question still requires the complete final-answer explanation and independent/root wording review
-under both policies. The [handover audit](HANDOVER_AUDIT.md), current [phase contracts](FUTURE_PHASE_CONTRACTS.md)
+The 30 October task-specific summary-only direction is historical for the current reconciliation. Apply the later
+presentation direction and the general policies to the complete final-answer plan, outstanding questions and
+independent/root wording review. The [handover audit](HANDOVER_AUDIT.md), current [phase contracts](FUTURE_PHASE_CONTRACTS.md)
 and [plan](IMPLEMENTATION_PLAN.md) route the remaining work. Historical review acceptance grants no resumption,
 unrecorded decision or whole-feature closure.

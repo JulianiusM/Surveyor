@@ -82,6 +82,9 @@ export interface FinanceInvoiceReviewInput {
  */
 export interface FinanceInvoiceReviewCallbacks {
 
+    /** Notify the initiating surface after a confirmed write, regardless of the separate following read. */
+    confirmed?: () => void;
+
     /**
      * Release this selected invoice review's disclosure through its actual parent renderer.
      * The common owner has already applied its pending/dirty/unknown departure rules before invoking the callback.
@@ -259,6 +262,8 @@ export type FinanceCalculationReviewProps = {
  * The dialog retains its frozen preview/revision until its command/recovery rules permit release, so events do not authorize replay.
  */
 export type FinanceCalculationReviewEmits = {close: []; saved: [notice: FrontendPlainMessageKey]};
+
+export type FinanceInvoiceReviewEmits = FinanceCalculationReviewEmits & {confirmed: []};
 
 /**
  * Present generated payer/beneficiary groups with current roster identity and permitted editing/recalculation context.

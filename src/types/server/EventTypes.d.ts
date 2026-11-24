@@ -31,6 +31,7 @@ import type {
     EventRegistrationDateBaselineContract,
     EventRegistrationReviewCommandContract,
     EventViewContract,
+    ListSettingsContract,
     NormalizedPermissionChangeReviewContract,
     PreparedEventRegistrationLinksContract,
 } from '../shared/ApiSchemas';
@@ -47,6 +48,12 @@ import type {EntityType} from '../shared/UtilityTypes';
 
 /** Test one independent saved Event information family on the already admitted reader boundary. */
 export type EventInformationCapabilityCheck = (capability: PermissionPair['capability']) => boolean;
+
+/** Event fields admitted for child Settings, with separate ordinary admission for inherited appearance. */
+export interface PermissionChildSettingsEvent {
+    currentEvent: ListSettingsContract['currentEvent'];
+    parentReadable: boolean;
+}
 
 /** Ordinary saved facts shared by admitted Event pages, participant exports and guarded permission outputs. */
 export type EventOrdinaryFacts = Readonly<Required<Pick<EventViewContract,
@@ -187,7 +194,6 @@ export interface EventAttendanceSavePlan {
     readonly dietComment: string | null;
     readonly bindingDeadline: number | null;
     readonly deadlinePassed: boolean;
-    readonly overbooking?: {readonly limit: number; readonly currentDemand: number; readonly proposedDemand: number};
     readonly deadlineLink: {readonly id: string; readonly expiresAt: number | null;
         readonly usedCount: number; readonly maxUses: number} | null;
 }

@@ -14,7 +14,7 @@ import type {FrontendCommonPage, FrontendBootstrap} from '../../src/types/shared
 import type {FrontendContext} from '../../src/types/browser/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {deferredResponse, flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {computed, defineComponent, markRaw, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -39,7 +39,7 @@ import {
 import {frontendRoutes} from '../../src/frontend/routes';
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
-import {copyEventText} from '../../src/frontend/features/event/registration/clipboard';
+import {copyClipboardText} from '../../src/frontend/app/clipboard';
 import {useListReorder} from '../../src/frontend/composables/entity/listReorder';
 import {createEntityLifecycle} from '../../src/frontend/composables/entity/entityLifecycle';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -265,15 +265,27 @@ describe('common frontend presentation', () => {
     });
 
     it('waits for identity admission without redirecting or reading private collections when no session is present', async () => {
-        const {context, router, request, wrapper} = await dashboardJourney();
-        context.session.value = null;
-        await router.push('/users/dashboard');
-        await flushPromises();
-
-        expect(router.currentRoute.value.path).toBe('/users/dashboard');
-        expect(wrapper.find('.js-overview-region').exists()).toBe(false);
-        expect(context.pageNotice.value).toBeNull();
-        expect(request).not.toHaveBeenCalled();
+        const admission = deferredResponse();
+        const {context, router, request} = await dashboardJourney(undefined, input => {
+            return new URL((input as Request).url).pathname === '/api/v1/session'
+                ? admission.response : rejectUnexpectedRequest();
+        });
+        context.invalidateIdentity();
+        try {
+            await router.push('/users/dashboard');
+            await flushPromises();
+            expect(context.ready.value).toBe(false);
+            expect(context.readsReady.value).toBe(false);
+            expect(router.currentRoute.value.path).toBe('/users/dashboard');
+            expect(document.querySelector('.js-overview-region')).toBeNull();
+            expect(context.pageNotice.value).toBeNull();
+            expect(request.mock.calls.map(([input]) => new URL((input as Request).url).pathname)).toEqual(['/api/v1/session']);
+        } finally {
+            admission.resolve(new Response(JSON.stringify(context.bootstrap.session), {
+                headers: {'Content-Type': 'application/json'},
+            }));
+            await flushPromises();
+        }
     });
 
     it.each([false])('retains locale selector focus after its actual preference command unless the user moves elsewhere (%s)', async cancelled => {
@@ -1126,7 +1138,7 @@ describe('native clipboard DOM fallback', () => {
         const invoker = document.createElement('button');
         document.body.append(invoker);
         invoker.focus();
-        await copyEventText('real-token-link');
+        await copyClipboardText('real-token-link');
         expect(copied).toEqual(['real-token-link']);
         expect(document.querySelector('textarea')).toBeNull();
         expect(document.activeElement).toBe(invoker);

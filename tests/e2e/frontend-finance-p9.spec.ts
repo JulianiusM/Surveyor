@@ -330,7 +330,7 @@ test('exports both complete saved PDF variants, preserves private proof/history 
         expect(foreign.shares.every(row => row.payerName.includes('Bob'))).toBe(true);
         const proof = `/api/v1/events/${eventId}/finance/pools/${poolId}/invoices/${invoice.id}/proof`;
         expect((await financeFixtureRequest(guests[0]!.request, 'GET', proof, {headers: await frontendEventHeaders(guests[0]!.request)})).status()).toBe(200);
-        expect((await guests[1]!.request.get(proof, {headers: await frontendEventHeaders(guests[1]!.request)})).status()).toBe(403);
+        expect((await guests[1]!.request.get(proof, {headers: await frontendEventHeaders(guests[1]!.request)})).status()).toBe(404);
         const alice = before.shares.find(row => row.payerName.includes('Alice'))!;
         const breakdown = `/api/v1/events/${eventId}/finance/pools/${poolId}/shares/${alice.id}?audience=participant`;
         expect((await guests[1]!.request.get(breakdown, {headers: await frontendEventHeaders(guests[1]!.request)})).status()).toBe(403);

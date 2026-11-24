@@ -796,8 +796,8 @@
         "take": "Take",
         "fullJoin": "Full — join anyway",
         "fullHint": "This slot is full. Joining will exceed its capacity.",
-        "registrationRequired": "Registration required",
-        "registrationHint": "This plan is linked to an event. Register for the event before taking slots, unless an organizer enables external sign-ups.",
+        "assignmentUnavailable": "Participation unavailable",
+        "assignmentUnavailableHint": "You can’t take a slot right now. Check your active profile or ask the organizer about access and the deadline.",
         "overbooked": "Overbooked",
         "emptyAssignment": "No assignments yet",
         "ok": "OK",
@@ -1023,6 +1023,7 @@
           "notesTitle": "Allergies / Comments",
           "totalsEmpty": "Totals: —",
           "deleteChildConfirm": "Delete this item?",
+          "unlinkChild": "Unlink from event",
           "activityDeleted": "activity deleted",
           "driversDeleted": "drivers deleted",
           "expiresHelp": "Leave empty to never expire.",
@@ -1666,7 +1667,327 @@
         "confirmUnknownReviewed": "I checked the current list. Continue editing this new ride?"
       },
       "permissions": {
+        "capability": {
+          "resource": {
+            "read": {
+              "label": "Read resource",
+              "help": "Open this resource. Protected information and actions require their own permissions."
+            },
+            "title": {
+              "edit": {
+                "label": "Edit resource title",
+                "help": "Edit the containing resource title, independently of item titles."
+              }
+            },
+            "description": {
+              "edit": {
+                "label": "Edit general description",
+                "help": "Edit the general description if you can read it. Other fields stay unchanged."
+              }
+            },
+            "header": {
+              "edit": {
+                "label": "Maintain header image",
+                "help": "Upload, replace, or remove the header image."
+              }
+            },
+            "archive": {
+              "manage": {
+                "label": "Manage archival",
+                "help": "Archive or restore the resource and manage automatic archival where available. A linked event can still keep this resource archived."
+              }
+            },
+            "duplicate": {
+              "label": "Duplicate resource",
+              "help": "Copy supported content you can read using a full account. The new resource starts with its normal default permissions."
+            },
+            "export": {
+              "label": "Export data",
+              "help": "Export data in the available formats. Each protected part of an export requires its own permission."
+            }
+          },
+          "description": {
+            "read": {
+              "label": "Read general description",
+              "help": "Read the full general description in a view you can open. Opening the resource requires its own permission."
+            }
+          },
+          "participants": {
+            "read": {
+              "label": "Read participants",
+              "help": "See who is participating here. Event attendance, contacts, and dietary information require separate permissions."
+            }
+          },
+          "self": {
+            "contribute": {
+              "label": "Contribute for oneself",
+              "help": "Take part yourself when you meet the conditions for that action."
+            }
+          },
+          "items": {
+            "add": {
+              "label": "Add items",
+              "help": "Create a new entry. Editing existing entries or marking a Packing item as needed by everyone requires the corresponding permission."
+            },
+            "title": {
+              "edit": {
+                "label": "Edit item titles",
+                "help": "Edit stored item titles without changing participant Profile names or other fields."
+              }
+            },
+            "description": {
+              "edit": {
+                "label": "Edit item descriptions",
+                "help": "Edit existing entry descriptions independently of the resource general description."
+              }
+            },
+            "remove": {
+              "label": "Remove items",
+              "help": "Remove one entry and the records that belong to it. The list or plan stays in place."
+            },
+            "own": {
+              "manage": {
+                "label": "Manage own items",
+                "help": "Edit or remove entries you own where the feature allows it. Ordering the whole list and managing other people’s assignments are separate."
+              }
+            }
+          },
+          "assignments": {
+            "others": {
+              "manage": {
+                "label": "Manage other people's assignments",
+                "help": "Manage existing assignments or participation. Viewing protected information and transferring assignments require separate permissions."
+              }
+            }
+          },
+          "connections": {
+            "read": {
+              "label": "Read Event connections",
+              "help": "See the allowed title, type, relationship, and owner name for a connection. Opening a connected resource requires its own permission."
+            },
+            "manage": {
+              "label": "Manage Event connections",
+              "help": "Link a resource to an Event, replace the link, or unlink it when both sides permit the action."
+            }
+          },
+          "packing": {
+            "items": {
+              "order": {
+                "label": "Arrange Packing items",
+                "help": "Reorder the Packing collection; owning its entries does not grant ordering."
+              },
+              "capacity": {
+                "label": "Change Packing item capacity",
+                "help": "Change saved capacity without silently removing assignments."
+              }
+            },
+            "requiredByAll": {
+              "edit": {
+                "label": "Set needed-by-everyone",
+                "help": "Mark an item as needed by everyone or clear that mark. This permission also applies when creating an item with that mark."
+              }
+            }
+          },
+          "drivers": {
+            "items": {
+              "order": {
+                "label": "Arrange rides",
+                "help": "Reorder offers independently of their ownership and capacities."
+              },
+              "capacity": {
+                "label": "Change ride capacity",
+                "help": "Change saved passenger capacity without removing passengers; provider ownership occupies no passenger place."
+              }
+            },
+            "assignments": {
+              "ownOffers": {
+                "manage": {
+                  "label": "Manage passengers on own offers",
+                  "help": "Remove an existing passenger from a ride you offer. Adding or transferring passengers is separate."
+                }
+              }
+            }
+          },
+          "activity": {
+            "slots": {
+              "order": {
+                "label": "Arrange slots",
+                "help": "Reorder slots within the schedule’s chronological and saved-position rules."
+              },
+              "capacity": {
+                "label": "Change slot capacity",
+                "help": "Change saved slot capacity without removing assignments or recalculating recommendations automatically."
+              },
+              "times": {
+                "edit": {
+                  "label": "Edit slot times",
+                  "help": "Edit an existing slot's start and end times, independently of whole-plan dates."
+                }
+              },
+              "roles": {
+                "configure": {
+                  "label": "Configure offered slot roles",
+                  "help": "Add or remove existing plan roles offered by a slot; creating plan roles and assigning people are separate."
+                }
+              }
+            },
+            "roles": {
+              "create": {
+                "label": "Create plan roles",
+                "help": "Create supported plan-role definitions; this does not configure slots or assign people."
+              }
+            },
+            "sharedText": {
+              "manage": {
+                "label": "Manage shared-text fields",
+                "help": "Create fields, edit their titles and remove whole fields; existing-content editing is separate."
+              },
+              "edit": {
+                "label": "Edit shared-text contents",
+                "help": "Edit existing readable field contents while preserving unsubmitted titles and values."
+              },
+              "read": {
+                "label": "Read shared-text fields",
+                "help": "Read current field titles and full contents together; denial also hides protected counts, hints and prefill."
+              }
+            },
+            "assignments": {
+              "own": {
+                "manage": {
+                  "label": "Manage own assignments",
+                  "help": "Take or leave a slot yourself. The plan’s assignment rules and deadline still apply."
+                }
+              },
+              "ownSlots": {
+                "manage": {
+                  "label": "Manage assignments on own slots",
+                  "help": "Remove current assignees or change roles among existing same-slot assignees within configured quotas; do not add people or create roles."
+                }
+              }
+            },
+            "requirements": {
+              "manage": {
+                "label": "Manage participation requirements",
+                "help": "Set participation requirements and workload targets. Recommendations and their protected inputs require their own permissions."
+              }
+            },
+            "dates": {
+              "edit": {
+                "label": "Change plan dates",
+                "help": "Change the valid whole-plan date range without excluding, moving or deleting saved slots."
+              }
+            }
+          },
+          "event": {
+            "attendance": {
+              "read": {
+                "label": "Read attendance information",
+                "help": "Read saved arrival and departure dates and daily totals in an Event or Activity view you can access."
+              }
+            },
+            "contacts": {
+              "read": {
+                "label": "Read contact information",
+                "help": "Read available email addresses and names in an Event view you can access."
+              }
+            },
+            "dietary": {
+              "read": {
+                "label": "Read dietary information",
+                "help": "Read saved choices, allergy/comments and existing dietary totals and summaries within a permitted context."
+              }
+            },
+            "attachments": {
+              "read": {
+                "label": "Show Event attachment cards",
+                "help": "See cards for linked resources when you can open both the Event and each resource. Connection management is separate."
+              }
+            },
+            "configure": {
+              "label": "Configure Event",
+              "help": "Change Event scheduling, location, participation rules, admission, capacity, and dietary settings. With Event Read, this also allows the current organizer Finance workflow."
+            },
+            "overbooking": {
+              "allow": {
+                "label": "Allow Event overbooking",
+                "help": "Reserved for Event setup. This permission does not increase registration capacity in the current release."
+              }
+            },
+            "messages": {
+              "send": {
+                "label": "Send Event messages",
+                "help": "Reserved for sending a common message to eligible Event participants. This feature is currently unavailable."
+              }
+            },
+            "participation": {
+              "endCollectively": {
+                "label": "End participation collectively",
+                "help": "Reserved for changing participation for the whole Event at once. This feature is currently unavailable."
+              }
+            }
+          }
+        },
+        "capabilityOverrides": {
+          "packing": {
+            "self": {
+              "contribute": {
+                "label": "Take or release Packing items",
+                "help": "Take or release your own assignment to a Packing item. Available capacity still applies when you take an item."
+              }
+            }
+          },
+          "drivers": {
+            "self": {
+              "contribute": {
+                "label": "Join or leave rides",
+                "help": "Take or release your own passenger place. A ride must have room when you join."
+              }
+            }
+          },
+          "event": {
+            "self": {
+              "contribute": {
+                "label": "Manage own Event registration",
+                "help": "Register, update attendance, or cancel your own registration when the Event’s deadline, capacity, and other conditions allow."
+              }
+            },
+            "assignments": {
+              "others": {
+                "manage": {
+                  "help": "With permission to open the Event, use the administration dashboard and manage other people’s registrations where supported. Contact and dietary data remain separately protected."
+                }
+              }
+            }
+          }
+        },
         "openAccess": "Open Access settings",
+        "creation": {
+          "unselected": "No starting value",
+          "incomplete": "Some permissions have no starting value. You can set them here.",
+          "inheritance": "Permissions inherited from the selected event",
+          "mandatory": "The connection always uses these permissions:",
+          "incompatible": "Permission definitions changed. Reopen the form to use the current definitions."
+        },
+        "links": {
+          "title": "Permission links",
+          "create": "Create link",
+          "remaining": "Remaining uses",
+          "unlimited": "Unlimited uses",
+          "invalidBudget": "Enter a valid whole number of uses.",
+          "expiry": "Expires at",
+          "expiryHint": "Leave blank for no expiry. The time uses your local time zone.",
+          "copy": "Copy link",
+          "discontinue": "Discontinue link",
+          "confirmDiscontinue": "Discontinue this link? People who already accepted it keep their permissions.",
+          "revoked": "This link has been discontinued.",
+          "mine": "Keep my value",
+          "current": "Use current value",
+          "unavailable": "You can no longer manage this link here.",
+          "previous": "Previous",
+          "next": "Next",
+          "manageable": "Links you can manage: {{count}}",
+          "insufficient": "Links you do not have permission to manage: {{count}}"
+        },
         "accessEditor": {
           "local": "Local setting",
           "yourEffective": "Your effective permission",
@@ -1753,8 +2074,6 @@
           "noneVisible": "There are no consequences visible to you in this review.",
           "limited": "This review is limited to what you can currently access.",
           "registrationRemovalFinance": "Removing this registration can delete associated finance records.",
-          "eventOverbooking": "This registration will exceed the Event’s capacity.",
-          "eventCapacity": "Currently {{current}} registered. After saving: {{proposed}}. Limit: {{limit}}.",
           "remaining": "Some contributions will remain after this change.",
           "noController": "A profile with remaining contributions has no current controller.",
           "owner": "Owned by",
@@ -2125,6 +2444,8 @@
   "uiContracts": {
     "permissions.ownContributions.contactOwner": {"parameters":{"owner":"string"}},
     "permissions.accessEditor.memberCount": {"parameters":{"count":"number"}},
+    "permissions.links.manageable": {"parameters":{"count":"number"}},
+    "permissions.links.insufficient": {"parameters":{"count":"number"}},
     "common.hiddenParticipants": {"parameters": {"count": "number"}},
     "common.editField": {"parameters": {"field": "string"}},
     "finance.poolDialogTitle": {"parameters":{"title":"string","name":"string"}},
@@ -2328,7 +2649,6 @@
     "profile.profileTitle": {"parameters": {"name": "string"}},
     "permissions.linkClaim.receiving": {"parameters": {"name": "string"}},
     "permissions.changeReview.audienceValue": {"parameters": {"before": "string", "proposed": "string"}},
-    "permissions.changeReview.eventCapacity": {"parameters": {"current": "number", "proposed": "number", "limit": "number"}},
     "permissions.linkClaim.confirm": {"parameters": {"name": "string"}},
     "profile.tokenIntro": {"parameters": {"name": "string"}},
     "survey.nthDayInMonth": {"parameters": {"nth": "string"}},

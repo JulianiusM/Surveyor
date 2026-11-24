@@ -40,8 +40,8 @@ const editingDescriptions = ref(new Set<string>());
 const weeks = computed(() => props.view.weeks);
 const selectedWindow = ref(props.view.window?.startDate ?? props.view.startDate);
 const windowBlocked = computed(() => props.disabled || editing.value > 0);
-const selfAssignmentUnavailable = computed(() => actorPrerequisiteLabel(props.view.blockedActions?.selfAssign, messages.value.t,
-    messages.value.t('activity.registrationRequired')));
+const selfAssignmentUnavailable = computed(() => actorPrerequisiteLabel(props.view.blockedActions?.selfAssign, messages.value.t));
+const showSelfAssignment = computed(() => props.view.canSelfAssign === true || !!selfAssignmentUnavailable.value);
 watch(() => props.view.window?.startDate, value => { if (value) selectedWindow.value = value; });
 
 /**
@@ -72,7 +72,7 @@ function shown(slot: ActivitySlotViewContract): boolean {
  * A missing prerequisite leaves the displayed control disabled. The page/server still owns validation and persistence.
  */
 function mayJoin(slot: ActivitySlotViewContract): boolean {
-    return (props.view.canSelfAssign === true || !!selfAssignmentUnavailable.value)
+    return showSelfAssignment.value
         && (props.view.allowOverfillAfterFull || !listCapacityState(slot.assignedCount, slot.maxAssignees).full);
 }
 
@@ -94,6 +94,11 @@ function roleLabel(role: ActivitySlotRoleContract): string {
  */
 function canEdit(slot: ActivitySlotViewContract): boolean {
     return !!slot.editToken && !!(slot.capabilities?.editMeta || slot.capabilities?.editDescription);
+}
+
+/** Advertise title or capacity editing only when the exact field and its inline path are admitted. */
+function canEditInlineMetadata(slot: ActivitySlotViewContract, fieldAllowed?: boolean): boolean {
+    return !!slot.editToken && slot.capabilities?.inlineMetadataAdmission === true && fieldAllowed === true;
 }
 
 /**
@@ -207,7 +212,8 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
         <small class="d-none d-md-inline">{{ messages.t('activity.progressHint') }}</small>
     </StatusNotice>
     <StatusNotice v-if="view.canSelfAssign === false" kind="info" class="py-2 px-3" :role="null">
-        <i class="bi bi-info-circle me-2" aria-hidden="true"></i>{{ messages.t('activity.registrationHint') }}</StatusNotice>
+        <i class="bi bi-info-circle me-2" aria-hidden="true"></i>{{ selfAssignmentUnavailable ?? messages.t('activity.assignmentUnavailableHint') }}
+    </StatusNotice>
     <div id="schedule-filter-bar" class="d-flex flex-wrap justify-content-between align-items-center mb-3">
         <div class="btn-group btn-group-sm" role="group" :aria-label="messages.t('activity.slotFilters')">
             <ActionButton
@@ -285,14 +291,12 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                                     class="fw-bold text-start"
                                                     :value="slot.title"
                                                     :token="slot.editToken"
-                                                    :editable="!!slot.editToken && !!slot.capabilities"
-                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission && !!slot.capabilities?.editTitle"
+                                                    :editable="canEditInlineMetadata(slot, slot.capabilities?.editTitle)"
                                                     :disabled="disabled"
                                                     :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.editTitle, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                                     :label="messages.t('packing.title')"
                                                     :save="(value, token) => patch(slot, 'title', value, token)"
                                                     @editing="editChanged"
-                                                    @denied="emit('denied', $event)"
                                                 />
                                                 <small v-if="slot.startTime || slot.endTime" class="text-info d-flex align-items-center gap-1" data-time-range>
                                                     <i class="bi bi-clock-history" aria-hidden="true"></i>
@@ -346,7 +350,6 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                         :label="messages.t('packing.description')"
                                         :save="(value, token) => patch(slot, 'description', value, token)"
                                         @editing="descriptionEditingChanged(slot.id, $event)"
-                                        @denied="emit('denied', $event)"
                                     />
                                     <div v-if="slot.roles.length" class="mt-1">
                                         <div
@@ -361,16 +364,17 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                             <i class="bi bi-person-badge" aria-hidden="true"></i>
                                             <span class="flex-grow-1">{{ role.assignedQty > 0 ? roleLabel(role) + (role.assigneeName !== undefined ? ': ' + (role.assigneeName ?? messages.t('activity.privateAssignee')) : '') : messages.t('activity.noRoleAssignee', {role: roleLabel(role)}) }}</span>
                                             <ActionButton
-                                                v-if="role.self && view.canSelfAssign !== undefined"
+                                                v-if="role.self && showSelfAssignment"
                                                 type="button"
                                                 class="btn-sm" variant="outline-warning"
                                                 data-action="leave-role"
                                                 :pending="pendingControl === 'assign:' + slot.id + ':' + role.name"
                                                 :data-role="role.name"
                                                 :disabled="disabled"
+                                                :unavailable-reason="selfAssignmentUnavailable"
                                                 @click="emit('assign', slot, false, role.name)">{{ messages.t('activity.leave') }}</ActionButton>
                                             <ActionButton
-                                                v-else-if="!role.assignedQty && (view.canSelfAssign || selfAssignmentUnavailable) && (slot.selfAssigned || mayJoin(slot))"
+                                                v-else-if="!role.assignedQty && showSelfAssignment && (slot.selfAssigned || mayJoin(slot))"
                                                 type="button"
                                                 class="btn-sm" variant="outline-primary"
                                                 data-action="take-role"
@@ -398,21 +402,19 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                                     data-max
                                                     :value="slot.maxAssignees"
                                                     :token="slot.editToken"
-                                                    :editable="!!slot.editToken && !!slot.capabilities"
-                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission && !!slot.capabilities?.editCapacity"
+                                                    :editable="canEditInlineMetadata(slot, slot.capabilities?.editCapacity)"
                                                     :disabled="disabled"
                                                     :unavailable-reason="actorPrerequisiteLabel(slot.blockedActions?.editCapacity, messages.t, messages.t('common.actorPrerequisite.slotOwner'))"
                                                     :label="messages.t('packing.capacity')"
                                                     numeric
                                                     :save="(value, token) => patch(slot, 'maxAssignees', value, token)"
                                                     @editing="editChanged"
-                                                    @denied="emit('denied', $event)"
                                                 />
                                             </span>
                                         </div>
                                         <EntityAssignees v-if="slot.assignees.length || slot.hiddenParticipantCount" :assignees="slot.assignees"
                                             :hidden-count="slot.hiddenParticipantCount"
-                                            :removable="!!slot.capabilities?.manageAssignments" :disabled="!!disabled"
+                                            :removable="slot.assignees.some(person => person.assignmentId !== undefined)" :disabled="!!disabled"
                                             :remove-label="messages.t('packing.removeAssignment')">
                                             <template #remove="{assignmentId}">
                                                 <ActionButton
@@ -427,7 +429,7 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                             </template>
                                         </EntityAssignees>
                                     </div>
-                                    <div v-if="view.canSelfAssign !== undefined || selfAssignmentUnavailable" class="frontend-action-row mt-2">
+                                    <div v-if="showSelfAssignment || (!slot.selfAssigned && view.canSelfAssign === false)" class="frontend-action-row mt-2">
                                         <ActionButton
                                             v-if="slot.selfAssigned"
                                             type="button"
@@ -435,6 +437,7 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                             data-action="unassign"
                                             :pending="pendingControl === 'assign:' + slot.id + ':'"
                                             :disabled="disabled"
+                                            :unavailable-reason="selfAssignmentUnavailable"
                                             @click="emit('assign', slot, false)">{{ messages.t('activity.leave') }}</ActionButton>
                                         <ActionButton
                                             v-else-if="mayJoin(slot)"
@@ -444,11 +447,11 @@ function drop(slot: ActivitySlotViewContract, event: DragEvent): void {
                                             data-action="assign"
                                             :pending="pendingControl === 'assign:' + slot.id + ':'"
                                             :disabled="disabled"
-                                            :title="!selfAssignmentUnavailable && listCapacityState(slot.assignedCount, slot.maxAssignees).full ? messages.t('activity.fullHint') : undefined"
+                                            :title="listCapacityState(slot.assignedCount, slot.maxAssignees).full ? messages.t('activity.fullHint') : undefined"
                                             :unavailable-reason="selfAssignmentUnavailable"
                                             @click="emit('assign', slot, true)">
                                             <i v-if="listCapacityState(slot.assignedCount, slot.maxAssignees).full" class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>{{ messages.t(listCapacityState(slot.assignedCount, slot.maxAssignees).full ? 'activity.fullJoin' : 'activity.join') }}</ActionButton>
-                                        <span v-else class="badge bg-secondary flex-grow-1 text-center">{{ messages.t(view.canSelfAssign || selfAssignmentUnavailable ? 'packing.full' : 'activity.registrationRequired') }}</span>
+                                        <span v-else class="badge bg-secondary flex-grow-1 text-center">{{ messages.t(showSelfAssignment ? 'packing.full' : 'activity.assignmentUnavailable') }}</span>
                                     </div>
                                 </div>
                                 <span v-if="!daySlots(day).length" class="badge w-100 text-center">

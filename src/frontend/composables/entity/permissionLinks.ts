@@ -13,6 +13,7 @@ import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/bro
 import {computed, onBeforeUnmount, reactive, ref, toRef, watch} from 'vue';
 import {sameUuid} from '../../../common/lib/uuid';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
+import {isPermissionEditorChoiceVisible, retainsFullPermissionEditor} from '../../../common/localization/permissionLabels';
 import {useFrontend} from '../../app/context';
 import {InvalidInputError, ObsoleteRequestError} from '../../app/transport/errors';
 import {useCommand, useCommandReview} from '../commands/command';
@@ -85,6 +86,10 @@ export function usePermissionLinks(source: PermissionLinksSource) {
     const rows = reactive<Record<string, PermissionLinkRowDraft>>({});
     const creation = reactive(new MetadataDraft<PermissionLinkMetadataValues, PermissionLinkMetadataSnapshot, undefined>(metadata(), undefined));
     const selection = reactive(new MetadataDraft<PermissionLinkSelectionValues, PermissionLinkSelectionSnapshot, undefined>(selectionSnapshot(source.pairs), undefined));
+    const fullEditor = retainsFullPermissionEditor(resource.resourceType);
+    const presentedChoices = computed(() => pairs.value.filter(pair => isPermissionEditorChoiceVisible(resource.resourceType, pair.capability)
+        && (fullEditor || pair.editable || selection.values[permissionPairKey(pair.capability, pair.responsibility)])));
+    const mayCreate = computed(() => fullEditor || presentedChoices.value.some(pair => pair.editable));
     let resetCreationAfterRead = false;
     let releaseReviewedCreation = false;
     const dirty = computed(() => creation.dirty || selection.dirty || Object.values(rows).some(row => row.draft.dirty));
@@ -209,11 +214,11 @@ export function usePermissionLinks(source: PermissionLinksSource) {
 
     /** Capture an actual authorized fixed selection and explicit metadata before dispatching creation once. */
     async function create(): Promise<void> {
-        if (blocked.value) return;
+        if (blocked.value || !mayCreate.value) return;
         const selected = Object.entries(selection.values).filter(([, enabled]) => enabled).map(([key]) => {
 
             // A retained unavailable choice must be deliberately cleared, never silently omitted from a new offer.
-            const pair = pairs.value.find(pair => permissionPairKey(pair.capability, pair.responsibility) === key && pair.editable);
+            const pair = presentedChoices.value.find(pair => permissionPairKey(pair.capability, pair.responsibility) === key && pair.editable);
             if (!pair) throw new InvalidInputError('Selection is no longer available');
             return {capability: pair.capability, responsibility: pair.responsibility};
         });
@@ -290,7 +295,13 @@ export function usePermissionLinks(source: PermissionLinksSource) {
     /** Discard an unavailable row locally without claiming it is absent in storage or issuing any command. */
     function discard(id: string): void { if (!localBlocked.value && rows[id] && !rows[id].present) delete rows[id]; }
 
+    /** Release an unsubmitted creation draft after its choices become unavailable, preserving unknown writes. */
+    function discardCreation(): void {
+        if (!blocked.value) resetCreation();
+    }
+
     publish(source.page);
-    return {current, page, offset, pairs, rows, creation, selection, command, reviewUnknown, blocked, localBlocked,
-        dirty, awaiting, retire, budgetMode, receive, refresh, create, save, discontinue, copy, changePage, discard};
+    return {resource, current, page, offset, pairs, rows, creation, selection, command, reviewUnknown, blocked, localBlocked,
+        fullEditor, presentedChoices, mayCreate, dirty, awaiting, retire, budgetMode, receive, refresh, create, save, discontinue, copy,
+        changePage, discard, discardCreation};
 }

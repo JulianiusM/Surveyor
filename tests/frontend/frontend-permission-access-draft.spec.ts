@@ -8,7 +8,8 @@ import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionCellS
     NormalizedPermissionAccessSaveContract, NormalizedPermissionGroupEditorContract,
     NormalizedPermissionAccessSaveResultContract, NormalizedPermissionChangeReviewContract,
     NormalizedPermissionReviewAcknowledgementContract, NormalizedPermissionReviewContributionContract,
-    NormalizedPermissionReviewContributionContentContract, NormalizedPermissionReviewPoolContract} from '../../src/types/shared/ApiSchemas';
+    NormalizedPermissionReviewContributionContentContract, NormalizedPermissionReviewPoolContract,
+    NormalizedPermissionInheritanceChangeContract} from '../../src/types/shared/ApiSchemas';
 import type {PermissionAccessEditorLabels, PermissionAccessMaintenanceOperations, PermissionAccessEditorProps,
     PermissionConsequencePresentation, PermissionItemRemedyOperations} from '../../src/types/browser/FrontendPermissionTypes';
 import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
@@ -22,7 +23,9 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {useCommand} from '../../src/frontend/composables/commands/command';
 import PermissionAccessEditor from '../../src/frontend/components/entity/PermissionAccessEditor.vue';
+import PreparedPermissionInheritance from '../../src/frontend/components/entity/PreparedPermissionInheritance.vue';
 import PermissionOwnContributions from '../../src/frontend/components/permissions/PermissionOwnContributions.vue';
+import {frontendEventButton, frontendEventJson, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 import {flushFrontendPromises} from '../support/frontendAsync';
 import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
 import {PermissionAccessDrafts} from '../../src/frontend/composables/entity/permissionAccessDraft';
@@ -33,7 +36,11 @@ const readKey = permissionPairKey('resource.read', 'use');
 const shareKey = permissionPairKey('resource.read', 'share');
 
 /** Use explicit admitted labels and destinations rather than rendering wire identities. */
-const consequences: PermissionConsequencePresentation = {capabilityLabel: () => 'Read resource', openUrl: () => '/actual-resource'};
+const consequences: PermissionConsequencePresentation = {openUrl: () => '/actual-resource'};
+const accessLabels: PermissionAccessEditorLabels = {policies: 'Policies', local: 'Local', yourEffective: 'Your result', sourceLimited: 'Limited',
+    review: 'Review', save: 'Save', removed: 'Removed', discard: 'Discard', refresh: 'Refresh',
+    values: {inherit: 'Inherit', allow: 'Allow', deny: 'Deny'}, audiences: {everyone: 'Everyone', profile: 'Profiles', guest: 'Guests', fullAccount: 'Accounts', participant: 'Participants'},
+    responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'}, effective: {allow: 'Allowed', unavailable: 'Unavailable'}, memberCount: String};
 
 /** Supply a complete literal server outcome for tests concentrating on the existing saved-state recovery. */
 async function emptyAssessment(): Promise<NormalizedPermissionChangeReviewContract> {
@@ -77,7 +84,7 @@ function reviewedContributions(): NormalizedPermissionReviewContributionContract
 
 /** Supply an editable Use and independently visible uneditable Share without deriving either from the client draft. */
 function snapshot(): NormalizedPermissionAccessEditorContract {
-    return {resource: {resourceType: 'survey', resourceId: '11111111-1111-4111-8111-111111111111'},
+    return {resource: {resourceType: 'packing', resourceId: '11111111-1111-4111-8111-111111111111'},
         pairs: [
             {capability: 'resource.read', responsibility: 'use', label: 'Read', help: 'Open the resource.', editable: true},
             {capability: 'resource.read', responsibility: 'share', label: 'Read', help: 'Share Read.', editable: false},
@@ -98,10 +105,6 @@ async function mountMaintenance(initial: NormalizedPermissionAccessEditorContrac
         activeProfile: {id: '22222222-2222-4222-8222-222222222222', name: 'Editor'},
         profiles: [{id: '22222222-2222-4222-8222-222222222222', name: 'Editor'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
         shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
-    const labels: PermissionAccessEditorLabels = {policies: 'Policies', local: 'Local', yourEffective: 'Your result', sourceLimited: 'Limited',
-        review: 'Review', save: 'Save', removed: 'Removed', discard: 'Discard', refresh: 'Refresh',
-        values: {inherit: 'Inherit', allow: 'Allow', deny: 'Deny'}, audiences: {everyone: 'Everyone', profile: 'Profiles', guest: 'Guests', fullAccount: 'Accounts', participant: 'Participants'},
-        responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'}, effective: {allow: 'Allowed', unavailable: 'Unavailable'}, memberCount: String};
     const context = createFrontendContext({session}, true);
     context.hydrated.value = true;
     const editor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
@@ -109,7 +112,7 @@ async function mountMaintenance(initial: NormalizedPermissionAccessEditorContrac
     let command!: ReturnType<typeof useCommand>;
     const Host = defineComponent({setup() {
         command = useCommand(async () => {}, false, {dirty: () => !!editor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
-        return () => h(PermissionAccessEditor, {ref: editor, snapshot: projection.value, command, labels, blocked: false, read, maintenance, consequences, remedies,
+        return () => h(PermissionAccessEditor, {ref: editor, snapshot: projection.value, command, labels: accessLabels, blocked: false, read, maintenance, consequences, remedies,
             review: async () => { throw new Error('Complete maintenance must use the actual full review'); },
             save: async () => { throw new Error('Complete maintenance must use the actual full adapter'); },
             maintenanceLabels: {addPerson: 'Add person', removePerson: 'Remove person', search: 'Search', selectPerson: 'Select person',
@@ -126,9 +129,55 @@ async function mountMaintenance(initial: NormalizedPermissionAccessEditorContrac
 }
 
 describe('prepared normalized Access drafts', () => {
+    it('preserves hidden and read-only inheritance choices during a different visible edit', async () => {
+        const initial = snapshot();
+        const resource = {resourceType: 'packing' as const, resourceId: initial.resource.resourceId};
+        const editToken = '"edit-' + 'a'.repeat(43) + '"';
+        const nextEditToken = '"edit-' + 'b'.repeat(43) + '"';
+        const reviewToken = '"edit-' + 'c'.repeat(43) + '"';
+        const selected = [{capability: 'description.read', responsibility: 'use'}, {capability: 'resource.export', responsibility: 'use'}] as const;
+        const visible = {capability: 'resource.read', responsibility: 'use'} as const;
+        const pairs = [visible, ...selected].map(pair => ({...pair, label: 'Permission', help: 'Meaning', optionalInheritance: true,
+            editable: pair.capability !== 'description.read'}));
+        let baseline: NormalizedPermissionInheritanceChangeContract = {optionalPairs: [...selected], editToken};
+        const reviewed: unknown[] = [];
+        const saved: unknown[] = [];
+        const form = await mountFrontendEvent(PreparedPermissionInheritance, async request => {
+            expect(new URL(request.url).pathname).toBe(`/api/v1/access/packing/${resource.resourceId}/inheritance`);
+            if (request.method === 'GET') return frontendEventJson(baseline);
+            if (request.method === 'POST') {
+                reviewed.push(await request.json());
+                return frontendEventJson({...await emptyAssessment(), reviewToken});
+            }
+            expect(request.method).toBe('PATCH');
+            const input = await request.json();
+            saved.push(input);
+            baseline = {...input.draft, editToken: nextEditToken};
+            return frontendEventJson({changed: true});
+        }, {resource, pairs, labels: accessLabels, presentation: consequences, blocked: false, refreshAccess: async () => {}});
+        try {
+            await frontendEventButton(form.wrapper, 'Review').trigger('click');
+            await flushFrontendPromises();
+            expect(form.wrapper.text()).not.toContain('Export data');
+            expect(form.wrapper.text()).toContain('Read general description');
+            expect(form.wrapper.findAll('input[type="checkbox"]')).toHaveLength(1);
+            await form.wrapper.get('input[type="checkbox"]').setValue(true);
+            await frontendEventButton(form.wrapper, 'Review').trigger('click');
+            await flushFrontendPromises();
+            const draft = {optionalPairs: [visible, ...selected], editToken};
+            expect(reviewed).toEqual([draft]);
+            expect(saved).toEqual([]);
+            await frontendEventButton(form.wrapper, 'Save').trigger('click');
+            await flushFrontendPromises();
+            expect(saved).toEqual([{draft, acknowledgement: {reviewToken, prospectiveGroupIds: []}}]);
+        } finally { await form.dispose(); }
+    });
+
     /** Explain actual audience settings without implying individual consequences were assessed. */
     it('presents general audience settings and possible effects without a person list', async () => {
         const initial = snapshot();
+        initial.pairs.push({capability: 'resource.export', responsibility: 'use', label: 'Export', help: 'Export data', editable: true});
+        initial.policies[0]!.baseline.cells.push({capability: 'resource.export', responsibility: 'use', value: 'allow'});
         const harness = await mountMaintenance(initial, {
             readPolicy: async () => { throw new Error('Unexpected policy request'); },
             readGroup: async () => { throw new Error('Unexpected Group request'); },
@@ -140,6 +189,10 @@ describe('prepared normalized Access drafts', () => {
             save: async () => { throw new Error('Opening review must not save'); },
         });
         try {
+            expect(harness.wrapper.text()).not.toContain('Export data');
+            const share = harness.wrapper.findAll('details').find(region => region.find('summary').text() === 'Share')!;
+            expect(share.text()).toContain('Local: Deny');
+            expect(share.find('select').exists()).toBe(false);
             await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
             await harness.wrapper.get('[data-permission-review-request]').trigger('click');
             await flushFrontendPromises();
@@ -736,6 +789,43 @@ describe('prepared normalized Access drafts', () => {
         expect(row.draft.review()).toBe(true);
         expect(state.submission().policies[0]!.editToken).toBe('current');
         expect(state.submission().policies[0]!.changes[0]!.value).toBe('inherit');
+    });
+
+    it('adopts lost editability for an untouched Access cell while preserving review for a touched cell', () => {
+        const initial = snapshot();
+        initial.resource.resourceType = 'packing';
+        const title = {capability: 'resource.title.edit', responsibility: 'use'} as const;
+        const titleKey = permissionPairKey(title.capability, title.responsibility);
+        initial.pairs.push({...title, label: 'Title', help: '', editable: true});
+        initial.policies[0]!.baseline.cells.push({...title, value: 'deny'});
+        const current: NormalizedPermissionAccessEditorContract = {...initial,
+            pairs: initial.pairs.map(pair => pair.capability === title.capability ? {...pair, editable: false} : pair),
+            policies: initial.policies.map(policy => ({...policy, baseline: {...policy.baseline, editToken: 'current',
+                cells: policy.baseline.cells.map(cell => cell.capability === title.capability ? {...cell, value: 'allow'} : cell)}}))};
+        const expected = {policies: [{target: initial.policies[0]!.baseline.target,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'inherit'}], editToken: 'current'}]};
+
+        const untouched = new PermissionAccessDrafts(initial);
+        const untouchedRow = Object.values(untouched.rows)[0]!.draft;
+        untouchedRow.values[readKey] = 'inherit';
+        untouched.receive(current);
+        expect(untouchedRow.values[titleKey]).toBe('allow');
+        expect(untouchedRow.baseline.editableFields).not.toContain(titleKey);
+        expect(untouchedRow.remote).toBeNull();
+        expect(untouched.submission()).toEqual(expected);
+
+        const touched = new PermissionAccessDrafts(initial);
+        const touchedRow = Object.values(touched.rows)[0]!.draft;
+        touchedRow.values[readKey] = 'inherit';
+        touchedRow.values[titleKey] = 'inherit';
+        touched.receive(current);
+        expect(touchedRow.values[titleKey]).toBe('inherit');
+        expect(touchedRow.etag).toBe('original');
+        expect(() => touched.submission()).toThrow('review');
+        expect(touchedRow.review()).toBe(true);
+        expect(touchedRow.values[titleKey]).toBe('allow');
+        expect(touchedRow.baseline.editableFields).not.toContain(titleKey);
+        expect(touched.submission()).toEqual(expected);
     });
 
     it('keeps removed dirty headers without implicit recreation and never transfers drafts to another resource', () => {

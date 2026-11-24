@@ -17,7 +17,6 @@
 import {uuidKey} from '../../../common/lib/uuid';
 import type {ActivityOrderInputContract, ActivitySlotViewContract, ActivityViewContract} from '../../../types/shared/ApiSchemas';
 import type {ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField} from '../../../types/browser/FrontendActivityTypes';
-import type {EntitySettingsOpening} from '../../../types/browser/FrontendEntityTypes';
 
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
@@ -25,7 +24,8 @@ import {useFrontend} from '../../app/context';
 import {activityKeys, overviewKeys} from '../../app/queries/queryKeys';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queries/queryCache';
 import {ApiFailure} from '../../app/transport/errors';
-import {useListCommands, useListDetail} from '../../composables/entity/listDetail';
+import {actorPrerequisiteLabel} from '../../../common/localization/permissionLabels';
+import {useListCommands, useListDetail, useListSettingsAdmission} from '../../composables/entity/listDetail';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {useMountedSource} from '../../composables/commands/mountedSource';
 import {useActivityApi} from './api';
@@ -59,7 +59,6 @@ const key = computed(() => windowStart.value
     ? [...activityKeys.detail(context.session.value?.context, planId.value), {windowStart: windowStart.value}]
     : activityKeys.detail(context.session.value?.context, planId.value));
 const tab = ref('schedule');
-const settingsOpen = ref<EntitySettingsOpening>(false);
 const editor = ref<ActivityPageEditorIdDay | null>(null);
 const roleSlotId = ref<string | null>(null);
 const review = shallowRef<ActivityAssignmentReview | null>(null);
@@ -77,10 +76,12 @@ onBeforeUnmount(() => { active = false; previewAbort?.abort(); });
 const {list, data, denied, refresh: readDetail, isActive} = useListDetail<ActivityViewContract>({resourceId: planId, queryKey: key,
     resourceFamily: () => activityKeys.resource(context.session.value?.context, planId.value),
     read: (id, scope, signal, previous) => api.activity(id, scope, signal, previous, windowStart.value), denied: revokeAccess});
-const {command, blocked: commandBlocked, readAction, retryAt, refresh, retireSettingsAccess, denyInlineEdit} = useListCommands({active: isActive, denied: () => denied.value,
+const {command, blocked: commandBlocked, readAction, retryAt, refresh, refreshSettingsSaved, retireSettingsAccess} = useListCommands({active: isActive, denied: () => denied.value,
     reading: () => list.isFetching.value, error: () => list.error.value, refresh: readFresh},
     {dirty: () => false, busy: () => previewPending.value, unknownMessage: 'draft.leaveUnknown'});
 const blocked = computed(() => commandBlocked.value || previewPending.value);
+const {open: settingsOpen, available: settingsAvailable, access: settingsAccess, ordinary: ordinarySettings} =
+    useListSettingsAdmission({resourceId: planId, detail: data, keys: activityKeys});
 const editingSlot = computed(() => data.value?.slots.find(slot => slot.id === editor.value?.id));
 const mountedRequirements = useMountedSource(() => planId.value);
 const mountedRecommendations = useMountedSource(() => planId.value);
@@ -104,6 +105,9 @@ const tabs = computed(() => [
 ]);
 const roleSlot = computed(() => data.value?.slots.find(slot => slot.id === roleSlotId.value));
 const warningBlocked = computed(() => review.value?.preview.warnings.some(warning => warning.confirmable === false) ?? false);
+const warningConfirmUnavailable = computed(() => actorPrerequisiteLabel(data.value?.blockedActions?.selfAssign, messages.value.t));
+const warningConfirmVisible = computed(() => !!warningConfirmUnavailable.value
+    || (!!data.value?.capabilities && data.value.canSelfAssign === true));
 const readHeader = api.header.bind(api);
 usePageTitle(() => messages.value.t('activity.documentTitle', {title: data.value?.title ?? messages.value.t('app.activity')}), true);
 
@@ -153,10 +157,6 @@ watch([planId, context.epoch], () => {
     previewAbort?.abort();
 });
 
-// A still-readable plan can independently withdraw Access while its drawer is open.
-watch(() => data.value?.preparedAccess, allowed => {
-    if (allowed !== true && settingsOpen.value === 'prepared-access') settingsOpen.value = false;
-}, {flush: 'sync'});
 watch(tabs, reconcileSelectedTab);
 
 /**
@@ -164,6 +164,7 @@ watch(tabs, reconcileSelectedTab);
  * Missing detail or actual unlink denies; omitted capability/relationship hints preserve
  * unknown state, while explicit rules/action withdrawal denies. Mounted-source owners
  * handle that distinction without turning an absent hint into permission for a new private subtree.
+ * Requirements uses explicit workspace admission even when the independent parent identity is withheld.
  */
 function advancedAdmission(action: keyof Pick<NonNullable<ActivityViewContract['capabilities']>,
     'manageRequirements' | 'manageRecommendations'>): boolean | undefined {
@@ -171,6 +172,7 @@ function advancedAdmission(action: keyof Pick<NonNullable<ActivityViewContract['
     if (!view || view.currentEventId === null) return false;
     if (!view.capabilities) return undefined;
     if (!view.capabilities.rulesWorkspace || !view.capabilities[action]) return false;
+    if (action === 'manageRequirements') return true;
     return view.currentEventId === undefined ? undefined : true;
 }
 
@@ -323,7 +325,7 @@ async function removeAssignment(id: string): Promise<void> {
  * uncertainty, and no stale read or capacity presentation alone grants assignment authority.
  */
 async function assign(slot: ActivitySlotViewContract, assigned: boolean, role?: string): Promise<void> {
-    if (blocked.value || !data.value?.capabilities || data.value.canSelfAssign === undefined) return;
+    if (blocked.value || !data.value?.capabilities || data.value.canSelfAssign !== true) return;
     pendingControl.value = `assign:${slot.id}:${role ?? ''}`;
     if (!assigned) {
         try {
@@ -369,7 +371,7 @@ async function assign(slot: ActivitySlotViewContract, assigned: boolean, role?: 
  */
 async function confirmAssignment(): Promise<void> {
     const intent = review.value;
-    if (!intent || !data.value?.capabilities || data.value.canSelfAssign === undefined || warningBlocked.value || blocked.value) return;
+    if (!intent || !data.value?.capabilities || data.value.canSelfAssign !== true || warningBlocked.value || blocked.value) return;
 
     // Close the visible confirmation gate and capture only its reviewed intent and server overlap evidence.
     reviewOpen.value = false;
@@ -391,9 +393,9 @@ async function confirmAssignment(): Promise<void> {
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="data?.preparedAccess === true || !!data?.capabilities?.manageSettings"
+            :settings-available="settingsAvailable"
             :settings-disabled="blocked"
-            @settings="settingsOpen = data?.preparedAccess === true ? 'prepared-access' : 'legacy'"
+            @settings="settingsOpen = settingsAvailable"
         >
             <template #actions><RefreshButton v-if="!denied" :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
@@ -417,7 +419,7 @@ async function confirmAssignment(): Promise<void> {
                     :key="planId"
                     :plan-id="planId"
                     :fields="data.textFields"
-                    :manage="!!data.capabilities?.manageRequirements"
+                    :manage="data.capabilities?.manageText === true"
                     :actions-available="!!data.capabilities"
                     :disabled="blocked"
                     :refresh="readFresh"
@@ -435,7 +437,6 @@ async function confirmAssignment(): Promise<void> {
                         @add="openEditor($event)"
                         @remove="removeSlot"
                         @assign="assign"
-                        @denied="denyInlineEdit"
                         @remove-assignment="removeAssignment"
                         @roles="roleSlotId = $event.id"
                         @window="windowStart = $event"
@@ -473,14 +474,15 @@ async function confirmAssignment(): Promise<void> {
         </div>
     </section>
     <ActivitySettings
-        v-if="settingsOpen && !denied && (settingsOpen === 'legacy' || data?.preparedAccess === true)"
+        v-if="settingsOpen && !denied && settingsAvailable"
         :key="planId"
         :plan-id="planId"
         :plan-title="data?.title"
-        :prepared-access="settingsOpen === 'prepared-access'"
+        :prepared-access="settingsAccess"
+        :prepared-settings="ordinarySettings"
         :metadata-available="data?.capabilities ? !!(data.capabilities.editTitle || data.capabilities.editDescription || data.capabilities.editDates) : undefined"
         @close="settingsOpen = false"
-        @saved="refresh"
+        @saved="refreshSettingsSaved"
         @access-lost="settingsAccessLost"
     />
     <ActivitySlotEditor
@@ -491,7 +493,8 @@ async function confirmAssignment(): Promise<void> {
         :slot="editingSlot"
         :all-roles="data.allRoles"
         :role-creation-admission="!!data.capabilities?.roleCreationAdmission"
-        :disabled="blocked || data.capabilities === undefined || (!editor.id && !data.capabilities.addSlot)"
+        :actions-available="!!data.capabilities && (!!editor.id || data.capabilities.addSlot)"
+        :disabled="blocked"
         :refresh="readFresh"
         @close="editor = null"
     />
@@ -511,7 +514,9 @@ async function confirmAssignment(): Promise<void> {
         :warnings="review?.preview.warnings ?? []"
         :slots="data?.slots ?? []"
         :pending="command.pending.value"
-        :blocked="warningBlocked || data?.capabilities === undefined || data.canSelfAssign === undefined"
+        :blocked="warningBlocked"
+        :confirm-visible="warningConfirmVisible"
+        :confirm-unavailable-reason="warningConfirmUnavailable"
         @close="reviewOpen = false"
         @confirm="confirmAssignment"
     />

@@ -5,7 +5,7 @@
  * Readable children retain their own cards when Event context is private. Admitted parent navigation keeps the
  * real physical UUID spelling, and ordinary cards use generated presentation contracts. Connection selectors
  * require both connection Uses, expose title-only context and bind their cursor to the captured Profile/search.
- * Tracked schema/case lifetime and one named pagination predecessor retain the existing budgets. These cases cover
+ * Tracked schema/case lifetime and the selected mixed-policy predecessors retain the existing budgets. These cases cover
  * prepared native reads and generated response validation; active route adoption remains a separate responsibility.
  */
 
@@ -48,6 +48,7 @@ import {
 const reading: PermissionStoredDecision = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const description: PermissionStoredDecision = {capability: 'description.read', responsibility: 'use', value: 'allow'};
 const overviewPaginationCase = 'authorizes personal/group roots before pagination and prevents denied descriptions from influencing search';
+const overviewDescriptionCase = 'keeps denied descriptions out of Overview search until the reader gains description Read';
 let overviewPaginationContext: Awaited<ReturnType<typeof prepareOverviewPagination>> | undefined;
 
 /**
@@ -112,7 +113,7 @@ async function group(resource: PermissionResourceReference, profile: Profile, ce
 }
 
 /**
- * Prepare the mixed-policy predecessor only for the named pagination/search case before its timed assertions.
+ * Prepare a fresh mixed-policy predecessor before the selected pagination or description-search case.
  * Persist independent owner/reader accounts, one read-denied personal root and one empty-Group root, then twenty-five allowed roots in explicit title order.
  * The final allowed root uses a direct Group while the first twenty-four use personal headers, preserving both candidate paths across the page boundary.
  * Return the reader and saved allowed references; actual permission filtering/counts/search remain with production discovery.
@@ -142,7 +143,7 @@ describe('staged normalized overview discovery',
 
     /**
      * Register prepared discovery scenarios over real actor admission, permission relations and bounded source-owned Overview/selector queries.
-     * Share guarded schema and tracked case drains; prepare the larger pagination predecessor only when its exact shared case name is selected.
+     * Share guarded schema and tracked case drains. Prepare the larger predecessor only for the selected pagination or description-search case.
      * The cases distinguish membership, ordinary/description Read, parent disclosure, private visibility and title-only connection authority.
      * They invoke native adapters and response validators rather than installing route adoption or supplying an independent discovery implementation.
      */
@@ -159,7 +160,7 @@ describe('staged normalized overview discovery',
 
             /**
              * Drain prior registered work and clear the retained pagination predecessor before this Vitest task begins.
-             * Compare task.name with the shared overviewPaginationCase string; only that exact case receives tracked preparation of its real mixed-policy roots.
+             * Match the exact pagination or description-search case before preparing its separate real mixed-policy roots.
              * Preserve the existing hook/case budgets and fixture ownership without moving setup into timed assertions or reusing another case's context.
              */
             async ({task}) => {
@@ -169,7 +170,7 @@ describe('staged normalized overview discovery',
                 overviewPaginationContext = undefined;
 
                 // Track preparation through hook failure, and keep the actual reader/search budget unchanged.
-                if (task.name === overviewPaginationCase) {
+                if (task.name === overviewPaginationCase || task.name === overviewDescriptionCase) {
                     overviewPaginationContext = await withIntegrationDatabaseFixture(prepareOverviewPagination)();
                 }
             });
@@ -245,8 +246,7 @@ describe('staged normalized overview discovery',
         /**
          * Consume the exact tracked predecessor prepared for this shared named case and require authorization before its twenty-four-card page limit.
          * Twenty-five readable roots must determine all counts; the denied personal and empty-Group candidates must not consume a slot, and page two must contain the Group-backed final root.
-         * Require descriptions and each raw lifecycle/source key absent; concealed description text must match nothing until exactly one root receives description Read.
-         * After that real header replacement, require only that saved root and its actual description in the matching result.
+         * Require descriptions and each raw lifecycle/source key absent. The separately named case proves description-search privacy on the same fixture shape.
          */
         it(overviewPaginationCase, withIntegrationDatabaseFixture(async () => {
 
@@ -259,9 +259,17 @@ describe('staged normalized overview discovery',
             try {
                 [first] = await readPermissionOverview({session, queries: [navigation()]});
 
-                // Each of the five real host scopes validates its complete source family once, shared by
-                // its independent card and description relations before this actual page is produced.
-                expect(statements.mock.calls.filter(([sql]) => sql.includes('MAX(f.invalidCompiled)'))).toHaveLength(5);
+                // Each normalized host validates its complete source family once for its card, description and Access relations.
+                // Survey reaches Overview through its native owner and has no compiled source probe.
+                const normalizedHosts = ['activity', 'packing', 'drivers', 'event'] as const;
+                const sourceProbes = statements.mock.calls.map(([sql]) => sql).filter(sql => sql.includes('MAX(f.invalidCompiled)'));
+                expect(sourceProbes).toHaveLength(normalizedHosts.length);
+                const driver = AppDataSource.driver;
+                for (const host of normalizedHosts) {
+                    const table = getRootRepository(AppDataSource.manager, host).metadata.tableName;
+                    const root = `${driver.escape(table)} ${driver.escape('scopeRoot')}`;
+                    expect(sourceProbes.filter(sql => sql.includes(root)), host).toHaveLength(1);
+                }
             } finally {
                 statements.mockRestore();
             }
@@ -273,6 +281,13 @@ describe('staged normalized overview discovery',
             // The second page must expose the independently allowed Group-backed root that follows the twenty-four personal roots.
             const [second] = await readPermissionOverview({session, queries: [navigation({page: 2})]});
             expect(second.items.map(item => item.id)).toEqual([resources[24]!.resourceId]);
+        }));
+
+        /** Check search privacy before and after one actual Personal policy change across the same wide candidate shape. */
+        it(overviewDescriptionCase, withIntegrationDatabaseFixture(async () => {
+            if (!overviewPaginationContext) throw new Error('Overview description-search predecessor was not prepared');
+            const {reader, resources} = overviewPaginationContext;
+            const session = actor(reader);
 
             // A concealed description cannot influence matching until its own Read is explicitly present on the selected root.
             const [hiddenMatch] = await readPermissionOverview({session, queries: [navigation({q: 'concealed-needle'})]});

@@ -59,11 +59,13 @@ export async function readSecondaryInstructionColors(surface: Locator): Promise<
 /**
  * Read the supplied unique surface's painted text, selected semantic controls, computed styles and relative geometry.
  * Use the same self-contained browser inspector as control readers; optionally replace the observed generated token in text for stable comparison.
- * Return raw presentation evidence in selected DOM order. The caller owns meaningful assertions and any approved projection; raw geometry is not a full visual-parity claim.
+ * Return the selected elements and surface evidence in DOM order. A caller may omit one identified node from the
+ * surface text projection without changing the observed controls or the page.
  */
-export async function readVisiblePresentation(surface: Locator, selectors: string[], generatedToken = false) {
+export async function readVisiblePresentation(surface: Locator, selectors: string[], generatedToken = false,
+    omitSurfaceTextSelector?: string) {
     await expect(surface).toHaveCount(1);
-    const result = await surface.evaluateAll(inspectBrowserPresentation, {selectors, generatedToken});
+    const result = await surface.evaluateAll(inspectBrowserPresentation, {selectors, generatedToken, omitSurfaceTextSelector});
     return result.presentation!;
 }
 
@@ -131,13 +133,18 @@ function inspectBrowserPresentation(roots: Element[], selection: BrowserPresenta
     }
 
     /**
-     * Read painted text from the supplied element, traversing only when an actual zero-area clipped descendant requires omission.
+     * Read painted text from the supplied element, omitting clipped descendants and any specifically selected surface node.
      * Normalize whitespace and optionally substitute the single observed generated-token text for comparison stability.
      * Ordinary subtrees retain browser innerText; this projection removes no arbitrary authored words or DOM nodes.
      */
     function visibleText(element: Element): string {
-        const clipped = [...element.querySelectorAll('*')].filter(zeroClip);
-        const text = clipped.length ? textWithoutClipped(element, clipped) : (element as HTMLElement).innerText;
+        const omitted = [...element.querySelectorAll('*')].filter(zeroClip);
+        if (element === root && selection.omitSurfaceTextSelector) {
+            const selected = element.querySelector(selection.omitSurfaceTextSelector);
+            if (!selected) throw new Error('The named surface text omission is missing');
+            omitted.push(selected);
+        }
+        const text = omitted.length ? textWithoutClipped(element, omitted) : (element as HTMLElement).innerText;
         const normalized = text.replace(/\s+/gu, ' ').trim();
         return token ? normalized.replace(token, '[generated migration token]') : normalized;
     }

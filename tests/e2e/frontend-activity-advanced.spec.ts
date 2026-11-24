@@ -7,13 +7,14 @@
  * delivery; generation completion evidence does not identify whether a native worker or source fallback executed it.
  */
 
-import type {ActivityRecommendationReviewContract} from '../../src/types/shared/ApiSchemas';
-import type {FrontendActivityAdvancedJob, TestHttpRequestAddress, FrontendActivityAdvancedWorkspaceAutoGenerationJob} from '../../src/types/tests/TestFrontendTypes';
+import type {ActivityRecommendationReviewContract, NormalizedActivityRecommendationsContract} from '../../src/types/shared/ApiSchemas';
+import type {FrontendActivityAdvancedJob, TestHttpRequestAddress} from '../../src/types/tests/TestFrontendTypes';
 import type {TestTitledIdentifierRow} from '../../src/types/tests/TestTypes';
 import type {FrontendActivityAdvancedSessionActiveProfile} from '../../src/types/tests/TestIdentityTypes';
 
 import {patchActivitySlotForE2E} from '../keywords/frontendActivityE2EKeywords';
 import {commandHeadersForE2E} from '../keywords/transport/http';
+import {reviewResourceAssociationInBrowserForE2E} from '../keywords/resources/commands';
 import {expect, test, type Locator, type Request, type Route} from '@playwright/test';
 import {createTranslator} from '../../src/common/localization/translator';
 import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
@@ -27,7 +28,7 @@ import {
     stageActivitySwapForE2E, savePendingActivityRecommendationsForE2E,
 } from '../keywords/frontendActivityAdvancedE2EKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 
 /** Check a real control's visible hit target without dispatching its operation.
  * Browser scrolling is allowed to reveal it; its center must remain unobscured. */
@@ -522,11 +523,12 @@ test('observes the initially queued deadline job and adopts saved proposals with
     await openActivityRulesForE2E(page, plan);
     const entry = await entered;
     expect(entry.status()).toBe(200);
-    const workspace = await entry.json() as FrontendActivityAdvancedWorkspaceAutoGenerationJob;
-    expect(workspace.autoGenerationJob.id).toBeTruthy();
+    const {view: workspace}: NormalizedActivityRecommendationsContract = await entry.json();
+    const jobId = workspace.autoGenerationJob?.id;
+    expect(jobId).toBeTruthy();
     await expect(page.locator('#recommendationScheduleView [data-rec-id]').first()).toBeVisible();
     await expect.poll(() => requests.some(request => request.method === 'GET'
-        && request.path.endsWith(`/recommendations/auto/${workspace.autoGenerationJob.id}`))).toBe(true);
+        && request.path.endsWith(`/recommendations/auto/${jobId}`))).toBe(true);
     expect(requests.filter(request => request.path.endsWith('/recommendations/entry'))).toHaveLength(1);
     expect(requests.filter(request => request.method === 'POST' && request.path.endsWith('/recommendations/auto'))).toEqual([]);
     expect(requests.some(request => request.method === 'GET' && request.path.endsWith(`/activity-plans/${plan.id}/recommendations`))).toBe(true);
@@ -744,7 +746,7 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
     test.setTimeout(60000);
     const plan = await createAdvancedActivityForE2E(page.request, {assigned: true, recommendation: true});
     const destination = await createFrontendEventFixture(page.request);
-    expect((await page.request.put(`/api/v1/events/${destination.id}/registration`, {headers: await commandHeadersForE2E(page.request), data: {
+    expect((await confirmFrontendEventAttendance(page.request, destination.id, {kind: 'save', input: {
             arrivalDate: plan.attendance.startDate, departureDate: plan.attendance.endDate, dietary: ['MEAT'],
         }})).status()).toBe(200);
     await openActivityRulesForE2E(page, plan);
@@ -760,9 +762,11 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
     const manualElement = await manualRow.elementHandle();
     const baseline = await readActivityRecommendationsForE2E(page.request, plan.id);
     const writes: string[] = [];
+    const associationPath = `/api/v1/access/activity/${plan.id}/association`;
     page.on('request', request => {
         const path = new URL(request.url()).pathname;
-        if (request.method() !== 'GET' && path.startsWith(`/api/v1/activity-plans/${plan.id}/`)) writes.push(path);
+        if (request.method() === 'PATCH' && path === associationPath
+            || request.method() !== 'GET' && path.startsWith(`/api/v1/activity-plans/${plan.id}/`)) writes.push(path);
     });
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'activity-live-relink';});
 
@@ -776,9 +780,11 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
             await dialog.getByRole('searchbox', {name: 'Search events', exact: true}).fill(target.title);
             await dialog.locator(`[data-event-id="${target.id}"]`).click();
         } else await dialog.getByRole('button', {name: 'No event', exact: true}).click();
-        page.once('dialog', confirmation => confirmation.accept());
-        await observeActivityCommand(page, plan.id, '/event', 'PUT',
-            () => dialog.getByRole('button', {name: 'Save event link', exact: true}).click());
+        const association = await reviewResourceAssociationInBrowserForE2E(page, dialog, {resourceType: 'activity', resourceId: plan.id});
+        const linked = page.waitForResponse(response => response.request().method() === 'PATCH'
+            && new URL(response.url()).pathname === association);
+        await dialog.getByRole('button', {name: 'Save event link', exact: true}).click();
+        expect((await linked).status()).toBe(200);
         await expect.poll(async () => (await readActivityForE2E(page.request, plan.id)).currentEventId).toBe(target?.id ?? null);
         await dialog.getByRole('button', {name: 'Close', exact: true}).last().click();
         await expect(dialog).not.toBeVisible();
@@ -805,7 +811,7 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
     await expect(page.getByRole('tab', {name: 'Schedule', exact: true})).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#tab-schedule')).toBeVisible();
     expect((await readActivityForE2E(page.request, plan.id)).slots[0]!.assignees).toEqual(plan.view.slots[0]!.assignees);
-    expect(writes.filter(path => path.endsWith('/event'))).toHaveLength(2);
+    expect(writes.filter(path => path === associationPath)).toHaveLength(2);
     expect(writes.some(path => /\/(requirements|recommendations\/apply|recommendations\/entry|recommendations\/auto)$/u.test(path))).toBe(false);
     expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('activity-live-relink');
 });
@@ -834,8 +840,11 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
     const warnings = page.locator('[data-recommendation-warnings]');
     await expect(warnings).toContainText(sibling.title);
     await expect(warnings).toHaveAttribute('role', 'status');
+    const confirmOverlap = page.getByRole('dialog').filter({has: page.locator('#assignmentWarningModal')})
+        .getByRole('button', {name: 'Confirm overlapping changes', exact: true});
     await page.locator('[data-recommendations-apply]').click();
     await expect(page.locator('#assignmentWarningModal')).toBeVisible();
+    await expect(confirmOverlap).toBeEnabled();
     await page.locator('#assignmentWarningCancel').click();
     await expect(page.locator('#assignmentWarningModal')).not.toBeVisible();
     await page.clock.fastForward(11_000);
@@ -848,9 +857,9 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
     // opens. The old digest must fail without persisting the staged review.
     await page.locator('[data-recommendations-apply]').click();
     await expect(page.locator('#assignmentWarningModal')).toBeVisible();
+    await expect(confirmOverlap).toBeEnabled();
     await patchActivitySlotForE2E(page.request, sibling.id, sibling.view.slots[0]!.id, {startTime: '16:15', endTime: '17:15'});
-    await observeActivityCommand(page, target.id, '/recommendations/apply', 'POST',
-        () => page.getByRole('button', {name: 'Confirm overlapping changes', exact: true}).click(), 409);
+    await observeActivityCommand(page, target.id, '/recommendations/apply', 'POST', () => confirmOverlap.click(), 409);
     const staleReview = await readActivityRecommendationsForE2E(page.request, target.id);
     expect(staleReview.existingAssignments).toEqual([]);
     expect(staleReview.recommendations).toEqual([]);
@@ -858,8 +867,7 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
     await expect(warnings).toBeVisible();
     await page.locator('[data-recommendations-apply]').click();
     await expect(page.locator('#assignmentWarningModal')).toBeVisible();
-    await observeActivityCommand(page, target.id, '/recommendations/apply', 'POST',
-        () => page.getByRole('button', {name: 'Confirm overlapping changes', exact: true}).click());
+    await observeActivityCommand(page, target.id, '/recommendations/apply', 'POST', () => confirmOverlap.click());
     await expect.poll(async () => (await readActivityRecommendationsForE2E(page.request, target.id)).existingAssignments.length).toBe(1);
     expect((await readActivityRecommendationsForE2E(page.request, sibling.id)).existingAssignments).toHaveLength(1);
 });
@@ -903,6 +911,8 @@ test('retains generated Required-over-Free overlap warnings until the exact batc
     const review = page.getByRole('dialog').filter({has: page.locator('#assignmentWarningModal')});
     await expect(review).toBeVisible();
     await expect(review).toContainText('Required takes precedence over Free');
+    const confirmOverlap = review.getByRole('button', {name: 'Confirm overlapping changes', exact: true});
+    await expect(confirmOverlap).toBeEnabled();
     await page.locator('#assignmentWarningCancel').click();
     await expect(review).toBeHidden();
     await expect(warning).toBeVisible();
@@ -910,7 +920,7 @@ test('retains generated Required-over-Free overlap warnings until the exact batc
     await page.locator('[data-recommendations-apply]').click();
     const applied = page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname === `/api/v1/activity-plans/${target.id}/recommendations/apply`);
-    await review.getByRole('button', {name: 'Confirm overlapping changes', exact: true}).click();
+    await confirmOverlap.click();
     const receipt = await applied;
     expect(receipt.status()).toBe(200);
     expect(await receipt.json()).toMatchObject({applied: 1, skipped: 0});

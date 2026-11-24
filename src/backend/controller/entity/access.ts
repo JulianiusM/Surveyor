@@ -346,21 +346,26 @@ function capturePermissionItemRemedy(input: NormalizedPermissionReviewItemRemedy
  * of the later Access Save, and this adapter neither impersonates a summarized person nor writes policies.
  */
 export function applyPreparedPermissionItemRemedy(input: NormalizedPermissionReviewItemRemedyContract,
-    session: SessionLike | ApiSessionAdmissionEvidence): Promise<MutationResultContract | ListAssignmentResultContract> {
+    session: SessionLike | ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<MutationResultContract | ListAssignmentResultContract>):
+    Promise<MutationResultContract | ListAssignmentResultContract> {
     const {operation, itemId, resource} = capturePermissionItemRemedy(input);
+    const prepareResult = (result: MutationResultContract | ListAssignmentResultContract) => {
+        validatePermissionItemRemedyReceipt(result);
+        prepare?.(result);
+    };
     if (operation === 'activity-leave') {
         if (!('sessionId' in session)) throw new ApiProblem('AUTH_REQUIRED');
-        return setPermissionActivitySelfAssignment(resource.resourceId, itemId, {assigned: false}, session, validatePermissionItemRemedyReceipt);
+        return setPermissionActivitySelfAssignment(resource.resourceId, itemId, {assigned: false}, session, prepareResult);
     }
     const captured = 'sessionId' in session ? capturePermissionCommandAdmission(session) : {session};
     const options = 'sessionEntry' in captured ? {session: captured.sessionEntry} : undefined;
     if (operation === 'drivers-remove-offer' && resource.resourceType === 'drivers') {
-        return deletePermissionOwnDriversOffer(resource.resourceId, itemId, captured.session, validatePermissionItemRemedyReceipt, options);
+        return deletePermissionOwnDriversOffer(resource.resourceId, itemId, captured.session, prepareResult, options);
     }
     if (operation === 'packing-unassign' && resource.resourceType === 'packing'
         || operation === 'drivers-leave' && resource.resourceType === 'drivers') {
         return setPermissionListSelfAssignment(resource.resourceType, resource.resourceId, itemId, false,
-            captured.session, validatePermissionItemRemedyReceipt, options);
+            captured.session, prepareResult, options);
     }
     throw new ApiProblem('VALIDATION_FAILED');
 }
@@ -401,14 +406,17 @@ export function reviewPreparedPermissionRegistrationRemedy(input: NormalizedPerm
 /** Recheck the separate cancellation review before the native Event writer runs its existing cascade. */
 export function applyPreparedPermissionRegistrationRemedy(input: NormalizedPermissionReviewRegistrationRemedyContract,
     admission: ApiSessionAdmissionEvidence, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
-    locale?: string): Promise<MutationResultContract> {
+    locale?: string, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     const resource = registrationRemedyResource(input);
     if (!acknowledgement?.reviewToken) throw new ApiProblem('PRECONDITION_REQUIRED');
     if (!contractValidator('NormalizedPermissionReviewAcknowledgement')(acknowledgement) || acknowledgement.prospectiveGroupIds.length) {
         throw new ApiProblem('PRECONDITION_FAILED');
     }
     return saveReviewedEventRegistration(resource.resourceId, admission, {kind: 'cancel'}, acknowledgement.reviewToken,
-        locale, validatePermissionItemRemedyReceipt);
+        locale, result => {
+            validatePermissionItemRemedyReceipt(result);
+            prepare?.(result);
+        });
 }
 
 /** Inspect only this current actor's exact retained attendance after uncertain cancellation, without replay. */
@@ -783,23 +791,4 @@ export async function searchUsers(q: string, limit = 10): Promise<UserInfo[]> {
                 username: profile.user?.username ?? profile.guest?.username ?? '-',
                 email: email ? maskEmail(email) : '-'};
         });
-}
-
-/**
- * Adapt the admitted legacy account search into the versioned administrator-choice contract. Use
- * searchUsers(query)'s same validation, bounded lookup and existing masking work, then keep only Profile ID, name
- * and username with the existing false isGuest marker. No address field is returned, and the enclosing feature
- * continues to own method admission and rate limiting rather than deriving authority from these options.
- */
-export async function searchEntityProfiles(query: string): Promise<EntityAdministratorProfileOptionsContract> {
-
-    // Retain the established search and masking work; only this shared wire projection removes the unused address.
-    return (await searchUsers(query)).map(
-
-        /**
-         * Project one safe legacy search candidate into the versioned administrator choice shape. Retain Profile
-         * identity/name/username, omit the already masked address, and preserve the existing false guest marker.
-         */
-        profile => ({profileId: profile.id, name: profile.name,
-            username: profile.username, isGuest: false}));
 }

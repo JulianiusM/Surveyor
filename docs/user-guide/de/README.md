@@ -4,9 +4,9 @@ documentation-metadata
 audience: deutschsprachige Endnutzer
 owner: product documentation maintainers
 status: current
-last-verified: 2026-10-20
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Migrated controls and exact localized labels source-reconciled with current component/catalog owners; settings save/discard, refresh and notice wording corrected where applicable. Declared anchors and image bytes retained; no new browser execution claimed.
+verification-scope: current German Access navigation and sharing guidance, with existing guide links and visuals retained
 heading-anchors: 1:surveyor-user-guide; 2:find-help-quickly; 2:start-here; 3:create-or-use-a-full-account; 3:join-as-a-guest; 3:use-the-correct-profile; 2:feature-guides; 2:permissions-and-sharing; 2:common-controls; 2:guide-index
 source-anchors: src/backend/controller/helpController.ts; src/common/locales/de.json; src/frontend/components/shell/AppHeader.vue; docs/user-guide/de/assets/navigation-at-a-glance.png; scripts/generate-help-visuals.mjs; src/frontend/features/identity/IdentityPage.vue; src/frontend/features/overview/OverviewPage.vue; src/frontend/features/help/; src/common/locales/; src/frontend/
 next-review: help-source-or-visible-UI-change
@@ -66,9 +66,9 @@ Siehe [Konten und Profile verstehen](GETTING_STARTED.md#understand-accounts-and-
 
 Mehrere Surveyor-Funktionen verwenden Zielgruppen- und Einzelberechtigungen für Ansicht, Bearbeitung, Zuweisungen und Verwaltung. Umfragen nutzen absichtlich ein eigenes Teilnahmemodell statt des allgemeinen Berechtigungssystems.
 
-Die Anleitung [Berechtigungen und Freigaben](PERMISSIONS.md) beginnt mit typischen Einstellungen. Danach erläutert sie addierte Freigaben, überlappende Zielgruppen, delegierte Verwaltung, alle Berechtigungsbezeichnungen und die Ausnahme für Umfragen. Aktionen einzelner Funktionen stehen in der jeweiligen Anleitung.
+Die Anleitung [Berechtigungen und Freigaben](PERMISSIONS.md) erklärt, wie du unter **Zugriff** Berechtigungen für Zielgruppen, Gruppen oder einzelne Personen einstellst, den tatsächlichen Zugriff prüfst und Änderungen vor dem Speichern überprüfst. Aktionen einzelner Funktionen stehen in der jeweiligen Anleitung.
 
-Teilnehmeraktionen wie **Beitreten**, **Übernehmen**, **Entfernen** und **Absenden** bleiben in der jeweiligen Funktionsansicht. Öffne **Entitätseinstellungen** für Eigenschaften und Aktionen, die dein aktives Profil ändern darf, darunter **Gruppenberechtigungen**, **Duplizieren**, Archivierung und gegebenenfalls das Eigentümern vorbehaltene **Endgültig löschen**. Nicht erlaubte Bedienelemente werden im Dialog weggelassen.
+Teilnehmeraktionen wie **Beitreten**, **Übernehmen**, **Entfernen** und **Absenden** bleiben in der jeweiligen Funktionsansicht. Öffne **Entitätseinstellungen** für Eigenschaften und Aktionen, die deinem aktiven Profil zur Verfügung stehen, darunter **Zugriff**, **Duplizieren**, Archivierung und gegebenenfalls das Eigentümern vorbehaltene **Endgültig löschen**. Bei manchen deaktivierten Aktionen steht dabei, welche Voraussetzung fehlt.
 
 ## Gemeinsame Bedienelemente
 
@@ -85,11 +85,11 @@ Teilnehmeraktionen wie **Beitreten**, **Übernehmen**, **Entfernen** und **Absen
 ## Verzeichnis der Anleitungen
 
 1. **[Erste Schritte](GETTING_STARTED.md)** — Konten, Aktivierung, Anmeldung, Gastwiederherstellung, Profile, Übertragung und Löschung.
-2. **[Deine Übersicht](DASHBOARD.md)** — Profilbezogene Teilnahme, Verwaltung, Suche, Filter und Eigentümeraktionen.
+2. **[Deine Übersicht](DASHBOARD.md)** — Profilbezogene Teilnahme, Verwaltung, Suche, Filter und Zugriffsverwaltung.
 3. **[Berechtigungen](PERMISSIONS.md)** — Zugriff und Freigaben für Funktionen mit Berechtigungssystem.
 4. **[Umfragen](SURVEYS.md)** — Wiederkehrende Kombinationen aus Wochentag und Monatswoche als Hauptanwendung; außerdem Planung für einen Monat, geteilte Links, Gäste, namentliche Ergebnisse und Eigentümeraktionen zum Lebenszyklus.
 5. **[Veranstaltungen](EVENTS.md)** — Anmeldung, Fristen, Ernährungsangaben, Verwaltung, verknüpfte Ressourcen, Export und Datenschutz.
 6. **[Kostenpools und Zahlungen](INVOICE_POOLS.md)** — Veranstaltungskosten, Belege, Prüfung, Anteile, Zahlungsausgleich und Aufbewahrung.
 7. **[Packlisten](PACKING_LISTS.md)** — Gemeinsame Zusagen, Anforderungen an alle, Veranstaltungsverknüpfung, Berechtigungen und die browserlokale Pack-Checkliste.
-8. **[Aktivitätenpläne](ACTIVITY_PLANS.md)** — Teilnahme, Zeitfenster und Rollen, Veranstaltungsvoraussetzungen, Anforderungen, Besetzung, Zuweisungsempfehlungen, Warnungen und Ablaufexport.
+8. **[Aktivitätenpläne](ACTIVITY_PLANS.md)** — Teilnahme, Zeitfenster und Rollen, Zugang zu verknüpften Plänen, Anforderungen, Besetzung, Zuweisungsempfehlungen, Warnungen und Ablaufexport.
 9. **[Fahrtenlisten](DRIVERS_LISTS.md)** — Fahrer- und Mitfahrerabläufe, Kapazität, Zähler, Veranstaltungsverknüpfung, Berechtigungen, Datenschutz, Bilder, Duplizieren und Löschen.

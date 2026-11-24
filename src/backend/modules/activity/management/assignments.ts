@@ -9,8 +9,6 @@
 import type {ActivityRoleAssignmentsInputContract, MutationResultContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
-import type {PermissionReadContext} from '../../../../types/server/PermissionTypes';
-import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
 
 import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
@@ -18,14 +16,8 @@ import {contractValidator} from '../../api/contracts';
 import {deleteActivitySlotAssignment, getActivityPlanSlot, getActivityResourceAssignment} from '../../database/services/ActivityService';
 import {permissionOperationAllowed, permissionReadAllows} from '../../permissions/reading/reading';
 import {applyActivityRoleAssignments} from '../participation/slots';
-import {permissionActivitySlotOwned} from './actions';
+import {mayCoordinateActivitySlot} from './actions';
 import {withPermissionActivityAction} from './authority';
-
-/** Apply common coordination or its finite actual saved-own-slot alternative without borrowing item authoring or self Use. */
-function mayCoordinate(read: PermissionReadContext, slot: ActivitySlot): boolean {
-    return permissionOperationAllowed(read, 'assignments.others.manage')
-        || permissionOperationAllowed(read, 'activity.assignments.ownSlots.manage', permissionActivitySlotOwned(read, slot));
-}
 
 /**
  * Remove one current actual assignment after actor-only admission and finite current coordination.
@@ -48,7 +40,7 @@ export function deletePermissionActivityAssignment(planId: string, assignmentId:
         const assignment = await getActivityResourceAssignment(manager, context.plan.id, handle);
         if (!assignment) throw new ApiProblem('FORBIDDEN');
         const slot = await getActivityPlanSlot(manager, context.plan.id, assignment.itemId);
-        if (!slot || !mayCoordinate(context.read, slot)) throw new ApiProblem('FORBIDDEN');
+        if (!slot || !mayCoordinateActivitySlot(context.read, slot)) throw new ApiProblem('FORBIDDEN');
         await deleteActivitySlotAssignment(assignment.id, manager);
         const result = {changed: true};
         prepare?.(result);
@@ -73,7 +65,7 @@ export function replacePermissionActivityAssignmentRoles(planId: string, slotId:
     async function replaceRoles(manager, context) {
         const slot = await getActivityPlanSlot(manager, context.plan.id, slotKey);
         if (!slot) throw new ApiProblem('NOT_FOUND');
-        if (!mayCoordinate(context.read, slot)) throw new ApiProblem('FORBIDDEN');
+        if (!mayCoordinateActivitySlot(context.read, slot)) throw new ApiProblem('FORBIDDEN');
         await applyActivityRoleAssignments(manager, context.plan.id, slot.id, fields.assignments, fields);
         const result = {changed: true};
         prepare?.(result);

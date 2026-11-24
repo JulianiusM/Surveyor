@@ -24,16 +24,18 @@ import type {FrontendEventSectionRead, FrontendEventSectionRetention} from '../.
 
 /**
  * Select cached Event projections affected by the supplied actor/resource/route-intent denial status.
- * Ordinary guest denial selects guest scope; detail/admin selects its detail/things/finance scope.
+ * Guest denial selects guest scope; detail/admin selects its detail/things/finance scope. Ordinary
+ * detail supplies Read to both Finance audiences, while organizer entry has additional requirements.
  * A missing root additionally retires other entry intents, private child/editor/finance projections
  * and Overview, plus only inactive producing-entry/duplicate aliases. The caller preserves its
  * live denial recovery query and mounted creation drafts keep their independent lifetime.
  */
 export function eventDeniedQueries(actor: string | null | undefined, resource: string,
     intent: EntityRouteIntent, status: number): EntityEntryRetirement {
+    const organizer = intent === 'admin';
     const families: (readonly unknown[])[] = intent === 'guest' ? [eventKeys.guest(actor, resource)]
-        : [eventKeys.detail(actor, resource, intent === 'admin'), eventKeys.things(actor, resource, intent === 'admin'),
-        eventKeys.finance(actor, resource, intent === 'admin')];
+        : [eventKeys.detail(actor, resource, organizer), eventKeys.things(actor, resource, organizer),
+            organizer ? eventKeys.finance(actor, resource, true) : eventKeys.financeFamily(actor, resource)];
     if (status === 404) {
 
         // Other intents and token visits cannot retain a missing Event. The

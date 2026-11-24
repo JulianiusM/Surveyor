@@ -4,18 +4,19 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: P0 current source routing, authored API operation expansion, admission, disclosure and integration inventory; no application execution or conformance claim
+verification-scope: CT1 release-source bindings and published Access operations, with the P0 predecessor inventory retained
 source-anchors: src/backend/app.ts; src/backend/routes/; src/backend/middleware/; src/backend/modules/api/; src/backend/modules/frontendRenderer.ts; src/backend/controller/userController.ts; src/backend/modules/database/services/UserService.ts; src/frontend/; contracts/api/v1/; tests/
 next-review: next-authorized-permission-rework-phase-or-source-change
 -->
 
 ## Scope and evidence meaning
 
-**2026-10-30 amendment:** P0/P1 correction is explicitly resumed; operational adoption remains later. Source facts
-below remain evidence; target
-meaning follows the [exact handover audit](HANDOVER_AUDIT.md) and [corrected plan](IMPLEMENTATION_PLAN.md).
+**2026-10-30 amendment:** The maintainer resumed P0/P1 correction and left operational adoption to a later phase
+at that checkpoint. The baseline source facts below remain evidence. For current adoption use the release-source
+summary and [implementation plan](IMPLEMENTATION_PLAN.md). Target meaning follows the
+[exact handover audit](HANDOVER_AUDIT.md) and the later [authorization](AUTHORIZATION.md).
 Shared capabilities remain valid across adopted hosts and are interpreted by them; specialized actions stay local.
 Preserve approved target admission/information changes even where current code differs. These rows do not approve
 new independently grantable Event splits, Event proxies, read tracking or the prior R1–R3 requests.
@@ -33,18 +34,31 @@ or finance calculation does not preserve an authorization rule expressly replace
 pending external-contract prerequisite. No decisions/work followed the handover before this task; current-task
 directions and the implementation stop are recorded separately in authorization.
 
-The API appendix enumerates every operation declared by the current authored OpenAPI root, resolves each referenced
+The API appendix enumerates every operation declared by the authored OpenAPI root at the P0 baseline, resolves each referenced
 path/method, and maps it to current route/factory configuration and selected controller hooks. That finite routing
 reconciliation is not proof that every private field, race or supported database state is correct. The integration
 matrix below records remaining adoption work explicitly. Existing tests are inspection anchors, not executed results
 or claims that they already cover the target model.
 
-## Current reconciliation adoption
+## Current release-source adoption
 
-The P0 inventory below retains the original operations and provenance. These are the current affected host boundaries.
-Prepared owners can be exercised under a disposable fixture; the existing registered routes remain the active authority.
+All four Settings pages and Overview use shared Access to read, review and save policies. Creation and
+Duplicate use their canonical document and API paths, and generic Permission Links have a separate claim entry.
+Overview and the qualified Event registration inspection project saved contributions through their shared owner.
+The Profile transfer routes use the existing versioned preview and confirmation with the held identity and
+qualified consequence review. Event uses participant cards and a separate administration list for linked tools.
+The administration list, tool Settings and ordinary Overview cards present their own qualified Duplicate and Delete actions.
+The [authored v1 contract](../../contracts/api/v1/openapi.yaml) and [mounted router](../../src/backend/routes/api/v1.ts)
+own the exact current route inventory.
+The old defaults, administrator and Profile-search HTTP paths are retired. Direct cases still exercise original
+mask behavior for conversion review. Prepared conversion remains unenrolled. The [MC3 amendment](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
+stops future startup migration work until separately reopened.
 
-| Operation | Active caller | Prepared owner and pending adoption |
+## Pre-CT1 reconciliation baseline
+
+This table records affected host boundaries before CT1. The P0 inventory below retains the original operations and provenance.
+
+| Operation | Active caller at review | Prepared owner and pending adoption at review |
 |---|---|---|
 | Overview and Access | `routes/api/v1/overview.ts` and the active domain Settings routes retain current discovery and administration. | The four prepared Settings drawers use the shared Access transport, including the original Session, reviewed Save and Personal-change email. Shared discovery can supply Access-only results. The prepared Overview host still needs adoption for managers without ordinary entry. |
 | Create and Duplicate | Existing guest-flow factories and each domain controller remain the live callers. | Shared entity creation and duplicate preparation reuse the source and destination writers. The actual normalized HTTP and browser caller switch remains a material adoption decision. |
@@ -57,6 +71,9 @@ Prepared owners can be exercised under a disposable fixture; the existing regist
 | Conversion and activation | Legacy mask readers and writers remain authoritative. | Read-only conversion preparation retains source and target evidence. Executable conversion, route adoption, stale-mask rejection and later legacy retirement require their actual reviewed scope. |
 
 ## Application and document routing expansion
+
+The following expansion and operation tables preserve the P0 baseline. For release-source routes use the
+[current release-source adoption](#current-release-source-adoption) summary and the authored API contract.
 
 [app.ts](../../src/backend/app.ts) mounts `/api` before common document admission. The version router mounts only
 `/v1`; the v1 router composes session/identity at its root and `/help`, `/overview`, `/packing-lists`, `/drivers-lists`,
@@ -112,6 +129,9 @@ not a transport factory pretending these existing transactions are already ident
 
 ## Integration, disclosure and transaction adoption matrix
 
+The matrix describes the predecessor and the then-planned changes at the P0 baseline. Current release source
+uses the bindings above.
+
 | Surface and current production evidence | Current boundary | Later adoption / classification | Existing verification anchors |
 |---|---|---|---|
 | [API session](../../src/backend/modules/api/session.ts), `captureApiActor`, `checkStoredAdmission`, `requireApiContext` | Read-only stored-generation check; hydrated account/guest/Profile ownership; one plain captured actor; context, CSRF, Origin and compatibility on commands; no Session replacement during admission | P/T: preserve identity proof; distinguish anonymous authorized reads from profile-required actions; actor/context metadata cannot authorize business rights | [session admission](../../tests/integration/frontend-session-admission.spec.ts), [session renewal](../../tests/integration/session-renewal.spec.ts), [identity API E2E](../../tests/e2e/frontend-identity-api.spec.ts) |
@@ -132,17 +152,15 @@ not a transport factory pretending these existing transactions are already ident
 
 ## Coverage dispositions and missing target families
 
-All authored current API operations are bound in the appendix; domain operation details remain in the companion
-inventory. The current code has no target-normalized group administration, generic permission-link workflow,
-shared surviving-contribution interface or complete access-change review family. Event registration links and
-guest credentials are different capabilities and must not be claimed as existing implementations of those targets.
-New target families require their own contracts/callers/tests during later authorization; P0 does not invent them.
+The appendix covers the authored operations at the P0 predecessor. That checkout lacked the target-normalized
+group administration, generic permission links, shared saved-contribution interface and complete access-change
+review family. Event registration links and guest credentials retained separate owners. Use the current mounted
+router and contract above for the release-source families.
 
-Current `MANAGE_PERMISSIONS`, item-parent fallback and broad metadata/assignment consumers are conversion evidence,
-not target authority. Current Group Permissions means fixed-audience mask sections, not resource-owned named groups.
-Old header exposure is superseded by current guarded delivery. The current source is the migration baseline; future
-TypeORM conversions must preserve original data/evidence and refuse unrepresentable cases. P0 does not infer actual
-installed rows from these routes.
+The predecessor `MANAGE_PERMISSIONS`, item-parent fallback, fixed-audience Group Permissions label and broad
+metadata/assignment consumers are conversion evidence. The guarded header delivery already superseded earlier
+exposure at that baseline. Use the [current conversion boundary](CONVERSION_BASELINE.md) for preservation and refusal.
+P0 does not infer actual installed rows from these routes.
 
 Every later action slice must close both its direct controller/API route and any document/export, discovery,
 prefill, async persistence or retained output caller named here. Route enumeration cannot certify complete field
@@ -152,13 +170,14 @@ inventory. All current test links require inspection/adaptation and later execut
 
 ## Complete authored v1 operation inventory
 
-The base is `/api/v1`. Each row gives the exact authored operation and method/path, its current adapter/configuration,
-and selected guarded controller hooks. `GF` expands through the guest-flow contract above; other factory names
+This appendix preserves the complete authored `/api/v1` operation inventory at P0. Paths, counts and adapter labels
+are predecessor evidence. Each row gives its method/path, baseline adapter and selected guarded controller hooks.
+`GF` expands through the guest-flow contract above; other factory names
 expand through the corresponding factory row. P/T/O classification follows the integration and document matrices:
 Survey operations preserve existing behavior (O adoption); identity/Help/session preserve current ownership;
 Finance preserves finance rules while adopting relevant permission/information projections; the four general
-permission modules adopt target evaluation and finite actions. Owner names in this appendix identify current
-callers, not authorization that those callers already satisfy the target.
+permission modules adopt target evaluation and finite actions. Owner names in this appendix identify the callers
+at that baseline.
 
 ### session — 2 operations
 

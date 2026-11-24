@@ -14,8 +14,6 @@ import type {
     ActivityCreatedContract,
     ActivityDefaultsBaselineContract,
     ActivityDuplicateContract,
-    ActivityEventChangeContract,
-    ActivityEventChangedContract,
     ActivityEventOptionsContract,
     ActivityHeaderBaselineContract,
     ActivityMetadataContract,
@@ -24,7 +22,6 @@ import type {
     ActivityOrderBaselineContract,
     ActivityOrderInputContract,
     ActivityParticipantContract,
-    ActivityProfileOptionsContract,
     ActivityRecommendationApplicationContract,
     ActivityRecommendationApplyResultContract,
     ActivityRecommendationJobResultContract,
@@ -74,7 +71,7 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
  */
 
 import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
-import { defaultPermissionValues as activityDefaultValues, readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
+import { defaultPermissionValues as activityDefaultValues, readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, completeDefaults, readEntitySettingsAccess, entityCreationPermissionContext } from './entity/access';
 import {entityDuplicateAvailability, getEntityPropertyPresentation} from './entity/properties';
 import {normalizeActivityProperties} from '../modules/activity/management/metadata';
 import {rootHeaderToken} from '../modules/entityHeader';
@@ -85,7 +82,7 @@ import {
     toParticipantKey, toParticipantName, calculateParticipantRequirement,
 } from '../../common/activity/requirements';
 import {
-    projectActivityAssignees, invalidateEventContext, queueAutoGenerateRecommendations,
+    projectActivityAssignees, queueAutoGenerateRecommendations,
     getAutoRecommendationJob,
 } from '../modules/activity/allocation/autoAssignment';
 import {
@@ -117,7 +114,7 @@ import {
 
 import {
     authorizeEventLink, getEventLinkOptions, readEventLinkSelection, assertEntityPropertyContext,
-    readAuthorizedEventUrl, getEntityViewAdmission, changeEntityEvent, projectEntitySettingsEvent,
+    readAuthorizedEventUrl, getEntityViewAdmission, projectEntitySettingsEvent,
 } from '../modules/event/linkage';
 
 // controllers/activityController.js
@@ -134,6 +131,11 @@ import {saveDefaultPermsFromBody} from '../modules/permissions/legacy/defaults';
 
 import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
+import type {MutationResultContract} from '../../types/shared/ApiSchemas';
+import {withPermissionOperationAuthority} from '../modules/permissions/management/administration';
+import {withPermissionActivityAction} from '../modules/activity/management/authority';
+import {requireActivityRequirementsWorkspace} from '../modules/activity/management/requirements';
 import {
     checkNewImage, removeImage, performImageSwap,
 } from '../modules/lib/files/fileCommons';
@@ -414,7 +416,7 @@ export async function getScheduleExport(plan: ActivityPlan, requestedStart?: unk
 
 /** Prepare the actual print renderer's input only from the current normalized export projection.
  * The existing route remains on its legacy owner until coherent cutover is authorized. */
-export async function getPermissionScheduleExport(id: string, session: SessionLike,
+export async function getPermissionScheduleExport(id: string, session: Parameters<typeof readPermissionActivityExport>[1],
     requestedStart?: unknown): Promise<PermissionActivityPrintData> {
     const content = await readPermissionActivityExport(id, session);
     const window = civilDateWindow(content.startDate, content.endDate, settings.value.activityMaxDurationDays, requestedStart);
@@ -435,7 +437,8 @@ async function fetchForDuplicate(plan: ActivityPlan, _session: Request['session'
  * The feature deletion uses that same manager; return its stored header for the caller's postcommit file cleanup.
  */
 
-export async function deleteEntity(plan: ActivityPlan, session: SessionLike, validateScope?: PermissionCleanupAdmission) {
+export async function deleteEntity(plan: Pick<ActivityPlan, 'id'>, session: SessionLike, manager?: EntityManager,
+    validateScope?: PermissionCleanupAdmission) {
     return deleteRootWithPermissionState({type: 'activity', id: plan.id},
         async function removeStoredPlan(manager, current) {
 
@@ -444,7 +447,7 @@ export async function deleteEntity(plan: ActivityPlan, session: SessionLike, val
             const stored = await requireActivityPlan(current.id, manager);
             await activityService.deleteActivityPlan(current.id, manager);
             return stored.headerImg ?? undefined;
-        }, undefined, async function admitCurrentPlan(manager, current) {
+        }, manager, async function admitCurrentPlan(manager, current) {
             if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
             await validateScope?.(manager, current);
         });
@@ -851,27 +854,6 @@ export async function searchActivityEvents(query: unknown, session: SessionLike)
         selected: result.selected ? {...result.selected, description: result.selected.description ?? null} : null, nextCursor: result.nextCursor};
 }
 
-/** Relinking delegates current parent locks, attachment policy and recommendation invalidation to the shared owner. */
-export async function changeActivityEvent(id: string, body: ActivityEventChangeContract, session: SessionLike, token?: string,
-    prepare?: ApiCommandPreparation<ActivityEventChangedContract>): Promise<ActivityEventChangedContract> {
-    const plan = await requireActivityPlan(id);
-
-    /** The existing relink owner invokes this only after its current authority
-     * and meaningful-change checks, while retaining its parent/root locks. */
-    async function reviewContext(manager: EntityManager): Promise<void> {
-        const current = await requireActivityPlan(id, manager);
-        requireFieldComparison(token, comparisonToken('activity-settings', uuidKey(current.id), session, {eventId: current.eventId ?? null}), ['eventId']);
-    }
-
-    /** Prepare completion in the relink owner's transaction, retaining existing page-admission semantics. */
-    async function prepareCompletion(manager: EntityManager, outcome: import('../../types/server/EntityTypes').EntityMutationOutcome) {
-        const result = {changed: outcome.changed, canView: await getEntityViewAdmission('activity', outcome.root, session, manager) === 'render'};
-        prepare?.(result);
-        return result;
-    }
-    return changeEntityEvent('activity', plan, body, session, invalidateEventContext, reviewContext, {prepare: prepareCompletion});
-}
-
 /** Permission-only baseline reveals masks solely to current permission managers. */
 export async function readActivityDefaultsBaseline(id: string, session: SessionLike): Promise<ActivityDefaultsBaselineContract> {
     await requireActivityMethod(id, 'MANAGE_PERMISSIONS', session);
@@ -896,12 +878,6 @@ export async function setActivityAdmin(id: string, profileId: string, mask: numb
 
     // Activity deliberately retains its existing review-before-profile, unlocked path.
     await updateEntityAdministrator('activity', id, profileId, mask, session, token, undefined, {reviewOrder: 'review-first'});
-}
-
-/** Secure profile discovery retains account-only search and permission-management admission. */
-export async function searchActivityProfiles(id: string, query: string, session: SessionLike): Promise<ActivityProfileOptionsContract> {
-    await requireActivityMethod(id, 'MANAGE_PERMISSIONS', session);
-    return searchEntityProfiles(query);
 }
 
 /** Method-only header baseline supplies no stored path or protected page fields. */
@@ -954,6 +930,14 @@ export async function deleteActivityPlan(id: string, session: SessionLike): Prom
     const plan = await requireActivityPlan(id);
     if (!isOwner(session, plan.ownerId)) throw new ApiProblem('FORBIDDEN');
     const header = await deleteEntity(plan, session);
+    if (header) removeImage(header);
+}
+
+/** Recheck original Session control and protected ownership in the held deletion transaction. */
+export async function removePermissionActivityPlan(id: string, admission: ApiSessionAdmissionEvidence): Promise<void> {
+    requireApiProfileId(admission.identity);
+    const header = await withPermissionOperationAuthority({resourceType: 'activity', resourceId: id}, admission, [],
+        (manager, context) => deleteEntity({id: context.resource.resourceId}, context.session, manager));
     if (header) removeImage(header);
 }
 
@@ -1120,17 +1104,26 @@ export async function readActivityRequirements(id: string, session: SessionLike,
 
     // Requirement management has its own method grant, separate from page admission.
     const {plan: currentPlan} = await requireActivityMethod(id, 'MANAGE_REQUIREMENTS', session);
+    return projectActivityRequirements(currentPlan, page, section);
+}
+
+/** Select the existing requirements form on its admitted source transaction. */
+async function projectActivityRequirements(currentPlan: ActivityPlan, page: number, section: RequirementPageSection,
+    manager?: EntityManager, visibleOverrides?: ReadonlySet<string>): Promise<ActivityRequirementsContract> {
     const oversized = isActivityOversized(currentPlan);
 
     // Oversized reads must not call the complete configuration loader or engine.
     // The selected SQL page retains every other saved row without reading it.
-    const storedPage = oversized ? await requirementService.getRequirementPage(currentPlan.id, section, page) : null;
+    const storedPage = oversized ? await requirementService.getRequirementPage(currentPlan.id, section, page, manager) : null;
+    if (storedPage?.overrides.some(row => visibleOverrides && !visibleOverrides.has(uuidKey(row.profileId)))) {
+        throw new ApiProblem('FORBIDDEN');
+    }
     const data = storedPage ? {...storedPage, plan: currentPlan, participants: [],
         capacitySummary: {availableSlots: 0, requiredSlots: 0, difference: 0, configurationComplete: false},
         calculationContext: {participants: [], assignedShiftCounts: {}, slots: []}, overrideTargets: []}
-        : await getRequirements(id, true);
+        : await getRequirements(currentPlan.id, true, manager);
     const allRoles = storedPage ? [...storedPage.roleRequirements, ...storedPage.overrides].flatMap(row => row.role ? [row.role] : [])
-        : await activityService.getAllRoles(currentPlan.id);
+        : await activityService.getAllRoles(currentPlan.id, manager);
     const plan = data.plan;
 
     // Select scalars from each persistence result before it crosses the versioned
@@ -1146,7 +1139,8 @@ export async function readActivityRequirements(id: string, session: SessionLike,
             allowDepartureDayMorning: Boolean(plan.allowDepartureDayMorning)},
         roleRequirements: data.roleRequirements.map(row => ({roleId: String(row.roleId), requiredShifts: row.requiredShifts})),
         stayRequirements: data.stayRequirements.map(row => ({stayDays: row.stayDays, requiredShifts: row.requiredShifts})),
-        overrides: data.overrides.map(row => ({id: row.id == null ? undefined : String(row.id), profileId: row.profileId,
+        overrides: data.overrides.filter(row => !visibleOverrides || visibleOverrides.has(uuidKey(row.profileId)))
+            .map(row => ({id: row.id == null ? undefined : String(row.id), profileId: row.profileId,
             roleId: row.roleId == null ? null : String(row.roleId),
             requiredShifts: row.requiredShifts, profileName: row.profile?.name ?? null})),
         participants: data.participants.map(row => ({participantKey: row.participantKey, name: row.name ?? null,
@@ -1169,6 +1163,41 @@ export async function readActivityRequirements(id: string, session: SessionLike,
             nameIsFallback: row.nameIsFallback === true, arrivalDate: row.arrivalDate, departureDate: row.departureDate})),
         allRoles: allRoles.map(role => ({id: String(role.id), title: role.title, description: role.description ?? null})),
     };
+}
+
+/** Read the existing linked requirements workspace with all consumed information independently checked. */
+export function readPermissionActivityRequirementWorkspace(id: string, admission: ApiSessionAdmissionEvidence,
+    page: number, section: RequirementPageSection): Promise<ActivityRequirementsContract> {
+    return withPermissionActivityAction(id, admission, async (manager, context) => {
+        const visible = await requireActivityRequirementsWorkspace(manager, context);
+        return projectActivityRequirements(context.plan, page, section, manager, visible);
+    });
+}
+
+/** Preserve the native override writer on the same original-Session and Activity transaction. */
+export async function savePermissionActivityRequirementWorkspace(id: string, input: ActivityRequirementsInputContract,
+    admission: ApiSessionAdmissionEvidence, prepare: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    const {removedOverrideIds = [], ...settings} = input;
+    const draft = preprocessRequirementUpdate(settings);
+    const before = await requirementService.getRequirementConfiguration(id, undefined, false);
+    const references = [...(before?.overrides.map(row => row.profileId) ?? []), ...draft.overrides.map(row => row.profileId)]
+        .filter((id): id is string => typeof id === 'string');
+
+    /** Requalify both submitted and removed rows on the held native workspace before preserving all hidden references. */
+    return withPermissionActivityAction(id, admission, async function saveWorkspace(manager, context) {
+        const visible = await requireActivityRequirementsWorkspace(manager, context);
+        const current = await requirementService.getRequirementConfiguration(context.plan.id, manager, false);
+        const existing = new Map(current?.overrides.map(row => [String(row.id), uuidKey(row.profileId)]));
+
+        // A caller cannot replace an invisible saved override by using its handle with a visible Profile.
+        if (draft.overrides.some(row => !row.profileId || !visible.has(uuidKey(row.profileId))
+            || row.id !== undefined && !visible.has(existing.get(String(row.id)) ?? ''))
+            || removedOverrideIds.some(removed => !visible.has(existing.get(removed) ?? ''))) throw new ApiProblem('FORBIDDEN');
+        await saveActivityRequirementConfiguration(context.plan.id, draft, removedOverrideIds, manager);
+        const result = {changed: true};
+        prepare(result);
+        return result;
+    }, references);
 }
 
 /** Preserve the settings transaction and omission retention, with explicit saved-ID removal. */
@@ -1315,8 +1344,8 @@ function preprocessRequirementUpdate(body: any) {
 /** Project the existing saved requirement analysis through the shared presentation.
  * The versioned projection may retain missing-name origin for reactive client
  * localization; direct callers keep the exact existing response shape. */
-export async function getRequirements(planId: string, includeNameProvenance = false) {
-    const {requirementConfig, analysis, allRoles, eventParticipants, calculation} = await getActivityRequirementAnalysis(planId);
+export async function getRequirements(planId: string, includeNameProvenance = false, manager?: EntityManager) {
+    const {requirementConfig, analysis, allRoles, eventParticipants, calculation} = await getActivityRequirementAnalysis(planId, manager);
     const roleTitles = new Map(allRoles.map((role) => [Number(role.id), role.title]));
     const participants = analysis.participants.map((participant) => ({
         ...participant,

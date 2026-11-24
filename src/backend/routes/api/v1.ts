@@ -2,8 +2,7 @@
  * Composes the existing version-one Session, Help, identity, Overview and resource HTTP routers.
  * Keep their actual mount order and path prefixes; each domain retains generated operation bindings, transport admission,
  * controller calls and persistence boundaries. After those routers, translate an unmatched operation into the declared
- * NOT_FOUND problem and use the one version-specific Problem handler. This registry introduces no parallel endpoint,
- * identity workflow or normalized permission activation and implements no feature business operation itself.
+ * NOT_FOUND problem and use the one version-specific Problem handler. Feature owners retain all business operations.
  */
 
 import {Router} from 'express';
@@ -18,6 +17,7 @@ import activityRouter from './v1/activity';
 import authRouter from './v1/auth';
 import overviewRouter from './v1/overview';
 import eventRouter from './v1/events';
+import {createPreparedAccessApiRouter} from './v1/access';
 
 const router = Router();
 
@@ -26,6 +26,7 @@ const router = Router();
 router.use(sessionRouter);
 router.use('/help', helpRouter);
 router.use(authRouter);
+router.use(createPreparedAccessApiRouter());
 router.use('/overview', overviewRouter);
 router.use('/packing-lists', packingRouter);
 router.use('/drivers-lists', driversRouter);

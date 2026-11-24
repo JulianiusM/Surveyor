@@ -14,13 +14,13 @@
 
 
 import {uuidKey} from '../../../common/lib/uuid';
-import {computed, ref, watch} from 'vue';
+import {computed, ref, useTemplateRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
 import {belongsToQueryFamily, eventKeys, overviewKeys} from '../../app/queries/queryKeys';
 import {evictQueryFamilies, refetchFreshQueries} from '../../app/queries/queryCache';
 import {isReadDenial} from '../../app/transport/transport';
-import {useSettingsAccessRetirement} from '../../composables/entity/listDetail';
+import {useListSettingsAdmission, useSettingsAccessRetirement} from '../../composables/entity/listDetail';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {useMountedSource} from '../../composables/commands/mountedSource';
 import {resourceRouteIntent} from '../../composables/navigation/pageEntry';
@@ -37,10 +37,11 @@ import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
 import StatusNotice from '../../components/feedback/StatusNotice.vue';
 import EntityHeader from '../../components/entity/EntityHeader.vue';
 import RefreshButton from '../../components/feedback/RefreshButton.vue';
-import type {EventPageRefreshMode, EventSettingsOpening, PreparedEventContributionHost} from '../../../types/browser/FrontendEventTypes';
+import type {EventPageRefreshMode} from '../../../types/browser/FrontendEventTypes';
+import type {PreparedParticipantContributionOperations} from '../../../types/browser/FrontendPermissionTypes';
+import type {EventViewContract} from '../../../types/shared/ApiSchemas';
 
 const context = useFrontend();
-defineProps<PreparedEventContributionHost>();
 const {messages} = context;
 const api = useEventApi(context);
 const route = useRoute();
@@ -49,13 +50,22 @@ const admin = computed(() => resourceRouteIntent(route) === 'admin');
 const key = computed(() => eventKeys.detail(context.session.value?.context, eventId.value, admin.value));
 const section = useEventSection(key, readEvent, computed(() => true));
 const event = section.data;
+const contributionInspection: PreparedParticipantContributionOperations = {
+    read: api.participantContributions.bind(api),
+
+    /** Open the separately admitted source at its existing document URL. */
+    openUrl(resource) { return `/${resource.resourceType}/${encodeURIComponent(resource.resourceId)}`; },
+};
 
 // The page GET can finish before its selected subsection reads. Retain only
 // this initiating presentation lifetime; each query keeps its own authority.
 const refreshingPage = ref(false);
 const pageReadAction = useActionState({eligible: () => section.readAction.isAvailable(),
     pending: () => refreshingPage.value || section.query.isFetching.value});
-const mountedFinance = useMountedSource(() => `${eventId.value}:${admin.value}`);
+const mountedParticipantFinance = useMountedSource(() => eventId.value);
+const participantFinance = useTemplateRef<InstanceType<typeof FinanceSection>>('participantFinance');
+watch(participantFinance, mountedParticipantFinance.bind, {flush: 'sync'});
+const mountedOrganizerFinance = useMountedSource(() => `${eventId.value}:${admin.value}`);
 const mountedParticipants = useMountedSource(() => `${eventId.value}:${admin.value}`);
 const mountedThings = useMountedSource(() => `${eventId.value}:${admin.value}`);
 const participantsEnabled = computed(() => event.value?.information?.participants
@@ -66,25 +76,25 @@ const thingsEnabled = computed(() => event.value?.information?.attachments
     ?? (event.value?.capabilities
         ? admin.value || !!event.value.registration && event.value.capabilities.items
         : mountedThings.current()));
-const financeOrganizer = computed(() => admin.value || event.value?.information?.organizerFinance === true);
-const financeEnabled = computed(() => {
-    if (!event.value) return false;
 
-    // Show the existing organizer panel on ordinary entry when Configure is allowed without organizer entry.
-    if (event.value.participationActions) {
-        return event.value.information?.organizerFinance === true && (admin.value || !event.value.participationActions.organizer);
-    }
+// Ordinary detail admits the current participant from its own registration and pool hint.
+const participantFinanceEnabled = computed(() => !admin.value && !!event.value?.registration
+    && (event.value.hasInvoicePools ?? mountedParticipantFinance.current()));
 
-    // A missing parent hint preserves only an existing same-source child. Its
-    // independent finance receipt still owns every read, action and local draft.
-    if (admin.value) return event.value.capabilities?.manageAssignments ?? mountedFinance.current();
-    if (!event.value.registration) return false;
-    return event.value.hasInvoicePools ?? mountedFinance.current();
+// Configure also admits the organizer panel on ordinary detail when Coordination does not admit the organizer route.
+const organizerFinanceEnabled = computed(() => event.value?.participationActions
+    ? event.value.information?.organizerFinance === true && (admin.value || !event.value.participationActions.organizer)
+    : !!event.value && admin.value && (event.value.capabilities?.manageAssignments ?? mountedOrganizerFinance.current()));
+const preparedActions = computed(() => event.value?.preparedSettings === true);
+const preparedMetadata = computed(() => preparedActions.value && event.value?.preparedMetadata === true);
+const settingsDetail = computed(() => {
+    const detail = event.value;
+    if (!detail) return null;
+    return {id: detail.id, preparedAccess: detail.preparedAccess,
+        capabilities: {manageSettings: preparedActions.value || detail.capabilities?.settings === true}};
 });
-const editorOpen = ref<EventSettingsOpening>(false);
-const preparedSettings = computed(() => editorOpen.value && editorOpen.value !== 'legacy' ? editorOpen.value : undefined);
-const preparedAccess = computed(() => preparedSettings.value?.access === true && event.value?.preparedAccess === true);
-const preparedMetadata = computed(() => preparedSettings.value?.metadata === true && event.value?.preparedMetadata === true);
+const {open: editorOpen, available: settingsAvailable, access: preparedAccess} =
+    useListSettingsAdmission({resourceId: eventId, detail: settingsDetail, keys: eventKeys});
 const retireSettingsAccess = useSettingsAccessRetirement({active: () => section.readAction.isAvailable(), refresh: refreshPresentation});
 
 // Event supplies its admitted image/query operation to the same displayed
@@ -93,15 +103,10 @@ const readHeader = api.header.bind(api);
 usePageTitle(pageTitle, true);
 watch(section.denied, closeDeniedSettings);
 
-// End a prepared visit if both independent panels lose admission or the owning route or actor changes.
-watch(() => preparedAccess.value || preparedMetadata.value, available => {
-    if (!available && preparedSettings.value) editorOpen.value = false;
-}, {flush: 'sync'});
-watch([eventId, admin, context.epoch], () => {
-    if (preparedSettings.value) editorOpen.value = false;
-}, {flush: 'sync'});
+// The public and organizer routes have separate detail lifetimes, even for the same Event.
+watch([eventId, admin, context.epoch], () => { editorOpen.value = false; }, {flush: 'sync'});
 watch(section.query.error, retireDeniedProjections, {flush: 'sync'});
-watch(financeEnabled, retireUnavailableFinance, {flush: 'sync'});
+watch(event, retireUnavailableFinance, {flush: 'sync'});
 watch(() => event.value?.information, retireUnavailableInformation, {flush: 'sync'});
 
 /**
@@ -121,15 +126,22 @@ function retireUnavailableInformation(): void {
 
 
 /**
- * Release this actor/Event/intent's private Finance query family when its supplied enabled state becomes false.
- * True leaves admitted Finance data and its independent draft owners in place. Shared
- * eviction also retires descendants such as lazy details; this admission withdrawal does
- * not delete pools/invoices, alter payments or perform any financial recalculation.
+ * Release the private Finance audience whose admission the current Event explicitly withdraws.
+ * Select the actual Finance keys, including lazy details, for this actor and Event. A missing hint
+ * can preserve a mounted legacy section through a partial projection. A denied Event read retires
+ * its affected projections through the separate Event denial handler.
  */
-function retireUnavailableFinance(enabled: boolean): void {
-    if (enabled) return;
+function retireUnavailableFinance(view: EventViewContract | null | undefined): void {
+    if (!view) return;
     const actor = context.session.value?.context;
-    void evictQueryFamilies(context.queryClient, [eventKeys.finance(actor, eventId.value, admin.value)], 'all');
+
+    // A route can admit both audiences. Each explicit withdrawal clears its own query family.
+    const families: (readonly unknown[])[] = [];
+    if (!view.registration || view.hasInvoicePools === false) families.push(eventKeys.finance(actor, view.id));
+    if (view.information?.organizerFinance === false || (admin.value && view.capabilities?.manageAssignments === false)) {
+        families.push(eventKeys.finance(actor, view.id, true));
+    }
+    if (families.length) void evictQueryFamilies(context.queryClient, families, 'all');
 }
 
 /**
@@ -174,13 +186,6 @@ function pageTitle(): string {
  */
 function readEvent(scope: Parameters<typeof api.event>[1], signal: AbortSignal) {
     return api.event(eventId.value, scope, signal, admin.value);
-}
-
-/** Capture which independently admitted Settings panels this visit may open without switching into legacy mode. */
-function openSettings(): void {
-    const access = event.value?.preparedAccess === true;
-    const metadata = event.value?.preparedMetadata === true;
-    editorOpen.value = access || metadata ? {access, metadata} : 'legacy';
 }
 
 /**
@@ -234,8 +239,9 @@ async function refreshPresentation(mode: EventPageRefreshMode = 'dependencies'):
 
 /**
  * Refresh this Event first, then freshly refetch selected active dependency families under captured actor/Event/intent.
- * Ordinary callbacks include participants/Overview; explicit page mode additionally includes
- * links, related content and role-scoped Finance. Fresh-read admission prevents late completion
+ * Ordinary callbacks include participants/Overview. An Access confirmation also refreshes related content,
+ * which carries its own permission-dependent projection. Explicit page refresh includes links and role-scoped
+ * Finance as well. Fresh-read admission prevents late completion
  * from dispatching for a replacement Event/intent; children keep their own data/drafts and
  * actual failures propagate to the calling command's saved/stale handling.
  */
@@ -246,10 +252,16 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
     const resource = eventId.value;
     const intent = admin.value;
     const families: (readonly unknown[])[] = [eventKeys.participants(scope.context, resource), overviewKeys.all(scope.context)];
-    if (mode === 'page') families.push(eventKeys.links(scope.context, resource), eventKeys.things(scope.context, resource, intent),
-        eventKeys.finance(scope.context, resource, intent));
+    if (mode !== 'dependencies') families.push(eventKeys.things(scope.context, resource, intent));
+    if (mode === 'page') families.push(eventKeys.links(scope.context, resource));
 
     await section.refresh();
+
+    // Choose Finance audiences after the fresh Event hints so a withdrawn section cannot receive a follow-up read.
+    if (mode === 'page') {
+        if (participantFinanceEnabled.value) families.push(eventKeys.finance(scope.context, resource));
+        if (organizerFinanceEnabled.value) families.push(eventKeys.finance(scope.context, resource, true));
+    }
 
     // Each subsection keeps its own read, admission and draft owner. Captured
     // keys cannot turn a late completion into reads for another Event or intent.
@@ -270,8 +282,8 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
             :image-query-key="key"
             :read-image="readHeader"
             :image-enabled="!admin && !!event && !section.denied.value"
-            :settings-available="event?.preparedAccess === true || event?.preparedMetadata === true || !!event?.capabilities?.settings"
-            @settings="openSettings"
+            :settings-available="settingsAvailable"
+            @settings="editorOpen = true"
         >
             <template #actions>
                 <RefreshButton v-if="!section.denied.value" :state="pageReadAction" @refresh="refreshPresentation('page')" />
@@ -304,11 +316,9 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                 <EventBypassLinks v-if="admin && (event.participationActions?.organizer ?? event.capabilities?.manageRegistrations)"
                     :event-id="event.id" :prepared="!!event.participationActions" />
 
-                <!-- Participant Finance precedes the roster and related
-                     content. Both page intents reuse its role-scoped owner. -->
-                <FinanceSection v-if="!admin && financeEnabled" :key="`${event.id}:${financeOrganizer}:${context.epoch.value}`"
-                    :ref="mountedFinance.bind"
-                    :event-id="event.id" :admin="financeOrganizer" :enabled="financeEnabled" />
+                <FinanceSection v-if="participantFinanceEnabled" :key="`${event.id}:participant-finance:${context.epoch.value}`"
+                    ref="participantFinance"
+                    :event-id="event.id" :admin="false" :enabled="participantFinanceEnabled" />
                 <EventParticipants
                     v-if="participantsEnabled"
                     :key="`${event.id}:${admin}:${context.epoch.value}:participants`"
@@ -318,7 +328,7 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                     :end-date="event.endDate"
                     :registration-management="admin ? event.participationActions : undefined"
                     :manage-registrations="admin && !!event.capabilities?.manageRegistrations"
-                    :contribution-inspection="admin ? contributionInspection : undefined"
+                    :contribution-inspection="admin && event.participationActions?.organizer ? contributionInspection : undefined"
                 />
                 <EventThingsToDo
                     v-if="thingsEnabled"
@@ -328,12 +338,9 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                     :admin="admin"
                 />
 
-                <!-- Finance has its own role-scoped read. Participant submission
-                     and saved accounting share presentation without broadening
-                     this page's Event projection or organizer command authority. -->
-                <FinanceSection v-if="admin && financeEnabled" :key="`${event.id}:${admin}:${context.epoch.value}`"
-                    :ref="mountedFinance.bind"
-                    :event-id="event.id" :admin="admin" :enabled="financeEnabled" />
+                <FinanceSection v-if="organizerFinanceEnabled" :key="`${event.id}:organizer-finance:${context.epoch.value}`"
+                    :ref="mountedOrganizerFinance.bind"
+                    :event-id="event.id" :admin="true" :enabled="organizerFinanceEnabled" />
                 <template v-if="event.information?.exportParticipants ?? (admin && event.capabilities?.exportParticipants)">
                     <hr />
                     <h2 class="fs-3 mb-3">{{ messages.t('event.exports') }}</h2>
@@ -348,15 +355,16 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                 </template>
 
                 <EventSettings
-                    v-if="editorOpen && (preparedSettings ? preparedAccess || preparedMetadata : event.capabilities?.settings !== false)"
+                    v-if="editorOpen && settingsAvailable"
                     :key="event.id"
                     :event-id="event.id"
                     :event-title="event.title"
-                    :prepared-settings="!!preparedSettings"
+                    :prepared-settings="preparedActions"
                     :prepared-access="preparedAccess"
                     :prepared-metadata="preparedMetadata"
+                    :finance-review="participantFinanceEnabled ? participantFinance ?? undefined : undefined"
                     @close="editorOpen = false"
-                    @saved="refreshPresentation()"
+                    @saved="refreshPresentation($event)"
                     @access-lost="settingsAccessLost"
                 />
             </template>

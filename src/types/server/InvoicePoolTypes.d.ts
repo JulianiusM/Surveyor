@@ -164,14 +164,27 @@ export interface InvoiceManagementContext {
     readonly admission?: ApiSessionAdmissionEvidence;
 }
 
-/** Prepared organizer callers carry the same original Session into preflight and command commit. */
-export type FinanceOrganizerActor = SessionLike | {
+/** Prepared Finance callers carry the same original Session into preflight and command commit. */
+export type FinanceActor = SessionLike | {
     readonly actor: SessionLike;
     readonly admission: ApiSessionAdmissionEvidence;
 };
 
 /** One protected organizer read on the snapshot that established the Finance gate. */
 export type FinanceOrganizerRead<Result> = (manager: EntityManager, event: Event) => Promise<Result>;
+
+/** One participant read on the snapshot holding ordinary Event Read and the current registration. */
+export type FinanceParticipantRead<Result> = (manager: EntityManager, event: Event, registration: EventRegistration) => Promise<Result>;
+
+/** Exact registration and original Session selected before a participant command waits for its locks. */
+export interface InvoiceParticipantContext {
+    readonly eventId: string;
+    readonly registrationId: number;
+    readonly admission: ApiSessionAdmissionEvidence;
+}
+
+/** The audience-specific authority to recheck inside a shared pool operation. */
+export type InvoicePoolAuthority = InvoiceManagementContext | InvoiceParticipantContext;
 
 /** The shared API pool-state vocabulary used by server persistence and client presentation. */
 export type InvoicePoolStatus = FinancePoolStatusContract;

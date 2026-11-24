@@ -4,10 +4,10 @@ documentation-metadata
 audience: drivers; passengers; transport organizers
 owner: drivers-list feature maintainers
 status: current
-last-verified: 2026-10-23
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Creation and duplication permission instructions reconciled with the shared collapsed disclosure and exact localized labels; existing task guidance, anchors and image bytes retained. Source review only; no new full-article browser verification claimed.
-source-anchors: src/backend/controller/entity/; src/backend/controller/lists/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/controller/driversController.ts; src/backend/modules/database/entities/drivers/DriversList.ts; src/backend/modules/database/entities/drivers/DriversItem.ts; src/backend/modules/database/entities/drivers/DriversAssignment.ts; src/backend/modules/database/services/DriverService.ts; src/backend/modules/lib/permissions.ts; tests/integration/drivers-workflows.spec.ts; tests/integration/entity-overview.spec.ts; docs/decisions/DEC-003-DRIVER-LIST-PARTICIPANT-COUNT.md; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/drivers/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/
+verification-scope: canonical Access, page admission, protected information and feature-specific actions checked against current source and locale labels
+source-anchors: src/backend/controller/entity/; src/backend/controller/lists/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/controller/driversController.ts; src/backend/modules/database/entities/drivers/DriversList.ts; src/backend/modules/database/entities/drivers/DriversItem.ts; src/backend/modules/database/entities/drivers/DriversAssignment.ts; src/backend/modules/database/services/DriverService.ts; src/backend/modules/lib/permissions.ts; tests/integration/drivers-workflows.spec.ts; tests/integration/entity-overview.spec.ts; docs/decisions/DEC-003-DRIVER-LIST-PARTICIPANT-COUNT.md; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/drivers/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/modules/lists/reading.ts; src/backend/modules/lists/management/actions.ts; src/frontend/features/drivers/DriversPage.vue
 next-review: drivers-visible-UI-or-behavior-change
 -->
 
@@ -15,7 +15,7 @@ Drivers lists coordinate ride offers and passenger seats. Each row is one ride o
 
 > **Driver names come from profiles.** The **Driver** value is the name of the profile that added the row. It is not an editable field in the drivers list. Change the profile name in **Profile settings** when the displayed name is wrong.
 
-> **Descriptions and names are shared.** Everyone admitted to the list can see driver names, passenger names, and ride descriptions. Do not put a private phone number, email address, home address, or other sensitive information in a description unless it is acceptable for every admitted viewer to see it.
+> **Ride descriptions are shared.** Anyone who can open the list can read ride descriptions. Driver and passenger names have separate access checks. Use a private channel for sensitive contact or location details.
 
 ## Choose your task
 
@@ -49,9 +49,8 @@ A passenger can take more than one row. This is useful when the rows represent s
 
 Open the link supplied by the organizer, select the list from an event, or open it from [Your overview](DASHBOARD.md).
 
-- With an active profile, Surveyor opens a standalone list directly.
-- For a standalone list without an active profile, Surveyor sends you through guest entry.
-- An event-linked list normally requires registration for that event. Enter or register through the event first. A nonparticipant with an active profile can enter only when the list grants effective **Access View** permission.
+- A public list opens directly. If you are signed out and the list is private, sign in or choose the guest option when offered.
+- For an event-linked list, your registration can make a participant policy apply. You also need permission to open the list.
 
 Check the active profile in the user menu. Ride offers and passenger assignments belong to that profile, not to the full account as a whole.
 
@@ -61,7 +60,7 @@ Check the active profile in the user menu. Ride offers and passenger assignments
 |---|---|
 | **Driver** | Profile name of the person who created this ride offer. |
 | **Description** | Shared vehicle, route, meeting-point, departure, luggage, or accessibility information. |
-| **Assignees** | Profile names of passengers who selected **Take**. |
+| **Assignees** | Visible profile names of passengers who selected **Take**. |
 | **Assigned / Max** | Current passenger assignments and the maximum number of passenger places. |
 | **Action** | **Take**, **Remove**, **Full**, and any organizer controls available to the active profile. |
 
@@ -76,7 +75,7 @@ For a row with an available place:
 3. Confirm that the active profile’s name appears under **Assignees**.
 4. Confirm that **Assigned / Max** increases.
 
-When the maximum is reached, the row shows **Full** and another participant cannot take it. Taking or removing your own assignment requires effective **Access View** permission.
+When the maximum is reached, the row shows **Full**. Taking or removing your own assignment needs permission to act on your own assignments as well as access to the list.
 
 ### Remove yourself from a ride
 
@@ -86,11 +85,11 @@ When the maximum is reached, the row shows **Full** and another participant cann
 
 The small **×** beside an assignee name is a separate driver or organizer control for removing another person. A passenger should normally use their own **Remove** button.
 
-A driver or passenger finds a list under **Your participation** after the active profile offers a ride or takes a passenger place. Owners and delegated administrators also find it under **Administrable entities**.
+A driver or passenger finds a list under **Your participation** after the active profile offers a ride or takes a passenger place. Owners and profiles with management access can also find it under **Administrable entities**.
 
 ## Offer a ride
 
-A profile needs effective **Item Add** permission before **Add new item** appears. Opening the list or being registered for a linked event does not by itself grant the ability to add a driver row.
+A profile needs effective permission to add items before **Add new item** appears. Opening the list or being registered for a linked event does not by itself grant the ability to add a driver row.
 
 1. Open the drivers list with the profile that should be shown as the driver.
 2. Find **Add new item** below the table.
@@ -126,14 +125,14 @@ Guest capabilities depend on access and permissions rather than on guest status 
 For a standalone list:
 
 1. Open the drivers-list invitation.
-2. Select **Continue as guest** when no profile is active.
+2. If you are signed out and guest entry is offered, select **Continue as guest**.
 3. Enter a display name and, preferably, an email address.
 4. Preserve the private guest link sent or shown by Surveyor.
 5. Use the controls granted to that guest profile.
 
-For an event-linked list, first open the event invitation and register the guest profile for the event, then open the drivers list from the event. A list-specific **Access View** grant can deliberately admit an already active nonparticipant profile.
+For an event-linked list, first open the event invitation and register the guest profile for the event, then open the drivers list from the event. The organizer can also grant a guest profile access to the list separately.
 
-A guest with **Access View** can take or remove their own passenger place. A guest can offer a ride only when the effective permissions also include **Item Add**. A driver-row owner can manage their own row after creating it. See [Getting Started — Recover guest access by email](GETTING_STARTED.md#recover-guest-access-by-email), [Events](EVENTS.md), and [Permissions and Sharing](PERMISSIONS.md).
+A guest needs permission to take or leave their own place. Offering a ride needs permission to add items. See [Getting Started — Recover guest access by email](GETTING_STARTED.md#recover-guest-access-by-email), [Events](EVENTS.md) and [Permissions and Sharing](PERMISSIONS.md).
 
 ## Understand the counters
 
@@ -164,7 +163,7 @@ Creation requires a signed-in full account. A guest can participate when permitt
 1. Open **New** in the top navigation.
 2. Under **Organize & share**, select **Drivers list**.
 
-An event organizer with **Manage Assignments** for the event can instead open the **Event administration dashboard**, expand **Event drivers lists**, and select **Create new drivers list**. The event is then preselected.
+An event organizer who can manage its connections can instead open the **Event administration dashboard**, expand **Event drivers lists**, and select **Create new drivers list**. The event is then preselected.
 
 ### 2. Enter the list details
 
@@ -174,15 +173,15 @@ An event organizer with **Manage Assignments** for the event can instead open th
 | **Description (optional)** | Shared overall instructions, common meeting information, or transport scope. |
 | **Header image (optional)** | An optional JPEG, PNG, or GIF image up to 10 MiB. |
 | **Assign to event (optional)** | An event the current profile may attach to, including past or archived events; choose **No event** for a standalone list. |
-| **Group Permissions** | The initial audience permissions for the new list. |
+| **Access** | The initial audience permissions for the new list. |
 
-The creation form does not add driver rows. Create the list first, then grant the intended audience **Item Add** and let each driver add their own ride under the correct active profile.
+The creation form does not add driver rows. Create the list first, then grant the intended audience permission to add items and let each driver add their own ride under the correct active profile.
 
 ### 3. Review sharing before creation
 
-Open **Group Permissions** to review sharing. Drivers lists use the general cumulative permission system. The normal non-event default gives the Public audience basic access but does not include **Item Add**. Decide who should be allowed to offer rides before sharing the link.
+Open **Access** in the creation form to check the starting choices. Decide who may open the list, offer rides or take a place before sharing.
 
-For an event-linked list, granting **Item Add** to the Participant audience is a common way to limit ride creation to registered event participants. Other arrangements are possible; see [Permissions and Sharing](PERMISSIONS.md).
+For an event-linked list, granting permission to add items to the Participant audience is a common way to limit ride creation to registered event participants. Other arrangements are possible; see [Permissions and Sharing](PERMISSIONS.md).
 
 ### 4. Create and test the list
 
@@ -202,31 +201,31 @@ A permitted editor sees **Entity settings** in the list header. The dialog conta
 2. In **General** → **Details**, change **Title** or **Description**, when available.
 3. Select **Save properties**.
 
-Title editing requires **Edit Title**; description editing requires **Edit Desc**. The description on the ordinary page is read-only. Each section saves separately. Saving keeps the page open and preserves unfinished input in other sections. A failed save keeps your draft. When closing with unsaved changes, choose whether to discard them; cancel closing to keep editing.
+The title and general description have separate editing permissions. Edit the description in Settings. Each section saves separately. Saving keeps the page open and preserves unfinished input in other sections. A failed save keeps your draft. When closing with unsaved changes, choose whether to discard them; cancel closing to keep editing.
 
 ## Manage ride offers
 
 ### Edit a ride description
 
-The row owner or another profile with the required item-edit permission can double-click **Description**, change the shared logistics, and press **Enter** or click elsewhere to save. Press **Escape** to cancel.
+If you can edit the ride description, double-click **Description**, change the shared details, and press **Enter** or click elsewhere to save. Press **Escape** to cancel.
 
 ### Change passenger capacity
 
-The row owner or a permitted editor can double-click the maximum value under **Assigned / Max**, enter a whole number of at least 1, and press **Enter** or click elsewhere to save. Press **Escape** to cancel.
+If you can change ride capacity, double-click the maximum value under **Assigned / Max**, enter a whole number of at least 1, and press **Enter** or click elsewhere to save. Press **Escape** to cancel.
 
 Do not lower the maximum below the visible number of assigned passengers. Remove or move passengers first, then reduce the capacity.
 
 ### Reorder rides
 
-A profile with **Item Edit** can drag rows into a new order. Use this to group rides by journey leg, departure time, origin, or destination.
+If you can arrange the list, drag rows into a new order. Use this to group rides by journey leg, departure time, origin, or destination.
 
 ### Remove another passenger
 
-The driver-row owner or a profile with **Manage Assignments** sees a small **×** beside each passenger name. Select it to remove that assignment. This does not delete the passenger’s profile or event registration.
+If you can manage passengers on your own ride or manage other people's assignments, select **×** beside a visible passenger name to remove that assignment. The passenger’s profile and event registration remain in place.
 
 ### Delete a ride offer
 
-The row owner or a profile with **Item Delete** sees a trash button.
+The trash button is available if you can remove the ride.
 
 1. Select the trash button.
 2. Confirm **Delete this driver permanently?**
@@ -235,7 +234,7 @@ Deleting the row permanently removes that ride offer and all passenger assignmen
 
 ## Manage the header image
 
-A profile with **Edit Meta** can open **Entity settings** → **General** → **Header image**. Select **Choose image**, choose a file, and select **Upload** to add or replace it. Use **Remove image** and confirm to delete it.
+If you can maintain the header image, open **Entity settings** → **General** → **Header image**. Select **Choose image**, choose a file, and select **Upload** to add or replace it. Use **Remove image** and confirm to delete it.
 
 The upload accepts JPEG, PNG, and GIF images up to 10 MiB. Replacing or removing an image permanently removes the previous image.
 
@@ -246,73 +245,47 @@ Use **Assign to event (optional)** during creation when the transport belongs to
 A linked list:
 
 - appears under **Event drivers lists**;
-- shows **Go to event** in its header;
-- normally admits profiles registered for that event;
-- requires effective list-specific **Access View** for a nonparticipant; and
-- is deleted with the event because it is part of that event’s stored data.
+- shows **Go to event** when the profile can open the event;
+- uses event registration to determine whether the participant policy applies. Each reader still needs permission to open the list;
+- is removed when its event is permanently deleted. The event owner must also own each linked plan or list affected by the deletion.
 
 Creating from the event administration dashboard preselects that event. The picker includes authorized past, deadline-passed, and archived events. Use its text, date, and state filters or **No event**; [Choose an event](EVENTS.md#choose-an-event) explains the shared controls. Selecting an archived event shows its archival effect inside the picker.
 
-After creation, open **Entity settings** → **Linked event**, choose a different event or **No event**, then select **Save event link** and confirm. You need **Edit Meta** on the list and **Manage Assignments** on any selected destination event. Unlinking needs no destination-event permission.
+For an existing list, open **Entity settings** → **Linked event**, choose an event or **No event**, review the access changes and save. Your profile needs connection permissions for the list and any event you select.
 
 Changing the link preserves rides, passenger assignments, the image, personal overview choices, and independent archival. Event-derived access follows the new relationship. Linking an archived event adds inherited archival; unlinking removes that inheritance but does not restore an independently archived list. Existing passengers are not registered in the destination event automatically.
 
-Event registration controls admission to the linked page. Driver-list permissions separately control actions such as taking a place, adding a ride, editing content, removing assignments, or administering permissions.
+Event registration can make a participant policy apply. Driver-list permissions separately control actions such as taking a place, adding a ride, editing content, removing assignments, or administering permissions.
 
 ## Configure sharing and permissions
 
-A profile with **Manage Permissions** can open **Entity settings**, select **Access**, and edit **Group Permissions** or named **Administrators**. Grants are cumulative; the owner always has complete access.
+Open **Entity settings** → **Access** to check audience, group or personal policies. Compare page access with the actions people need. Opening the list and taking or removing your own place are separate permissions.
 
-Common drivers-list actions use these permissions:
+Check offering rides, changing ride descriptions or capacity, arranging rows and removing another passenger separately. For example, a person who can add an entry does not automatically gain the right to reorder the list. Title, general description, header image, event connection and duplication also have their own permissions. [Permissions and Sharing](PERMISSIONS.md) explains how to review and save these choices.
 
-| Goal | Relevant permission or ownership rule |
-|---|---|
-| Open an event-linked list without event registration | **Access View** |
-| Take or remove your own passenger place | **Access View** |
-| Edit the list title | **Edit Title** |
-| Edit the shared list description | **Edit Desc** |
-| Add, replace, or remove the header image | **Edit Meta** |
-| Change or clear the event link | **Edit Meta**, plus **Manage Assignments** on a selected destination event |
-| Add a ride offer | **Item Add** |
-| Reorder rows and broadly edit child rows | **Item Edit** |
-| Edit only a ride description | **Item Edit Desc** |
-| Delete a ride row | Row owner or **Item Delete** |
-| Remove another passenger | Row owner or **Manage Assignments** |
-| Change group or administrator grants | **Manage Permissions** |
-| Open the duplicate flow | **Data Duplicate** |
-
-Creating a ride makes the active profile the owner of that row, so the driver can manage their own row even when they do not administer the complete list.
-
-See [Permissions and Sharing](PERMISSIONS.md) for overlapping audiences, individual grants, presets, parent-item fallbacks, named administrators, and the distinction between page admission and action permissions.
+The active profile becomes the owner of a ride it offers. Managing its own ride and removing passengers from it are separate permissions. Use the actions shown for that ride.
 
 ### Privacy before sharing
 
-Everyone admitted to the page can see:
-
-- the drivers-list title and description;
-- every driver profile name;
-- every ride description;
-- every assigned passenger profile name; and
-- the visible capacity and assignment count.
-
+The list shows ride descriptions and occupancy. Participant access controls driver and passenger names. Drivers can see passengers on their own rides. Passengers can see the driver of their own ride. The general list description is also controlled separately.
 There is no organizer-only passenger column, anonymous assignment, private ride note, or direct-message feature. Use an external private channel for phone numbers, exact home addresses, health information, or other sensitive coordination.
 
 ## Duplicate or delete a drivers list
 
 ### Duplicate a list
 
-Duplicating requires a full account and **Data Duplicate**. Start from the list's **Entity settings**:
+Duplicating requires a full account and permission to duplicate the list. Start from the list's **Entity settings**:
 
 1. Open the drivers list and select **Entity settings**.
 2. Under **Actions**, select **Duplicate**.
-3. Review the prefilled title and description, then open **Group Permissions** to check sharing.
+3. Review the prefilled title and description, then open **Access** to check sharing.
 4. Choose **Assign to event (optional)** for the new list when needed.
 5. Select **Create list**.
 6. Ask drivers to recreate the applicable ride offers under their own active profiles.
 
 The duplicate is an independent list. It does not copy driver rows, passenger assignments, the previous event link, or the header image. Review all fields before creation rather than assuming the copy inherits the old event or sharing boundary.
 
-Owners can also use **Duplicate** on their **Administrable entities** overview card.
+If the list appears under **Administrable entities** in your Overview, its card also shows **Duplicate** when your profile has permission. For a guest profile the button is disabled and explains the full-account requirement.
 
 ### Delete a complete list
 
@@ -324,7 +297,7 @@ Only the list owner can delete the complete drivers list.
 
 The owner's overview card also retains its **Delete** action.
 
-Deletion permanently removes the list, every driver row, every passenger assignment, and the stored header image. Archival restoration cannot undo deletion; use archival when you want to keep the list available. A linked list is also removed when its event is deleted.
+Deletion permanently removes the list, every driver row, every passenger assignment, and the stored header image. Archival restoration cannot undo deletion; use archival when you want to keep the list available. If the list remains linked to an event that is permanently deleted, it is removed with that event.
 
 ## Capabilities and limits
 
@@ -349,11 +322,11 @@ Add one row for each vehicle and departure time. Put the origin, destination, an
 
 ### Event transport
 
-Create the list from **Event drivers lists**, grant registered participants the actions they need, and keep personal contact details in an agreed private channel. Event registration admits participants to the linked list, while the list’s permissions control ride creation and assignments.
+Create the list from **Event drivers lists**, grant registered participants the actions they need, and keep personal contact details in an agreed private channel. Check that participant policies allow the intended profiles to open the list, offer rides and take places.
 
 ## Archive or restore a list
 
-An owner or organizer with **Edit Meta** can open **Entity settings** → **Actions** → **Archival** and use **Archive for everyone** or **Restore for everyone**. Archival preserves rides, passenger assignments, images, and existing access and actions. Drivers lists have no independent automatic archival date; a linked list inherits its event's archival. The ordinary view shows only **This entity is archived.** when applicable.
+If you can manage archival, open **Entity settings** → **Actions** → **Archival** and use **Archive for everyone** or **Restore for everyone**. Archival preserves rides, passenger assignments, images, and existing access and actions. Drivers lists have no independent automatic archival date; a linked list inherits its event's archival. The ordinary view shows only **This entity is archived.** when applicable.
 
 When archival comes from the event, the dialog explains that the event must be restored first and offers **Open event** when available. A list archived separately stays archived when its event is restored. Find archived lists under **Archived and hidden** in [Your Overview](DASHBOARD.md#find-archived-and-hidden-items). **Hide for me**, **Show for me**, and **Use default visibility** change only the active profile's overview placement.
 
@@ -361,7 +334,7 @@ When archival comes from the event, the dialog explains that the event must be r
 
 ### **Add new item** is missing
 
-The active profile lacks effective **Item Add** permission. Event registration and page access alone do not grant it. Ask the list owner or a profile with **Manage Permissions** to review **Access**.
+The active profile lacks effective permission to add items. Event registration and page access alone do not grant it. Ask the list owner or a profile with permission to edit access to review **Access**.
 
 ### The wrong driver name appears
 
@@ -374,11 +347,11 @@ Check whether:
 - the row is already **Full**;
 - the active profile is already assigned and should use **Remove**;
 - the event-linked list requires registration; or
-- the profile has effective **Access View** permission.
+- the profile has permission to open the list.
 
 ### An event-linked list says registration is required
 
-Register the active profile for the event, or ask an organizer to grant list-specific **Access View** when nonparticipant access is intentional. Switching profiles can change both event registration and permissions.
+Register the active profile for the event, or ask an organizer to grant list-specific permission to open the list when nonparticipant access is intentional. Switching profiles can change both event registration and permissions.
 
 ### The participant number seems too low
 
@@ -390,13 +363,13 @@ Confirm the active profile.
 
 Expand **Archived and hidden** in both overview collections and clear any filters there.
 
-- Owners and delegated administrators find the list under **Administrable entities**.
+- Owners and profiles with management access can find the list under **Administrable entities**.
 - A driver or passenger finds it under **Your participation** after offering a ride or taking a place.
 - Merely opening the link does not create participation state.
 
 ### I cannot edit or remove another person’s row or assignment
 
-A ride row belongs to the profile that created it. Managing another row requires the corresponding list or item permission. Ask the owner or a profile with **Manage Permissions** to grant only the capabilities needed.
+A ride row belongs to the profile that created it. Managing another row requires the corresponding list or item permission. Ask the owner or a profile with permission to edit access to grant only the capabilities needed.
 
 ### A capacity change would leave too many passengers
 

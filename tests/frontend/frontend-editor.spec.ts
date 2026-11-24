@@ -8,7 +8,7 @@ import type {
     ListSettingsContract,
     OverviewCardContract,
     OverviewRegionContract,
-    PackingDuplicateContract,
+    NormalizedPackingDuplicateContract,
     PackingItemViewContract,
     PackingListViewContract,
     PackingMetadataContract,
@@ -24,6 +24,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {permissionCreationFixture} from '../support/frontendContracts';
 import {defineComponent, nextTick, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -387,7 +388,6 @@ function selectHeaderFile(input: HTMLInputElement): File {
 
 describe('mounted Packing creation file selection', () => {
     const secondId = '33333333-3333-4333-8333-333333333333';
-    const defaults = {participant: 0, guest: 0, authenticated: 0, public: 0};
 
     /** Supply admitted read projections only. Navigation and draft retirement
      * execute through the production router/component; this fixture refuses writes. */
@@ -398,7 +398,7 @@ describe('mounted Packing creation file selection', () => {
         return Promise.resolve(json({title: path.includes(secondId) ? 'Second admitted copy' : 'First admitted copy',
             description: null, eventId: null,
             items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-            defaultPermissions: defaults, formContext: {defaults, permissions: [], presets: []}}));
+            formContext: permissionCreationFixture('packing')}));
     }
 
     it.each(['warm'] as const)('releases the old chooser after accepted departure to a %s duplicate', async function releaseCommittedSelection(state) {
@@ -1244,10 +1244,9 @@ describe('packing presentation compatibility', () => {
     it.each([[404, 'html']] as const)(
         'recovers cold duplicate admission after unusable %s %s without a denial card or POST', async (status, representation) => {
             let unavailable = true;
-            const defaults = {participant: 0, guest: 0, authenticated: 0, public: 0};
-            const duplicate: PackingDuplicateContract = {title: 'Admitted copy', description: null,
+            const duplicate: NormalizedPackingDuplicateContract = {title: 'Admitted copy', description: null,
                 eventId: null, items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-                defaultPermissions: defaults, formContext: {defaults, permissions: [], presets: []}};
+                formContext: permissionCreationFixture('packing')};
             const mounted = await mountPackingView(list, async function readDuplicate(request): Promise<Response> {
                 if (unavailable) return unusableRead(status, representation);
                 return json(new URL(request.url).pathname.endsWith('/events')

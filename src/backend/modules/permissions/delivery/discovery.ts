@@ -3,8 +3,7 @@
  * Actor control and complete authorized Read/description relations are established on one held
  * snapshot before DBAL search, counts, grouping and paging. Card projection separately limits
  * parent identity and inherited archival information to independently readable Event context.
- * These staged adapters reuse the actual Overview presentation owner without switching active
- * legacy callers, inventing card actions or treating unavailable sources as empty collections.
+ * Overview shares the ordinary presentation owner and emits only its currently qualified card actions.
  */
 
 
@@ -18,13 +17,15 @@ import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult} from
 import {archiveKey} from '../../archive/policy';
 import {getPermissionOverviewPages, permissionOverviewScope} from '../../database/services/UserService';
 import {APIError} from '../../lib/errors';
-import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
-import {withPermissionQueryVariantsOnManager} from '../evaluation/evaluator';
-import {getPermissionPairs} from '../catalogue/catalogue';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {getPreparedPermissionBatchOnManager, withPermissionQueryVariantsOnManager} from '../evaluation/evaluator';
+import {getPermissionOperation, getPermissionPairs} from '../catalogue/catalogue';
 import {isPermissionManagementResponsibility} from '../catalogue/values';
-import {withPermissionActorRead} from '../reading/reading';
+import {preparedPermissionsAllow} from '../evaluation/compilation';
+import {permissionDuplicateAvailability, withPermissionActorRead} from '../reading/reading';
 import {presentEntityCard} from '../../lib/presentation/entityCards';
 import {presentOverviewRegion} from '../../overview/presentation';
+import {getArchiveStates} from '../../entityArchival';
 
 const overviewTypes: readonly EntityType[] = ['survey', 'activity', 'packing', 'drivers', 'event'];
 
@@ -109,15 +110,14 @@ async function overviewRelations(manager: EntityManager, recipient: PermissionRe
     collections: readonly OverviewCollection[]): Promise<PermissionOverviewRelations> {
 
     // One connection owns these relation preparations; do not parallelize the per-kind reads.
-    const survey = await readRelations(manager, recipient, collections, 'survey');
     const activity = await readRelations(manager, recipient, collections, 'activity');
     const packing = await readRelations(manager, recipient, collections, 'packing');
     const drivers = await readRelations(manager, recipient, collections, 'drivers');
     const event = await readRelations(manager, recipient, collections, 'event');
-    return {read: {survey: survey.read, activity: activity.read, packing: packing.read, drivers: drivers.read, event: event.read},
-        description: {survey: survey.description, activity: activity.description, packing: packing.description,
+    return {read: {activity: activity.read, packing: packing.read, drivers: drivers.read, event: event.read},
+        description: {activity: activity.description, packing: packing.description,
             drivers: drivers.description, event: event.description},
-        access: {survey: survey.access, activity: activity.access, packing: packing.access, drivers: drivers.access, event: event.access}};
+        access: {activity: activity.access, packing: packing.access, drivers: drivers.access, event: event.access}};
 }
 
 /**
@@ -158,8 +158,8 @@ function projectOverview(result: OverviewReadResult): PermissionOverviewResult {
 /**
  * Read prepared normalized-permission Overview content for the request's captured navigation/session.
  * Capture queries before waiting, then let the shared actor-read owner revalidate control and
- * hold one snapshot for authorized collection reads. Return ordinary projected results without
- * switching active legacy callers or treating membership as resource Read. Navigation, actor
+ * hold one snapshot for authorized collection reads. Permission-managed hosts require resource
+ * Read in addition to ordinary membership. Navigation, actor
  * and unavailable-source errors reject rather than yielding an apparently empty dashboard.
  */
 export function readPermissionOverview(request: PermissionDiscoveryRequest): Promise<PermissionOverviewResult[]> {
@@ -203,6 +203,7 @@ async function readOverviewPages(manager: EntityManager, recipient: PermissionRe
  * only when their parent is independently readable, while a direct own archive can conclusively
  * show archived=true alone. Return the actual shared wire presentation without action tokens,
  * raw source maps or private parent facts; incomplete lifecycle evidence rejects with APIError 503.
+ * Administrable Activity, Packing and Drivers cards can also carry their qualified Duplicate prerequisite.
  */
 export function readPermissionOverviewViews(request: PermissionDiscoveryRequest): Promise<OverviewRegionContract[]> {
     const queries = captureNavigation(request.queries);
@@ -212,23 +213,31 @@ export function readPermissionOverviewViews(request: PermissionDiscoveryRequest)
     /**
      * Assemble ordinary wire regions after this manager/recipient passes the shared actor-read boundary.
      * Captured queries select the read; each returned DBAL result first receives information-limited
-     * parent/visibility projection, then source-accurate card appearance. No card management context
-     * or private lifecycle map is copied into the shared Overview response.
+     * parent/visibility projection, then source-accurate card appearance and independent actions.
      */
     async function readOverviewViews(manager, recipient) {
         const results = await readOverviewPages(manager, recipient, queries, accessPage);
-        return results.map(read => {
+        const references = results.flatMap(read => [...read.items, ...(read.event ? [read.event] : [])])
+            .map(source => ({type: source.type, id: source.id}));
+        const normalized = references.filter(reference => reference.type !== 'survey');
+        const permissions = await getPreparedPermissionBatchOnManager(manager, recipient,
+            normalized.map(reference => ({resourceType: reference.type, resourceId: reference.id})));
+        if (permissions.status !== 'complete') throw new APIError('Overview action source unavailable', {}, 503);
+        const masks = new Map(normalized.map((reference, index) => [archiveKey(reference), permissions.policies[index]!]));
+        const views: OverviewRegionContract[] = [];
+        for (const read of results) {
 
             // Separate source visibility from appearance; unreadable parent identity never enters ordinary cards.
             const content = projectOverview(read);
             const parents = new Set(read.contextEvents.map(parent => uuidKey(parent.id)));
             if (read.event) parents.add(uuidKey(read.event.id));
+            const archives = await getArchiveStates(references, read.archiveSnapshot);
 
             /**
              * Project the supplied ordinary card using only lifecycle facts admissible for this result.
              * The held read must contain a lifecycle snapshot, otherwise throw APIError 503. Readable parents
              * permit inherited/direct state; an unreadable parent permits only a conclusive own archive flag.
-             * Return the shared whitelisted card shape without leaking private inheritance or adding actions.
+             * Return the shared whitelisted card shape and independently qualified current actions.
              */
             function card(source: Entity): EntityCardContract {
                 const snapshot = read.archiveSnapshot.get(archiveKey(source));
@@ -236,14 +245,38 @@ export function readPermissionOverviewViews(request: PermissionDiscoveryRequest)
                 const parentReadable = !snapshot.root.eventId || parents.has(uuidKey(snapshot.root.eventId));
                 const direct = Boolean(snapshot.root.archivedAt);
                 const inherited = Boolean(snapshot.parent?.archivedAt);
-                return presentEntityCard(source, parentReadable ? {archived: direct || inherited, inheritedArchived: inherited}
-                    : direct ? {archived: true} : {});
+                const mask = masks.get(archiveKey(source));
+                const archive = archives.get(archiveKey(source));
+                if (!archive || (source.type !== 'survey' && !mask)) throw new APIError('Overview action source unavailable', {}, 503);
+                const owner = sameUuid(recipient.profileId, snapshot.root.ownerId);
+                const manageable = read.query.collection === 'owner';
+                const survey = source.type === 'survey';
+                const managesArchive = survey ? owner : !!mask && !!getPermissionOperation(source.type, 'resource.archive.manage')
+                    && preparedPermissionsAllow(mask, [{capability: 'resource.archive.manage', responsibility: 'use'}]);
+
+                // Administrable Activity, Packing and Drivers cards share the Settings rule.
+                // Event and Survey keep their established qualification and presentation.
+                const duplicateAvailability = manageable && !survey && source.type !== 'event' && mask
+                    ? permissionDuplicateAvailability(mask)
+                    : {duplicate: manageable && (survey ? owner : recipient.accountKind === 'fullAccount' && !!mask
+                        && !!getPermissionOperation(source.type, 'resource.duplicate')
+                        && preparedPermissionsAllow(mask, [{capability: 'resource.duplicate', responsibility: 'use'}]))};
+                const appearance = parentReadable ? {archived: direct || inherited, inheritedArchived: inherited,
+                    ...(managesArchive && archive.hasAutomaticSchedule ? {automation: {paused: archive.autoArchivePaused, canManage: true}} : {})}
+                    : direct ? {archived: true} : {};
+                const capabilities = {
+                    archive: managesArchive && !direct,
+                    restore: managesArchive && parentReadable && direct && !inherited,
+                    ...duplicateAvailability,
+                    remove: manageable && owner,
+                };
+                return presentEntityCard(source, appearance, Object.values(capabilities).some(Boolean) ? {capabilities} : undefined);
             }
 
-            // The same actual wire builder serves the live overview. Internal maps, raw identities and
-            // action/lifecycle management context never enter this ordinary response.
-            return presentOverviewRegion(content, {parent: content.event ? card(content.event) : null,
-                items: content.items.map(card)});
-        });
+            // Reuse the shared wire builder without publishing internal maps, identities or grants.
+            views.push(presentOverviewRegion(content, {parent: content.event ? card(content.event) : null,
+                items: content.items.map(card)}));
+        }
+        return views;
     });
 }

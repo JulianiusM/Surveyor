@@ -10,22 +10,21 @@ import type {
     EventCreatedRegistrationLinkContract,
     EventMetadataContract,
     EventParticipantsContract,
-    EventRegistrationLinksContract,
     EventResourceEntryContract,
     EventViewContract,
     GuestRegistrationInputContract,
+    PreparedEventRegistrationLinksContract,
     SessionViewContract,
 } from '../../src/types/shared/ApiSchemas';
 import {expect, test, type APIRequestContext, type Locator} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {addEntityAdministratorForE2E, updateEntityAdministratorForE2E} from '../keywords/resources/commands';
+import {saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {loginForE2E} from '../keywords/identity/commands';
-import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
 
 /** Establish a guest through the real Event identity boundary and require its
@@ -96,7 +95,7 @@ test('creates and duplicates an Event through multipart SPA commands with native
     const permissions = page.locator('[data-creation-permissions] .accordion-button');
     await expect(permissions).toHaveAttribute('aria-expanded', 'false');
     await permissions.click();
-    await expect(page.locator('#eventForm .perm-matrix input[type="checkbox"]').first()).toBeVisible();
+    await expect(page.locator('#eventForm select[data-creation-capability]').first()).toBeVisible();
     await expectUsableFrontendLayout(page.locator('#eventForm'));
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'event-create';});
     const documentRequests: string[] = [];
@@ -133,7 +132,7 @@ test('creates and duplicates an Event through multipart SPA commands with native
     // Establish actual attendance through the existing native operation before
     // copying. Both the empty destination and unchanged source must be proved;
     // a zero-count assertion against an empty source would be vacuous.
-    expect((await page.request.put(`/api/v1/events/${id}/registration`, {headers: await frontendEventHeaders(page.request), data: {
+    expect((await confirmFrontendEventAttendance(page.request, id, {kind: 'save', input: {
             arrivalDate: detail.startDate, departureDate: detail.endDate, dietary: ['MEAT'],
         }})).status()).toBe(200);
     const sourceAttendance = await (await page.request.get(`/api/v1/events/${id}`, {
@@ -199,9 +198,8 @@ test('carries a late-registration token through guest entry and spends it only o
         await Promise.all([confirmation, page.getByRole('button', {name: 'Continue as guest', exact: true}).click()]);
         await expect(page).toHaveURL(new RegExp(`/event/${event.id}\\?regToken=`));
         await expect(page.locator('#arrivalDate')).toBeVisible();
-        const before = await (await owner.get(`/api/v1/events/${event.id}/links`, {headers: await frontendEventHeaders(owner)})).json() as EventRegistrationLinksContract;
-        expect(before.items[0]?.status).toBe('active');
-        expect(before.items[0]?.used).toBe(false);
+        const before = await (await owner.get(`/api/v1/events/${event.id}/links`, {headers: await frontendEventHeaders(owner)})).json() as PreparedEventRegistrationLinksContract;
+        expect(before.items[0]).toMatchObject({status: 'active', remainingUses: 1, token: link.token});
         await page.setViewportSize({width: 390, height: 900});
         const registrationCard = page.locator('#registrationForm').locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," card ")][1]');
         await expect(registrationCard).toContainText('Register for this event');
@@ -215,10 +213,11 @@ test('carries a late-registration token through guest entry and spends it only o
         await page.locator('#departureDate').fill('2030-06-04');
         await page.locator('#diet-vegan').check();
         await page.getByRole('button', {name: 'Save registration', exact: true}).click();
+        await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
+        await page.locator('[data-event-registration-confirm]').click();
         await expect(page.getByText('Your registration', {exact: true})).toBeVisible();
-        const after = await (await owner.get(`/api/v1/events/${event.id}/links`, {headers: await frontendEventHeaders(owner)})).json() as EventRegistrationLinksContract;
-        expect(after.items[0]?.status).toBe('consumed');
-        expect(after.items[0]?.used).toBe(true);
+        const after = await (await owner.get(`/api/v1/events/${event.id}/links`, {headers: await frontendEventHeaders(owner)})).json() as PreparedEventRegistrationLinksContract;
+        expect(after.items[0]).toMatchObject({status: 'consumed', remainingUses: 0, token: link.token});
         const firstRegistration = await (await page.request.get(`/api/v1/events/${event.id}`, {
             headers: await frontendEventHeaders(page.request),
         })).json() as EventViewContract;
@@ -231,9 +230,11 @@ test('carries a late-registration token through guest entry and spends it only o
         // A later update reuses the saved registration and does not spend the
         // consumed token again. The existing post-deadline date exception applies.
         await page.locator('#departureDate').fill('2030-06-03');
-        const savedUpdate = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`
-            && response.request().method() === 'PUT');
+        const savedUpdate = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration/review`
+            && response.request().method() === 'PATCH');
         await page.getByRole('button', {name: 'Update', exact: true}).click();
+        await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
+        await page.locator('[data-event-registration-confirm]').click();
         expect((await savedUpdate).status()).toBe(200);
         const roster = await (await owner.get(`/api/v1/events/${event.id}/participants`, {headers: await frontendEventHeaders(owner)})).json() as EventParticipantsContract;
         expect(roster.participants).toHaveLength(1);
@@ -257,27 +258,29 @@ test('preserves own-profile cancellation no-ops and deadline rejection', async (
     try {
         await enterIndependentEventGuest(actor, request, event.id);
         const proof = await frontendEventHeaders(actor);
-        const registration = `/api/v1/events/${event.id}/registration`;
+        const input = {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['VEGAN' as const]};
 
-        // The nonowner has no attendance or cancellation-specific grant. These
-        // versioned requests retain the existing scoped no-op, including a repeated write.
-        expect((await actor.delete(registration, {headers: proof})).status()).toBe(200);
-        const input = {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['VEGAN']};
-        expect((await actor.put(registration, {headers: proof, data: input})).status()).toBe(200);
-        expect((await actor.delete(registration, {headers: proof})).status()).toBe(200);
-        expect((await actor.delete(registration, {headers: proof})).status()).toBe(200);
-        const cancelled = await (await actor.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as EventViewContract;
-        expect(cancelled).toMatchObject({registration: null, registrationCount: 0});
-
-        expect((await actor.put(registration, {headers: proof, data: input})).status()).toBe(200);
+        // The nonowner retains the scoped no-op through the reviewed command, including a repeated cancellation.
+        expect((await confirmFrontendEventAttendance(actor, event.id, {kind: 'cancel'})).status()).toBe(200);
+        expect((await confirmFrontendEventAttendance(actor, event.id, {kind: 'save', input})).status()).toBe(200);
+        expect((await confirmFrontendEventAttendance(actor, event.id, {kind: 'cancel'})).status()).toBe(200);
+        expect((await confirmFrontendEventAttendance(actor, event.id, {kind: 'cancel'})).status()).toBe(200);
+        const detailPath = `/api/v1/events/${event.id}`;
+        const cancelled = await (await actor.get(detailPath, {headers: proof})).json() as EventViewContract;
+        expect(cancelled.registration).toBeNull();
+        expect(cancelled).not.toHaveProperty('registrationCount');
         const ownerProof = await frontendEventHeaders(request);
+        const authorizedCount = await (await request.get(detailPath, {headers: ownerProof})).json() as EventViewContract;
+        expect(authorizedCount.registrationCount).toBe(0);
+
+        expect((await confirmFrontendEventAttendance(actor, event.id, {kind: 'save', input})).status()).toBe(200);
         const metadata = await (await request.get(`/api/v1/events/${event.id}/metadata`, {headers: ownerProof})).json() as EventMetadataContract;
         expect((await request.patch(`/api/v1/events/${event.id}/metadata`, {
             headers: {...ownerProof, 'If-Match': metadata.editToken}, data: {
                 bindingDeadline: '2000-01-01T00:00:00', deadlineTz: 'UTC', allowRegCancelationAfterDeadline: false,
             },
         })).status()).toBe(200);
-        const rejected = await actor.delete(registration, {headers: proof});
+        const rejected = await confirmFrontendEventAttendance(actor, event.id, {kind: 'cancel'});
         expect(rejected.status()).toBe(403);
         expect(await rejected.json()).toMatchObject({code: 'EVENT_CANCELLATION_CLOSED'});
         const retained = await (await actor.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as EventViewContract;
@@ -288,35 +291,35 @@ test('preserves own-profile cancellation no-ops and deadline rejection', async (
     }
 });
 
-/**
- * Vary one guest's explicit legacy administrator mask across five method/export combinations and read actual
- * routes.
- */
-test('keeps Event method grants independent and requires both participant-export bits', async ({request, playwright, baseURL}) => {
+/** Compare the settled Coordination, participant information and export grants through the real Event routes. */
+test('keeps Event Coordination, participant information and export grants independent', async ({request, playwright, baseURL}) => {
     const event = await createFrontendEventFixture(request);
     const actor = await playwright.request.newContext({baseURL});
     try {
         const profileId = await enterIndependentEventGuest(actor, request, event.id);
         const proof = await frontendEventHeaders(actor);
-        await addEntityAdministratorForE2E(request, 'events', event.id, profileId, 0);
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        const target = {kind: 'personal', profileId} as const;
+        const capabilities = ['assignments.others.manage', 'participants.read', 'resource.export'] as const;
+        await saveResourcePoliciesForE2E(request, resource, [{profileId, entry: 'add', changes: []}]);
         let presentedDenial = false;
         for (const variant of [
-            {mask: PERM.ACCESS_ADMIN, admin: true, roster: false, manage: false, exports: false},
-            {mask: PERM.ACCESS_PARTICIPANTS, admin: false, roster: true, manage: false, exports: false},
-            {mask: PERM.MANAGE_REGISTRATIONS, admin: false, roster: false, manage: true, exports: false},
-            {mask: PERM.DATA_EXPORT, admin: false, roster: false, manage: false, exports: false},
-            {mask: PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS, admin: false, roster: true, manage: false, exports: true},
-        ]) {
-            await updateEntityAdministratorForE2E(request, 'events', event.id, profileId, variant.mask);
+            {grants: ['assignments.others.manage'], organizer: true, roster: false, exports: false},
+            {grants: ['participants.read'], organizer: false, roster: true, exports: false},
+            {grants: ['resource.export'], organizer: false, roster: false, exports: true},
+            {grants: ['participants.read', 'resource.export'], organizer: false, roster: true, exports: true},
+        ] as const) {
+            await saveResourcePoliciesForE2E(request, resource, [{target,
+                changes: capabilities.map(capability => ({capability, responsibility: 'use',
+                    value: variant.grants.some(grant => grant === capability) ? 'allow' : 'inherit'}))}]);
 
-            // Read independent capabilities and exercise both real route families;
-            // entering the admin page cannot stand in for roster/manager authority.
+            // The organizer page and deadline links share Coordination; roster and PDF have their own grants.
             const view = await (await actor.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as EventViewContract;
-            expect(view.capabilities).toMatchObject({admin: variant.admin, participants: variant.roster,
-                manageRegistrations: variant.manage, exportParticipants: variant.exports});
-            expect((await actor.get(`/event/${event.id}/admin`)).status()).toBe(variant.admin ? 200 : 403);
+            expect(view.participationActions).toMatchObject({organizer: variant.organizer});
+            expect(view.information).toMatchObject({participants: variant.roster, exportParticipants: variant.exports});
+            expect((await actor.get(`/event/${event.id}/admin`)).status()).toBe(variant.organizer ? 200 : 403);
             const entry = await (await actor.get(`/api/v1/events/${event.id}/entry?view=admin`, {headers: proof})).json() as EventResourceEntryContract;
-            expect(entry.entry.kind).toBe(variant.admin ? 'render' : 'denied');
+            expect(entry.entry.kind).toBe(variant.organizer ? 'render' : 'denied');
             if (entry.entry.kind === 'denied' && !presentedDenial) {
                 presentedDenial = true;
 
@@ -327,10 +330,8 @@ test('keeps Event method grants independent and requires both participant-export
                 expect(deniedDocument.status()).toBe(403);
                 expect(await deniedDocument.text()).toContain(createTranslator('en').t('api:errors.FORBIDDEN'));
             }
-            for (const prefix of ['/api/v1/events']) {
-                expect((await actor.get(`${prefix}/${event.id}/participants`, {headers: proof})).status()).toBe(variant.roster ? 200 : 403);
-                expect((await actor.get(`${prefix}/${event.id}/links`, {headers: proof})).status()).toBe(variant.manage ? 200 : 403);
-            }
+            expect((await actor.get(`/api/v1/events/${event.id}/participants`, {headers: proof})).status()).toBe(variant.roster ? 200 : 403);
+            expect((await actor.get(`/api/v1/events/${event.id}/links`, {headers: proof})).status()).toBe(variant.organizer ? 200 : 403);
             expect((await actor.get(`/event/${event.id}/export/participants`)).status()).toBe(variant.exports ? 200 : 403);
         }
     } finally {
@@ -338,7 +339,7 @@ test('keeps Event method grants independent and requires both participant-export
     }
 });
 
-/** Follow the visible retained PDF action with export-only rights, then remove Data Export and require refusal. */
+/** Follow the visible retained PDF action with export and roster rights, then remove export and require refusal. */
 test('opens the native participant PDF from shared Event settings without granting administration', async ({request, browser, baseURL}) => {
     const event = await createFrontendEventFixture(request);
     const actor = await browser.newContext({baseURL, viewport: {width: 390, height: 900}});
@@ -347,16 +348,22 @@ test('opens the native participant PDF from shared Event settings without granti
     page.on('pageerror', error => errors.push(error.message));
     try {
         const profileId = await enterIndependentEventGuest(actor.request, request, event.id);
-        await addEntityAdministratorForE2E(request, 'events', event.id, profileId, PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS);
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        await saveResourcePoliciesForE2E(request, resource, [{profileId, entry: 'add', changes: [
+            {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+            {capability: 'resource.export', responsibility: 'use', value: 'allow'},
+        ]}]);
         const proof = await frontendEventHeaders(actor.request);
         const view = await (await actor.request.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as EventViewContract;
-        expect(view.capabilities).toMatchObject({admin: false, settings: true, exportParticipants: true});
+        expect(view.preparedSettings).toBe(true);
+        expect(view.participationActions).toMatchObject({organizer: false});
+        expect(view.information).toMatchObject({participants: true, exportParticipants: true});
         expect((await actor.request.get(`/event/${event.id}/admin`)).status()).toBe(403);
         const anonymous = await browser.newContext({baseURL});
         try {
             const entry = await anonymous.request.get(`/event/${event.id}/export/participants`, {maxRedirects: 0});
-            expect(entry.status()).toBe(302);
-            expect(entry.headers().location).toBe(`/event/${event.id}/guest`);
+            expect(entry.status()).toBe(403);
+            expect(entry.headers().location).toBeUndefined();
         } finally { await anonymous.close(); }
 
         // Exercise the admitted settings action in the running frontend.
@@ -390,12 +397,15 @@ test('opens the native participant PDF from shared Event settings without granti
             await dialog.locator('.modal-header .btn-close').click();
         }
 
-        // Removing Data Export must remove the action and its admission,
+        // Removing export must remove the action and its admission,
         // while preserving roster access and denying the protected PDF route.
-        await updateEntityAdministratorForE2E(request, 'events', event.id, profileId, PERM.ACCESS_PARTICIPANTS);
+        await saveResourcePoliciesForE2E(request, resource, [{target: {kind: 'personal', profileId}, changes: [
+            {capability: 'resource.export', responsibility: 'use', value: 'inherit'},
+        ]}]);
         await page.reload({waitUntil: 'domcontentloaded'});
         await waitForFrontendHydration(page);
         await expect(page.getByRole('button', {name: 'Entity settings', exact: true})).toHaveCount(0);
+        expect((await actor.request.get(`/api/v1/events/${event.id}/participants`, {headers: proof})).status()).toBe(200);
         expect((await actor.request.get(`/event/${event.id}/export/participants`)).status()).toBe(403);
         expect(errors).toEqual([]);
     } finally {

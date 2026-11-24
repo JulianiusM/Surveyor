@@ -328,7 +328,16 @@ describe('writer-produced permission words', () => {
             const applicableHost = (['packing', 'drivers', 'activity', 'survey', 'event'].includes(prefix)
                 ? prefix : 'packing') as PermissionCompiledInputStorage['resource']['resourceType'];
 
-            // Bit allocation is host-independent. Preserve every literal once,
+            // The replaced, never-released Event allocations are absent from every active host.
+            if (allocated.id >= 156 && allocated.id <= 179) {
+                for (const type of ['packing', 'drivers', 'activity', 'survey', 'event'] as const) {
+                    expect(((supportedPermissionWords(type)[word] ?? 0) & bit) !== 0).toBe(false);
+                }
+                expect(() => compilePermissionPolicy(applicableHost, [{...pair, value: 'allow'}])).toThrow();
+                continue;
+            }
+
+            // Bit allocation is host-independent. Preserve every remaining literal once,
             // then check each host's separately constructed applicability mask.
             const expected = Array<number>(word + 1).fill(0);
             expected[word] = bit;

@@ -13,7 +13,7 @@ import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {deferredResponse, flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent, h} from 'vue';
 import {createMemoryHistory, createRouter, useRoute} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -1555,25 +1555,88 @@ describe('identity forms and guarded navigation', () => {
     });
 
     it('renders guest choices and retains an editable draft while the independent entry read is pending', async () => {
-        let finishEntry!: TestValueConsumer<Response>;
-        const entry = new Promise<Response>(resolve => { finishEntry = resolve; });
-        const {wrapper} = await mounted(`/packing/${eventId}/guest`, async () => entry);
+        const entry = deferredResponse();
+        const lookup = deferredResponse();
+        const admitted = () => json({id: eventId, title: 'Loaded guest fixture'});
+        const refusal: ProblemContract = {type: 'about:blank', title: 'Unavailable', status: 404, detail: 'Guest entry withdrawn',
+            requestId: 'guest-entry-withdrawn', code: 'NOT_FOUND', messageKey: 'api:errors.NOT_FOUND', params: {}};
+        let denied = false;
+        let receivedEntry = false;
+        const {wrapper, context, request} = await mounted(`/packing/${eventId}/guest`, async function deliverGuestEntry(input) {
+            const path = new URL(input.url).pathname;
+            if (path.endsWith('/guest-email-exists')) return lookup.response;
+            if (input.method !== 'GET') throw new Error('Unexpected registration');
+            if (denied) return json(refusal, 404);
+            return receivedEntry ? admitted() : entry.response;
+        });
+        const key = packingKeys.guest(session.context, eventId);
 
-        // Resource-dependent title feedback must not hide the known identity options
-        // or defer mounting the form until the slower title projection arrives.
-        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(true);
-        expect(wrapper.find('a[href^="/users/login"]').exists()).toBe(true);
-        const name = wrapper.get<HTMLInputElement>('#guest-name');
-        await name.setValue('Name entered during loading');
-        name.element.focus();
+        /** Inspect only write/advisory requests from the mounted identity form. */
+        function postPaths(): string[] {
+            return request.mock.calls.map(([input]) => input as Request)
+                .filter(input => input.method === 'POST').map(input => new URL(input.url).pathname);
+        }
 
-        finishEntry(json({id: eventId, title: 'Loaded guest fixture'}));
-        await flushPromises();
-        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
-        expect(wrapper.get('h1').text()).toContain('Loaded guest fixture');
-        expect(wrapper.get<HTMLInputElement>('#guest-name').element).toBe(name.element);
-        expect(name.element.value).toBe('Name entered during loading');
-        expect(document.activeElement).toBe(name.element);
+        try {
+
+            // Public navigation and draft fields stay mounted while the exact entry read owns admission.
+            expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(true);
+            expect(wrapper.find('a[href^="/users/login"]').exists()).toBe(true);
+            const name = wrapper.get<HTMLInputElement>('#guest-name');
+            await name.setValue('Name entered during loading');
+            await wrapper.get('#guest-email').setValue('retained@example.test');
+            name.element.focus();
+            const form = wrapper.get('form');
+            expect(form.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(true);
+            await form.trigger('submit');
+            await flushPromises();
+            expect(postPaths()).toEqual([]);
+
+            receivedEntry = true;
+            entry.resolve(admitted());
+            await flushPromises();
+            expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
+            expect(wrapper.get('h1').text()).toContain('Loaded guest fixture');
+            expect(wrapper.get('#guest-name').element).toBe(name.element);
+            expect(name.element.value).toBe('Name entered during loading');
+            expect(document.activeElement).toBe(name.element);
+            expect(form.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(false);
+
+            // A separate confirmed denial withdraws the trigger without losing the ongoing form or draft.
+            await form.trigger('submit');
+            await flushPromises();
+            expect(postPaths()).toEqual(['/api/v1/auth/guest-email-exists']);
+            denied = true;
+            await context.queryClient.refetchQueries({queryKey: key});
+            await flushPromises();
+            expect(form.find('button[type="submit"]').exists()).toBe(false);
+            expect(wrapper.get('#guest-name').element).toBe(name.element);
+            expect(name.element.value).toBe('Name entered during loading');
+            await form.trigger('submit');
+            lookup.resolve(json({exists: false}));
+            await flushPromises();
+            expect(postPaths()).toEqual(['/api/v1/auth/guest-email-exists']);
+
+            // The title notice's deliberate Retry can recheck a terminal denial without replaying the former intent.
+            denied = false;
+            const beforeRetry = request.mock.calls.length;
+            const retry = wrapper.findAll<HTMLButtonElement>('button')
+                .find(button => button.text() === context.messages.value.t('common.retry'))!;
+            expect(retry.element.disabled).toBe(false);
+            await retry.trigger('click');
+            await flushPromises();
+            expect(request.mock.calls.slice(beforeRetry).map(([value]) => {
+                const input = value as Request;
+                return `${input.method} ${new URL(input.url).pathname}`;
+            })).toEqual([`GET /api/v1/packing-lists/${eventId}/guest`]);
+            expect(form.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(false);
+            expect(wrapper.get('#guest-name').element).toBe(name.element);
+            expect(postPaths()).toEqual(['/api/v1/auth/guest-email-exists']);
+        } finally {
+            entry.resolve(admitted());
+            lookup.resolve(json({exists: false}));
+            await flushPromises();
+        }
     });
 
     it('ignores a late positive reset check after the route changed to a denied token', async () => {

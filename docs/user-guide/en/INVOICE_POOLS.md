@@ -4,9 +4,9 @@ documentation-metadata
 audience: event participants; event organizers
 owner: event invoice-pool maintainers
 status: current
-last-verified: 2026-10-24
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: October24 native-parity restorations for organizer entry, invoice disclosure, inline review fields, final action labels and expense submission; further review restores application confirmation dialogs for participant submission access and saved adjustment removal. Earlier independent-save, calculation, settlement and saved-read recovery guidance retained.
+verification-scope: current Event permission for participant and organizer Finance entry; invoice, calculation, settlement and saved-read guidance retained
 current-task-sources: src/frontend/features/finance/pools/FinancePoolActions.vue; src/frontend/components/navigation/AppDialog.vue; src/types/browser/FrontendFinanceReviewTypes.d.ts; src/frontend/features/finance/FinanceSection.vue; src/frontend/features/finance/settlement/FinanceCalculationReview.vue; src/frontend/features/finance/settlement/FinancePoolOutputs.vue; src/frontend/features/finance/settlement/FinanceSettlement.vue; src/frontend/features/finance/settlement/FinanceShares.vue; src/frontend/features/finance/pools/FinancePoolEditor.vue; src/frontend/features/finance/pools/FinanceAssignments.vue; src/frontend/features/finance/pools/FinanceAdjustments.vue; src/frontend/features/finance/pools/FinanceTakeovers.vue; src/frontend/features/finance/invoices/FinanceOrganizerInvoice.vue; src/frontend/features/finance/invoices/FinanceInvoiceReview.vue; src/frontend/features/finance/invoices/FinanceInvoiceRow.vue; src/frontend/features/finance/invoices/invoiceReview.ts; src/common/locales/en.json
 source-anchors: tests/e2e/frontend-finance.spec.ts; tests/e2e/frontend-finance-p8.spec.ts; tests/integration/organizer-invoices.spec.ts; src/backend/modules/invoice/settlement/settlements.ts; src/backend/modules/invoice/calculation/coverage.ts; src/backend/migrations/1790985600000-AddInvoicePoolOrganizerOnlyState.ts; src/backend/modules/invoice/operations/takeovers.ts; tests/unit/invoice-presentation.spec.ts; src/backend/modules/invoice/wording.ts; src/backend/modules/invoice/locales/en.ts; src/backend/modules/invoice/calculation/calculation.ts; src/backend/modules/invoice/operations/poolOperations.ts; src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/settlement/notifications.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/invoice/proofs/proofs.ts; src/backend/modules/invoice/reading/exports.ts; src/backend/modules/invoice/reading/presentation.ts; src/types/server/InvoicePoolTypes.d.ts; src/types/server/EmailTypes.d.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/modules/email.ts; src/backend/modules/lib/files/pdf.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/modules/invoice/calculation/distribution.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/database/services/EventInvoiceService.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/modules/database/entities/event/EventInvoicePool.ts; src/backend/modules/database/entities/event/EventInvoiceShare.ts; src/backend/modules/database/entities/event/EventInvoiceSurcharge.ts; src/backend/modules/database/entities/event/EventPoolAssignment.ts; src/backend/modules/database/entities/event/EventPoolTakeover.ts; src/backend/modules/invoice/proofs/retention.ts; src/backend/modules/lib/files/fileCommons.ts; tests/integration/invoice-workflows.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/finance/; src/common/locales/; src/frontend/
 next-review: invoice-pool-visible-UI-or-behavior-change
@@ -81,7 +81,7 @@ Closing an accepted invoice records completion of its ordinary review; organizer
 
 You can submit invoices or change your takeovers when all of the following are true:
 
-1. You are registered for the event with the active profile.
+1. The active profile can open the event and has a current registration.
 2. The organizer assigned your registration to the pool, or the pool applies to all participants.
 3. The pool is open for submission or takeover changes.
 
@@ -89,14 +89,9 @@ A participant can submit only their own invoice, retract only their own invoice 
 
 ### Organizers
 
-The event owner receives all event permissions. Another organizer needs:
+The owner can use **Invoice pools**. Another organizer needs permission to read the event and to use **Configure Event**. Look in **Event administration dashboard** if it is available. Otherwise the organizer section appears on the event page when the active permissions allow it.
 
-- **Access Admin** to open **Event administration dashboard**.
-- **Manage Assignments** to see and operate **Invoice pools**, including all invoices, proofs, assignments, takeovers, surcharges, shares, and settlement controls.
-
-An organizer with these permissions can add shared pool expenses without registering as an event participant.
-
-Grant **Manage Assignments** only to trusted organizers. Invoice descriptions and proofs can contain names, addresses, account details, purchase information, or other sensitive data. See [Permissions and Sharing](PERMISSIONS.md#delegate-a-limited-organizer) before delegating this work.
+An organizer with an active profile can add shared pool expenses without registering as a participant. Grant **Configure Event** only to trusted organizers. Invoice descriptions and proofs can contain names, addresses, account details, purchase information, or other sensitive data. See [Permissions and Sharing](PERMISSIONS.md#delegate-a-limited-organizer) before delegating this work.
 
 ## Participant tasks
 
@@ -255,14 +250,14 @@ recipient by name in both the greeting and the To field.
 
 ## Organizer tasks
 
-Use **Invoice pools** in the event administration dashboard to create pools, edit their inputs, record expenses and review invoices. Each editing dialog has its own save action. Saving refreshes the saved information without reloading the page; wait for confirmation before leaving. **Close** asks before discarding unfinished changes, and **Discard edits** restores that form's saved values.
+Use the organizer section **Invoice pools** to create pools, edit their inputs, record expenses and review invoices. Each editing dialog has its own save action. Saving refreshes the information on the same page. Wait for confirmation before leaving. **Close** asks before discarding unfinished changes, and **Discard edits** restores that form's saved values.
 
 Calculation previews, closing or recalculating a pool, restoring saved pool settings, settlement emails, and recording payments or refunds are available in the same pool. Save each unfinished editing dialog before calculating.
 
 ### Create an invoice pool
 
 1. Open the event.
-2. Select **Event administration dashboard**.
+2. Open **Event administration dashboard** if offered. Otherwise stay on the event page.
 3. Find **Invoice pools**.
 4. Select **Create pool**.
 5. Complete **Create a new pool**.
@@ -786,7 +781,7 @@ Export requires invoice-pool administration access. Treat the downloaded file as
 Invoice data is sensitive. A proof file may contain personal addresses, bank or card information, tax identifiers, itemized purchases, or third-party names.
 
 - Participants can view their own invoice history and proofs.
-- Organizers with **Manage Assignments** can view every invoice and proof in the event’s invoice pools.
+- Organizers with **Invoice pools** access can view the invoices and proofs in the event’s pools.
 - Unassigned organizer expenses and their optional proofs appear in the organizer ledger without a participant history entry. If an organizer selects **Paid by participant (optional)**, the invoice and its optional receipt also appear in that participant's own history under the existing access rules. The saved organizer name remains on the invoice if the organizer later deactivates the profile.
 - Other participants cannot view another person’s invoice amount, description, proof, correction, or rejection reason.
 - Participants in an open pool can see the names needed to manage takeover relationships, but not another participant’s invoice ledger.

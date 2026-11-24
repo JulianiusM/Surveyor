@@ -15,10 +15,10 @@
 
 import {uuidKey} from '../../../common/lib/uuid';
 import type {
-    EventCreateInputContract,
     EventCreatedContract,
+    NormalizedEventCreateInputContract,
+    NormalizedPermissionCreationSettingsContract,
     PageEntryOutcomeContract,
-    PermissionDefaultsContract,
 } from '../../../types/shared/ApiSchemas';
 import type {EventCreation as Creation} from '../../../types/browser/FrontendComponentTypes';
 
@@ -28,13 +28,13 @@ import {computed, reactive, ref, watch} from 'vue';
 import {useRoute, RouterLink} from 'vue-router';
 import {useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queries/queryKeys';
-import {useCreationCommand} from '../../composables/entity/creation';
+import {usePermissionCreation} from '../../composables/entity/permissionCreation';
 import {usePageEntry} from '../../composables/navigation/pageEntry';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {useReadRetryAt} from '../../composables/commands/feedback';
 import {useEventApi} from './api';
 import EventFields from './settings/EventFields.vue';
-import CreationPermissions from '../../components/permissions/CreationPermissions.vue';
+import PermissionCreationEditor from '../../components/entity/PermissionCreationEditor.vue';
 import ActionButton from '../../components/feedback/ActionButton.vue';
 import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
 import PageMessage from '../../components/feedback/PageMessage.vue';
@@ -49,7 +49,6 @@ const route = useRoute();
 const sourceId = computed(() => typeof route.params.eventId === 'string' ? uuidKey(route.params.eventId) : null);
 const initial = context.initialDocumentFor(route.fullPath);
 const fields = reactive<EntityMetadataValues>({});
-const defaults = ref<PermissionDefaultsContract>({participant: 0, guest: 0, authenticated: 0, public: 0});
 const baseline = ref<string | null>(null);
 const image = ref<File | null>(null);
 watch([sourceId, context.epoch], resetCreation, {flush: 'sync'});
@@ -60,8 +59,9 @@ const entry = usePageEntry<Creation>({
 });
 const definitions = computed(() => entry.outcome.value?.kind === 'render' ? entry.data.value?.context : undefined);
 const retryAt = useReadRetryAt(() => entry.error.value, entry.retryAvailable);
-const submission = useCreationCommand<EventCreatedContract>({
+const submission = usePermissionCreation<EventCreatedContract>({
     dirty: isDirty, eligible: () => !!definitions.value && baseline.value !== null,
+    eventId: () => null, collect: collectCreation,
     readEntry: readSubmissionEntry, navigateEntry: entry.navigate,
 
     /**
@@ -74,7 +74,7 @@ const submission = useCreationCommand<EventCreatedContract>({
     success: 'event.created', unknownMessage: 'event.leaveUnknown',
 });
 const {command, blocked, createAction, submissionAdmissionError, submissionAdmittedAt,
-    submissionRetryAt, submissionRetryAction, retrySubmissionAdmission} = submission;
+    submissionRetryAt, submissionRetryAction, retrySubmissionAdmission, draft: permissionDraft, identity} = submission;
 watch([entry.data, sourceId], receiveCreation, {immediate: true});
 usePageTitle(() => messages.value.t('event.createDocumentTitle'), true);
 
@@ -115,20 +115,15 @@ async function readCreation(scope: FrontendRequestScope, signal: AbortSignal): P
  * without replacing focused values/image or advancing this feature-owned draft behind the user.
  */
 function receiveCreation(): void {
-    if (baseline.value !== null || entry.outcome.value?.kind !== 'render' || !entry.data.value?.context) return;
+    if (entry.outcome.value?.kind !== 'render' || !entry.data.value?.context) return;
     if ((entry.data.value.sourceId ?? null) !== sourceId.value) return;
+    submission.receive(entry.data.value.context);
+    if (baseline.value !== null) return;
     const seed = entry.data.value.values;
     Object.assign(fields, {title: '', description: '', startDate: '', endDate: '', location: '', maxParticipants: '',
         bindingDeadline: '', deadlineTz: 'UTC', requireDietaryInfo: false, allowDietComment: false,
         allowRegDateUpdatesAfterDeadline: false, allowRegCancelationAfterDeadline: false, allowRegDietUpdateAfterDeadline: false});
-    if (seed) {
-
-        // Keep masks separate from scalar fields; only the feature collector
-        // adapts the admitted draft to its generated creation contract.
-        const {defaultPermissions, ...values} = seed;
-        Object.assign(fields, values);
-        defaults.value = {...defaultPermissions};
-    } else defaults.value = {...entry.data.value.context.defaults};
+    if (seed) Object.assign(fields, seed);
     baseline.value = snapshot();
 }
 
@@ -138,7 +133,7 @@ function receiveCreation(): void {
  * normalizing date/capacity input during observation. Serialization writes no API state and
  * does not infer whether the baseline's source remains admitted for submission.
  */
-function snapshot(): string { return JSON.stringify({fields, defaults: defaults.value}); }
+function snapshot(): string { return JSON.stringify(fields); }
 
 /**
  * Report an exact selected image or a changed logical snapshot after the form's initial baseline exists.
@@ -161,7 +156,6 @@ function resetCreation(): void {
 
     // Remove stale fields before the new admitted projection can initialize them.
     for (const field of Object.keys(fields)) delete fields[field];
-    defaults.value = {participant: 0, guest: 0, authenticated: 0, public: 0};
 }
 
 /**
@@ -181,7 +175,7 @@ async function readSubmissionEntry(scope: FrontendRequestScope, returnTo: string
  * This event adapter adds no early snapshot, optimistic reset or automatic replay.
  */
 async function create(): Promise<void> {
-    await submission.submit(collectCreation);
+    await submission.submit();
 }
 
 /**
@@ -190,8 +184,8 @@ async function create(): Promise<void> {
  * Return a scoped operation without dispatching yet; existing generated/server owners keep
  * business parsing of dates, local deadline/timezone and permissive capacity input authoritative.
  */
-function collectCreation() {
-    const input: EventCreateInputContract = {
+function collectCreation(permissions: NormalizedPermissionCreationSettingsContract) {
+    const input: NormalizedEventCreateInputContract = {
         title: String(fields.title ?? ''), description: String(fields.description ?? ''),
         startDate: String(fields.startDate ?? ''), endDate: String(fields.endDate ?? ''),
         location: String(fields.location ?? ''), maxParticipants: String(fields.maxParticipants ?? ''),
@@ -200,7 +194,7 @@ function collectCreation() {
         allowRegDateUpdatesAfterDeadline: fields.allowRegDateUpdatesAfterDeadline === true,
         allowRegCancelationAfterDeadline: fields.allowRegCancelationAfterDeadline === true,
         allowRegDietUpdateAfterDeadline: fields.allowRegDietUpdateAfterDeadline === true,
-        defaultPermissions: {...defaults.value},
+        permissions,
     };
     const selectedImage = image.value;
 
@@ -248,13 +242,10 @@ function collectCreation() {
                             label-icon="bi-card-image" :selected-file="image" @choose="image = $event" />
                     </div>
 
-                    <!-- Collapsed audience controls retain every audience's draft;
-                         the command submits their masks independently of disclosure. -->
                     <div class="row mb-3">
                         <div class="col-md-12">
-                            <CreationPermissions :key="sourceId ?? 'create'" v-model="defaults" :permissions="definitions?.permissions ?? []"
-                                :presets="definitions?.presets ?? []" prefix="event-create-permissions"
-                                :disabled="blocked || !definitions" />
+                            <PermissionCreationEditor v-if="permissionDraft && definitions" :key="sourceId ?? 'create'"
+                                :state="permissionDraft" :identity="identity" :connected="false" :blocked="blocked" />
                         </div>
                     </div>
 

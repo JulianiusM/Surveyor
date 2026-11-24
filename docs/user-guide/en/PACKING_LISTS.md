@@ -4,18 +4,18 @@ documentation-metadata
 audience: packing-list participants; packing-list organizers
 owner: packing-list feature maintainers
 status: current
-last-verified: 2026-10-23
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Creation and duplication permission instructions reconciled with the shared collapsed disclosure and exact localized labels; existing task guidance, anchors and image bytes retained. Source review only; no new full-article browser verification claimed.
-source-anchors: src/frontend/features/packing/PackingPage.vue; src/frontend/features/packing/packed.ts; src/common/locales/en.json; tests/frontend/frontend-editor.spec.ts; src/backend/controller/packingController.ts; docs/user-guide/en/assets/packing-shared-vs-local.png; src/frontend/features/packing/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/; src/backend/controller/helpController.ts
+verification-scope: canonical Access, page admission, protected information and feature-specific actions checked against current source and locale labels
+source-anchors: src/frontend/features/packing/PackingPage.vue; src/frontend/features/packing/packed.ts; src/common/locales/en.json; tests/frontend/frontend-editor.spec.ts; src/backend/controller/packingController.ts; docs/user-guide/en/assets/packing-shared-vs-local.png; src/frontend/features/packing/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/controller/helpController.ts; src/backend/modules/lists/reading.ts; src/backend/modules/lists/management/actions.ts; src/frontend/features/packing/PackingPage.vue
 next-review: packing-visible-UI-or-behavior-change
 -->
 
 Packing lists help a group divide shared equipment and remember personal essentials. A participant can volunteer for ordinary items, while an organizer can mark an item as something **Everyone** should bring.
 
-> **Important: shared assignments and `Packed?` are different.** Names, assignment counts, item details, and the **Everyone** setting are shared with the group. A **Packed?** check mark is visible only in the browser where you checked it. It does not belong to the active Surveyor profile or carry over to another browser or device.
+> **Important: shared assignments and `Packed?` are different.** Names you may read, assignment counts, item details, and the **Everyone** setting are shared with the group. A **Packed?** check mark is visible only in the browser where you checked it. It does not belong to the active Surveyor profile or carry over to another browser or device.
 
-![Packing-list row contrasting the personal Packed checkbox with shared Take or Remove assignments and Assigned / Max counts.](assets/packing-shared-vs-local.png)
+![Packing-list example showing the browser-only Packed checkbox and a shared assignment. Counts are visible. Other names require participant access.](assets/packing-shared-vs-local.png)
 
 *The left-side check mark is your personal reminder in this browser. Assignee names and assignment counts are visible to the group. Checking **Packed?** does not take responsibility for an item.*
 
@@ -39,7 +39,7 @@ Packing lists help a group divide shared equipment and remember personal essenti
 | State | Who sees it | When you return |
 |---|---|---|
 | Item title, description, maximum assignees, order, and **Everyone** setting | Everyone admitted to the list | Available when you reopen the list, including on another device. |
-| Who selected **Take** and the **Assigned / Max** count | Everyone admitted to the list | Your assignment stays with your Surveyor profile, including on another device. |
+| **Assigned / Max** and who selected **Take** | Everyone sees the total. You can see your own assignment. Other names require permission to read participants. | Your assignment stays with your Surveyor profile, including on another device. |
 | **Packed?** check mark and green row highlight | Only that browser for that list item | Available in the same browser unless its site data is cleared. |
 
 Use assignments to coordinate responsibility. Use **Packed?** only as a personal reminder on the browser you will take with you.
@@ -48,9 +48,8 @@ Use assignments to coordinate responsibility. Use **Packed?** only as a personal
 
 Open the link supplied by the organizer, select the list from an event, or open it from [Your overview](DASHBOARD.md).
 
-- When a profile is already active, Surveyor opens an unlinked packing list directly.
-- Without an active profile, Surveyor sends you through the guest-entry page.
-- An event-linked list normally requires registration for that event. A nonparticipant can enter only when the list grants effective **Access View** permission.
+- A public list opens directly. If you are signed out and the list is private, sign in or choose the guest option when offered.
+- For an event-linked list, your registration can make a participant policy apply. You also need permission to open the list.
 
 Check the active profile in the user menu before taking an item. Assignments belong to that profile, not to the full account as a whole.
 
@@ -68,7 +67,7 @@ The top of the list shows:
 | Column | Meaning |
 |---|---|
 | **Packed?** | Your browser-local check mark for this item. |
-| **Assignees** | Profile names of people who selected **Take**, or an **Everyone** badge for a shared requirement. |
+| **Assignees** | Visible names of people who selected **Take**, or an **Everyone** badge for a shared requirement. |
 | **Item** | What should be brought. |
 | **Description** | Optional details, specification, or quantity guidance. |
 | **Assigned / Max** | Number of assigned people and the maximum number of assignees for an ordinary item. |
@@ -86,7 +85,7 @@ For an ordinary item with an open assignment place:
 
 When the maximum is reached, the row shows **Full** and another participant cannot take it. A participant who is already assigned can still select **Remove**.
 
-Taking an item requires effective **Access View** permission. Organizers can use [Permissions and Sharing](PERMISSIONS.md) when a participant can open the page but cannot complete the action.
+Taking or removing your own assignment needs permission to act on your own assignments as well as access to the list. See [Permissions and Sharing](PERMISSIONS.md) if the page opens but these actions are missing.
 
 ### Remove yourself
 
@@ -134,14 +133,14 @@ Do not use **Packed?** as proof that the group has completed a task. Use shared 
 A guest can participate when the list’s access rules allow it.
 
 1. Open the packing-list link.
-2. Select **Continue as guest** when no profile is active.
+2. If you are signed out and guest entry is offered, select **Continue as guest**.
 3. Enter a **Display name** and, preferably, an email address.
 4. Save the private guest link sent or shown by Surveyor.
 5. Use **Take**, **Remove**, and **Packed?** as described above when those actions are available.
 
 An email address enables guest recovery. See [Getting Started — Recover guest access by email](GETTING_STARTED.md#recover-guest-access-by-email).
 
-For an event-linked list, the guest profile must normally be registered for the event. A list-specific **Access View** grant can admit a nonparticipant. See [Events](EVENTS.md) for event registration and [Permissions and Sharing](PERMISSIONS.md) for the cumulative permission model.
+Register the guest profile for the event if the organizer grants access to participants. The organizer can also give the guest profile access to the list separately.
 
 ## Create a packing list
 
@@ -162,9 +161,9 @@ An event organizer can instead open **Event administration dashboard**, expand *
 | **Description (optional)** | General instructions, meeting point, ownership rules, or other context. |
 | **Header image(optional)** | An optional JPEG, PNG, or GIF image up to 10 MiB. |
 | **Assign to event (optional)** | An event the current profile may attach to, including past or archived events; choose **No event** for a standalone list. |
-| **Group Permissions** | Audience grants for viewing, editing, assignments, administration, duplication, and related actions. |
+| **Access** | Audience grants for viewing, editing, assignments, administration, duplication, and related actions. |
 
-The creation form starts with the standard non-event permission defaults. Open **Group Permissions** to review or change them. Review [Permissions and Sharing](PERMISSIONS.md) before publishing sensitive names or granting edit actions.
+Open **Access** in the creation form to check the starting choices. Decide who may open the list and which actions they may take before sharing the link.
 
 ### 3. Add the initial items
 
@@ -200,11 +199,11 @@ A permitted editor sees **Entity settings** in the list header. The dialog conta
 2. In **General** → **Details**, change **Title** or **Description**, when available.
 3. Select **Save properties**.
 
-The title requires **Edit Title** and the description requires **Edit Desc**. The description on the ordinary list page is read-only. Each section saves separately. Saving keeps the page open and preserves unfinished input in other sections. A failed save keeps your draft. When closing with unsaved changes, choose whether to discard them; cancel closing to keep editing.
+The title and general description have separate editing permissions. Edit the description in Settings. Each section saves separately. Saving keeps the page open and preserves unfinished input in other sections. A failed save keeps your draft. When closing with unsaved changes, choose whether to discard them; cancel closing to keep editing.
 
 ### Add another item
 
-A profile with **Item Add** sees **Add new item** at the bottom of the page.
+A profile with permission to add items sees **Add new item** at the bottom of the page.
 
 1. Enter **Title \***.
 2. Optionally enter **Description**.
@@ -225,15 +224,15 @@ Lowering an ordinary item’s maximum does not replace organizer review. Check t
 
 ### Reorder items
 
-A profile with **Item Edit** can drag rows into a new order. Surveyor stores the order for the shared list. **Everyone** rows remain grouped before ordinary rows when the page is displayed.
+If you can arrange the list, drag rows into a new order. Surveyor stores the order for the shared list. **Everyone** rows remain grouped before ordinary rows when the page is displayed.
 
 ### Remove another participant
 
-A profile with **Manage Assignments** sees a small **×** beside each assigned name. Select it to remove that profile’s assignment. The person keeps their profile and any linked event registration.
+A profile allowed to manage assignments sees a small **×** beside each assigned name. Select it to remove that profile’s assignment. The person keeps their profile and any linked event registration.
 
 ### Delete an item
 
-A profile with **Item Delete** sees a trash button on the row.
+The trash button appears on a row you can remove.
 
 1. Select the trash button.
 2. Confirm **Delete this item permanently?**
@@ -242,7 +241,7 @@ Deletion removes the item and all of its shared assignments. It cannot be undone
 
 ## Manage the header image
 
-A profile with **Edit Meta** can open **Entity settings** → **General** → **Header image**. Select **Choose image**, choose a file, and select **Upload** to add or replace the image. Use **Remove image** and confirm to delete it.
+If you can maintain the header image, open **Entity settings** → **General** → **Header image**. Select **Choose image**, choose a file, and select **Upload** to add or replace the image. Use **Remove image** and confirm to delete it.
 
 The upload accepts JPEG, PNG, and GIF images up to 10 MiB. Replacing or removing an image permanently removes the previous image.
 
@@ -253,45 +252,27 @@ Use **Assign to event (optional)** during creation when the list belongs to one 
 A linked list:
 
 - appears under the event’s packing-list area for people allowed to see related event resources;
-- shows **Go to event** in its header;
-- normally admits profiles registered for that event;
-- requires effective **Access View** for a nonparticipant;
-- is deleted with the event because it is part of that event’s stored data.
+- shows **Go to event** when the profile can open the event;
+- uses event registration to determine whether the participant policy applies. Each reader still needs permission to open the list;
+- is removed when its event is permanently deleted. The event owner must also own each linked plan or list affected by the deletion.
 
 Creating from **Event packing lists** preselects that event. The picker includes authorized past, deadline-passed, and archived events. Use its text, date, and state filters or **No event**; [Choose an event](EVENTS.md#choose-an-event) explains the shared controls. Selecting an archived event shows its archival effect inside the picker.
 
-After creation, open **Entity settings** → **Linked event**, choose a different event or **No event**, then select **Save event link** and confirm. You need **Edit Meta** on the list and **Manage Assignments** on any selected destination event. Unlinking needs no destination-event permission.
+For an existing list, open **Entity settings** → **Linked event**, choose an event or **No event**, review the access changes and save. Your profile needs connection permissions for the list and any event you select.
 
 Changing the link preserves the list, items, assignments, image, personal overview choices, and independent archival. Event-derived access follows the new relationship. Linking an archived event adds inherited archival; unlinking removes that inheritance but does not restore an independently archived list.
 
-Event registration and list permissions are separate. Registration can admit a participant to the linked page, while individual actions such as **Take**, adding items, editing rows, or managing assignments still use the packing list’s effective permissions.
+Event registration and list permissions are separate. Registration can make a participant policy apply, while individual actions such as **Take**, adding items, editing rows, or managing assignments still use the packing list’s effective permissions.
 
 ## Configure sharing and permissions
 
-Packing lists use the general cumulative permission system. A profile with **Manage Permissions** can open **Entity settings**, select **Access**, then change **Group Permissions** or named **Administrators**.
+Open **Entity settings** → **Access** to check audience, group or personal policies. Compare page access with the actions people need. Opening the list and taking or removing your own place are separate permissions.
 
-Common packing-list permissions include:
-
-| Goal | Relevant permission |
-|---|---|
-| Take or remove your own ordinary assignment | **Access View** |
-| Edit the list title | **Edit Title** |
-| Edit the list description | **Edit Desc** |
-| Add, replace, or remove the header image | **Edit Meta** |
-| Change or clear the event link | **Edit Meta**, plus **Manage Assignments** on a selected destination event |
-| Add rows | **Item Add** |
-| Reorder rows and broadly edit child items | **Item Edit** |
-| Edit only item descriptions | **Item Edit Desc** |
-| Delete rows | **Item Delete** |
-| Remove other people’s assignments | **Manage Assignments** |
-| Change group or administrator grants | **Manage Permissions** |
-| Open the duplicate flow | **Data Duplicate** |
-
-Item-specific grants can also authorize supported edits for one row. See [Permissions and Sharing](PERMISSIONS.md) for the complete labels, parent-item fallbacks, overlapping audiences, presets, owner behavior, and page-admission limitations.
+Check adding items, changing item titles, descriptions or capacity, setting **Everyone**, arranging rows and removing assignments separately. For example, a person who can add an entry does not automatically gain the right to reorder the list. Title, general description, header image, event connection and duplication also have their own permissions. [Permissions and Sharing](PERMISSIONS.md) explains how to review and save these choices.
 
 ### Privacy before sharing
 
-Every person admitted to the packing-list page can see the visible list content, including assignee profile names. Packing lists do not provide anonymous assignments or an organizer-only assignee view.
+The list shows items and occupancy. The general list description and other people’s names have separate access checks. You can still see your own assignments when other people’s names are hidden.
 
 The **Packed?** state is private only because it stays in that browser; it is not an access-control or audit feature. Avoid entering sensitive personal information in item titles, descriptions, or profile names.
 
@@ -299,15 +280,15 @@ The **Packed?** state is private only because it stays in that browser; it is no
 
 ### Duplicate a list
 
-With a full account and **Data Duplicate**, duplicate from the list's **Entity settings**:
+With a full account and permission to duplicate the list, duplicate from the list's **Entity settings**:
 
 1. Open the packing list and select **Entity settings**.
 2. Under **Actions**, select **Duplicate**.
 3. Review the prefilled title, description, items, **Max #** values, and **Everyone** settings.
-4. Review **Assign to event (optional)** and open **Group Permissions** to check sharing for the new list.
+4. Review **Assign to event (optional)** and open **Access** to check sharing for the new list.
 5. Select **Create list**.
 
-Owners can also use **Duplicate** on their **Administrable entities** overview card.
+If the list appears under **Administrable entities** in your Overview, its card also shows **Duplicate** when your profile has permission. For a guest profile the button is disabled and explains the full-account requirement.
 
 The duplicate is an independent list. It does not copy participant assignments, browser-local **Packed?** marks, or the header image. The active profile creating the copy becomes its owner.
 
@@ -321,7 +302,7 @@ Only the owner can delete the complete list.
 
 The owner's overview card also retains its **Delete** action.
 
-Deletion permanently removes the list, its items, its shared assignments, and its stored header image. Archival restoration cannot undo deletion; use archival when you want to keep the list available. A linked list is also removed when its event is deleted.
+Deletion permanently removes the list, its items, its shared assignments, and its stored header image. Archival restoration cannot undo deletion; use archival when you want to keep the list available. If the list remains linked to an event that is permanently deleted, it is removed with that event.
 
 ## Capabilities and limits
 
@@ -332,7 +313,7 @@ Deletion permanently removes the list, its items, its shared assignments, and it
 | **Everyone** requirements | Confirmation that every participant actually packed the item |
 | Browser-local **Packed?** checklist | Cross-device, account-based, or organizer-visible packed status |
 | Event-linked and standalone lists | A list deadline, automatic reminders, or change notifications |
-| Delegated permissions and administrators | Anonymous assignee names |
+| Audience and personal policies | Anonymous assignee names |
 | Header images, duplication, archival, restoration, and permanent deletion | Packing-list export |
 
 ## Practical examples
@@ -351,7 +332,7 @@ Link a list to the event and create ordinary rows such as **Registration signs**
 
 ## Archive or restore a list
 
-An owner or organizer with **Edit Meta** can open **Entity settings** → **Actions** → **Archival** and use **Archive for everyone** or **Restore for everyone**. Archival preserves items, assignments, images, and existing access and actions. Packing lists have no independent automatic archival date; a linked list inherits its event's archival. The ordinary view shows only **This entity is archived.** when applicable.
+If you can manage archival, open **Entity settings** → **Actions** → **Archival** and use **Archive for everyone** or **Restore for everyone**. Archival preserves items, assignments, images, and existing access and actions. Packing lists have no independent automatic archival date; a linked list inherits its event's archival. The ordinary view shows only **This entity is archived.** when applicable.
 
 When archival comes from the event, the dialog explains that the event must be restored first and offers **Open event** when available. A list archived separately stays archived when its event is restored. Find archived lists under **Archived and hidden** in [Your Overview](DASHBOARD.md#find-archived-and-hidden-items). The card's **Hide for me**, **Show for me**, and **Use default visibility** choices are saved for the active profile; these overview choices are separate from the browser-local **Packed?** marks.
 
@@ -375,11 +356,11 @@ Check whether:
 - the item is marked **Everyone**, in which case no individual assignment is needed;
 - the row is already **Full**;
 - the active profile is already assigned and should use **Remove** instead; or
-- the profile has effective **Access View** permission.
+- the profile has permission to open the list.
 
 ### An event-linked list says registration is required
 
-Register the active profile for the event, or ask an organizer to grant list-specific **Access View** when nonparticipant access is intentional. Switching profiles can change both event registration and permissions.
+Register the active profile for the event, or ask an organizer to grant list-specific permission to open the list when nonparticipant access is intentional. Switching profiles can change both event registration and permissions.
 
 ### The list is missing from **Your overview**
 
@@ -387,7 +368,7 @@ Confirm the active profile.
 
 Expand **Archived and hidden** in both overview collections and clear any filters there.
 
-- The owner and named administrators find the list under **Administrable entities**.
+- The owner and profiles with management access can find the list under **Administrable entities**.
 - A participant finds it under **Your participation** after taking at least one ordinary item.
 - Viewing the list, checking **Packed?**, or relying only on **Everyone** rows does not create a shared assignment.
 
@@ -401,7 +382,7 @@ The marks are browser-local, not profile-private. Anyone using the same browser 
 
 ### Item-editing or organizer controls are missing
 
-The active profile lacks the relevant permission. Ask the owner or a profile with **Manage Permissions** to review **Access**. Remember that permission grants are cumulative across every matching audience and individual assignment.
+The active profile lacks the relevant permission. Ask the owner or a profile with permission to edit access to review **Access**. Check the active profile and the effective result for the relevant action.
 
 ### An item stays at the top of the list
 

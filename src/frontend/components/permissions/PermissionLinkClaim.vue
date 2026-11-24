@@ -12,6 +12,7 @@ import {useFrontend} from '../../app/context';
 import {ApiFailure, ObsoleteRequestError} from '../../app/transport/errors';
 import {useCommand, useCommandReview} from '../../composables/commands/command';
 import CommandFeedback from '../feedback/CommandFeedback.vue';
+import PermissionCapabilityText from './PermissionCapabilityText.vue';
 import PermissionChangeReview from './PermissionChangeReview.vue';
 
 const props = defineProps<PermissionLinkClaimProps>();
@@ -123,7 +124,8 @@ async function confirm(): Promise<void> {
             <h3>{{ context.messages.value.t('permissions.linkClaim.receiving', {name: preview.receivingProfile.name}) }}</h3>
             <ul>
                 <li v-for="setting in preview.selectedSettings" :key="permissionPairKey(setting.capability, setting.responsibility)">
-                    {{ presentation.capabilityLabel(setting) }} · {{ responsibilityLabels[setting.responsibility] }}
+                    <PermissionCapabilityText :capability="setting.capability"
+                        :responsibility-label="responsibilityLabels[setting.responsibility]" />
                     <div>{{ context.messages.value.t(settingText[setting.value]) }}</div>
                 </li>
             </ul>

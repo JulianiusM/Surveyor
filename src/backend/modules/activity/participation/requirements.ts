@@ -80,19 +80,19 @@ export async function requireRequirementConfiguration(planId: string, manager?: 
 
 /** Read and analyze admitted saved requirements through the existing pure engine.
  * Preserve the independent initial reads and return their context for controller presentation. */
-export async function getActivityRequirementAnalysis(planId: string) {
-    const current = await activityService.getActivityPlanById(planId);
+export async function getActivityRequirementAnalysis(planId: string, manager?: EntityManager) {
+    const current = await activityService.getActivityPlanById(planId, manager);
     if (!current) throw new APIError('Activity plan not found', {planId}, 404);
     requireActivityRequirementWork(current);
 
     // Reuse the admitted plan's existing configuration, participants and slots.
     const [plan, requirementConfig, assignments, slots, allRoles, slotRoles] = await Promise.all([
-        activityService.getActivityPlanById(current.id),
-        requireRequirementConfiguration(current.id),
-        activityService.getParticipantAssignmentsWithSlots(current.id),
-        activityService.getActivitySlotsFlat(current.id),
-        activityService.getAllRoles(current.id),
-        activityService.getActivitySlotRoles(current.id),
+        activityService.getActivityPlanById(current.id, manager),
+        requireRequirementConfiguration(current.id, manager),
+        activityService.getParticipantAssignmentsWithSlots(current.id, manager),
+        activityService.getActivitySlotsFlat(current.id, manager),
+        activityService.getAllRoles(current.id, manager),
+        activityService.getActivitySlotRoles(current.id, undefined, manager),
     ]);
 
     if (!plan) {
@@ -100,7 +100,7 @@ export async function getActivityRequirementAnalysis(planId: string) {
     }
 
     const {eventParticipants, calculation} = await prepareActivityRequirementContext({plan,
-        configuration: requirementConfig, assignments, slots, slotRoles});
+        configuration: requirementConfig, assignments, slots, slotRoles}, manager);
 
     // The pure engine remains the sole owner of requirement arithmetic; callers
     // add their presentation without changing its inputs or saved results.
@@ -272,9 +272,9 @@ export async function applyActivityNonpersonalRequirements(manager: EntityManage
  * Explicit versioned removal IDs supplement the omission-retention rule;
  * permissions, current membership checks and persistence remain with their owners. */
 export async function saveActivityRequirementConfiguration(planId: string, input: ActivityRequirementUpdate,
-    removedOverrideIds: readonly string[] = []): Promise<void> {
+    removedOverrideIds: readonly string[] = [], heldManager?: EntityManager): Promise<void> {
     const {roleRequirements, stayRequirements, overrides, ...planSettings} = input;
-    const expectedPlan = await activityService.getActivityPlanById(planId);
+    const expectedPlan = heldManager ? undefined : await activityService.getActivityPlanById(planId);
 
     /** Recheck relationship, roles and requirement completeness on the locked
      * plan, retaining unchanged former-participant overrides before replacing
@@ -323,9 +323,17 @@ export async function saveActivityRequirementConfiguration(planId: string, input
         // Merge explicit removals with retained history only after all shared
         // configuration checks pass, then persist the coherent replacement once.
         const retainedOverrides = await mergeRequirementOverrides(manager, plan, overrides, removedOverrideIds);
+        if (heldManager) {
+            const references = retainedOverrides.map(row => {
+                if (!row.profileId) throw new APIError('Requirement override Profile unavailable', {}, 503);
+                return uuidKey(row.profileId);
+            });
+            userService.assertProfileReferenceScope(manager, references);
+        }
         await requirementService.replaceRequirements(plan.id, roleRequirements, retainedOverrides, normalizedSettings, stayRequirements, manager, planDays);
     }
-    await activityService.withActivityTransaction(saveRequirements);
+    if (heldManager) await saveRequirements(heldManager);
+    else await activityService.withActivityTransaction(saveRequirements);
 }
 
 /** Merge admitted registration, assignment and proposal sources by stable profile identity, then enrich missing data. */

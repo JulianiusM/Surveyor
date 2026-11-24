@@ -115,16 +115,15 @@ export function createEntityLifecycle(api: EntityLifecycleOperations,
  * uses the existing common destination receipt for read-only Retry, while rejected/unknown outcomes
  * retain their command semantics and unmount cannot prematurely release an admitted pending deletion.
  */
-export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'run' | 'prepareDeparture' | 'pending' | 'outcome' | 'action'>,
+export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'run' | 'departureBusy' | 'prepareDeparture' | 'pending' | 'outcome' | 'action'>,
     destination: FrontendConfirmedNavigation) {
     const context = useFrontend();
     const {messages} = context;
     const router = useRouter();
 
-    // Receipt capacity is application-owned, while this action retains its
-    // command's admission. Sibling drafts and other writes stay independent.
+    // Show the same whole-page pending guard that would block before either native prompt.
     const action = useActionState({eligible: () => destination.available.value,
-        blocked: () => command.action.disabled.value});
+        blocked: () => command.action.disabled.value || command.departureBusy()});
     let releaseDeparture: FrontendVoidCallback | undefined;
     onBeforeUnmount(releaseUnconfirmedDeparture);
 

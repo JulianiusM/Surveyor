@@ -1,297 +1,188 @@
 # Permissions and Sharing
 <!--
 documentation-metadata
-audience: organizers; advanced administrators
+audience: organizers; people who share Events, Activity plans, Packing lists or Drivers lists
 owner: permission-system maintainers
 status: current
-last-verified: 2026-10-23
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Creation and duplication permission instructions reconciled with the shared collapsed disclosure and exact localized labels; existing task guidance, anchors and image bytes retained. Source review only; no new full-article browser verification claimed.
-source-anchors: src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/defaults.ts; src/backend/modules/permissions/legacy/administrators.ts; src/backend/modules/permissions/legacy/declarations.ts; src/backend/modules/lib/permissions.ts; src/backend/middleware/permissionMiddleware.ts; src/backend/middleware/adminApiFactory.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/; src/common/locales/
+verification-scope: Shared Access and creation controls, current permission behavior, and restored Help fragments reviewed against release source.
+source-anchors: src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/components/entity/PermissionAccessEditor.vue; src/frontend/components/entity/EntitySettingsDialog.vue; src/frontend/components/entity/usePreparedAccessSettings.ts; src/backend/modules/permissions/catalogue/catalogue.ts; src/backend/modules/permissions/delivery/access.ts; src/backend/modules/invoice/authority.ts; src/common/locales/en.json; src/backend/controller/helpController.ts
+heading-anchors: 1:permissions-and-sharing; 2:open-the-permission-controls; 3:while-creating-an-item; 3:after-creation; 2:configure-group-permissions; 2:add-or-change-a-named-administrator; 2:who-receives-each-grant; 2:four-rules-to-remember; 3:example-of-cumulative-grants; 2:choose-a-common-setup; 2:sharing-recipes; 3:normal-open-collaboration; 3:full-account-profiles-only; 3:registered-event-participants-only; 3:read-only-participation; 3:let-participants-add-entries-without-managing-everybody; 3:delegate-a-limited-organizer; 3:delegate-property-or-event-link-editing; 3:delegate-complete-control; 2:permission-label-reference; 2:preset-reference; 3:initial-selections; 2:parent-and-child-permissions; 2:page-access-is-not-the-same-as-an-action-permission; 2:troubleshooting; 3:a-permission-remains-after-i-cleared-it; 3:permissions-that-seem-to-remain-enabled; 3:a-full-account-user-receives-a-guest-permission; 3:a-participant-cannot-use-an-action-on-a-linked-list-or-plan; 3:an-event-organizer-cannot-open-the-administration-dashboard; 3:an-administrator-appears-but-cannot-do-anything; 3:i-cannot-find-a-guest-in-add-administrator
 next-review: permission-or-entity-settings-behavior-change
 -->
 
-Use permissions to decide which actions people may perform in an **Event**, **Activity plan**, **Packing list**, or **Drivers list**. Start with a sharing recipe, test it with a non-owner profile, and use the reference sections only when you need finer control.
+Use **Access** to decide who can open an Event, Activity plan, Packing list, or Drivers list and what they can do there.
 
-> **Surveys are different.** Surveys deliberately do not use this permission system. Their invitation, guest, voting, and add-combination behavior is explained in [Surveys](SURVEYS.md).
+> **Surveys have their own access and participation rules.** See [Surveys](SURVEYS.md) for invitations, guest entry, and voting.
 
-## Choose a common setup
+## Open Access
 
-| Goal | Recommended setup |
-|---|---|
-| Keep the normal open starting point | Leave **Public** on **Default Entity**. Add only the extra action permissions your participants need. |
-| Give an action only to full-account profiles | Set that action to **None** for **Public** and **Guest**, then select it for **Authenticated**. |
-| Limit a linked plan or list to registered event participants | Link it to the event. Clear the action from **Public**, **Guest**, and **Authenticated**; select **Access View** and the needed action permissions for **Participant**. |
-| Give one person organizer powers | Add that person under **Administrators** and select only the permissions needed for their role. |
-| Give one person complete control | Add the person under **Administrators** and select **Admin**. For an event, **Admin** includes access to the administration dashboard. |
-| Remove a capability from somebody | Clear it from every audience and individual grant that the active profile matches. There is no deny rule that cancels another grant. |
+Activity plans, Packing lists, and Drivers lists show their own permissions and the shared permissions they use. After creation, these editors show settings you can inspect without changing as values. Events keep their full permission list and existing controls.
 
-The sections below explain why these recipes work and how to apply them safely.
+### While creating or duplicating
 
-## Four rules to remember
+1. Expand **Access** in the form. Choose an audience from the **Access** list.
+2. Open **Use** to set what that audience can do. For each permission you want to change, choose **Allowed**, **Deny**, or **Inherit**.
+3. Submit the creation or duplication form to save the new resource and its permissions together. Closing **Access** keeps your draft. For a duplicate, review the starting settings for the new resource before sharing it.
 
-1. **Grants add together.** Public, Guest, Authenticated, Participant, and individual administrator permissions are combined. A more specific grant does not replace a broader grant.
-2. **One profile can match several groups.** A full-account profile that is registered for an event can receive Public, Guest, Authenticated, and Participant grants at the same time, plus an individual grant.
-3. **The owner always has every permission.** Group or individual settings cannot reduce the owner’s access.
-4. **A preset replaces the current selection for one group or administrator.** Select the preset first, then adjust individual checkboxes. **All** selects every permission; **None** clears every permission in that section.
-
-### Example of cumulative grants
-
-Suppose **Public** has **Access View**, **Authenticated** has **Item Add**, and Alex has an individual **Item Delete** grant. When Alex uses a full-account profile, the effective result includes all three permissions: **Access View**, **Item Add**, and **Item Delete**.
-
-Clearing **Item Delete** from Alex’s individual entry would not remove it if Alex also received **Item Delete** from Public, Guest, Authenticated, or Participant. Check every matching source when a permission seems to remain active.
-
-## Who receives each grant
-
-| Grant source | Who receives it |
-|---|---|
-| **Public** | Everyone, including guests, full-account profiles, participants and individual administrators. These permissions also apply alongside their other permissions. |
-| **Guest** | Any active profile receives the Guest grant, including a guest profile **and a profile belonging to a full account**. Think of this as the broad “has entered with a profile” grant rather than a guest-only deny boundary. |
-| **Authenticated** | An active profile belonging to a full account. A guest-only profile does not receive it. |
-| **Participant** | An active profile registered for the relevant event. For an event-linked activity plan, packing list, or drivers list, registration is checked against the linked event. |
-| **Individual administrator** | The selected profile receives the chosen permissions in addition to those from every matching audience. The administrator picker searches profiles attached to full accounts. |
-| **Owner** | The active owner profile receives every permission automatically. |
-
-The **active profile** matters. A full account with several profiles can receive a different result after switching profiles because ownership, event registration, and individual administrator grants belong to profiles rather than to the account as a whole.
-
-## Open the permission controls
-
-**Edit Meta** also permits **Archive for everyone**, **Restore for everyone**, and automatic archival controls on events and standalone activity plans. The same permission permits manual archive and restore on activity plans, packing lists, and drivers lists. **Access Admin** or an administrator entry alone is insufficient. A child organizer cannot override an archived event or restore that event without event authority. Surveys retain owner-only authoritative archival.
-
-Personal **Hide for me**, **Show for me**, and **Use default visibility** choices require participation or administration membership in the active profile's overview, without changing permissions or anyone else's archival state. See [Your Overview](DASHBOARD.md#hide-or-show-an-item-only-for-yourself).
-
-### While creating an item
-
-Creation forms for Events, Activity plans, Packing lists, and Drivers lists contain a collapsed **Group Permissions**
-section. Open it to choose a **Permission audience** and use **Presets** or individual checkboxes. Closing the section
-keeps your choices; they are included when you submit the creation form.
-
-Surveys do not show this matrix.
+Use **Search profiles**, **Select a profile**, and **Add person** to include someone from a full account. You can also use **Create group**, enter a **Name**, and use **Add member** to prepare a group before creating the resource.
 
 ### After creation
 
-You need **Manage Permissions** to see and use the controls. Open the event, activity plan, packing list, or drivers list, select **Entity settings** in the header, then select **Access**.
+1. Open the resource and select **Entity settings** → **Access**.
+2. Choose an audience, person, or group from the **Access** list. Edit the available **Local setting** values.
+3. Select **Review changes**, check the effects, then select **Save**. If the settings changed since you opened the form, resolve the conflict and review your changes again.
 
-For events, these controls are available on the ordinary event page without **Access Admin**. The administration dashboard offers the same dialog but still requires **Access Admin** to enter. Activity assignment rules remain in **Rules & auto-assign**.
+If the resource appears in your Overview with **Open Access settings**, you can use that action to manage the available permissions even when you cannot open its contents.
 
-Inside **Access**:
+## Change an audience setting
 
-- **Group Permissions** changes grants for Participant, Guest, Authenticated, and Public.
-- **Administrators** changes grants for named full-account profiles.
+Choose one audience in **Access**, then select a value for the permission under the relevant heading, usually **Use**.
 
-After changing a group, select **Update permissions**. After changing a named administrator, select **Save**.
+| Choice | What the selected policy says |
+|---|---|
+| **Allowed** | It gives the permission. |
+| **Deny** | It explicitly refuses the permission. |
+| **Inherit** | It leaves the decision to other applicable policies. |
 
-## Configure Group Permissions
+The **Local setting** belongs to the policy you selected. **Your effective permission** tells you the result for your active profile after all applicable settings are considered. It may differ from the setting you are editing.
 
-1. Open **Entity settings** and select **Access**, then **Group Permissions**.
-2. Choose **Participant**, **Guest**, **Authenticated**, or **Public** under **Permission audience**. Only that audience's editor is shown.
-3. Select a preset, **All**, **None**, or individual permission checkboxes.
-4. Select **Update permissions**.
-5. Test the result using the kind of profile you intended to affect.
+Switching policies keeps unsaved changes. **Review changes** shows the effects of the current draft before you save. Changing an audience setting leaves saved registrations, assignments, and invoices in place.
 
-Switching audiences keeps every unsaved selection. **Update permissions** saves all four audiences together, including
-an audience whose checkboxes you cleared. Permission checkboxes are grouped by purpose; expand **Presets** for a
-starting set. Because grants combine, changing one audience never subtracts permissions supplied by another audience.
+## Give a person or a group specific permissions
 
-## Add or change a named administrator
+Select **Add person**, type under **Search profiles**, choose the intended profile under **Select a profile**, then select **Add person** below the results. Edit the person’s settings, select **Review changes**, and then **Save**. For an existing person, choose their name in **Access**. **Effective permissions for this profile** shows the results you are allowed to inspect.
 
-1. Open **Entity settings** → **Access** → **Administrators** and select **Add**.
-2. In the **Add administrator** area within the dialog, search under **User (name or email)** and select the intended profile.
-3. Choose an **Initial preset**, or leave it on **None**.
-4. Select **Add**.
-5. Expand the new administrator, adjust the checkboxes, and select **Save**.
+To share the same settings with several people, use **Create group** and **Add member**. Give the group a name and set its permissions before reviewing and saving. Use **Remove person** to remove that person’s local settings, or **Remove member** to take someone out of a group. Review the effects because other policies may still apply.
 
-Use **Remove** to delete the individual administrator entry. Removal does not remove permissions that the profile still receives through Public, Guest, Authenticated, or Participant.
+## Which policy applies?
 
-An initial preset of **None** creates an administrator entry with no individual capability. The item can still appear in that profile’s **Administrable entities** collection because the assignment exists, but actions remain unavailable until another matching grant supplies them.
+| Policy in **Access** | Who it applies to |
+|---|---|
+| **Everyone** | Everyone who visits, including people without a profile. |
+| **People with a profile** | People using a guest profile or a profile associated with a full account. |
+| **Guests** | People using a guest profile. |
+| **People with an account** | People using a profile associated with a full account. |
+| **Participants** | Profiles with the applicable event registration. For a linked plan or list, this can depend on the linked event. |
+| A named person or group | The selected profile or the actual members of the group. |
+
+The active profile matters. Even within the same account, another profile may have different rights as owner, group member, or registered participant.
+
+## How the effective result is decided
+
+1. A more specific explicit setting generally takes precedence over a broader one. A setting for a named profile can override an audience setting.
+2. If two applicable groups on the same resource disagree, **Deny** wins at that level. Linked resources can also receive settings from the event.
+3. **Inherit** leaves other sources in effect. If no applicable setting allows the permission, it is unavailable. Choosing **Inherit** after a **Deny** can restore access from another source.
+4. The resource owner keeps protected access. Sharing permissions leaves ownership with that profile.
+
+### Example of a more specific choice
+
+You allow the people with profiles to open a Packing list. You then set **Read resource** under **Use** to **Deny** for Alex’s profile. Alex cannot open it with that profile. If **Everyone** also has **Read resource**, however, the anonymous page remains public. To restrict anonymous access, change the **Everyone** setting.
+
+## Choose a sharing goal
+
+| Goal | Start here |
+|---|---|
+| Let visitors open a public page | [Open collaboration](#normal-open-collaboration) |
+| Require a profile from a full account | [Full-account profiles only](#full-account-profiles-only) |
+| Keep a linked tool for registered event participants | [Registered event participants](#registered-event-participants-only) |
+| Let someone help with a specific task | [Delegate a limited organizer](#delegate-a-limited-organizer) |
 
 ## Sharing recipes
 
-### Normal open collaboration
+### Open collaboration
 
-Use the initial **Public: Default Entity** selection. It includes **Access Registration**, **Access View**, **Access Create**, and **Access Items**.
-
-This starting point does **not** grant editing, item creation, assignment management, permission management, export, or duplication. Add only the action permissions the group actually needs.
-
-**Access Create** does not replace the normal creation requirements. Starting a new top-level item still requires a signed-in full account and any feature-specific checks.
+In **Everyone**, open **Use** and set **Read resource** to **Allowed** if you want an anonymous visitor to open the page. Set the actions that require a profile in the intended audience and check the result with a visitor who does not own the resource.
 
 ### Full-account profiles only
 
-To grant an action only to people using full accounts:
+Set **Read resource** under **Use** to **Allowed** for **People with an account**. Choose **Deny** for **Everyone** to close anonymous access and for **Guests** to close guest access at the audience level. Then check any more specific settings or inherited permissions that could still let a guest open the page. Test while signed out, with a guest profile, and with a profile from a full account.
 
-1. Set the action to **None** under **Public**.
-2. Also clear it under **Guest** because full-account profiles receive the Guest grant too.
-3. Select it under **Authenticated**.
-4. Check Participant and individual entries for unintended copies of the same permission.
+### Registered event participants
 
-### Registered event participants only
-
-For an Activity plan, Packing list, or Drivers list linked to an event:
-
-1. Clear the relevant permissions from Public, Guest, and Authenticated.
-2. Under **Participant**, select **Access View** and the actions participants need.
-3. Add **Access Participants** only when participants should see names or participant/assignee lists.
-
-A registered participant can enter the linked resource through the event relationship. **Access View** is still important because several self-service actions use it as their permission check.
-
-A nonparticipant can enter a linked resource only when their effective grants include **Access View**.
+Link the plan or list to the event, then set **Read resource** under **Use** to **Allowed** for **Participants**. Check broader audiences for unwanted **Allowed** settings and check whether another policy allows other people to open it. Test with a registered profile and a profile that is not registered for that event.
 
 ### Read-only participation
 
-Give the intended audience **Access View** and do not add edit, item, management, data, or administration permissions. Add **Access Participants** or **Access Items** only when those lists should be visible.
+Allow **Read resource** for the intended audience and check any separate information permissions you want to share. Review permissions to contribute, add, edit, or remove items for the same recipients. Existing settings for a person or a group may still permit those actions.
 
-For an unlinked activity plan, packing list, or drivers list, permissions are primarily action grants rather than a universal page-privacy switch. A person with the URL may be able to establish an active profile and open the page even when all group checkboxes are clear, while protected actions remain unavailable. Treat the item link as sensitive when the page content itself must be restricted.
+### Let participants add entries
 
-### Let participants add entries without managing everybody
-
-Give the intended audience:
-
-- **Access View** for the collaborative page and self-service actions.
-- **Item Add** to create activity slots, packing items, or driver rows.
-
-Do not add **Manage Assignments** merely to let people join or leave their own assignment. That permission controls more powerful assignment and role-management actions.
+In a tool that shows **Add items**, allow **Read resource** and **Add items** under **Use** for the intended audience. Grant editing or coordination separately when needed. Adding an item requires using a profile.
 
 ### Delegate a limited organizer
 
-Add the organizer under **Administrators**, then grant only the required labels. Common combinations include:
+Give the person **Read resource** and only the actions or information needed for their work. For example, **Manage other people's assignments** is the coordination permission used by the Event administration dashboard. Participant, attendance, contact, and dietary information each have their own permissions. **Configure Event** can also allow access to organizer Finance for that event. See [Invoice Pools](INVOICE_POOLS.md) before sharing that responsibility.
 
-- **Full Edit** for top-level details.
-- **Full Item** for adding, editing, reordering, and deleting child entries.
-- **Manage Assignments** for administering other people’s assignments or roles.
-- **Manage Registrations** for event registration administration.
-- **Manage Permissions** for changing sharing and administrators.
-- **Access Admin** for entering an event’s administration dashboard.
+### Delegate editing or event linking
 
-For an event permission manager, grant **Manage Permissions**. That exposes the permission controls in **Entity settings** on the event page. Add **Access Admin** only when the organizer also needs to enter the dashboard.
+For title changes, grant **Edit resource title** and **Read resource** under **Use**. Changing the general description also requires the separate permission to read that description.
 
-### Delegate property or event-link editing
+For linking, use **Read Event connections** and **Manage Event connections**. The resource and event have their own checks for the proposed change. Open **Linked event**, choose the event, select **Review access changes**, and finish with **Save event link**. See [Choose an event](EVENTS.md#choose-an-event) for the selection controls.
 
-**Entity settings** shows only authorized fields and actions. Grant **Edit Title** for a title-only editor or **Edit Desc** for a description-only editor. An event editor with only **Manage Requirements** sees the dietary requirement controls. These profiles do not need **Access Admin** merely to use the dialog.
+### Delegate several responsibilities safely
 
-Changing or clearing the event linked to an activity plan, packing list, or drivers list requires **Edit Meta** on that resource. Selecting a destination additionally requires **Manage Assignments** on the destination event. Past, deadline-passed, and archived events remain eligible under those same permissions; being listed as an event administrator without the required grant is insufficient.
+Start with the person’s tasks. Grant **Use** for those tasks, then add management responsibilities only where the person needs to change someone else’s access. The resource owner retains protected access, including owner-only actions.
 
-After a link change, event-participant grants are evaluated against the new event. Existing records and individual grants remain, but a profile relying on the old event's participant access may lose access. Review the new sharing boundary before selecting **Save event link**. See [Choose an event](EVENTS.md#choose-an-event) for the selector and its filters.
+## Use, Share, Appoint, and Pass
 
-### Delegate complete control
-
-Select **Admin** for the named administrator. This grants every available permission, but it does not transfer ownership. Actions reserved for the owner, such as permanently deleting the item, remain owner-only.
-
-## Permission-label reference
-
-Use these labels to choose the actions a person may perform. Feature guides explain where each action appears.
-
-| UI label | What it allows |
+| Heading | What the permission enables |
 |---|---|
-| **Edit Title** | Change the title of an event, plan or list. |
-| **Edit Desc** | Change the description of an event, plan or list. |
-| **Edit Capacity** | Change the event capacity or a supported item capacity. |
-| **Edit Meta** | Change other settings such as dates, location, the header image, or a plan/list's event link. Selecting a destination also needs Manage Assignments there. |
-| **Item Add** | Add activity slots, packing items or driver rows. |
-| **Item Edit** | Reorder slots or list items and allow supported edits to those entries. |
-| **Item Edit Desc** | Edit slot or list-item descriptions without granting the broader Item Edit permission. |
-| **Item Edit Meta** | Edit supported settings of individual entries, currently activity slots, without granting the broader Item Edit permission. |
-| **Item Delete** | Delete slots or list items. |
-| **Manage Assignments** | Manage other people’s assignments or roles. Ordinary self-service actions may need only Access View. |
-| **Manage Requirements** | Manage event requirement settings and activity-plan requirements, rules, and shared-field definitions. |
-| **Manage Registrations** | Manage event registration links and participant registrations. |
-| **Manage Permissions** | Open and change Group Permissions and Administrators. |
-| **Data Export** | Export supported data. Event participant export also requires Access Participants. |
-| **Data Duplicate** | Open the duplicate form. Completing creation still requires a full account. |
-| **Access Registration** | Register for an event. |
-| **Access View** | Enter an event-linked plan or list as a nonparticipant and use the collaborative actions allowed by its sharing rules. |
-| **Access Create** | Included in the standard access presets. Creating an event, plan or list still requires a full account and the permissions described in its guide. |
-| **Access Admin** | Open the Event administration dashboard. It does not grant every management permission. |
-| **Access Participants** | See participant or assignee names and lists where available. |
-| **Access Items** | See an event’s related activity plans, packing lists, and drivers lists. |
+| **Use** | Perform the action or read the information if its other requirements are met. |
+| **Share** | Change someone else’s **Use** for the same permission. |
+| **Appoint** | Change someone else’s **Share** for that permission. |
+| **Pass** | Change someone else’s **Appoint** and, where permitted, give them **Pass**. |
 
-If you are asked to log in when submitting a duplicate, you return to the same duplicate form after logging in.
-Review its values before submitting it again.
+To change a setting for others, a person who is not the owner needs their own current **Use** and the corresponding management responsibility. Giving someone a setting for one permission leaves all other permissions separate.
 
-## Preset reference
-
-Selecting a preset replaces the current checkboxes in that one audience or administrator section.
-
-| Preset | Permissions selected |
-|---|---|
-| **Full Edit** | **Edit Title**, **Edit Desc**, **Edit Capacity**, **Edit Meta** |
-| **Full Item** | **Item Add**, **Item Edit**, **Item Edit Desc**, **Item Edit Meta**, **Item Delete** |
-| **Full Manage** | **Manage Assignments**, **Manage Requirements**, **Manage Registrations**, **Manage Permissions** |
-| **Full Data** | **Data Export**, **Data Duplicate** |
-| **Full Access** | **Access Registration**, **Access Create**, **Access View**, **Access Admin**, **Access Participants**, **Access Items** |
-| **Admin** | **Edit Title**, **Edit Desc**, **Edit Capacity**, **Edit Meta**, **Item Add**, **Item Edit**, **Item Edit Desc**, **Item Edit Meta**, **Item Delete**, **Manage Assignments**, **Manage Requirements**, **Manage Registrations**, **Manage Permissions**, **Data Export**, **Data Duplicate**, **Access Registration**, **Access Create**, **Access View**, **Access Admin**, **Access Participants**, **Access Items** |
-| **Default Entity** | **Access Registration**, **Access View**, **Access Create**, **Access Items** |
+## Starting settings
 
 ### Initial selections
 
-| Item type | Initial group selection |
-|---|---|
-| Event | **Public: Default Entity**; **Participant: Access Participants**; Guest and Authenticated have no additional selection. |
-| Activity plan | **Public: Default Entity**; all other audiences have no additional selection. |
-| Packing list | **Public: Default Entity**; all other audiences have no additional selection. |
-| Drivers list | **Public: Default Entity**; all other audiences have no additional selection. |
-| Survey | No general permission matrix; surveys use their own participation model. |
+New resources show the applicable starting values in **Access**. If a choice shows **No starting value**, you can set it yourself. **Inherit** is an explicit choice to leave that setting to other applicable policies. Review these choices on a duplicate because it starts with the settings for a new resource.
 
-**Default Entity** includes **Access Items** as well as **Access Registration**, **Access View**, and **Access Create**.
+## Permissions from a linked event
 
-## Parent and child permissions
+An Activity plan, Packing list, or Drivers list can receive selected permissions from its current event. Open **Permissions inherited from the selected event** to see the available choices. Some connection permissions follow the event automatically when the active profile has them there. Event settings, the resource’s own settings, and actual event registration can all affect the result.
 
-Activity slots, packing items and driver rows belong to a plan or list. Permissions on the plan or list can allow actions on its entries. An individual entry may also have additional permissions.
+Changing or removing a link can change who has access through that event. Review the effects before confirming. Opening the event or inspecting the connection leaves ordinary access to the linked resource subject to its own **Read resource** result.
 
-Common parent-wide behavior is:
+## Opening a page and taking an action
 
-- **Item Edit** allows several supported edits and reordering.
-- **Item Edit Desc** allows editing descriptions.
-- **Item Edit Meta** allows editing supported settings, currently those of activity slots.
-- **Item Delete** can authorize deleting child entries.
-- **Manage Assignments** can authorize managing child assignments.
+**Read resource** opens the page. Many actions also require a separate permission, a profile, or a relationship such as a registration or assignment. Descriptions, participant information, and export contents have separate checks. If a signed-out visitor cannot open the page, they may be offered sign-in or guest entry. Their active profile still needs the applicable permissions afterward.
 
-The available actions depend on the feature and the entry's permissions. A permission on the plan or list does not always allow the same action on every entry. Use the feature guide and visible controls to confirm the effect of a narrowly delegated role.
-
-## Page access is not the same as an action permission
-
-Most shared feature pages first establish an active profile. A visitor without one is sent through the guest-entry flow.
-
-For an event-linked Activity plan, Packing list, or Drivers list:
-
-- A registered event participant can enter.
-- A nonparticipant needs effective **Access View**.
-- Otherwise Surveyor reports that event registration is required.
-
-For an unlinked plan or list, an active profile can generally open the page even when **Access View** is not selected. Individual actions still require their specific permissions. Choosing **None** therefore does not guarantee that the page is inaccessible.
+Someone can be allowed to archive a resource without being able to restore an event that archives it. **Hide for me** and **Show for me** affect only your own Overview. See [Your Overview](DASHBOARD.md#hide-or-show-an-item-only-for-yourself).
 
 ## Troubleshooting
 
-### A permission remains after I cleared it
+### Access remains after I chose Inherit
 
-The active profile probably receives the same label from another source. Check Public first, then Guest, Authenticated, Participant, and the individual administrator entry. Also confirm whether the profile is the owner.
+**Inherit** removes the selected policy’s explicit decision. Another applicable audience, group, personal setting, or inherited event setting can still allow access. Use the effective result to check what is still allowed.
 
-### A full-account user receives a Guest permission
+### Find the source of access that remains
 
-That is the current audience model: Guest is applied to every active guest-backed or full-account-backed profile. Clear the permission from Guest when it must be exclusive to Authenticated profiles.
+Check the active profile first. In **Access**, compare the **Local setting** with **Your effective permission**. For a named person, use **Effective permissions for this profile** when it is available. Check the audiences, groups, and linked event that apply to that person. If anonymous access is the concern, check **Everyone** and test the link in a signed-out browser.
+
+### A full-account profile seems to have a guest permission
+
+**Guests** applies to guest profiles. Check **People with a profile** and **Everyone**, which also apply to profiles from full accounts, then check any more specific settings.
 
 ### A participant cannot use an action on a linked list or plan
 
-Confirm all of the following:
+Check the active profile’s registration for the linked event. Check **Read resource** and the relevant action on the plan or list. If you are relying on inheritance, check the choices for the current link and any more specific settings.
 
-- The correct profile is active.
-- That profile is registered for the linked event.
-- Participant has **Access View**.
-- Participant has the permission for the requested action.
-- Another feature rule, such as capacity or a deadline, is not blocking the action.
+### An organizer cannot open the Event administration dashboard
 
-### An event organizer cannot open the administration dashboard
+Check **Read resource** and **Manage other people's assignments** under **Use**. Sharing access or allowing an event property edit leaves dashboard entry subject to its own permission.
 
-Grant **Access Admin**. Grant the additional management permissions needed inside the dashboard, such as **Manage Permissions**, **Manage Registrations**, or **Access Participants**.
+### A person appears in Access but cannot perform the task
 
-Property and permission changes can instead be made through **Entity settings** on the ordinary event page with their respective action grants. If **Entity settings** or a field is missing, check the active profile's relevant permission rather than granting dashboard access alone.
+Selecting a person or adding a group member is separate from setting permissions. Check the action’s effective permission, the required page or information access, and any separate profile or relationship requirement.
 
-### An administrator appears but cannot do anything
+### I cannot find a guest in profile search
 
-The entry may have been added with **None**, or its selected permissions may not cover the action. Expand the administrator, choose the needed labels, and select **Save**.
-
-### I cannot find a guest in Add administrator
-
-The picker searches profiles connected to full accounts. Use audience permissions for guest profiles.
+**Search profiles** finds profiles connected to full accounts. You can manage an existing guest policy when the guest already appears in **Access** and you have permission to edit it. For a general guest audience use **Guests**. If the **Permission links** section is available, you can offer specific permissions that a recipient can review and explicitly accept using their intended profile.
 
 ---
 
@@ -303,4 +194,4 @@ The picker searches profiles connected to full accounts. Use audience permission
 - [Activity Plans](ACTIVITY_PLANS.md)
 - [Packing Lists](PACKING_LISTS.md)
 - [Drivers Lists](DRIVERS_LISTS.md)
-- [Surveys](SURVEYS.md) — separate access and participation model
+- [Surveys](SURVEYS.md)

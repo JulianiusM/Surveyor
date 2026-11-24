@@ -5,29 +5,22 @@
  * and participant-PDF delivery set private/no-store; share downloads set no-store. Output reads issue no
  * attendance or financial mutations. */
 
-import {eventMethodPermission} from '../modules/permissions/legacy/declarations';
-import type {Request, Response} from 'express';
+import type {Response} from 'express';
 import {Router} from 'express';
-import * as eventController from '../controller/eventController';
 
 import * as invoiceController from '../controller/eventPoolController';
 
-import {paramHandler} from '../middleware/paramHandler';
-import {isLoggedIn, requirePermission} from '../middleware/permissionMiddleware';
-import * as eventService from '../modules/database/services/EventService';
 import {createInvoiceSharesPdf} from '../modules/invoice/reading/exports';
 import {readPermissionEventInvoiceProof} from '../modules/invoice/reading/reading';
-import {createParticipantsPdf, createPermissionParticipantsPdf} from '../modules/event/reading/exports';
-import {readPermissionEventParticipantExport} from '../modules/event/reading/reading';
+import {createPermissionParticipantsPdf} from '../modules/event/reading/exports';
+import {readPermissionEventOrganizerEntry, readPermissionEventParticipantExport} from '../modules/event/reading/reading';
 import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
-import {getResource} from '../modules/lib/util';
-import type {EntityDescriptor} from '../../types/server/PermissionTypes';
 import type {InvoiceSharesPdfData} from '../../types/server/InvoicePoolTypes';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
 import {ApiProblem} from '../modules/api/errors';
 import {handleApiProblem} from '../modules/api/problem';
-import {createGuestFlowHeaderRouter, createGuestFlowRouter} from '../middleware/guestFlowFactory';
+import {createPermissionResourceDocumentRouter} from '../middleware/guestFlowFactory';
 import {eventFlow} from './eventFlow';
 import {isUuidIdentity} from '../../common/lib/uuid';
 
@@ -42,7 +35,7 @@ async function sendInvoiceSharesPdf(res: Response, data: InvoiceSharesPdfData): 
     res.send(await pdf.getBuffer());
 }
 
-/** Prepare current Event document paths without mounting them in the live router. */
+/** Bind canonical Event documents and independently guarded exports and proofs. */
 export function createPreparedEventDocumentRouter(): Router {
     const prepared = Router();
 
@@ -74,60 +67,8 @@ export function createPreparedEventDocumentRouter(): Router {
             String(req.params.poolId), Number(req.params.invoiceId), admission);
         res.set('Cache-Control', 'private, no-store').sendFile(file);
     }), handleApiProblem);
+    prepared.use(createPermissionResourceDocumentRouter(eventFlow, readPermissionEventOrganizerEntry));
     return prepared;
 }
 
-const router = createGuestFlowRouter(eventFlow);
-
-// Export parameters have their own loader; page and header reads retain their
-// controller-owned admission without an extra parent lookup.
-paramHandler('id', router, eventService.getEventById, 'event');
-
-router.use(createGuestFlowHeaderRouter(eventFlow));
-
-/** Open saved proofs as ordinary document links. The controller owns current
- * actor, pool and invoice admission before resolving the confined stored file. */
-router.get(invoiceProofPath,
-    asyncHandler(async function downloadInvoiceProof(req, res) {
-        const actor = await captureApiActor(req);
-        const file = await invoiceController.readEventInvoiceProof(String(req.params.eventId), String(req.params.poolId), String(req.params.invoiceId), actor);
-
-        // Proof contents remain private and are never retained by shared caches.
-        res.set('Cache-Control', 'private, no-store').sendFile(file);
-    }), handleApiProblem);
-
-/** Require an existing Profile before document-output method checks, redirecting guests to this Event's entry flow. */
-router.use('/:id/export', asyncHandler(async function admitEventOutput(req, res, next) {
-
-    // Use the same hydrated actor as the independent output grant middleware.
-    if ((await captureApiActor(req)).profile) return next();
-    res.redirect(`/event/${encodeURIComponent(String(req.params.id))}/guest`);
-}));
-
-/** Resolve output permission from the same loaded resource as the original
- * document adapter. Permission middleware remains the grant owner. */
-function eventPermission(req: Request): EntityDescriptor {
-    const resource = getResource(req, 'event');
-    return {entityType: 'event', entityId: resource.id, ownerId: resource.ownerId, eventId: resource.id};
-}
-
-/** Render the complete admitted participant export through the Event reading owner; this GET changes no attendance. */
-router.get(participantExportPath, requirePermission(eventPermission, eventMethodPermission('exportParticipants')),
-    asyncHandler(async function exportParticipants(req, res) {
-
-        // Read the existing projection; exporting never changes registrations.
-        const data = await eventController.getParticipantsExtended(getResource(req, 'event'));
-        res.set('Cache-Control', 'private, no-store').contentType('application/pdf').send(await createParticipantsPdf(data).getBuffer());
-    }));
-
-/** Deliver this Event's closed saved share ledger after its separate management grant, retaining export layout options. */
-router.get(invoiceSharesPath, isLoggedIn,
-    requirePermission(eventPermission, eventMethodPermission('manageAssignments')),
-    asyncHandler(async function exportInvoiceShares(req, res) {
-
-        // Reuse the complete saved ledger regardless of browser display filters.
-        const data = await invoiceController.getInvoiceSharesPdfData(getResource(req, 'event'), String(req.params.poolId), req.query);
-        await sendInvoiceSharesPdf(res, data);
-    }));
-
-export default router;
+export default createPreparedEventDocumentRouter();

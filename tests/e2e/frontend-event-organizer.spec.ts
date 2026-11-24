@@ -10,10 +10,9 @@
 import type {
     EventParticipantContract,
     EventParticipantsContract,
-    EventRegistrationLinkContract,
-    EventRegistrationLinksContract,
     EventThingsToDoContract,
     EventViewContract,
+    PreparedEventRegistrationLinksContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {FrontendEventOrganizerOrganizerFixtureIdTitle, FrontendEventOrganizerDietaryRead as DietaryRead, FrontendEventOrganizerFixtureOptions} from '../../src/types/tests/TestFrontendTypes';
 import type {Dialog, Locator, Page, Request, Response, Route, TestInfo} from '@playwright/test';
@@ -26,7 +25,7 @@ import {createE2EActivityPlan, createE2EDriversList, createE2EPackingList} from 
 import {createResourceViaForm} from '../keywords/resources/creation';
 import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {updateEntityMetadataForE2E} from '../keywords/resources/commands';
-import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
@@ -36,7 +35,7 @@ import {createTranslator} from '../../src/common/localization/translator';
 async function organizerFixture(page: Page, options: FrontendEventOrganizerFixtureOptions = {}) {
     const event = await createFrontendEventFixture(page.request);
     if (options.attendance !== false) {
-        const attendance = await page.request.put(`/api/v1/events/${event.id}/registration`, {headers: await frontendEventHeaders(page.request), data: {
+        const attendance = await confirmFrontendEventAttendance(page.request, event.id, {kind: 'save', input: {
             arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['MEAT', 'ALLERGIES', 'COMMENT'],
             allergyNotes: 'Peanuts; Lactose', dietComment: 'No tomatoes',
         }});
@@ -108,7 +107,7 @@ async function selectOrganizerLocale(page: Page, from: Locale, to: Locale): Prom
  * rules. Date presentation keeps date-only values on their saved civil day; instant zones
  * remain unchanged. This test imports no production formatter. */
 async function germanEventWording(page: Page, event: EventViewContract,
-    participant: EventParticipantContract, link: EventRegistrationLinkContract) {
+    participant: EventParticipantContract, link: PreparedEventRegistrationLinksContract['items'][number]) {
     return page.evaluate(function expectedGermanDates(source) {
         const full = new Intl.DateTimeFormat('de', {dateStyle: 'full', timeZone: 'UTC'});
         const short = new Intl.DateTimeFormat('de', {timeZone: 'UTC'});
@@ -146,6 +145,7 @@ test('deletes each organizer child through its actual JSON command and Overview 
         await page.locator('.dashboard-accordion-item > .accordion-header > button').nth(groupIndex).click();
         const row = page.locator('.dashboard-list .list-group-item').filter({has: page.getByRole('link', {name: child.title, exact: true})});
         await expect(row).toBeVisible();
+        await expect(row.getByRole('link', {name: 'Duplicate', exact: true})).toHaveAttribute('href', `${child.path}/duplicate`);
         const documentRequests: string[] = [];
         const deletes: string[] = [];
 
@@ -467,7 +467,7 @@ for (const width of [390]) {
         for (const response of reads) expect(response.status()).toBe(200);
         const detail = await reads[0]!.json() as EventViewContract;
         const participants = await reads[1]!.json() as EventParticipantsContract;
-        const registrationLinks = await reads[2]!.json() as EventRegistrationLinksContract;
+        const registrationLinks = await reads[2]!.json() as PreparedEventRegistrationLinksContract;
         expect(participants.participants).toHaveLength(1);
         expect(registrationLinks.items).toHaveLength(1);
         expect(detail.registration).not.toBeNull();
@@ -622,8 +622,9 @@ for (const width of [390]) {
                     await expect(deadlines.nth(index).locator('span').first()).toHaveText(expected);
                 await expect(roster.locator(`[data-registration-id="${person.id}"] td`).nth(2)).toHaveText(german.roster);
                 await expect(linkRow.locator('td').nth(1)).toHaveText(german.links[0]!);
-                await expect(linkRow.locator('td').nth(2)).toHaveText(german.links[1]!);
-                await expect(linkRow.locator('code')).toHaveText(registrationLink.token);
+                await expect(linkRow.locator('td').nth(2)).toHaveText(String(registrationLink.remainingUses));
+                await expect(linkRow.locator('td').nth(3)).toHaveText(german.links[1]!);
+                await expect(linkRow.locator('code')).toHaveText(registrationLink.token!);
                 await expect(filter).toHaveValue(person.name);
                 expect(await filter.evaluate((node, original) => node === original, filterNode)).toBe(true);
                 expect(await linkRow.locator('code').evaluate((node, original) => node === original, tokenNode)).toBe(true);
@@ -640,7 +641,7 @@ for (const width of [390]) {
                 await tokenNode?.dispose();
             }
 
-            // Check the actual linked Drivers destination and its separate duplicate action.
+            // Check the actual linked Drivers destination and its separate organizer Duplicate action.
             const drivers = page.getByRole('button', {name: /Event drivers lists/u});
             await drivers.click();
             const driver = children.find(child => child.path.startsWith('/drivers/'))!;
@@ -657,6 +658,7 @@ for (const width of [390]) {
             evidence[`${prefix}-registered`] = await capture(page, info, `${prefix}-registered`, registered);
             const things = page.locator('.entity-overview').filter({has: page.getByRole('button', {name: /Things to do/u})});
             await expect(things.locator('article, .card.js-item')).toHaveCount(3);
+            await expect(things.getByText(/^(Duplicate|Delete)$/u)).toHaveCount(0);
             evidence[`${prefix}-things`] = await capture(page, info, `${prefix}-things`, things);
             for (const child of children) await expect(things).toContainText(child.title);
             await expect(things).not.toContainText('Only my overview');

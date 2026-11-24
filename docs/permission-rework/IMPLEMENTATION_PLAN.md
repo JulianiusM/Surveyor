@@ -4,21 +4,28 @@ documentation-metadata
 audience: permission implementation agents; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-19
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: common prepared admission, current Event cutover scope and Personal notification replacement
+verification-scope: CT1 canonical source adoption, HG1 guide reconciliation and separate release verification scope
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
 next-review: all-runner-review-outcomes-or-authorized-phase-change
 -->
 
 ## Current status
 
-The [current amendments](AUTHORIZATION.md) govern preparation through cutover. Event, Activity, Packing, Drivers
-and Survey share prepared ordinary entry and detail for explicit Everyone access without a Profile. Personal
-change email and own-commitment denial guidance are part of the prepared adoption scope. Live P5 adoption
-depends on P6, P7, P9 and P10 and separate production approval. Existing performance evidence suffices for this phase.
-[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements, and
-[history](history/HISTORY.md) preserves verdicts and consumed opportunities.
+Apply [CT1 source adoption](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23)
+directly on the single cutover target.
+The release source uses canonical creation and Duplicate, common Access and normalized host routes. Settings
+admission follows current grants independently of Access. The old defaults, administrator and Profile-search
+HTTP paths have been retired. Direct fixtures still cover original mask behavior needed for conversion review.
+The permission conversion is prepared but unenrolled. Future startup migration is stopped under
+[MC3](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24). Installed execution and
+activation retain their separate authority.
+The release source includes the [deadline-link parity decisions](AUTHORIZATION.md#operative-amendment-deadline-link-parity-and-cv1-repairs--2026-11-24).
+Integrated acceptance of the final revision remains pending. Further broad verification requires its own authority.
+Keep the six provisional Event allocations out of production.
+[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements. [History](history/HISTORY.md) preserves results
+and consumed opportunities.
 
 ## Planned phases
 
@@ -31,16 +38,18 @@ Keep earlier failures and withdrawn acceptance in consolidated history; unchange
 
 ### Step 20 — Retain existing performance evidence
 
-Status: existing measurement accepted for now. Preserve the prior engine and phase evidence. Further measurement
-remains deferred. Retain approved storage, TTL and one-statement source chunks.
+Status: retain prior scoped evaluator measurements and approved storage, TTL and one-statement source chunks.
+The review baseline has been used. After material corrections and source freeze, verify the applicable authority
+and exact command scope before admitting a candidate batch.
 
 ### Step 21 — Prepare the next independently authorized phase
 
-Status: bounded staged implementation authorized by the later amendment. Use the retained P6–P11 sections and phase contracts
-below as the actual remaining work. P6 action mapping and P7 draft/atomic-creation preparation use the reviewed
-foundations and the selected Event v054 defaults. P8 generic links and P9 contribution review retain their own scope.
-Complete guarded adoption of current Event callers and resolve the remaining conversion choices before activation.
-Review the changed owners and callers, then admit exact verification under the applicable scoped authority.
+Status: the shared release source is adopted under CT1, including anonymous page entry under
+[GC1](AUTHORIZATION.md#operative-amendment-gc1-anonymous-resource-entry--2026-11-23). The canonical owners
+cover native registration, Event-side association and Activity coordination. Verify the final integrated revision
+against denied access, stale comparison and uncertainty recovery. Any later authorized migration
+must resolve the supported starting states and prove refusal, rollback and absence of extra application migration
+history on both engines. Admit a frozen candidate only with the applicable migration and verification authority.
 
 ### Step 11 — Permission improvement: baseline failures
 
@@ -229,8 +238,8 @@ naturally. Keep receipts separately and only current status here.
 
 ### P0 — [Inventories and approved scope](P0_STATUS.md)
 
-Status: complete baseline. Keep caller, operation and conversion inventories aligned as later phases adopt their
-actual owners.
+Status: complete predecessor baseline. Preserve the historical inventories and keep their release-source summaries
+aligned as callers adopt their actual owners.
 
 ### P1 — [Shared policy semantics and initialization](P1_STATUS.md)
 
@@ -239,49 +248,48 @@ creation/inheritance/default contracts.
 
 ### P2 — [Persistence, identity and migration foundation](P2_STATUS.md)
 
-Status: complete baseline. Preserve canonical/compiled atomic writes, UUID value boundaries, physical identities
-and the one unpublished permission migration. Installed-data conversion remains P10.
+Status: the normalized persistence and UUID foundations serve the release source. Preserve canonical and compiled
+atomic writes, UUID value boundaries and physical identities. The registered UUID/schema migration is separate
+from the unenrolled legacy policy conversion in P10.
 
 ### P3 — [Effective evaluation and query authorization](FUTURE_PHASE_CONTRACTS.md#p3--one-effective-evaluator-and-equivalent-query-authorization)
 
-Status: current dormant foundation independently source-reviewed; existing complete native and scoped MySQL evidence reconciled, with no new runtime invocation in this review. Live adoption and general performance acceptance remain pending. Preserve one evaluator/cache/source direction and
-direct/batch/SQL equivalence. The maintainer rejected R1; the deliberate broad-audience connection exception remains.
-Actual route adoption remains P5–P6 and the later coherent cutover.
+Status: normalized resource routes and Overview use the shared evaluator and database-selection predicates in
+the release source. Preserve direct, batch and SQL equivalence and the deliberately approved broad-audience
+connection exception. Installed activation and general performance acceptance retain their separate scope.
 
 ### P4 — [Guarded policy, group and association operations](FUTURE_PHASE_CONTRACTS.md#p4--shared-guarded-policy-group-and-association-operations)
 
-Status: current dormant foundation independently source-reviewed; existing complete native and scoped MySQL evidence reconciled, with no new runtime invocation in this review. P7/P9/P10 live integration remains pending. Preserve current lock-time authority, atomic ordinary saves,
-protected projections and shared current-value comparisons. Complete relevant P9 assessment before access-changing
-activation; browser draft/recovery adoption remains with P7.
+Status: shared Access and reviewed association routes bind the guarded policy, Group and association owners in
+the release source. Preserve lock-time authority, atomic saves, protected projections and shared comparisons.
+P7 owns browser draft recovery, and P9 owns consequence and notice qualification.
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 
-Status: prepared ordinary and Access-only discovery includes separate bounded pagination and private-parent placement.
-Prepared discovery and qualified inspection have scoped evidence. Host adoption remains pending.
-Preserve the [P5 contract](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery),
-independent children, canonical calculations and separate Survey/finance contexts. Live normalized activation remains
-dependent on P6/P7 action/Access integration, P9 assessment and P10 lossless conversion/coherent cutover; prepared
-responses and callers do not establish complete live P5 adoption.
+Status: Overview uses independently bounded ordinary discovery and Access-only discovery, including private-parent
+placement. Release resource pages and APIs use qualified ordinary admission. Preserve independent children,
+canonical calculations and separate Survey and Finance contexts. Installed normalized activation and acceptance
+retain their P10 and P11 prerequisites.
 
 ### P6 — [Finite domain actions](FUTURE_PHASE_CONTRACTS.md#p6--finite-domain-action-adoption)
 
-Status: prepared Packing/Drivers actions, Activity slots, roles, text and coordination, and Event settings and capacity.
-Prepared organizer entry, filtered roster, cards, dates, own registration and whole removal use v054. Retain creation-only
-link issuer checks and independent linked-child deletion authority. Finance follows Event deletion. The prepared
-organizer section and existing commands use Configure Event. Current metadata retains direct Save. Leave the capacity
-preview, separate connection inventory, early link use and historical link storage with the Event rework.
-
-Complete remaining Activity actions and guarded caller adoption. Preserve native Take and Leave timing and separate late
-self-action admission. Verify separate command prerequisites and their disabled controls at adopting callers.
+Status: Packing and Drivers bind item actions, Settings, metadata and reviewed association. Activity binds its
+schedule, assignments, Settings, requirements, shared text and recommendations. Event binds native participation,
+deadline links and hosted child lifecycle. Event administration keeps its linked list and qualified Duplicate and
+Delete, and participant cards omit those actions. Event metadata keeps direct Save, and Finance retains its participant
+route and approved temporary organizer gate. Keep the native timing and command-specific prerequisites, and verify
+caller-level behavior under the applicable integrated acceptance authority.
 
 ### P7 — [Access, drafts, creation and Duplicate](FUTURE_PHASE_CONTRACTS.md#p7--common-access-creation-and-duplicate)
 
-Status: staged common Access and atomic creation/Duplicate source includes qualified personal/Group drafts and
-prepared Settings composition. Access read and command admission retain current stored-Session evidence.
-Both prepared Access forms use explicit consequence review and existing causal
-recovery. Complete actual guarded host admission and runtime verification. Preserve submitted values
-and valid recovery, and save resources/settings atomically. Prepared Event creation and Duplicate use the
-Registration starter selected in v054. The explicit Casual policy draft is available to its future native
+Status: canonical routes use common Access and atomic creation/Duplicate on all four hosts. The source includes
+qualified Personal/Group drafts and common Settings composition. Access read and command admission retain
+current stored-Session evidence. Both Access forms use explicit consequence review and existing causal recovery.
+Known comparison rejections reconcile through the existing command read and shared draft. Confirmed Access
+saves refresh current ordinary reads through the existing page owners.
+Localized permission names and descriptions follow the catalogue in the shared editors and linked reviews.
+Preserve submitted values and valid recovery, and save resources/settings atomically. Event creation and Duplicate
+use the Registration starter selected in v054. The explicit Casual policy draft is available to its future native
 mode owner. Existing-association conversion remains separate.
 
 ### P8 — [Generic permission links](FUTURE_PHASE_CONTRACTS.md#p8--generic-permission-link-workflow)
@@ -290,29 +298,34 @@ Status: prepared management and claim controllers use the existing admission and
 the receiving Profile, preserve personal decisions and consume a finite use atomically with a new Allow.
 Issuer authority is checked on creation. Successful confirmation replaces the private current Session comparison
 value atomically. The prepared view uses explicit preview and confirmation and current-state inspection after
-unknown delivery. Route adoption remains pending.
+unknown delivery. The shared Access API and the public claim entry are bound in the release source. Installed
+activation and integrated verification remain separate.
 
 ### P9 — [Contributions, access-change assessment and notices](FUTURE_PHASE_CONTRACTS.md#p9--contributions-human-access-change-review-and-actual-notice-scope)
 
-Status: prepared Access distinguishes qualitative general-audience edits from exact named effects. Association,
-claims, registration and Profile-control review keep their own scope and guarded writers. Wire the prepared
-Overview and one-registration contribution hosts into the adopted caller set at cutover. Use existing mail delivery
-after actual Personal cell changes, and show the current Profile's saved-commitment guidance at ordinary denial.
-All applicable entity types share the same commands and guidance. The shared prepared Access transport serves the
-four existing editors. General-only edits perform no mail recipient discovery.
+Status: mounted Overview and the qualified Event registration inspection use shared contribution projections.
+Ordinary denial can show the current Profile's saved-commitment guidance. Shared Access distinguishes qualitative
+general-audience edits from exact named effects and uses existing mail delivery after actual Personal changes.
+General-only edits perform no mail recipient discovery. Association, claims, registration and Profile-control
+review keep their own scope and guarded writers.
+The current Profile transfer preview and confirmation use the original receiving Session and identity writer.
+The preview retains the token-admitted Profile and controller details and includes the receiver's qualified effects.
 Keep commitments and source actions independent of delivery. [Decision support](DECISION_SUPPORT.md) records the replaced proposals.
 
-### P10 — [Lossless conversion and coherent activation](FUTURE_PHASE_CONTRACTS.md#p10--normal-typeorm-conversion-and-coherent-activation-with-no-data-loss)
+### P10 — [Lossless conversion and coherent activation](FUTURE_PHASE_CONTRACTS.md#p10--lossless-conversion-and-coherent-activation)
 
-Status: read-only preparation implements E1–E3 and the fixed M2–M7 conversion rules. Public and Guest become Profile
-and Everyone stays Inherit. Event Finance uses the approved interim gate. O1 settles source cleanup for verified
-orphaned rows in its seven-host scope. Prepare the exact cleanup before any separately authorized conversion
-writer is registered. Installed occurrences are unknown.
-Use normal guarded migrations. Preserve exact continuation, business data, files and original evidence outside O1.
-Reconcile authority and prevent competing writers or old-client authority at activation.
+Status: unenrolled conversion preparation only. Startup migration is stopped until separately reopened. The
+shared preflight requires the receiving Session column before planning or writing. Public and Guest become
+Profile and Everyone stays Inherit.
+Event Finance uses the approved temporary gate. Preserve exact continuation, business data and files. The current
+preparation preserves original evidence outside O1. Any later authorized completed migration must reconcile
+authority, exclude incompatible writers through activation and leave no obsolete predecessor state in the productive
+dataset, as required by MC3.
 
 ### P11 — [Integrated acceptance, retirement and guidance](FUTURE_PHASE_CONTRACTS.md#p11--integrated-verification-legacy-retirement-and-guidance)
 
-Status: pending adopted runtime phases. Verify live callers and cross-layer behavior independently, retire legacy
-evaluators/wire mutations only after replacement adoption, update canonical guides and localized Help, and classify
-unique task material before separately authorized profile retirement.
+Status: the release source uses shared Access for the adopted defaults, Personal and Profile-search workflows.
+Current guides and English and German Help have been reconciled under
+[HG1](AUTHORIZATION.md#operative-amendment-hg1-permission-documentation-reconciliation--2026-11-24).
+Integrated release acceptance, installed activation and disposition of retained evidence retain their separate
+prerequisites. Classify unique task material before separately authorized profile retirement.

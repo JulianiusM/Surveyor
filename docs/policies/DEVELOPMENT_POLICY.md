@@ -106,6 +106,22 @@ review criteria and approval preflight remind agents of this requirement; they c
 or certify that the final answer was delivered correctly. This dated clarification narrows the earlier requirement
 to ask in the conversation; it preserves individual approval, independent review and the prohibition on inferred consent.
 
+### Decision clusters contain only actual decisions (2026-11-23)
+
+Always include a **Decision cluster** section in the final answer. Include only genuine, independently decidable
+approval requests, each with the full explanation, direct question and independent/root review required below.
+Keep findings, summaries, status reports, settled dispositions and factual questions outside that section.
+The maintainer rejected DC1 and the earlier inferred empty-heading fallback. A final answer must contain at least
+one actual decision. If no decision is ready, recheck the requested outcome, open approvals, implementation and
+verification. Continue remaining authorized work before ending the turn. Do not invent, split or reopen decisions
+to fill a cluster. An applicable profile may route to a narrower rule for the size of a new conceptual cluster.
+
+An outstanding decision pauses only work that depends on it. Continue every independent authorized workstream
+before ending the turn. Explain why each decision is needed at the point where the remaining dependent work stops.
+
+Before sending the final answer, the root and independent reviewer inspect each actual cluster entry against this
+boundary. A label, recommendation or request for missing evidence is not a decision.
+
 ### Implementation plans belong in the final answer (2026-10-28)
 
 The maintainer's explicit 2026-10-28 correction clarifies the existing prohibition on hiding implementation plans

@@ -129,7 +129,7 @@ describe('prepared normalized Event metadata', () => {
         await registration.insert([first, first, second].map(profile => ({...attendance, profile: {id: profile.id}})));
         const root = (await getEventById(id))!;
         await AppDataSource.getRepository(Event).update(id, {maxParticipants: 3});
-        expect((await readPermissionEventContent(id, request.session)).isFull).toBe(false);
+        expect((await readPermissionEventContent(id, request.session)).isFull).toBe(true);
         await AppDataSource.getRepository(Event).update(id, {maxParticipants: root.maxParticipants});
         const baseline = await readPermissionEventMetadata(id, evidence);
         const patch = {maxParticipants: 1};

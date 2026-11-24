@@ -11,7 +11,7 @@
  */
 
 
-import type {FinanceInvoiceReviewProps, FinanceCalculationReviewEmits, FinanceInvoiceReviewInput} from '../../../../types/browser/FrontendFinanceReviewTypes';
+import type {FinanceInvoiceReviewProps, FinanceInvoiceReviewEmits, FinanceInvoiceReviewInput} from '../../../../types/browser/FrontendFinanceReviewTypes';
 import {
     fieldAttributes as acceptanceFields,
 } from '../../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
@@ -35,7 +35,7 @@ import FormField from '../../../components/forms/FormField.vue';
 // An inline row supplies its existing feature owner. Standalone retroactive
 // dialogs create that same owner once for their captured selection instead.
 const props = defineProps<FinanceInvoiceReviewInput & FinanceInvoiceReviewProps>();
-const emit = defineEmits<FinanceCalculationReviewEmits>();
+const emit = defineEmits<FinanceInvoiceReviewEmits>();
 const {messages, locale} = useFrontend();
 const owner = props.owner ?? useFinanceInvoiceReview(props, {
 
@@ -46,6 +46,7 @@ const owner = props.owner ?? useFinanceInvoiceReview(props, {
      * invoice operation; a supplied row owner retains its own callbacks instead.
      */
     close: () => emit('close'),
+    confirmed: () => emit('confirmed'),
 
     /**
      * Forward the fallback review owner's confirmed semantic notice key to the parent Finance presentation owner.

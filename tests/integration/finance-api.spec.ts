@@ -10,7 +10,7 @@ import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {Request, Router} from 'express';
 import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {PermissionCapabilityId, SessionLike} from '../../src/types/server/PermissionTypes';
+import type {PermissionCapabilityId, PermissionStoredDecision, SessionLike} from '../../src/types/server/PermissionTypes';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import * as invoices from '../../src/backend/controller/eventPoolController';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {decodeApiMultipartData} from '../../src/backend/modules/api/transport';
@@ -73,6 +74,66 @@ async function fixture() {
     const base = await eventFixture();
     const poolId = await invoices.createInvoicePool(base.event, {name: 'Shared groceries', distribution: 'EQUAL', assignAll: true});
     return {...base, poolId};
+}
+
+/** Mount the canonical Event API with the configured database Session store and only the fixture's saved actors. */
+async function openFinanceHttpFixture(profiles: readonly Profile[]) {
+    const context = 'finance-http-context-12345678901234567890';
+    const csrf = 'finance-http-csrf-12345678901234567890123';
+    const app = express();
+    app.use(express.json());
+    app.use(session({store: createSessionStore(AppDataSource.manager), secret: 'finance-http-fixture',
+        resave: false, saveUninitialized: false}));
+
+    /** Save the selected real actor through the HTTP Session middleware and return its signed cookie. */
+    app.post('/seed/:identity', function seedFinanceSession(req, res) {
+        const profile = profiles.find(candidate => candidate.id === req.params.identity);
+        if (!profile) { res.sendStatus(404); return; }
+        req.session.profile = profile;
+        req.session.auth = {user: profile.user!};
+        req.session.frontendContext = context;
+        req.session.frontendCsrfToken = csrf;
+        res.sendStatus(204);
+    });
+
+    /** Add received proof files to the existing fixture cleanup after HTTP settlement. */
+    app.use(function retainFinanceUpload(req, res, next) {
+        res.once('finish', function captureFinanceProof() { if (req.file) proofPaths.add(req.file.path); });
+        next();
+    });
+    app.use('/api/v1/events', eventRouter);
+    app.use(handleApiProblem);
+    const server = http.createServer(app);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing Finance HTTP listener');
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    /** Return the actual emitted cookie and exact transport evidence for this seeded visit. */
+    async function requestHeaders(profile: Profile) {
+        const response = await fetch(`${origin}/seed/${profile.id}`, {method: 'POST'});
+        expect(response.status).toBe(204);
+        const cookie = response.headers.get('set-cookie')?.split(';', 1)[0];
+        if (!cookie) throw new Error('Missing Finance session cookie');
+        return {cookie, 'X-Surveyor-Context': context, 'X-CSRF-Token': csrf, 'X-Surveyor-Api-Compatibility': apiCompatibility};
+    }
+
+    /** Drain the fixture listener after the scenario has released its own held operations. */
+    function close(): Promise<void> {
+        return new Promise<void>((resolve, reject) => {
+            server.close(error => error ? reject(error) : resolve());
+            server.closeAllConnections();
+        });
+    }
+    return {origin, requestHeaders, close};
+}
+
+/** Change the given Profile's Event Read through the same held permission owner as ordinary Finance admission. */
+function setParticipantEventRead(eventId: string, profile: Profile, value: PermissionStoredDecision['value']) {
+    const resource = {resourceType: 'event', resourceId: eventId} as const;
+    return adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
+        writePermissionDecisions(manager, resource, {kind: 'personal', profileId: profile.id},
+            [{capability: 'resource.read', responsibility: 'use', value}]));
 }
 
 /** Persist real evidence through the shared submission operation and retain only this fixture's proof for teardown. */
@@ -325,47 +386,13 @@ describe('versioned finance shared ownership and private saved projections', () 
      * Later public-method requests remain distinct from Profile-required recording, retroactive review and private reads. */
     it('uses generated closed command shapes, CSRF admission and optional proof bytes through the actual organizer HTTP adapter', withIntegrationDatabaseFixture(async () => {
         const {id, event} = await eventFixture();
-        const {createPreparedEventOrganizerFinanceRouter} = await vi.importActual<typeof import('../../src/backend/routes/api/v1/finance.js')>(
-            '../../src/backend/routes/api/v1/finance.js');
-        const context = 'finance-organizer-context-123456789012345';
-        const csrf = 'finance-organizer-csrf-123456789012345678';
-        const app = express();
-        app.use(express.json());
-        app.use(session({secret: 'finance-organizer-http-fixture', resave: false, saveUninitialized: false}));
-
-        /** Persist the saved organizer and fixed transport tokens through ordinary fixture Session middleware. */
-        app.post('/seed', function seedOrganizerSession(req, res) {
-            req.session.profile = owner;
-            req.session.auth = {user: owner.user!};
-            req.session.frontendContext = context;
-            req.session.frontendCsrfToken = csrf;
-            res.sendStatus(204);
-        });
-
-        /** Track only this request's received proof on response completion for later fixture teardown. */
-        app.use(function retainOrganizerProof(req, res, next) {
-
-            // This fixture tracks only files received by its own HTTP request.
-            res.once('finish', function captureOrganizerProof() { if (req.file) proofPaths.add(req.file.path); });
-            next();
-        });
-        app.use('/api/v1/events', eventRouter);
-        app.use('/prepared/events/:eventId/finance', createPreparedEventOrganizerFinanceRouter());
-        app.use(handleApiProblem);
-        const server = http.createServer(app);
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-        const address = server.address();
-        if (!address || typeof address === 'string') throw new Error('Missing organizer HTTP listener address');
-        const origin = `http://127.0.0.1:${address.port}`;
+        const {origin, requestHeaders, close} = await openFinanceHttpFixture([owner]);
         try {
-            const seed = await fetch(`${origin}/seed`, {method: 'POST'});
-            const cookie = seed.headers.get('set-cookie')?.split(';', 1)[0];
-            expect(cookie).toBeTruthy();
-            const headers = {Cookie: cookie!, 'X-Surveyor-Context': context, 'X-CSRF-Token': csrf,
-                'X-Surveyor-Api-Compatibility': apiCompatibility, 'X-Surveyor-Locale': 'de'};
+            const headers = {...await requestHeaders(owner), 'X-Surveyor-Locale': 'de'};
             const input = {name: 'HTTP organizer input', distribution: 'EQUAL', status: 'OPEN', isDefault: false,
                 assignAll: true, subtractPersonalInvoices: true, sendCalculationEmails: false, roundUpShares: false, registrations: []};
-            const endpoint = `${origin}/api/v1/events/${id}/finance/pools`;
+            const finance = `${origin}/api/v1/events/${id}/finance`;
+            const endpoint = `${finance}/pools`;
 
             // Transport rejection precedes persistence, including unknown fields and absent CSRF proof.
             const noCsrf = await fetch(endpoint, {method: 'POST', headers: {...headers, 'X-CSRF-Token': '', 'Content-Type': 'application/json'},
@@ -466,11 +493,19 @@ describe('versioned finance shared ownership and private saved projections', () 
                 body: JSON.stringify({expectedRevision: freshCalculation.revision, sendEmails: false})});
             expect(recalculated.status).toBe(200);
 
-            // Public method grants remain independent from private page/profile
-            // admission. Anonymous writes still require origin and compatibility.
+            // The live organizer gate needs both Event Read and Configure, independently of a selected Profile.
+            // A cookie-free write still needs origin and compatibility evidence.
             const publicHeaders = {'X-Surveyor-Api-Compatibility': apiCompatibility, 'X-Surveyor-Locale': 'en',
                 Origin: new URL(settings.value.rootUrl).origin};
             const publicInput = {...input, name: 'Anonymous public-grant pool'};
+            const resource = {resourceType: 'event', resourceId: id} as const;
+            const everyone = {kind: 'audience', audience: 'everyone'} as const;
+
+            /** Grant only the selected Event Use through the canonical held policy writer. */
+            function allowEveryone(capability: PermissionCapabilityId) {
+                return adminService.withLockedPermissionWrite(resource, [], manager =>
+                    writePermissionDecisions(manager, resource, everyone, [{capability, responsibility: 'use', value: 'allow'}]));
+            }
 
             /** Send a cookie-free same-origin compatible command, adding JSON only when the selected operation has a body. */
             async function publicPost(path: string, body?: object): Promise<globalThis.Response> {
@@ -479,7 +514,12 @@ describe('versioned finance shared ownership and private saved projections', () 
                     ...(body ? {body: JSON.stringify(body)} : {})});
             }
             expect((await publicPost('', publicInput)).status).toBe(403);
-            await adminService.updatePerms('event', id, {public: PERM.MANAGE_ASSIGNMENTS});
+            await allowEveryone('resource.read');
+            expect((await publicPost('', publicInput)).status).toBe(403);
+            expect((await fetch(`${finance}/organizer`, {headers: publicHeaders})).status).toBe(403);
+            for (const reference of [pool.invoices[0]!.id, 2147483647]) {
+                expect((await fetch(`${endpoint}/${poolId}/invoices/${reference}/proof`, {headers: publicHeaders})).status).toBe(403);
+            }
             const noContext = await fetch(endpoint, {method: 'POST', headers: {...headers,
                     'X-Surveyor-Context': '', 'Content-Type': 'application/json'}, body: JSON.stringify(publicInput)});
             expect(await noContext.json()).toMatchObject({code: 'CONTEXT_REQUIRED'});
@@ -489,6 +529,10 @@ describe('versioned finance shared ownership and private saved projections', () 
             const noOrigin = await fetch(endpoint, {method: 'POST', headers: {
                     'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'}, body: JSON.stringify(publicInput)});
             expect(await noOrigin.json()).toMatchObject({code: 'CSRF_INVALID'});
+            await allowEveryone('event.configure');
+            const organizerView = await fetch(`${finance}/organizer`, {headers: publicHeaders});
+            expect(organizerView.status).toBe(200);
+            expect(await organizerView.json()).toMatchObject({audience: 'organizer'});
             expect((await publicPost('', publicInput)).status).toBe(200);
             const publicPoolId = (await invoiceService.listPools(id)).find(row => row.name === publicInput.name)!.id;
             expect((await publicPost(`/${publicPoolId}/settings`, {distribution: 'NIGHTS', description: 'Public method settings',
@@ -527,47 +571,75 @@ describe('versioned finance shared ownership and private saved projections', () 
             anonymousExpense.append('data', JSON.stringify({amount: '8', description: 'Profile required expense'}));
             expect((await fetch(`${endpoint}/${publicPoolId}/invoices/organizer`, {method: 'POST', headers: publicHeaders,
                 body: anonymousExpense})).status).toBe(401);
-            for (const path of ['/finance', '/finance/organizer', `/finance/pools/${publicPoolId}/invoices/${accepted.id}/proof`]) {
-                const privateRead = await fetch(`${origin}/api/v1/events/${id}${path}`, {headers: publicHeaders});
-                expect(privateRead.status).toBe(401);
-                expect(await privateRead.json()).toMatchObject({code: 'AUTH_REQUIRED'});
-            }
+            const participantView = await fetch(finance, {headers: publicHeaders});
+            expect(participantView.status).toBe(401);
+            expect(await participantView.json()).toMatchObject({code: 'AUTH_REQUIRED'});
+
+            // A currently admitted organizer can retrieve the separate proof without needing a participant registration.
+            const organizerProof = await fetch(`${endpoint}/${publicPoolId}/invoices/${accepted.id}/proof`, {headers: publicHeaders});
+            expect(organizerProof.status).toBe(200);
+            expect(organizerProof.headers.get('cache-control')).toBe('private, no-store');
+            expect(await organizerProof.text()).toContain('%PDF-1.4 saved finance proof');
             expect((await publicPost(`/${publicPoolId}/submission-state`, {status: 'ORGANIZER_ONLY',
                 expectedRevision: reviewed.calculationRevision})).status).toBe(200);
             expect((await invoiceService.getPoolWithInvoices(publicPoolId))!.status).toBe('ORGANIZER_ONLY');
 
-            // The prepared host requires its own Everyone grants. A valid public writer still cannot supply a missing recorder.
-            const prepared = `${origin}/prepared/events/${id}/finance`;
-            const resource = {resourceType: 'event', resourceId: id} as const;
-            const everyone = {kind: 'audience', audience: 'everyone'} as const;
-            const preparedHeaders = {...publicHeaders, 'Content-Type': 'application/json'};
-            const preparedInput = {...input, name: 'Prepared Everyone pool'};
-            /** Submit the same valid payload before and after Everyone Configure is added. */
-            const createPrepared = () => fetch(`${prepared}/pools`, {method: 'POST', headers: preparedHeaders,
-                body: JSON.stringify(preparedInput)});
-
-            /** Persist an explicit prepared grant through the canonical locked source owner. */
-            const allow = (capability: PermissionCapabilityId) => adminService.withLockedPermissionWrite(resource, [],
-                manager => writePermissionDecisions(manager, resource, everyone, [{capability, responsibility: 'use', value: 'allow'}]));
-            await allow('resource.read');
-            expect((await createPrepared()).status).toBe(403);
-            for (const invoice of [accepted.id, 2147483647]) {
-                const proof = await fetch(`${prepared}/pools/${publicPoolId}/invoices/${invoice}/proof`, {headers: publicHeaders});
-                expect(proof.status).toBe(403);
-            }
-            await allow('event.configure');
-            expect((await fetch(`${prepared}/organizer`, {headers: publicHeaders})).status).toBe(200);
-            expect((await createPrepared()).status).toBe(200);
-            const preparedPool = (await invoiceService.listPools(id)).find(pool => pool.name === preparedInput.name)!;
-            expect((await fetch(`${prepared}/pools/${preparedPool.id}/takeovers/manage`, {method: 'POST', headers: preparedHeaders,
-                body: JSON.stringify({payerId: String(own.id), beneficiaries: [String(second.id)]})})).status).toBe(200);
-            expect((await fetch(`${prepared}/pools/${preparedPool.id}/invoices/organizer`, {method: 'POST', headers: publicHeaders,
-                body: anonymousExpense})).status).toBe(401);
         } finally {
-            await new Promise<void>((resolve, reject) => {
-                server.close(error => error ? reject(error) : resolve());
-                server.closeAllConnections();
-            });
+            await close();
+        }
+    }), 30_000);
+
+    /** Exercise the exact participant routes through stored Session, current Event permission and native Finance. */
+    it('requires Event Read and an active Profile registration for prepared participant Finance routes', withIntegrationDatabaseFixture(async () => {
+        const {id, event, poolId} = await fixture();
+        const invoice = await submit(event, poolId, participant, 'Retained participant proof');
+        const {origin, requestHeaders, close} = await openFinanceHttpFixture([participant, editor]);
+        const endpoint = `${origin}/api/v1/events/${id}/finance`;
+        const pool = `/pools/${poolId}`;
+        const evidence = `${pool}/invoices/${invoice.id}`;
+
+        try {
+            const headers = await requestHeaders(participant);
+            const revision = (await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision;
+            const retract = {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
+                body: JSON.stringify({confirmed: true, expectedRevision: revision})};
+
+            // Registration alone cannot enter ordinary Finance, reach another payer's share or start a write.
+            await setParticipantEventRead(id, participant, 'deny');
+            const protectedRequests = [
+                fetch(endpoint, {headers}),
+                fetch(`${endpoint}${pool}/shares/1?audience=participant`, {headers}),
+                fetch(`${endpoint}${pool}/invoices`, {method: 'POST', headers}),
+                fetch(`${endpoint}${evidence}/close`, {method: 'POST', headers}),
+                fetch(`${endpoint}${evidence}/retract`, retract),
+                fetch(`${endpoint}${pool}/takeovers`, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
+                    body: JSON.stringify({beneficiaries: []})}),
+            ];
+            for (const response of await Promise.all(protectedRequests)) {
+                expect(await response.json()).toMatchObject({status: 403, code: 'FORBIDDEN'});
+            }
+            expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision).toBe(revision);
+
+            // Event authority alone does not enter participant Finance, and an actual own proof remains independently available.
+            await setParticipantEventRead(id, editor, 'allow');
+            const unregistered = await fetch(endpoint, {headers: await requestHeaders(editor)});
+            expect(await unregistered.json()).toMatchObject({status: 403, code: 'FORBIDDEN'});
+            expect((await fetch(endpoint)).status).toBe(401);
+            const proof = await fetch(`${endpoint}${evidence}/proof`, {headers});
+            expect(proof.status).toBe(200);
+            expect(Buffer.from(await proof.arrayBuffer()).toString()).toContain('%PDF');
+
+            // Giving the registered Profile Read restores its own projection and original revision-checked mutation.
+            await setParticipantEventRead(id, participant, 'allow');
+            const visible = await fetch(endpoint, {headers});
+            expect(visible.status).toBe(200);
+            expect(await visible.json()).toMatchObject({audience: 'participant', invoices: [{id: String(invoice.id), status: 'NEW'}]});
+            const retracted = await fetch(`${endpoint}${evidence}/retract`, retract);
+            expect(retracted.status).toBe(200);
+            expect(await retracted.json()).toEqual({changed: true});
+            expect((await invoiceService.getInvoiceWithRegistration(poolId, invoice.id))?.status).toBe('RETRACTED');
+        } finally {
+            await close();
         }
     }), 30_000);
 
@@ -782,39 +854,8 @@ describe('versioned finance shared ownership and private saved projections', () 
      * Commit the closure first, then require the locked submission's precise conflict and absence of a saved invoice. */
     it('delivers a definite conflict when a pool closes after upload admission but before its locked submission', withIntegrationDatabaseFixture(async () => {
         const {event, poolId} = await fixture();
-        const context = 'finance-http-context-12345678901234567890';
-        const csrf = 'finance-http-csrf-12345678901234567890123';
-        const app = express();
-        app.use(express.json());
-        app.use(session({secret: 'finance-http-race-fixture', resave: false, saveUninitialized: false}));
-
-        /** Seed the actual saved participant and fixed transport evidence; production admission still reloads its ownership. */
-        app.post('/seed', function seedFinanceSession(req, res) {
-
-            // Only the server fixture supplies identity. Production admission
-            // reloads this persisted account/profile through the real DBAL.
-            req.session.profile = participant;
-            req.session.auth = {user: participant.user!};
-            req.session.frontendContext = context;
-            req.session.frontendCsrfToken = csrf;
-            res.sendStatus(204);
-        });
-
-        /** Retain only files attached to this fixture request for teardown without changing rejected-upload behavior. */
-        app.use(function retainOwnUpload(req, res, next) {
-
-            // Track only bytes attached to this fixture's real request. The
-            // inherited rejected-upload lifecycle remains unchanged.
-            res.once('finish', function captureOwnProof() { if (req.file) proofPaths.add(req.file.path); });
-            next();
-        });
-        app.use('/api/v1/events', eventRouter);
-        app.use(handleApiProblem);
-        const server = http.createServer(app);
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-        const address = server.address();
-        if (!address || typeof address === 'string') throw new Error('Missing finance HTTP listener address');
-        const origin = `http://127.0.0.1:${address.port}`;
+        await setParticipantEventRead(event.id, participant, 'allow');
+        const {origin, requestHeaders, close} = await openFinanceHttpFixture([participant]);
         let release!: TestVoidCallback;
         const held = new Promise<void>(resolve => { release = resolve; });
         let acquired!: TestVoidCallback;
@@ -822,9 +863,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         let closing: Promise<void> | undefined;
         let submission: Promise<globalThis.Response> | undefined;
         try {
-            const seed = await fetch(`${origin}/seed`, {method: 'POST'});
-            const cookie = seed.headers.get('set-cookie')?.split(';', 1)[0];
-            expect(cookie).toBeTruthy();
+            const headers = {...await requestHeaders(participant), 'X-Surveyor-Locale': 'en'};
 
             // A real concurrent transaction stages closure under the same pool
             // lock. The upload's initial snapshot still sees its committed OPEN
@@ -842,8 +881,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             form.append('data', JSON.stringify({amount: '12', description: 'Concurrent closed-pool upload'}));
             form.append('proof', new Blob(['%PDF-1.4 raced proof'], {type: 'application/pdf'}), 'race.pdf');
             submission = fetch(`${origin}/api/v1/events/${event.id}/finance/pools/${poolId}/invoices`, {
-                method: 'POST', headers: {Cookie: cookie!, 'X-Surveyor-Context': context, 'X-CSRF-Token': csrf,
-                    'X-Surveyor-Api-Compatibility': apiCompatibility, 'X-Surveyor-Locale': 'en'}, body: form,
+                method: 'POST', headers, body: form,
             });
 
             // Observe this account's actual waiting SQL before committing the
@@ -867,10 +905,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             release();
             await closing?.catch(() => undefined);
             await submission?.catch(() => undefined);
-            await new Promise<void>((resolve, reject) => {
-                server.close(error => error ? reject(error) : resolve());
-                server.closeAllConnections();
-            });
+            await close();
         }
     }), 30_000);
 
@@ -935,7 +970,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(personal.invoices.find(row => row.id === String(rejected.id))).toMatchObject({status: 'REJECTED', rejectionReason: 'Saved rejection reason'});
         expect(personal.invoices.find(row => row.id === String(pending.id))).toMatchObject({status: 'NEW', canRetract: true});
         expect(await invoices.readEventInvoiceProof(id, poolId, String(retracted.id), actor(participant))).toBeTruthy();
-        await expect(invoices.readEventInvoiceProof(id, poolId, String(retracted.id), actor(other))).rejects.toMatchObject({status: 403});
+        await expect(invoices.readEventInvoiceProof(id, poolId, String(retracted.id), actor(other))).rejects.toMatchObject({status: 404});
         await expect(invoices.retractEventInvoice(id, poolId, String(pending.id), {confirmed: true, expectedRevision: personal.pools[0].revision}, actor(other)))
             .rejects.toMatchObject({status: 403});
     }));
@@ -995,6 +1030,6 @@ describe('versioned finance shared ownership and private saved projections', () 
         const revision = (await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision;
         await invoices.changePoolSubmissionState(event, poolId, {status: 'ORGANIZER_ONLY', expectedRevision: revision});
         expect((await invoices.readEventFinance(id, actor(participant))).pools.find(row => row.id === poolId)).toBeUndefined();
-        await expect(invoices.admitEventInvoiceSubmission(id, actor(editor))).rejects.toMatchObject({status: 403});
+        await expect(invoices.admitEventFinanceParticipant(id, actor(editor))).rejects.toMatchObject({status: 403});
     }));
 });

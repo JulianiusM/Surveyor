@@ -12,7 +12,7 @@ import type {CommandUseDraftProtectionOrigin, FrontendDraftOwner as DraftOwner, 
 import type {FrontendCommandNotice as CommandNotice, FrontendCommandPresentation, FrontendReadNoticeKey} from '../../../types/browser/FrontendFeedbackTypes';
 import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
 
-import {computed, effectScope, inject, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch} from 'vue';
+import {computed, effectScope, inject, onBeforeUnmount, onMounted, provide, ref, shallowReactive, shallowRef, watch} from 'vue';
 import {useRouter} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
 import {ApiFailure} from '../../app/transport/errors';
@@ -82,9 +82,11 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
     const router = useRouter();
     const parent = inject<DraftOwner | null>(draftOwnerKey, null);
     const ownerScope = context.capture();
-    const children = new Set<FrontendValueGetter<FrontendDraftState>>();
+
+    // Availability observes attachment and release as well as each reader's live pending state.
+    const children = shallowReactive(new Set<FrontendValueGetter<FrontendDraftState>>());
     const approvedDepartures = new Set<CommandUseDraftProtectionOrigin>();
-    const commands = new Set<RetainedCommand>();
+    const commands = shallowReactive(new Set<RetainedCommand>());
     let mounted = true;
 
     /**
@@ -94,7 +96,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
      * that cleanup, so component retirement alone does not abandon an unresolved command.
      */
     let disposeRoot = () => {};
-    provide<DraftOwner>(draftOwnerKey, {register, prepareDeparture, retainCommand});
+    provide<DraftOwner>(draftOwnerKey, {register, departureBusy, prepareDeparture, retainCommand});
 
     /**
      * Attach a child's live draft-state getter to this owner's departure aggregation.
@@ -148,6 +150,9 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         }
         return state;
     }
+
+    /** Read the same root pending state used for departure consent without prompting or changing a draft. */
+    function departureBusy(): boolean { return parent ? parent.departureBusy() : readState().busy; }
 
     /**
      * Decide whether a deliberate departure is admitted by the aggregated page/dialog draft state.
@@ -353,7 +358,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         });
         onMounted(() => window.addEventListener('beforeunload', beforeUnload));
     }
-    return {mayLeave, mayReload, prepareDeparture, retainCommand};
+    return {mayLeave, mayReload, departureBusy, prepareDeparture, retainCommand};
 }
 
 /**
@@ -895,5 +900,5 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
     return {action, recoveryAction, pending, recovering, uncertain, reviewRequired, feedback, error, transientError, errorRenewal, feedbackKind,
         notice, noticeKind, transientNotice, noticeRenewal, outcome, setError, setInformation, setNotice,
         clearRecoveredError, setReadError, setReadNotice, run, reconcile, reconcileSafely, recover, acknowledge,
-        mayLeave: protection.mayLeave, prepareDeparture: protection.prepareDeparture};
+        mayLeave: protection.mayLeave, departureBusy: protection.departureBusy, prepareDeparture: protection.prepareDeparture};
 }

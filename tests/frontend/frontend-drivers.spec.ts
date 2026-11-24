@@ -5,7 +5,6 @@
  * acknowledged versus uncertain writes; database persistence and browser drag geometry belong elsewhere. */
 
 import type {
-    DriversCreateContextContract,
     DriversItemViewContract,
     DriversListViewContract,
     SessionViewContract,
@@ -15,7 +14,7 @@ import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
-import {prepareFrontendInputContracts} from '../support/frontendContracts';
+import {permissionCreationFixture, prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent, type Component} from 'vue';
@@ -46,8 +45,7 @@ const session: SessionViewContract & TestSessionProof = {
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'test', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
-const definitions: DriversCreateContextContract = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
+const definitions = permissionCreationFixture('drivers', 'guest');
 const item: DriversItemViewContract = {id: itemId, driverName: 'Offering profile', description: 'Outbound',
     position: 1, maxAssignees: 2, assignedCount: 1, selfAssigned: false, assignees: [{name: 'Passenger', assignmentId: '7'}],
     capabilities: {showCapacityEdit: true, editTitle: true, editDescription: true, editCapacity: true, removeItem: true, removeAssignments: true},
@@ -108,10 +106,21 @@ describe('Drivers production frontend consumers', () => {
         const projection = {...list, items: [item, {...item, id: secondId, selfAssigned: true}]};
         const {wrapper, context, request} = await mounted(DriversPage, async () => json(projection));
         expect(wrapper.findAllComponents(EntityAssignmentActions).every(action => action.find('button').exists())).toBe(true);
+
+        // Preserve list and row readability while withdrawing actual write authority, including a stale capacity display hint.
+        const withdrawn = {...item, capabilities: {...item.capabilities!, editCapacity: false, showCapacityEdit: true}};
         context.queryClient.setQueryData(driversKeys.detail(session.context, listId),
-            {data: {...projection, capabilities: {...list.capabilities, selfAssign: false}}, etag: '"revoked"'});
+            {data: {...projection, items: [withdrawn, projection.items[1]!],
+                capabilities: {...list.capabilities, selfAssign: false}}, etag: '"revoked"'});
         await flushPromises();
-        expect(wrapper.findAllComponents(EntityAssignmentActions).every(action => !action.find('button').exists())).toBe(true);
+        const actions = wrapper.findAllComponents(EntityAssignmentActions);
+        expect(actions.every(action => !action.find('button').exists())).toBe(true);
+        for (const action of actions) action.vm.$emit('toggle');
+        const capacity = wrapper.get(`[data-item-id="${itemId}"]`).findAll('td')[3]!;
+        expect(capacity.attributes('data-edit')).toBeUndefined();
+        await capacity.trigger('dblclick');
+        await flushPromises();
+        expect(capacity.find('input').exists()).toBe(false);
         expect(wrapper.text()).toContain('Passenger');
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
@@ -264,7 +273,7 @@ describe('Drivers production frontend consumers', () => {
         const {wrapper, router} = await mounted(DriversCreatePage, async request => {
             const url = new URL(request.url);
             if (url.pathname.endsWith('/duplicate')) return json({title: 'Copied journeys', description: 'Copied description', eventId: null,
-                defaultPermissions: defaults, selectedEvent: null, formContext: definitions});
+                selectedEvent: null, formContext: definitions});
             if (url.pathname.endsWith('/create-entry')) return json({entry: {kind: 'render'}, context: definitions, selectedEvent: null});
             if (url.pathname.endsWith('/events')) return json({items: [], nextCursor: null, previousCursor: null});
             const form = await request.formData();
@@ -275,23 +284,24 @@ describe('Drivers production frontend consumers', () => {
         expect(wrapper.get<HTMLInputElement>('#create-title').element.value).toBe('Copied journeys');
         expect(wrapper.findAll('tbody tr')).toHaveLength(0);
         const permissions = wrapper.get('[data-creation-permissions]');
-        const toggle = permissions.get('button[aria-controls="create-defaults-panel"]');
+        const toggle = permissions.get('button[aria-controls]');
         expect(toggle.attributes('aria-expanded')).toBe('false');
-        expect(permissions.get('#create-defaults-panel').isVisible()).toBe(false);
+        expect(permissions.get('[role="region"]').isVisible()).toBe(false);
         await toggle.trigger('click');
-        await permissions.get('#create-defaults-audience').setValue('guest');
-        const guestPermission = permissions.get<HTMLInputElement>('#create-defaults-guest-ACCESS_ITEMS');
-        await guestPermission.setValue(true);
+        await permissions.get('[data-creation-permission-audience]').setValue('guest');
+        const guestPermission = permissions.get<HTMLSelectElement>('[data-creation-capability="resource.read"]');
+        await guestPermission.setValue('allow');
         await toggle.trigger('click');
-        expect(permissions.get('#create-defaults-panel').isVisible()).toBe(false);
+        expect(permissions.get('[role="region"]').isVisible()).toBe(false);
         await toggle.trigger('click');
-        expect(permissions.get('#create-defaults-guest-ACCESS_ITEMS').element).toBe(guestPermission.element);
-        expect(permissions.get<HTMLSelectElement>('#create-defaults-audience').element.value).toBe('guest');
+        expect(permissions.get('[data-creation-capability="resource.read"]').element).toBe(guestPermission.element);
+        expect(permissions.get<HTMLSelectElement>('[data-creation-permission-audience]').element.value).toBe('guest');
         await toggle.trigger('click');
         await wrapper.get('form').trigger('submit');
         await flushPromises();
         expect(submitted).toEqual({title: 'Copied journeys', description: 'Copied description', eventId: null,
-            defaultPermissions: {...defaults, guest: 1}});
+            permissions: {groups: [], policies: [{target: {kind: 'audience', audience: 'guest'},
+                cells: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]}});
         expect(router.currentRoute.value.path).toBe(`/drivers/${secondId}`);
     });
 
@@ -461,7 +471,7 @@ describe('Drivers production frontend consumers', () => {
 function creationRead(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path.endsWith('/duplicate')) return Promise.resolve(json({title: path.includes(secondId) ? 'Second copy' : 'First copy',
-        description: null, eventId: null, defaultPermissions: defaults, formContext: definitions}));
+        description: null, eventId: null, formContext: definitions}));
     if (path.endsWith('/create-entry')) return Promise.resolve(json({entry: {kind: 'render'}, context: definitions}));
     if (path.endsWith('/events')) return Promise.resolve(json({items: [], nextCursor: null, previousCursor: null}));
     throw new Error(`Unexpected creation read: ${path}`);

@@ -18,7 +18,7 @@ import type {ActivityMetadataFieldsProps} from '../../../../types/browser/Fronte
 
 import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../../types/browser/FrontendEntityTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../../types/browser/FrontendUiTypes';
-import {fieldAttributes as activityFields} from '../../../../../.generated/api/v1/browser/validateActivityCreateInput.mjs';
+import {fieldAttributes as activityFields} from '../../../../../.generated/api/v1/browser/validateNormalizedActivityCreateInput.mjs';
 import {computed, ref} from 'vue';
 import {useFrontend} from '../../../app/context';
 import {activityKeys} from '../../../app/queries/queryKeys';

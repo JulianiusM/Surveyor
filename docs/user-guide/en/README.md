@@ -4,9 +4,9 @@ documentation-metadata
 audience: end users
 owner: product documentation maintainers
 status: current
-last-verified: 2026-10-20
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Migrated controls and exact localized labels source-reconciled with current component/catalog owners; settings save/discard, refresh and notice wording corrected where applicable. Declared anchors and image bytes retained; no new browser execution claimed.
+verification-scope: current Access navigation and sharing guidance, with existing guide links and visuals retained
 source-anchors: docs/user-guide/en/; docs/user-guide/en/assets/; docs/features/help/HELP_VISUALS.md; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; tests/e2e/help-experience.spec.ts; .github/workflows/release.yml; src/frontend/components/shell/AppHeader.vue; src/frontend/features/help/; src/common/locales/; src/frontend/
 next-review: help-source-or-visible-UI-change
 -->
@@ -65,11 +65,11 @@ See [Understand accounts and profiles](GETTING_STARTED.md#understand-accounts-an
 
 Several Surveyor features use audience and individual permissions to control viewing, editing, assignments, and administration. Surveys deliberately use their own participation model rather than the general permission system.
 
-The [Permissions and Sharing](PERMISSIONS.md) guide starts with common recipes, then explains cumulative grants, overlapping audiences, administrator delegation, every permission label, and the survey exception. Feature guides explain actions specific to each type of item.
+The [Permissions and Sharing](PERMISSIONS.md) guide explains how to use **Access** to set permissions for an audience, group, or person, check effective access, and review a change before saving. Feature guides explain actions specific to each type of item.
 
 Participant actions such as **Join**, **Take**, **Remove**, and **Submit** remain in the relevant feature view.
-Open **Entity settings** for the properties and actions your active profile may change, including **Group Permissions**,
-**Duplicate**, archival, and owner-only **Delete permanently** when available. The dialog omits controls you cannot use.
+Open **Entity settings** for the properties and actions your active profile may change, including **Access**,
+**Duplicate**, archival, and owner-only **Delete permanently** when available. Some disabled actions explain what you need to use them.
 
 ## Common controls
 
@@ -86,11 +86,11 @@ Open **Entity settings** for the properties and actions your active profile may 
 ## Guide index
 
 1. **[Getting Started](GETTING_STARTED.md)** — Accounts, activation, login, guest recovery, profiles, migration, and deletion.
-2. **[Your overview](DASHBOARD.md)** — Profile-scoped participation, administration, search, filters, and owner actions.
+2. **[Your overview](DASHBOARD.md)** — Profile-scoped participation, administration, search, filters, and access management.
 3. **[Permissions](PERMISSIONS.md)** — Access and sharing for features that use the permission system.
 4. **[Surveys](SURVEYS.md)** — Recurring monthly weekday-and-week-of-month choices as the primary use case, plus one-month planning, link sharing, guest participation, named results, and owner lifecycle controls.
 5. **[Events](EVENTS.md)** — Event registration, deadlines, dietary data, administration, linked resources, export, and privacy.
 6. **[Invoice Pools and Payments](INVOICE_POOLS.md)** — Event costs, invoice proof, review, shares, settlement, and retention.
 7. **[Packing Lists](PACKING_LISTS.md)** — Shared assignments, Everyone/All requirements, event linkage, permissions, and a browser-local Packed checklist.
-8. **[Activity Plans](ACTIVITY_PLANS.md)** — Participation, slot and role management, event registration requirements, coverage, assignment recommendations, warnings, and schedule export.
+8. **[Activity Plans](ACTIVITY_PLANS.md)** — Participation, slot and role management, access for event-linked plans, coverage, assignment recommendations, warnings, and schedule export.
 9. **[Drivers Lists](DRIVERS_LISTS.md)** — Driver and passenger workflows, capacity, counters, event linkage, permissions, privacy, images, duplication, and deletion.

@@ -4,9 +4,9 @@ documentation-metadata
 audience: Veranstaltungsteilnehmer; Veranstaltungsorganisatoren
 owner: event invoice-pool maintainers
 status: current
-last-verified: 2026-10-24
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: October24 native-parity restorations for organizer entry, invoice disclosure, inline review fields, final action labels and expense submission; further review restores application confirmation dialogs for participant submission access and saved adjustment removal. Earlier independent-save, calculation, settlement and saved-read recovery guidance retained.
+verification-scope: current Event permission for participant and organizer Finance entry; invoice, calculation, settlement and saved-read guidance retained
 current-task-sources: src/frontend/features/finance/pools/FinancePoolActions.vue; src/frontend/components/navigation/AppDialog.vue; src/types/browser/FrontendFinanceReviewTypes.d.ts; src/frontend/features/finance/FinanceSection.vue; src/frontend/features/finance/settlement/FinanceCalculationReview.vue; src/frontend/features/finance/settlement/FinancePoolOutputs.vue; src/frontend/features/finance/settlement/FinanceSettlement.vue; src/frontend/features/finance/settlement/FinanceShares.vue; src/frontend/features/finance/pools/FinancePoolEditor.vue; src/frontend/features/finance/pools/FinanceAssignments.vue; src/frontend/features/finance/pools/FinanceAdjustments.vue; src/frontend/features/finance/pools/FinanceTakeovers.vue; src/frontend/features/finance/invoices/FinanceOrganizerInvoice.vue; src/frontend/features/finance/invoices/FinanceInvoiceReview.vue; src/frontend/features/finance/invoices/FinanceInvoiceRow.vue; src/frontend/features/finance/invoices/invoiceReview.ts; src/common/locales/de.json
 source-anchors: docs/user-guide/en/INVOICE_POOLS.md; src/frontend/features/finance/; src/common/locales/; src/frontend/; src/backend/controller/helpController.ts
 heading-anchors: 1:invoice-pools-and-payments; 2:choose-your-task; 3:participant; 3:organizer; 2:first-understand-the-two-kinds-of-status; 3:pool-status; 3:invoice-status; 2:who-can-use-invoice-pool-controls; 3:participants; 3:organizers; 2:participant-tasks; 3:submit-an-invoice; 4:no-open-pool-is-available; 3:check-your-invoice-history; 4:what-to-do-for-each-status; 3:retract-an-invoice-awaiting-review; 3:choose-whose-share-you-will-cover; 3:understand-your-final-share; 2:organizer-tasks; 3:create-an-invoice-pool; 4:creation-fields; 4:distribution-modes; 3:stop-or-resume-participant-submissions; 3:understand-the-pool-totals; 3:choose-participants-and-exemptions; 3:manage-takeovers-for-the-group; 3:add-a-surcharge; 3:add-an-organizer-expense; 3:review-submitted-invoices; 4:accept-without-correction; 4:accept-with-a-correction; 4:reject; 4:close-an-accepted-invoice; 4:correct-or-reject-an-accepted-or-closed-invoice; 4:notifications-and-late-review; 3:preview-a-calculation; 4:reconcile-costs-and-reimbursements; 3:close-the-pool-and-calculate-shares; 3:recalculate-a-closed-pool; 3:roll-back-pool-changes; 3:send-settlement-emails; 3:record-whether-a-share-is-settled; 3:export-saved-shares-as-a-pdf; 2:privacy-proof-access-storage-and-retention; 2:troubleshooting; 3:i-cannot-see-invoice-pools-and-payments; 3:i-can-see-invoice-history-but-cannot-submit; 3:my-invoice-is-not-included-in-the-total; 3:my-accepted-amount-or-description-changed; 3:i-cannot-select-somebody-in-manage-takeovers; 3:a-share-is-different-from-the-simple-equal-split; 3:the-pool-changed-but-the-shares-did-not; 3:a-recalculated-share-requires-payment-although-i-already-paid; 3:an-expected-email-did-not-arrive; 3:a-proof-is-unavailable
@@ -79,7 +79,7 @@ Der Abschluss einer akzeptierten Rechnung vermerkt das Ende ihrer gewöhnlichen 
 
 Sie können Rechnungen einreichen oder Ihre Übernahmen ändern, wenn alle folgenden Voraussetzungen erfüllt sind:
 
-1. Das aktive Profil ist zur Veranstaltung angemeldet.
+1. Das aktive Profil kann die Veranstaltung öffnen und ist dazu angemeldet.
 2. Der Organisator hat Ihre Anmeldung dem Pool zugeordnet, oder der Pool gilt für alle Teilnehmer.
 3. Der Pool ist für Einreichungen beziehungsweise Übernahmeänderungen offen.
 
@@ -87,14 +87,9 @@ Ein Teilnehmer darf nur eigene Rechnungen einreichen, nur eigene ungeprüfte Rec
 
 ### Organisatoren
 
-Der Veranstaltungseigentümer erhält alle Veranstaltungsberechtigungen. Ein anderer Organisator benötigt:
+Der Veranstaltungseigentümer kann **Rechnungspools** nutzen. Andere Organisatoren brauchen Lesezugriff auf die Veranstaltung und die Berechtigung **Veranstaltung konfigurieren**. Suchen Sie den Bereich in der **Veranstaltungsverwaltung**, falls diese verfügbar ist. Andernfalls erscheint er bei passenden Berechtigungen auf der Veranstaltungsseite.
 
-- **Zugriff auf Verwaltung**, um die **Veranstaltungsverwaltung** zu öffnen.
-- **Zuweisungen verwalten**, um **Rechnungspools** einschließlich aller Rechnungen, Belege, Zuordnungen, Übernahmen, Zuschläge, Anteile und Zahlungsfunktionen zu sehen und zu bedienen.
-
-Ein Organisator mit diesen Rechten kann gemeinsame Poolausgaben hinzufügen, ohne als Veranstaltungsteilnehmer angemeldet zu sein.
-
-Geben Sie **Zuweisungen verwalten** nur vertrauenswürdigen Organisatoren. Rechnungsbeschreibungen und Belege können Namen, Adressen, Kontodaten, Kaufangaben und andere sensible Informationen enthalten. Lesen Sie vor der Delegation [Berechtigungen und Freigaben](PERMISSIONS.md#delegate-a-limited-organizer).
+Ein Organisator mit aktivem Profil kann gemeinsame Poolausgaben auch ohne Teilnehmeranmeldung hinzufügen. Gewähren Sie **Veranstaltung konfigurieren** nur vertrauenswürdigen Organisatoren. Rechnungsbeschreibungen und Belege können Namen, Adressen, Kontodaten, Kaufangaben und andere sensible Informationen enthalten. Lesen Sie vor der Delegation [Berechtigungen und Freigaben](PERMISSIONS.md#delegate-a-limited-organizer).
 
 ## Aufgaben für Teilnehmer
 
@@ -232,14 +227,14 @@ Berechnungs-E-Mails und PDFs zeigen auf Englisch dieselben Angaben, denselben vo
 
 ## Aufgaben für Organisatoren
 
-Unter **Rechnungspools** in der Veranstaltungsverwaltung können Sie Pools erstellen, ihre Eingaben ändern, Ausgaben erfassen und Rechnungen prüfen. Jeder Bearbeitungsdialog hat eine eigene Speicheraktion. Speichern aktualisiert die gespeicherten Angaben, ohne die Seite neu zu laden; warten Sie vor dem Verlassen auf die Bestätigung. **Schließen** fragt vor dem Verwerfen ungespeicherter Änderungen nach. **Änderungen verwerfen** stellt die gespeicherten Werte dieses Formulars wieder her.
+Im Organisatorbereich **Rechnungspools** können Sie Pools erstellen, ihre Eingaben ändern, Ausgaben erfassen und Rechnungen prüfen. Jeder Bearbeitungsdialog hat eine eigene Speicheraktion. Beim Speichern werden die Angaben auf derselben Seite aktualisiert. Warten Sie vor dem Verlassen auf die Bestätigung. **Schließen** fragt vor dem Verwerfen ungespeicherter Änderungen nach. **Änderungen verwerfen** stellt die gespeicherten Werte dieses Formulars wieder her.
 
 Berechnungsvorschau, Schließen und Neuberechnen eines Pools, Wiederherstellen gespeicherter Pooleinstellungen, Abrechnungs-E-Mails sowie das Erfassen von Zahlungen und Erstattungen sind im selben Pool verfügbar. Speichern Sie vor einer Berechnung jeden noch offenen Bearbeitungsdialog. Die Oberfläche verwendet Ihre gewählte Sprache; E-Mails und PDF-Inhalte bleiben englisch.
 
 ### Einen Rechnungspool erstellen
 
 1. Öffnen Sie die Veranstaltung.
-2. Wählen Sie **Veranstaltungsverwaltung**.
+2. Öffnen Sie die **Veranstaltungsverwaltung**, falls sie angeboten wird. Bleiben Sie andernfalls auf der Veranstaltungsseite.
 3. Gehen Sie zu **Rechnungspools**.
 4. Wählen Sie **Pool erstellen**.
 5. Füllen Sie **Neuen Pool erstellen** aus.
@@ -623,7 +618,7 @@ Der Export erfordert Zugriff auf die Rechnungspoolverwaltung. Behandeln Sie die 
 Rechnungsdaten sind sensibel. Ein Beleg kann Privatadressen, Bank- oder Kartenangaben, Steuerkennzeichen, einzelne Einkäufe oder Namen Dritter enthalten.
 
 - Teilnehmer sehen ihre eigene Rechnungshistorie und eigene Belege.
-- Organisatoren mit **Zuweisungen verwalten** sehen alle Rechnungen und Belege der Veranstaltungspools.
+- Organisatoren mit Zugriff auf **Rechnungspools** sehen die Rechnungen und Belege der Veranstaltungspools.
 - Nicht zugeordnete Organisatorausgaben und optionale Belege erscheinen in der Organisatorübersicht ohne Teilnehmerhistorieneintrag. Wählt ein Organisator **Bezahlt von (optional)**, erscheinen Rechnung und optionaler Beleg nach den bestehenden Zugriffsregeln auch in der Historie dieses Teilnehmers. Der gespeicherte Organisatorname bleibt auf der Rechnung erhalten, wenn der Organisator sein Profil später deaktiviert.
 - Andere Teilnehmer sehen weder Betrag, Beschreibung, Beleg, Korrektur noch Ablehnungsgrund fremder Rechnungen.
 - Teilnehmer eines offenen Pools sehen die zur Übernahmeverwaltung benötigten Namen, aber keine fremde Rechnungsübersicht.

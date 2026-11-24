@@ -127,15 +127,19 @@ export class PermissionAccessDrafts {
         }
     }
 
-    /** An absent personal baseline remains absent until deliberate Add is committed; selection itself never creates it. */
+    /** Requalify a selected personal draft from its actual baseline; an absent policy still needs a reviewed Add. */
     selectPersonal(baseline: NormalizedPermissionPolicyBaselineContract, name: string): string {
         if (baseline.target.kind !== 'personal') throw new Error('A personal selection is required');
         const key = permissionAccessTargetKey(baseline.target);
         const entry = {baseline, name, memberCount: null};
         const current = this.rows[key];
-        if (current) current.draft.receiveIndependent(metadata(this.snapshot, entry), baseline.editToken);
-        else this.rows[key] = {entry, present: true, draft: new MetadataDraft(metadata(this.snapshot, entry), baseline.editToken)};
+        if (current) {
+            current.draft.receiveIndependent(metadata(this.snapshot, entry), baseline.editToken);
+            current.entry = entry;
+            current.present = true;
+        } else this.rows[key] = {entry, present: true, draft: new MetadataDraft(metadata(this.snapshot, entry), baseline.editToken)};
         if (!baseline.exists) this.entries[key] = 'add';
+        else if (this.entries[key] === 'add') delete this.entries[key];
         return key;
     }
 

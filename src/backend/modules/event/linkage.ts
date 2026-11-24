@@ -501,7 +501,7 @@ export async function canAccessEntityView(type: EntityType, entity: Pick<EntityB
     return await getEntityViewAdmission(type, entity, session) === 'render';
 }
 
-const permissionConnectionUses: readonly PermissionPair[] = [
+export const permissionConnectionUses: readonly PermissionPair[] = [
     {capability: 'connections.read', responsibility: 'use'},
     {capability: 'connections.manage', responsibility: 'use'},
 ];

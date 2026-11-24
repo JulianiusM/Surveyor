@@ -5,18 +5,19 @@
  * retain their localized document boundary rather than creating another admission implementation.
  */
 
-import {
-    searchEntityEvents, readEventLinkSelection, getEntityViewAdmission,
-} from '../modules/event/linkage';
+import {getEntityViewAdmission} from '../modules/event/linkage';
+import {readPermissionEventPickerOptions} from '../modules/event/reading/discovery';
+import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
+import {createPreparedPacking, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 
 import * as controller from '../controller/packingController';
 
 import * as service from '../modules/database/services/PackingService';
 import type {PackingList} from '../modules/database/entities/packing/PackingList';
 import {ApiProblem} from '../modules/api/errors';
-import {ExpectedError} from '../modules/lib/errors';
+import {APIError, ExpectedError} from '../modules/lib/errors';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
-import {readPermissionListView} from '../modules/lists/reading';
+import {readPermissionListActionView} from '../modules/lists/reading';
 
 /** One configuration binds Packing's existing controller/DBAL hooks to both HTTP surfaces. */
 export const packingFlow = createGuestFlow<'packing', PackingList>({
@@ -36,15 +37,14 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
     profiles: {detail: true, duplicate: false, header: true},
 
     /** Bind the shared list projection to the requested Packing resource. */
-    ordinaryDetail(id, reader) { return readPermissionListView('packing', id, reader); },
-    formContext: controller.packingFormContext,
-    readCreateContext: controller.readPackingCreateContext,
+    ordinaryDetail(id, reader) { return readPermissionListActionView('packing', id, reader); },
+    readCreateContext: actor => readPreparedCreationContext('packing', actor),
+    readPreparedCreateEntry: (admission, returnTo, eventId) => readPreparedCreationEntry('packing', admission, returnTo, eventId),
     requireCreation: controller.requirePackingCreation,
-    selectEvent: readEventLinkSelection,
-    searchEvents: searchEntityEvents,
-    create: controller.createPackingList,
-    creation: {imageOwnership: 'success', receipt: 'after-success', location: true},
-    duplicate: controller.readPackingDuplicate,
+    searchEvents: (query, _actor, admission) => readPermissionEventPickerOptions(query, admission),
+    create: (input, file, _actor, {prepare}, admission) => createPreparedPacking(input, file, admission, prepare),
+    creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: true},
+    duplicate: (id, actor, eventId, admission) => readPreparedDuplicate('packing', id, ordinaryPermissionSession(actor, admission), eventId),
     detail: controller.readPackingList,
     header: controller.readPackingHeaderPath,
 
@@ -82,6 +82,9 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
             // known localized HTML boundary rather than the generic API boundary.
             if (error instanceof ApiProblem && ['NOT_FOUND', 'FORBIDDEN'].includes(error.code)) {
                 return new ExpectedError(error.code === 'FORBIDDEN' ? 'Not allowed' : error.code, 'error', error.status);
+            }
+            if (error instanceof APIError && (error.status === 403 || error.status === 404)) {
+                return new ExpectedError(error.status === 403 ? 'Not allowed' : 'NOT_FOUND', 'error', error.status);
             }
             return error;
         },

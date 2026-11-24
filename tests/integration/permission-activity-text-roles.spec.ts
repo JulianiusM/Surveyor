@@ -81,9 +81,11 @@ describe('prepared normalized Activity text and plan roles', () => {
         await expect(createPermissionActivityTextField(resource.resourceId, {title: 'Unread creation', text: ''}, evidence))
             .rejects.toMatchObject({code: 'FORBIDDEN', status: 403});
         await grant(resource, editor, [textRead]);
-        expect(contractValidator('ActivityTextFieldPatch')({title: 'Rename only'})).toBe(false);
-        expect(contractValidator('NormalizedActivityTextPatch')({title: 'Rename only'})).toBe(true);
-        expect(contractValidator('NormalizedActivityTextPatch')({})).toBe(false);
+        for (const schema of ['ActivityTextFieldPatch', 'NormalizedActivityTextPatch'] as const) {
+            const validate = contractValidator(schema);
+            expect(validate({title: 'Rename only'}), schema).toBe(true);
+            expect(validate({}), schema).toBe(false);
+        }
         let baseline = await readPermissionActivityTextBaseline(resource.resourceId, field.id, evidence);
         expect(baseline.values).toEqual({title: 'Stored title'});
         expect(baseline.editableFields).toEqual(['title']);

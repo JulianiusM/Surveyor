@@ -15,6 +15,7 @@ import type {
     ListMutationOutcome,
     ListItemSet,
     ListItemCommandOperations,
+    PreparedListDeletion,
 } from '../../../types/server/ListTypes';
 import {sameUuid, resolveCompleteUuidOrder} from '../../../common/lib/uuid';
 import {requireComparisonToken, requireFieldComparison} from '../../modules/api/transport';
@@ -23,12 +24,32 @@ import {ApiProblem} from '../../modules/api/errors';
 import type {EntityManager} from 'typeorm';
 import type {PermView, SessionLike} from '../../../types/server/PermissionTypes';
 import type {PermissionListMetadataBaseline} from '../../../types/server/ListTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
 import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
 import type {BasicEntityPropertyPatch} from '../../../types/server/EntityTypes';
 import {listItemPermissions} from './authority';
 import {normalizeListMetadataPatch} from '../entity/properties';
 import {contractValidator} from '../../modules/api/contracts';
 import {savePermissionListMetadata} from '../../modules/lists/metadata';
+import {requireLockedArchiveRoot} from '../../modules/entityArchival';
+import {removeImage} from '../../modules/lib/files/fileCommons';
+import {withPermissionOperationAuthority} from '../../modules/permissions/management/administration';
+
+/** Delete the actual owned list through its feature writer, then release the returned private image after commit. */
+export async function deletePreparedList(type: ListType, id: string, admission: ApiSessionAdmissionEvidence,
+    remove: PreparedListDeletion): Promise<void> {
+    const header = await withPermissionOperationAuthority({resourceType: type, resourceId: id}, admission, [],
+        async function deleteHeldList(manager, context) {
+            const root = requireLockedArchiveRoot(context.write);
+            if (!sameUuid(root.ownerId, context.recipient.profileId)) throw new ApiProblem('FORBIDDEN');
+
+            // The native writer and its permission cleanup share this manager and the existing ownership boundary.
+            return remove(root, context.session, manager);
+        });
+
+    // Never retire the former image before its owning list deletion has committed.
+    if (header) removeImage(header);
+}
 
 /**
  * Prepare the existing metadata transport normalization before staged normalized field admission.

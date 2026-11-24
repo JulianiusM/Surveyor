@@ -8,6 +8,7 @@ import type {PermissionLinksEditorProps} from '../../../types/browser/FrontendPe
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {onBeforeUnmount, useId} from 'vue';
 import CommandFeedback from '../feedback/CommandFeedback.vue';
+import PermissionCapabilityText from '../permissions/PermissionCapabilityText.vue';
 import {InvalidInputError} from '../../app/transport/errors';
 import {validateNormalizedPermissionLinkBudget} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionLinkBudget.mjs';
 
@@ -43,11 +44,6 @@ function finiteInput(event: Event, values: typeof links.creation.values): void {
     input.setCustomValidity(input.value && !validateNormalizedPermissionLinkBudget(Number(input.value)) ? props.labels.invalidBudget : '');
 }
 
-/** Current catalogue labels explain fixed choices; retained historical identities are never rewritten as another choice. */
-function pairLabel(capability: string, responsibility: string): string {
-    return links.pairs.value.find(pair => pair.capability === capability && pair.responsibility === responsibility)?.label ?? capability;
-}
-
 /** Use the host's current responsibility wording without replacing a retained historical identity. */
 function responsibilityLabel(value: string): string {
     return props.labels.responsibilities[value as keyof typeof props.labels.responsibilities] ?? value;
@@ -74,12 +70,14 @@ async function discontinue(linkId: string): Promise<void> {
         <p>{{ labels.manageable(links.page.value.manageableCount) }}</p>
         <p v-if="links.page.value.insufficientAccessCount">{{ labels.insufficient(links.page.value.insufficientAccessCount) }}</p>
 
-        <form data-link-create @submit.prevent="create">
+        <form v-if="links.mayCreate.value || links.creation.dirty || links.selection.dirty" data-link-create @submit.prevent="create">
             <fieldset :disabled="!!links.blocked.value">
                 <legend>{{ labels.create }}</legend>
-                <label v-for="pair in links.pairs.value" :key="permissionPairKey(pair.capability, pair.responsibility)" class="d-block">
+                <label v-for="pair in links.presentedChoices.value" :key="permissionPairKey(pair.capability, pair.responsibility)" class="d-block">
                     <input v-model="links.selection.values[permissionPairKey(pair.capability, pair.responsibility)]" type="checkbox"
-                        :disabled="!pair.editable && !links.selection.values[permissionPairKey(pair.capability, pair.responsibility)]" /> {{ pair.label }} / {{ responsibilityLabel(pair.responsibility) }}
+                        :disabled="!pair.editable && !links.selection.values[permissionPairKey(pair.capability, pair.responsibility)]" />
+                    <PermissionCapabilityText :capability="pair.capability" :resource-type="links.resource.resourceType"
+                        :responsibility-label="responsibilityLabel(pair.responsibility)" />
                 </label>
                 <label class="d-block"><input v-model="links.creation.values.unlimited" type="checkbox"
                     @change="links.budgetMode(links.creation.values)" /> {{ labels.unlimited }}</label>
@@ -90,12 +88,18 @@ async function discontinue(linkId: string): Promise<void> {
                 <label :for="id + '-create-expiry'">{{ labels.expiry }}</label>
                 <input :id="id + '-create-expiry'" v-model="links.creation.values.expiresAt" name="expiresAt" type="datetime-local" step="0.001" />
                 <p>{{ labels.expiryHint }}</p>
-                <button type="submit">{{ labels.create }}</button>
+                <button v-if="links.mayCreate.value" type="submit">{{ labels.create }}</button>
+                <button v-else type="button" @click="links.discardCreation">{{ labels.discard }}</button>
             </fieldset>
         </form>
 
         <article v-for="(row, linkId) in links.rows" :key="linkId" :data-link-row="linkId">
-            <ul><li v-for="pair in row.view.pairs" :key="permissionPairKey(pair.capability, pair.responsibility)">{{ pairLabel(pair.capability, pair.responsibility) }} / {{ responsibilityLabel(pair.responsibility) }}</li></ul>
+            <ul>
+                <li v-for="pair in row.view.pairs" :key="permissionPairKey(pair.capability, pair.responsibility)">
+                    <PermissionCapabilityText :capability="pair.capability" :resource-type="links.resource.resourceType"
+                        :responsibility-label="responsibilityLabel(pair.responsibility)" />
+                </li>
+            </ul>
             <p v-if="row.view.revoked">{{ labels.revoked }}</p>
             <template v-if="!row.present">
                 <p>{{ labels.unavailable }}</p>
@@ -120,7 +124,8 @@ async function discontinue(linkId: string): Promise<void> {
                     <button v-if="row.draft.remote" type="button" @click="row.draft.review()">{{ labels.review }}</button>
                     <button type="submit" :disabled="!row.draft.dirty || row.draft.overlappingChanges">{{ labels.save }}</button>
                     <button type="button" @click="links.copy(String(linkId))">{{ labels.copy }}</button>
-                    <button type="button" :disabled="row.view.revoked" @click="discontinue(String(linkId))">{{ labels.discontinue }}</button>
+                    <button v-if="links.fullEditor || !row.view.revoked" type="button" :disabled="row.view.revoked"
+                        @click="discontinue(String(linkId))">{{ labels.discontinue }}</button>
                 </fieldset>
             </form>
         </article>

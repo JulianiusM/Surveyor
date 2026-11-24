@@ -6,14 +6,19 @@
  */
 
 import type {
-    EntityAdministratorBaselineContract,
     EntityAdministratorProfileOptionsContract,
     EntityDescriptionBaselineContract,
     EntityHeaderBaselineContract,
-    EntityPermissionDefaultsBaselineContract,
     IdentityResultContract,
     ListOrderBaselineContract,
     ListSettingsContract,
+    NormalizedPermissionAccessSaveContract,
+    NormalizedPermissionAssociationBaselineContract,
+    NormalizedPermissionAssociationChangeContract,
+    NormalizedPermissionChangeReviewContract,
+    NormalizedPermissionReviewAcknowledgementContract,
+    NormalizedPermissionPolicyBaselineContract,
+    NormalizedPermissionPolicyEntryContract,
     PackingItemEditBaselineContract,
     PackingListViewContract,
     SessionViewContract,
@@ -26,8 +31,8 @@ import type {ListViewWithActions, ListItemViewWithActions} from '../../src/types
 import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {expect, test, type APIRequestContext, type APIResponse} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {addEntityAdministratorForE2E, entitySettingsHeadersForE2E, updateEntityAdministratorForE2E, updateEntityDefaultKeysForE2E, updateEntityDefaultsForE2E, updateEntityEventForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
+import {createE2EEvent, createE2ELogin, createE2EPackingList, initialAudienceAllows} from '../factories/e2eCoreFactory';
+import {readResourceAccessForE2E, saveResourceAssociationForE2E, saveResourcePoliciesForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
 import {commandHeadersForE2E} from '../keywords/transport/http';
 import {createProfileForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E} from '../keywords/identity/commands';
 import {createResourceViaForm} from '../keywords/resources/creation';
@@ -78,7 +83,7 @@ function readAdmissionMessages(documents: readonly string[]): (string | null)[] 
 /** Submit the same public view/assignment checkbox as the normal creation form. */
 async function createApiPackingList(request: APIRequestContext) {
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'self.contribute', 'participants.read')]};
     return createResourceViaForm(request, input);
 }
 
@@ -110,7 +115,7 @@ async function expectDuplicateEntry(request: APIRequestContext, id: string, titl
 test('preserves canonical packing HTML 404s, standalone guest entry and public duplicate GET admission', async ({page, browser, baseURL}) => {
     await loginForE2E(page.request, createE2ELogin());
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'DATA_DUPLICATE'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('everyone', 'resource.read', 'resource.duplicate')]};
     const list = await createResourceViaForm(page.request, input);
     const anonymousContext = await browser.newContext({baseURL});
     try {
@@ -144,16 +149,15 @@ test('preserves canonical packing HTML 404s, standalone guest entry and public d
         const nativeDetail = await request.get(list.path, {maxRedirects: 0});
         const detail = await request.get(`/packing/${list.id}?locale=de`, {maxRedirects: 0});
         expect(detail.status()).toBe(nativeDetail.status());
-        expect(detail.headers().location).toBe(`/packing/${list.id}/guest?locale=de`);
-        const guestPage = await request.get(detail.headers().location!);
+        expect(detail.status()).toBe(200);
+        const guestPage = await request.get(`/packing/${list.id}/guest?locale=de`);
         const guestHtml = await guestPage.text();
         expect(guestHtml).toContain(list.title);
         expect(guestHtml).not.toContain('Two person tent');
         expect(guestHtml).toContain('data-frontend-initial-loading');
         expect(guestHtml).not.toContain('id="guest-name"');
 
-        // DATA_DUPLICATE is a separate GET grant: public readers need neither a
-        // profile nor detail admission, while creation remains account-only.
+        // Explicit Everyone Read plus Duplicate admits the copy. Creation still needs an account.
         const nativeDuplicate = await request.get(`${list.path}/duplicate`);
         const duplicate = await request.get(`/packing/${list.id}/duplicate?locale=de`);
         expect(duplicate.status()).toBe(nativeDuplicate.status());
@@ -167,7 +171,7 @@ test('preserves canonical packing HTML 404s, standalone guest entry and public d
         const anonymous = await bootstrap(request);
         expect((await request.get(`/api/v1/packing-lists/${list.id}/duplicate`, {headers: headersFor(anonymous)})).status()).toBe(200);
         const detailEntry = await request.get(`/api/v1/packing-lists/${list.id}/entry?view=detail`, {headers: headersFor(anonymous)});
-        expect(await detailEntry.json()).toEqual({entry: {kind: 'redirect', url: `/packing/${list.id}/guest`, notice: null}, guest: null});
+        expect(await detailEntry.json()).toEqual({entry: {kind: 'render'}, guest: null});
         const guestEntry = await request.get(`/api/v1/packing-lists/${list.id}/entry?view=guest`, {headers: headersFor(anonymous)});
         expect(await guestEntry.json()).toEqual({entry: {kind: 'render'}, guest: {id: list.id, title: list.title}});
         const duplicateReturn = `/packing/${list.id}/duplicate?locale=de`;
@@ -191,7 +195,7 @@ test('creation and duplicate entries drop missing or forbidden initial events be
     await loginForE2E(page.request, createE2ELogin());
     const event = await createResourceViaForm(page.request, createE2EEvent());
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'DATA_DUPLICATE'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('everyone', 'resource.read', 'resource.duplicate')]};
     const list = await createResourceViaForm(page.request, input);
 
     /** Both document adapters and the authored API read must seed the same admitted
@@ -288,21 +292,21 @@ test('uses one duplicate admission for serialized account login, profile switch,
         const personal = new URL(guestIdentity.personalLink!, baseURL);
         expect((await guestReturn.request.get(personal.pathname + personal.search, {maxRedirects: 0})).status()).toBe(302);
 
-        for (const audience of ['authenticated', 'guest', 'public', 'none'] as const) {
-            const defaults: Record<string, string[]> = {public: [], guest: [], authenticated: [], participant: []};
-            if (audience !== 'none') defaults[audience] = ['DATA_DUPLICATE'];
-            await updateEntityDefaultKeysForE2E(request, 'packing-lists', list.id, defaults);
+        const audiences = ['fullAccount', 'profile', 'guest', 'everyone'] as const;
+        for (const selected of [...audiences, 'none'] as const) {
+            await saveResourcePoliciesForE2E(request, {resourceType: 'packing', resourceId: list.id}, audiences.map(audience => ({
+                target: {kind: 'audience', audience},
+                changes: (['resource.read', 'resource.duplicate'] as const).map(capability => ({capability,
+                    responsibility: 'use', value: selected === audience ? 'allow' : 'inherit'})),
+            })));
 
-            // Each genuinely stored context keeps one allowed and one denied
-            // witness. Intermediate audience rules need one actual binding each.
-            if (audience === 'authenticated' || audience === 'none')
-                await expectDuplicateEntry(accountLogin.request, list.id, input.form.title, audience !== 'none');
-            if (audience === 'guest' || audience === 'none')
-                await expectDuplicateEntry(accountSwitch.request, list.id, input.form.title, audience !== 'none');
-            if (audience !== 'public')
-                await expectDuplicateEntry(guestReturn.request, list.id, input.form.title, audience === 'guest');
-            if (audience !== 'guest')
-                await expectDuplicateEntry(anonymous.request, list.id, input.form.title, audience === 'public');
+            // All four real Session shapes exercise the same Read plus independent Duplicate gate.
+            const fullAccount = selected === 'fullAccount' || selected === 'profile' || selected === 'everyone';
+            await expectDuplicateEntry(accountLogin.request, list.id, input.form.title, fullAccount);
+            await expectDuplicateEntry(accountSwitch.request, list.id, input.form.title, fullAccount);
+            await expectDuplicateEntry(guestReturn.request, list.id, input.form.title,
+                selected === 'guest' || selected === 'profile' || selected === 'everyone');
+            await expectDuplicateEntry(anonymous.request, list.id, input.form.title, selected === 'everyone');
         }
     } finally {
         await accountLogin.close();
@@ -312,48 +316,82 @@ test('uses one duplicate admission for serialized account login, profile switch,
     }
 });
 
-test('preserves attached packing HTML membership and explicit view alternatives independently of duplicate grants', async ({page, browser, baseURL}) => {
+test('checks attached Packing Read, Duplicate and account-only creation independently', async ({page, browser, baseURL}) => {
     await loginForE2E(page.request, createE2ELogin());
     const list = await createApiPackingList(page.request);
-    const event = await createResourceViaForm(page.request, createE2EEvent());
+    const eventInput = createE2EEvent();
+    eventInput.permissions = {groups: [], policies: [
+        {target: {kind: 'audience', audience: 'profile'}, cells: [
+            {capability: 'resource.read', responsibility: 'use', value: 'inherit'},
+        ]},
+    ]};
+    const event = await createResourceViaForm(page.request, eventInput);
     const guestContext = await browser.newContext({baseURL});
     try {
         await registerGuestForE2E(guestContext.request, 'packing-lists', list.id, {username: `HTML guest ${randomUUID().slice(0, 8)}`, email: null});
         const guest = await bootstrap(guestContext.request);
-        await updateEntityEventForE2E(page.request, 'packing-lists', list.id, {eventId: event.id, expectedEventId: null});
-        await updateEntityDefaultKeysForE2E(page.request, 'packing-lists', list.id, {public: [], guest: [], authenticated: [], participant: []});
+        const resource = {resourceType: 'packing', resourceId: list.id} as const;
+        expect(await saveResourceAssociationForE2E(page.request, resource, {eventId: event.id, expectedEventId: null}))
+            .toEqual({changed: true, eventId: event.id});
+        await saveResourcePoliciesForE2E(page.request, resource, [{target: {kind: 'audience', audience: 'profile'},
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'inherit'}]}]);
         const frontendDenied = await guestContext.request.get(`/packing/${list.id}?locale=de`, {maxRedirects: 0});
         const englishDenied = await guestContext.request.get(`/packing/${list.id}?locale=en`, {maxRedirects: 0});
-        expect(frontendDenied.status()).toBe(400);
-        expect(englishDenied.status()).toBe(400);
+        expect(frontendDenied.status()).toBe(403);
+        expect(englishDenied.status()).toBe(403);
         const messages = await page.evaluate(readAdmissionMessages, [await englishDenied.text()]);
-        expect(messages).toEqual(['You must be registered for the event to access this resource']);
+        expect(messages).toEqual(['You do not have permission for this action.']);
         const deniedHtml = await frontendDenied.text();
-        expect(deniedHtml).toContain('Du musst für die Veranstaltung angemeldet sein');
+        expect(deniedHtml).toContain('Du hast keine Berechtigung für diese Aktion.');
         expect(deniedHtml).not.toContain(list.title);
         expect(deniedHtml).not.toContain('Two person tent');
         const entryPath = `/api/v1/packing-lists/${list.id}/entry?view=detail`;
         expect(await (await guestContext.request.get(entryPath, {headers: headersFor(guest)})).json())
-            .toEqual({entry: {kind: 'denied', status: 400, messageKey: 'packing.eventRegistrationRequired'}, guest: null});
+            .toEqual({entry: {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'}, guest: null});
 
-        // The event owner counts as an event participant under the native admission owner.
+        // This owner keeps independent Read. A guest's explicitly allowed Read still grants no Duplicate Use.
         expect((await page.request.get(`/packing/${list.id}`)).status()).toBe(200);
-        await addEntityAdministratorForE2E(page.request, 'packing-lists', list.id, guest.activeProfile!.id, PERM.ACCESS_VIEW);
+        const target = {kind: 'audience', audience: 'guest'} as const;
+        await saveResourcePoliciesForE2E(page.request, resource, [{target,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
         expect((await guestContext.request.get(`/packing/${list.id}`)).status()).toBe(200);
         expect(await (await guestContext.request.get(entryPath, {headers: headersFor(guest)})).json())
             .toEqual({entry: {kind: 'render'}, guest: null});
-        await updateEntityAdministratorForE2E(page.request, 'packing-lists', list.id, guest.activeProfile!.id, PERM.DATA_DUPLICATE);
-        expect((await guestContext.request.get(`/packing/${list.id}`)).status()).toBe(400);
-        expect((await guestContext.request.get(`/packing/${list.id}/duplicate`)).status()).toBe(200);
-        expect((await guestContext.request.get(`/api/v1/packing-lists/${list.id}/duplicate`, {headers: headersFor(guest)})).status()).toBe(200);
+        await expectDuplicateEntry(guestContext.request, list.id, list.title, false);
+
+        await saveResourcePoliciesForE2E(page.request, resource, [{target, changes: [
+            {capability: 'resource.read', responsibility: 'use', value: 'inherit'},
+            {capability: 'resource.duplicate', responsibility: 'use', value: 'allow'},
+        ]}]);
+        expect((await guestContext.request.get(`/packing/${list.id}`)).status()).toBe(403);
+        await expectDuplicateEntry(guestContext.request, list.id, list.title, false);
+        await saveResourcePoliciesForE2E(page.request, resource, [{target,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
+        await expectDuplicateEntry(guestContext.request, list.id, list.title, true);
         const create = await guestContext.request.get('/packing/create', {maxRedirects: 0});
         expect(create.status()).toBe(302);
         const creation = {title: 'Guest copy', description: null, eventId: null,
-            defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0},
+            permissions: {policies: [], groups: []},
             items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}]};
         await expectProblem(await guestContext.request.post('/api/v1/packing-lists', {
             headers: {...headersFor(guest), 'X-Surveyor-Api-Compatibility': guest.deployment.apiCompatibility}, data: creation,
         }), 403, 'FORBIDDEN');
+
+        // An independently readable child keeps both its own detail and the viewer's distinct Event disclosure boundary.
+        const detailPath = `/api/v1/packing-lists/${list.id}`;
+        const eventPath = `/api/v1/events/${event.id}`;
+        const ownerHeaders = await commandHeadersForE2E(page.request);
+        await expectProblem(await guestContext.request.get(eventPath, {headers: headersFor(guest)}), 403, 'FORBIDDEN');
+        expect((await page.request.post(`${eventPath}/archive`, {headers: ownerHeaders})).status()).toBe(200);
+        const ownerDetail = await page.request.get(detailPath, {headers: ownerHeaders});
+        expect(ownerDetail.status()).toBe(200);
+        expect(await ownerDetail.json()).toMatchObject({currentEventId: event.id, currentEventUrl: event.path,
+            archived: false, inheritedArchived: true});
+        const guestDetail = await guestContext.request.get(detailPath, {headers: headersFor(guest)});
+        expect(guestDetail.status()).toBe(200);
+        expect(await guestDetail.json()).toMatchObject({id: list.id, currentEventId: null, currentEventUrl: null,
+            archived: false, inheritedArchived: false});
+        expect(await guestDetail.text()).not.toContain(event.id);
     } finally {
         await guestContext.close();
     }
@@ -362,7 +400,7 @@ test('preserves attached packing HTML membership and explicit view alternatives 
 test('keeps exact duplicate destinations including query context through account-only submission', async ({request, browser, baseURL}) => {
     await loginForE2E(request, createE2ELogin());
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'DATA_DUPLICATE'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('everyone', 'resource.read', 'resource.duplicate')]};
     const list = await createResourceViaForm(request, input);
     const event = await createResourceViaForm(request, createE2EEvent());
     const anonymous = await browser.newContext({baseURL});
@@ -636,10 +674,15 @@ test('bootstraps account and guest scopes while projecting only public session a
         for (const hidden of ['ownerId', 'profileId', 'userId', 'guestId', 'metadataRevision', 'headerImg', 'email']) {
             expect(serialized).not.toContain(`"${hidden}"`);
         }
-        const metadata = await guestContext.request.get(`/api/v1/packing-lists/${list.id}/metadata`, {headers: headersFor(guest)});
-        expect(await metadata.json()).toMatchObject({values: {}, editableFields: []});
-        await expectProblem(await guestContext.request.patch(`/api/v1/packing-lists/${list.id}/metadata`, {
-            headers: {...headersFor(guest), 'If-Match': metadata.headers().etag}, data: {title: 'Forged title'},
+        const metadataPath = `/api/v1/packing-lists/${list.id}/metadata`;
+        await expectProblem(await guestContext.request.get(metadataPath, {headers: headersFor(guest)}), 403, 'FORBIDDEN');
+        const ownerMetadata = await request.get(metadataPath, {headers: headersFor(account)});
+        expect(ownerMetadata.status()).toBe(200);
+        expect(await ownerMetadata.json()).toMatchObject({values: {title: list.title}, editableFields: expect.arrayContaining(['title'])});
+        const ownerToken = ownerMetadata.headers().etag;
+        expect(ownerToken).toBeTruthy();
+        await expectProblem(await guestContext.request.patch(metadataPath, {
+            headers: {...headersFor(guest), 'If-Match': ownerToken}, data: {title: 'Forged title'},
         }), 403, 'FORBIDDEN');
     } finally {
         await guestContext.close();
@@ -732,64 +775,89 @@ test('enforces CSRF, media types, UUIDs and closed payloads before a conditional
     expect((await unicodeVersioned.json()).values).toEqual(codePointValues);
 });
 
-test('preserves harmless event-link no-ops without weakening changed commands', async ({request}) => {
+test('preserves harmless event-link no-ops without weakening changed commands', async ({request, playwright, baseURL}) => {
     await loginForE2E(request, createE2ELogin());
     const list = await createApiPackingList(request);
     const event = await createResourceViaForm(request, createE2EEvent());
     const actor = await bootstrap(request);
     const headers = headersFor(actor);
-    const root = `/api/v1/packing-lists/${list.id}`;
+    const association = `/api/v1/access/packing/${list.id}/association`;
+    const anonymous = await playwright.request.newContext({baseURL});
+
+    /** Inspect the current connection and its own comparison evidence through the canonical read. */
+    async function readAssociation(): Promise<NormalizedPermissionAssociationBaselineContract> {
+        const response = await request.get(association, {headers});
+        expect(response.status()).toBe(200);
+        return response.json();
+    }
+
+    /** Return only the issued acknowledgement for this exact association draft. */
+    async function reviewAssociation(draft: NormalizedPermissionAssociationChangeContract): Promise<NormalizedPermissionReviewAcknowledgementContract> {
+        const response = await request.post(association, {headers, data: draft});
+        expect(response.status()).toBe(200);
+        const {reviewToken, prospectiveGroupIds}: NormalizedPermissionChangeReviewContract = await response.json();
+        return {reviewToken, prospectiveGroupIds};
+    }
 
     try {
+        const initial = await readAssociation();
+        expect(initial.connection.event).toBeNull();
+        const noOp = {eventId: null, expectedEventId: null};
+        await expectProblem(await anonymous.post(association, {headers: headersFor(await bootstrap(anonymous)), data: noOp}), 401, 'AUTH_REQUIRED');
 
-        // The current adapter retains the shared unchanged branch after authorization.
-        // Required context/CSRF still applies; no missing or obsolete comparison writes data.
-        const initial = await request.get(`${root}/settings`, {headers});
-        const settings = await initial.json() as ListSettingsContract;
-        const oversized = '"edit-' + 'a'.repeat(5000) + '"';
-        for (const token of [undefined, '"obsolete"', 'W/"obsolete"']) {
-            const unchanged = await request.put(`${root}/event`, {
-                headers: token === undefined ? headers : {...headers, 'If-Match': token},
-                data: {eventId: null, expectedEventId: null},
-            });
-            expect(unchanged.status()).toBe(200);
-            expect(await unchanged.json()).toMatchObject({changed: false});
+        // A reviewed unchanged selection does not need a field comparison, even when one is present but obsolete.
+        const firstAcknowledgement = await reviewAssociation(noOp);
+        for (const [draft, acknowledgement] of [[noOp, firstAcknowledgement],
+            [{...noOp, editToken: '"edit-obsolete"'}, await reviewAssociation({...noOp, editToken: '"edit-obsolete"'})]] as const) {
+            const saved = await request.patch(association, {headers, data: {draft, acknowledgement}});
+            expect(saved.status()).toBe(200);
+            expect(await saved.json()).toEqual({changed: false, eventId: null});
         }
-        await updateEntityEventForE2E(request, 'packing-lists', list.id, {eventId: null, expectedEventId: null});
-        const afterNoOps = await request.get(`${root}/settings`, {headers});
-        expect(await afterNoOps.json()).toEqual(settings);
+        expect(await readAssociation()).toEqual(initial);
 
-        // A real relationship change still needs reviewed current values. Once it commits,
-        // repeating that choice is harmless even with the previous now-stale token.
+        // A relationship change requires a current field comparison and a genuinely issued review of that same draft.
+        const oversized = '"edit-' + 'a'.repeat(5000) + '"';
         const change = {eventId: event.id, expectedEventId: null};
-        await expectProblem(await request.put(`${root}/event`, {headers, data: change}), 428, 'PRECONDITION_REQUIRED');
-        await expectProblem(await request.put(`${root}/event`, {
-            headers: {...headers, 'If-Match': oversized}, data: change,
-        }), 412, 'PRECONDITION_FAILED');
-        expect((await request.put(`${root}/event`, {
-            headers: {...headers, 'If-Match': settings.settingsToken}, data: change,
-        })).status()).toBe(200);
-        const repeated = await request.put(`${root}/event`, {
-            headers: {...headers, 'If-Match': settings.settingsToken}, data: change,
-        });
+        await expectProblem(await request.post(association, {headers, data: change}), 428, 'PRECONDITION_REQUIRED');
+        await expectProblem(await request.post(association, {headers, data: {...change, editToken: oversized}}), 400, 'VALIDATION_FAILED');
+        const draft = {...change, editToken: initial.editToken};
+        await expectProblem(await request.patch(association, {headers, data: {draft}}), 400, 'VALIDATION_FAILED');
+        await expectProblem(await request.patch(association, {headers, data: {draft, acknowledgement: firstAcknowledgement}}),
+            412, 'PRECONDITION_FAILED');
+        expect(await readAssociation()).toEqual(initial);
+
+        const acknowledgement = await reviewAssociation(draft);
+        const saved = await request.patch(association, {headers, data: {draft, acknowledgement}});
+        expect(saved.status()).toBe(200);
+        expect(await saved.json()).toEqual({changed: true, eventId: event.id});
+        const linked = await readAssociation();
+        expect(linked.connection.event).toEqual({id: event.id, title: event.title});
+        expect(linked.editToken).not.toBe(initial.editToken);
+
+        // The same choice is now a no-op despite its stale field token. Review the current consequence before confirming it again.
+        const repeated = await request.patch(association, {headers, data: {draft, acknowledgement: await reviewAssociation(draft)}});
         expect(repeated.status()).toBe(200);
-        expect(await repeated.json()).toMatchObject({changed: false});
-        await expectProblem(await request.put(`${root}/event`, {
-            headers: {...headers, 'If-Match': settings.settingsToken},
-            data: {eventId: null, expectedEventId: event.id},
+        expect(await repeated.json()).toEqual({changed: false, eventId: event.id});
+        await expectProblem(await request.post(association, {
+            headers, data: {eventId: null, expectedEventId: event.id, editToken: initial.editToken},
         }), 412, 'PRECONDITION_FAILED');
+        expect(await readAssociation()).toEqual(linked);
     } finally {
+        await anonymous.dispose();
         expect((await request.delete(`/api/v1/packing-lists/${list.id}`, {headers})).status()).toBe(200);
         expect((await request.delete(`/api/v1/events/${event.id}`, {headers})).status()).toBe(200);
     }
 });
 
-test('serves usable item and order edit baselines independently of linked detail admission', async ({request}) => {
+test('requires ordinary Packing Read and the exact method grants for item and order baselines', async ({request, playwright, baseURL}) => {
     await loginForE2E(request, createE2ELogin());
     const owner = await bootstrap(request);
     const event = await createResourceViaForm(request, createE2EEvent());
     const input = createE2EPackingList();
-    Object.assign(input.form, {event_id: event.id, 'defaultPerms[public][0]': 'ITEM_EDIT_DESC',
+    const initialEditorPolicy = initialAudienceAllows('profile', 'items.description.edit');
+    initialEditorPolicy.cells.push({capability: 'resource.read', responsibility: 'use', value: 'inherit'});
+    input.permissions = {groups: [], optionalPairs: [], policies: [initialEditorPolicy]};
+    Object.assign(input.form, {event_id: event.id,
         items: JSON.stringify([
             {title: 'Tent', description: 'Two person tent', maxAssignees: 1, requiredByAll: false},
             {title: 'Stove', description: 'Shared stove', maxAssignees: 1, requiredByAll: false},
@@ -802,92 +870,101 @@ test('serves usable item and order edit baselines independently of linked detail
     const item = original.items[0];
     expect((await request.put(`${listPath}/items/${item.id}/self-assignment`, {headers: headersFor(owner)})).status()).toBe(200);
 
-    // This active profile has only the explicit public editing grant. It was never
-    // admitted to the linked detail page and cannot borrow a token from that page.
-    const profileName = `Baseline editor ${randomUUID().slice(0, 8)}`;
-    await createProfileForE2E(request, profileName);
-    const profiles = await bootstrap(request);
-    const editor = profiles.profiles.find(profile => profile.name === profileName)!;
-    expect(editor).toBeTruthy();
-    await selectProfileForE2E(request, editor.id);
-    const editorHeaders = headersFor(await bootstrap(request));
-    await expectProblem(await request.get(listPath, {headers: editorHeaders}), 403, 'FORBIDDEN');
+    const editor = await playwright.request.newContext({baseURL});
+    try {
+        await loginForE2E(editor, createE2ELogin());
+        const profileName = `Baseline editor ${randomUUID().slice(0, 8)}`;
+        await createProfileForE2E(editor, profileName);
+        const profile = (await bootstrap(editor)).profiles.find(candidate => candidate.name === profileName)!;
+        expect(profile.id).not.toBe(owner.activeProfile!.id);
+        await selectProfileForE2E(editor, profile.id);
+        const editorHeaders = headersFor(await bootstrap(editor));
+        const resource = {resourceType: 'packing', resourceId: list.id} as const;
+        const target = {kind: 'audience', audience: 'profile'} as const;
+        const itemPath = `${listPath}/items/${item.id}/edit-baseline`;
+        const orderPath = `${listPath}/item-order`;
 
-    const itemPath = `${listPath}/items/${item.id}/edit-baseline`;
-    const baselineRead = await request.get(itemPath, {headers: editorHeaders});
-    expect(baselineRead.status()).toBe(200);
-    const baseline = await baselineRead.json() as PackingItemEditBaselineContract;
-    expect(Object.keys(baseline).sort()).toEqual(['editToken', 'editableFields', 'id', 'values']);
-    expect(baseline.values).toEqual({description: item.description});
-    expect(baseline.editableFields).toEqual(['description']);
-    expect(baselineRead.headers().etag).toBe(baseline.editToken);
-    await expectProblem(await request.get(`${listPath}/item-order`, {headers: editorHeaders}), 403, 'FORBIDDEN');
+        // The existing description Use alone does not admit ordinary data or an item baseline.
+        for (const path of [listPath, itemPath, orderPath]) {
+            await expectProblem(await editor.get(path, {headers: editorHeaders}), 403, 'FORBIDDEN');
+        }
+        await saveResourcePoliciesForE2E(request, resource, [{target,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
 
-    const editHeaders = {...editorHeaders, 'If-Match': baseline.editToken};
-    await expectProblem(await request.patch(`${listPath}/items/${item.id}`, {
-        headers: editHeaders, data: {title: 'Unauthorized title'},
-    }), 403, 'FORBIDDEN');
-    expect((await request.patch(`${listPath}/items/${item.id}`, {
-        headers: editHeaders, data: {description: 'Permitted description from its own baseline'},
-    })).status()).toBe(200);
-    await expectProblem(await request.patch(`${listPath}/items/${item.id}`, {
-        headers: editHeaders, data: {description: 'Stale description'},
-    }), 412, 'PRECONDITION_FAILED');
-    const current = await request.get(itemPath, {headers: editorHeaders});
-    expect(current.status()).toBe(200);
-    expect((await request.get(itemPath, {
-        headers: {...editorHeaders, 'If-None-Match': current.headers().etag},
-    })).status()).toBe(304);
+        const baselineRead = await editor.get(itemPath, {headers: editorHeaders});
+        expect(baselineRead.status()).toBe(200);
+        const baseline = await baselineRead.json() as PackingItemEditBaselineContract;
+        expect(Object.keys(baseline).sort()).toEqual(['editToken', 'editableFields', 'id', 'values']);
+        expect(baseline.values).toEqual({description: item.description});
+        expect(baseline.editableFields).toEqual(['description']);
+        expect(baselineRead.headers().etag).toBe(baseline.editToken);
+        await expectProblem(await editor.get(orderPath, {headers: editorHeaders}), 403, 'FORBIDDEN');
 
-    // Change authority through the current settings API, then capture a
-    // fresh actor context. Reorder receives only the IDs/positions it needs; neither
-    // edit baseline inherits the detail page's assignment names or parent metadata.
-    await selectProfileForE2E(request, owner.activeProfile!.id);
-    await updateEntityDefaultKeysForE2E(request, 'packing-lists', list.id, {public: ['ITEM_EDIT']});
-    await selectProfileForE2E(request, editor.id);
-    const orderHeaders = headersFor(await bootstrap(request));
-    await expectProblem(await request.get(listPath, {headers: orderHeaders}), 403, 'FORBIDDEN');
-    const orderRead = await request.get(`${listPath}/item-order`, {headers: orderHeaders});
-    expect(orderRead.status()).toBe(200);
-    const order = await orderRead.json() as ListOrderBaselineContract;
-    expect(Object.keys(order).sort()).toEqual(['items', 'orderToken']);
-    expect(order.items).toHaveLength(original.items.length);
-    for (const row of order.items) expect(Object.keys(row).sort()).toEqual(['id', 'position']);
-    const itemIds = order.items.map(row => row.id).reverse();
-    const reorderHeaders = {...orderHeaders, 'If-Match': order.orderToken};
-    expect((await request.put(`${listPath}/item-order`, {headers: reorderHeaders, data: {itemIds}})).status()).toBe(200);
-    await expectProblem(await request.put(`${listPath}/item-order`, {headers: reorderHeaders, data: {itemIds}}), 412, 'PRECONDITION_FAILED');
+        const editHeaders = {...editorHeaders, 'If-Match': baseline.editToken};
+        await expectProblem(await editor.patch(`${listPath}/items/${item.id}`, {
+            headers: editHeaders, data: {title: 'Unauthorized title'},
+        }), 403, 'FORBIDDEN');
+        expect((await editor.patch(`${listPath}/items/${item.id}`, {
+            headers: editHeaders, data: {description: 'Permitted description from its own baseline'},
+        })).status()).toBe(200);
+        await expectProblem(await editor.patch(`${listPath}/items/${item.id}`, {
+            headers: editHeaders, data: {description: 'Stale description'},
+        }), 412, 'PRECONDITION_FAILED');
+        const current = await editor.get(itemPath, {headers: editorHeaders});
+        expect(current.status()).toBe(200);
+        expect((await editor.get(itemPath, {
+            headers: {...editorHeaders, 'If-None-Match': current.headers().etag},
+        })).status()).toBe(304);
 
-    // Matching validators never replace current authorization. Capture the saved
-    // baselines, revoke the only method grant through current settings, then use
-    // the editor's fresh context with those still-matching private validators.
-    const confirmedItem = await request.get(itemPath, {headers: orderHeaders});
-    const confirmedOrder = await request.get(`${listPath}/item-order`, {headers: orderHeaders});
-    expect(confirmedItem.status()).toBe(200);
-    expect(confirmedOrder.status()).toBe(200);
-    await selectProfileForE2E(request, owner.activeProfile!.id);
-    await updateEntityDefaultKeysForE2E(request, 'packing-lists', list.id, {public: []});
-    await selectProfileForE2E(request, editor.id);
-    const revokedHeaders = headersFor(await bootstrap(request));
-    await expectProblem(await request.get(itemPath, {
-        headers: {...revokedHeaders, 'If-None-Match': confirmedItem.headers().etag},
-    }), 403, 'FORBIDDEN');
-    await expectProblem(await request.get(`${listPath}/item-order`, {
-        headers: {...revokedHeaders, 'If-None-Match': confirmedOrder.headers().etag},
-    }), 403, 'FORBIDDEN');
+        // Neither baseline includes assignment names or parent details. Ordering has its own Use and token.
+        await saveResourcePoliciesForE2E(request, resource, [{target,
+            changes: [{capability: 'packing.items.order', responsibility: 'use', value: 'allow'}]}]);
+        const orderRead = await editor.get(orderPath, {headers: editorHeaders});
+        expect(orderRead.status()).toBe(200);
+        const order = await orderRead.json() as ListOrderBaselineContract;
+        expect(Object.keys(order).sort()).toEqual(['items', 'orderToken']);
+        expect(order.items).toHaveLength(original.items.length);
+        for (const row of order.items) expect(Object.keys(row).sort()).toEqual(['id', 'position']);
+        const itemIds = order.items.map(row => row.id).reverse();
+        const reorderHeaders = {...editorHeaders, 'If-Match': order.orderToken};
+        expect((await editor.put(orderPath, {headers: reorderHeaders, data: {itemIds}})).status()).toBe(200);
+        await expectProblem(await editor.put(orderPath, {headers: reorderHeaders, data: {itemIds}}), 412, 'PRECONDITION_FAILED');
+
+        const confirmedItem = await editor.get(itemPath, {headers: editorHeaders});
+        const confirmedOrder = await editor.get(orderPath, {headers: editorHeaders});
+        expect(confirmedItem.status()).toBe(200);
+        expect(confirmedOrder.status()).toBe(200);
+        await saveResourcePoliciesForE2E(request, resource, [{target, changes: [
+            {capability: 'items.description.edit', responsibility: 'use', value: 'inherit'},
+            {capability: 'packing.items.order', responsibility: 'use', value: 'inherit'},
+        ]}]);
+        expect((await editor.get(listPath, {headers: editorHeaders})).status()).toBe(200);
+        await expectProblem(await editor.get(itemPath, {
+            headers: {...editorHeaders, 'If-None-Match': confirmedItem.headers().etag},
+        }), 403, 'FORBIDDEN');
+        await expectProblem(await editor.get(orderPath, {
+            headers: {...editorHeaders, 'If-None-Match': confirmedOrder.headers().etag},
+        }), 403, 'FORBIDDEN');
+    } finally {
+        await editor.dispose();
+    }
 });
 
-test('honors native public method grants without disclosing protected packing projections', async ({request, browser, baseURL}) => {
-    await loginForE2E(request, createE2ELogin());
+test('honors Everyone Packing method grants with independent Read and protected projections', async ({request, browser, baseURL}) => {
+    const login = createE2ELogin();
+    await loginForE2E(request, login);
     const owner = await bootstrap(request);
     const event = await createResourceViaForm(request, createE2EEvent());
     const input = createE2EPackingList();
+    input.permissions = {groups: [], policies: [], optionalPairs: []};
     Object.assign(input.form, {event_id: event.id, items: JSON.stringify([
             {title: 'Tent', description: 'Private baseline fixture', maxAssignees: 2, requiredByAll: false},
             {title: 'Stove', description: 'Shared stove', maxAssignees: 1, requiredByAll: false},
             {title: 'Spare item', description: '', maxAssignees: 1, requiredByAll: false},
         ])});
     const list = await createResourceViaForm(request, input);
+    const resource = {resourceType: 'packing', resourceId: list.id} as const;
+    const everyone = {kind: 'audience', audience: 'everyone'} as const;
     const rootPath = `/api/v1/packing-lists/${list.id}`;
     const ownerRead = await request.get(rootPath, {headers: headersFor(owner)});
     expect(ownerRead.status()).toBe(200);
@@ -899,7 +976,7 @@ test('honors native public method grants without disclosing protected packing pr
     expect(assignedRoster).toBeDefined();
     if (!assignedRoster) throw new Error('This admitted named item must provide its participant roster.');
     const assignmentId = assignedRoster[0].assignmentId!;
-    const targetName = `Public admin target ${randomUUID().slice(0, 8)}`;
+    const targetName = `Packing access target ${randomUUID().slice(0, 8)}`;
     await createProfileForE2E(request, targetName);
     const target = (await bootstrap(request)).profiles.find(profile => profile.name === targetName)!;
     expect(target).toBeTruthy();
@@ -919,22 +996,32 @@ test('honors native public method grants without disclosing protected packing pr
         const publicHeaders = headersFor(firstSession);
         const itemPath = `${rootPath}/items/${item.id}`;
 
-        // Default access bits do not authorize editing. Public actions become
-        // available only after the owner explicitly selects the native method grants.
+        // Each operation uses its own grant and the approved prerequisite Reads.
         await expectProblem(await first.get(`${itemPath}/edit-baseline`, {headers: publicHeaders}), 403, 'FORBIDDEN');
         await expectProblem(await first.get(`${rootPath}/description`, {headers: publicHeaders}), 403, 'FORBIDDEN');
-        await updateEntityDefaultKeysForE2E(request, 'packing-lists', list.id, {public: [
-                'EDIT_DESC', 'EDIT_META', 'ITEM_EDIT', 'ITEM_DELETE', 'MANAGE_ASSIGNMENTS', 'MANAGE_PERMISSIONS',
-            ]});
+        const methods = ['description.read', 'resource.description.edit', 'resource.header.edit', 'items.title.edit',
+            'items.remove', 'assignments.others.manage', 'packing.items.order'] as const;
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone,
+            changes: methods.map(capability => ({capability, responsibility: 'use', value: 'allow'}))}]);
+        await expectProblem(await first.get(`${rootPath}/header/edit-baseline`, {headers: publicHeaders}), 403, 'FORBIDDEN');
+        await expectProblem(await first.get(`${itemPath}/edit-baseline`, {headers: publicHeaders}), 403, 'FORBIDDEN');
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
 
-        // A method grant does not admit full page/settings/image reads or replace
-        // profile-owned creation, self-assignment, property, lifecycle or deletion rules.
-        for (const suffix of ['', '/metadata', '/settings', '/header']) {
-            await expectProblem(await first.get(rootPath + suffix, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
-        }
-        await expectProblem(await first.patch(`${rootPath}/metadata`, {headers: publicHeaders, data: {description: 'Protected property route'}}), 401, 'AUTH_REQUIRED');
+        const ordinary = await first.get(rootPath, {headers: publicHeaders});
+        expect(ordinary.status()).toBe(200);
+        const anonymousView: PackingListViewContract = await ordinary.json();
+        expect(anonymousView.items[0].assignedCount).toBe(1);
+        expect(anonymousView.items[0].assignees ?? []).toEqual([]);
+        expect(await ordinary.text()).not.toContain(owner.activeProfile!.id);
+        const settings = await first.get(`${rootPath}/settings`, {headers: publicHeaders});
+        expect(settings.status()).toBe(200);
+        expect(await settings.json()).toMatchObject({access: null, editableFields: ['description'],
+            capabilities: {editHeader: true, linkEvent: false, managePermissions: false, manageArchive: false, remove: false}});
+        await expectProblem(await first.patch(`${rootPath}/metadata`, {headers: publicHeaders,
+            data: {title: 'Protected property'}}), 403, 'FORBIDDEN');
         await expectProblem(await first.put(`${itemPath}/self-assignment`, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
-        await expectProblem(await first.post(`${rootPath}/archive`, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
+        await expectProblem(await first.post(`${rootPath}/archive`, {headers: publicHeaders}), 403, 'FORBIDDEN');
         await expectProblem(await first.delete(rootPath, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
 
         const itemRead = await first.get(`${itemPath}/edit-baseline`, {headers: publicHeaders});
@@ -979,38 +1066,32 @@ test('honors native public method grants without disclosing protected packing pr
         const descriptionHeaders = {...publicHeaders, 'If-Match': description.editToken};
         expect((await first.patch(`${rootPath}/description`, {headers: descriptionHeaders, data: {description: 'Explicit public description'}})).status()).toBe(200);
 
-        const defaultsRead = await first.get(`${rootPath}/default-permissions`, {headers: publicHeaders});
-        expect(defaultsRead.status()).toBe(200);
-        const defaults = await defaultsRead.json() as EntityPermissionDefaultsBaselineContract;
-        expect(Object.keys(defaults).sort()).toEqual(['defaultPermissions', 'editToken']);
-        expect((await first.put(`${rootPath}/default-permissions`, {headers: {...publicHeaders, 'If-Match': defaults.editToken}, data: {guest: 0}})).status()).toBe(200);
-        const searchQuery = createE2ELogin().username;
-        const profileSearch = await first.get(`${rootPath}/profiles`, {headers: publicHeaders, params: {q: searchQuery}});
+        // The controlled Access owner has a separate qualified candidate and reviewed Personal lifecycle.
+        const accessPath = `/api/v1/access/packing/${list.id}`;
+        const candidateSearch = {kind: 'candidates', purpose: {kind: 'personalAdd'}, query: targetName};
+        await expectProblem(await first.get(accessPath, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
+        await expectProblem(await first.post(accessPath, {headers: publicHeaders, data: candidateSearch}), 401, 'AUTH_REQUIRED');
+        const ownerHeaders = await commandHeadersForE2E(request);
+        const profileSearch = await request.post(accessPath, {headers: ownerHeaders, data: candidateSearch});
         expect(profileSearch.status()).toBe(200);
         expect(profileSearch.headers()['ratelimit-limit']).toBe('120');
         const profiles = await profileSearch.json() as EntityAdministratorProfileOptionsContract;
-        expect(profiles.length).toBeGreaterThan(0);
-        for (const profile of profiles) {
-            expect(Object.keys(profile).sort()).toEqual(['isGuest', 'name', 'profileId', 'username']);
-            expect(profile.isGuest).toBe(false);
-        }
-        const adminPath = `${rootPath}/admins/${target.id}`;
-        const absentRead = await first.get(`${adminPath}/edit-baseline`, {headers: publicHeaders});
-        expect(absentRead.status()).toBe(200);
-        const absent = await absentRead.json() as EntityAdministratorBaselineContract;
-        expect(Object.keys(absent).sort()).toEqual(['editToken', 'mask']);
-        expect(absent.mask).toBeNull();
-        expect((await first.post(`${rootPath}/admins`, {headers: {...publicHeaders, 'If-Match': absent.editToken}, data: {profileId: target.id, mask: 0}})).status()).toBe(200);
-        const savedAdmin = await first.get(`${adminPath}/edit-baseline`, {headers: publicHeaders});
-        const admin = await savedAdmin.json() as EntityAdministratorBaselineContract;
-        expect(admin.mask).toBe(0);
-        expect((await first.patch(adminPath, {headers: {...publicHeaders, 'If-Match': admin.editToken}, data: {mask: 1}})).status()).toBe(200);
-        await expectProblem(await first.patch(adminPath, {headers: {...publicHeaders, 'If-Match': admin.editToken}, data: {mask: 0}}), 412, 'PRECONDITION_FAILED');
-        const updatedAdmin = await first.get(`${adminPath}/edit-baseline`, {headers: publicHeaders});
-        expect((await first.delete(adminPath, {headers: {...publicHeaders, 'If-Match': updatedAdmin.headers().etag}})).status()).toBe(200);
+        expect(profiles).toEqual([{profileId: target.id, name: targetName, username: login.username, isGuest: false}]);
+        const personal = {kind: 'personal', profileId: target.id} as const;
+        const isTarget = ({baseline}: NormalizedPermissionPolicyEntryContract) =>
+            baseline.target.kind === 'personal' && baseline.target.profileId === target.id;
+        await saveResourcePoliciesForE2E(request, resource, [{profileId: target.id, entry: 'add', changes: []}]);
+        const added = (await readResourceAccessForE2E(request, resource)).policies.find(isTarget)?.baseline;
+        expect(added?.cells).toEqual([]);
+        const title = {capability: 'resource.title.edit', responsibility: 'use'} as const;
+        await saveResourcePoliciesForE2E(request, resource, [{target: personal, changes: [{...title, value: 'allow'}]}]);
+        await expectProblem(await request.post(accessPath, {headers: ownerHeaders, data: {groups: [], policies: [
+            {target: personal, changes: [{...title, value: 'deny'}], editToken: added!.editToken},
+        ]}}), 412, 'PRECONDITION_FAILED');
+        await saveResourcePoliciesForE2E(request, resource, [{profileId: target.id, entry: 'remove', changes: []}]);
+        expect((await readResourceAccessForE2E(request, resource)).policies.find(isTarget)).toBeUndefined();
 
-        // The header baseline supplies only a comparison token. Even a successful
-        // public upload does not grant the protected header-byte read.
+        // The header baseline supplies only comparison evidence. The independently admitted ordinary Read governs bytes.
         const headerRead = await first.get(`${rootPath}/header/edit-baseline`, {headers: publicHeaders});
         expect(headerRead.status()).toBe(200);
         const header = await headerRead.json() as EntityHeaderBaselineContract;
@@ -1018,14 +1099,16 @@ test('honors native public method grants without disclosing protected packing pr
         const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
         expect((await first.put(`${rootPath}/header`, {headers: {...publicHeaders, 'If-Match': header.editToken},
             multipart: {image: {name: 'public-header.png', mimeType: 'image/png', buffer: image}}})).status()).toBe(200);
-        await expectProblem(await first.get(`${rootPath}/header`, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
+        const publicHeader = await first.get(`${rootPath}/header`, {headers: publicHeaders});
+        expect(publicHeader.status()).toBe(200);
+        expect(await publicHeader.body()).toEqual(image);
         const savedHeader = await first.get(`${rootPath}/header/edit-baseline`, {headers: publicHeaders});
         expect((await first.delete(`${rootPath}/header`, {headers: {...publicHeaders, 'If-Match': savedHeader.headers().etag}})).status()).toBe(200);
 
-        // Revoke all explicit Public powers through the same current owner API.
-        // Old comparison evidence cannot turn a current denial into a 304 or a save.
+        // Even with its method grants intact, a previous comparison cannot replace a lost prerequisite Read.
         const confirmed = await first.get(`${itemPath}/edit-baseline`, {headers: publicHeaders});
-        await updateEntityDefaultKeysForE2E(request, 'packing-lists', list.id, {public: []});
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'inherit'}]}]);
         await expectProblem(await first.get(`${itemPath}/edit-baseline`, {headers: {...publicHeaders, 'If-None-Match': confirmed.headers().etag}}), 403, 'FORBIDDEN');
         await expectProblem(await first.patch(itemPath, {headers: {...publicHeaders, 'If-Match': confirmed.headers().etag}, data: {title: 'Revoked public edit'}}), 403, 'FORBIDDEN');
     } finally {
@@ -1036,33 +1119,55 @@ test('honors native public method grants without disclosing protected packing pr
 
 test('reauthorizes a conditional read before returning 304 or private content', async ({request, browser, baseURL}) => {
     await loginForE2E(request, createE2ELogin());
-    const list = await createApiPackingList(request);
+    const owner = await bootstrap(request);
     const event = await createResourceViaForm(request, createE2EEvent());
-    const guestContext = await browser.newContext({baseURL});
+    const readerContext = await browser.newContext({baseURL});
     try {
-        await registerGuestForE2E(guestContext.request, 'packing-lists', list.id, {username: `Cache guest ${randomUUID().slice(0, 8)}`, email: null});
-        const guest = await bootstrap(guestContext.request);
-        await updateEntityEventForE2E(request, 'packing-lists', list.id, {eventId: event.id, expectedEventId: null});
-        await updateEntityDefaultKeysForE2E(request, 'packing-lists', list.id, {public: [], guest: [], authenticated: [], participant: []});
-        await addEntityAdministratorForE2E(request, 'packing-lists', list.id, guest.activeProfile!.id, PERM.ACCESS_VIEW);
+        await loginForE2E(readerContext.request, createE2ELogin());
+        const readerName = `Conditional reader ${randomUUID().slice(0, 8)}`;
+        await createProfileForE2E(readerContext.request, readerName);
+        const readerId = (await bootstrap(readerContext.request)).profiles.find(profile => profile.name === readerName)!.id;
+        await selectProfileForE2E(readerContext.request, readerId);
+        const reader = await bootstrap(readerContext.request);
+        expect(reader.activeProfile?.id).toBe(readerId);
+        expect(readerId).not.toBe(owner.activeProfile?.id);
+        const target = {kind: 'personal', profileId: readerId} as const;
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const input = createE2EPackingList({createPath: `/packing/create?eventId=${encodeURIComponent(event.id)}`});
+        input.permissions = {groups: [], optionalPairs: [], policies: [
+            {target: {kind: 'audience', audience: 'profile'}, cells: [{...read, value: 'inherit'}]},
+            {target, cells: [{...read, value: 'allow'}]},
+        ]};
+        const list = await createResourceViaForm(request, input);
         const path = `/api/v1/packing-lists/${list.id}`;
-        const initial = await guestContext.request.get(path, {headers: headersFor(guest)});
+        const initial = await readerContext.request.get(path, {headers: headersFor(reader)});
         expect(initial.status()).toBe(200);
-        const conditionalHeaders = {...headersFor(guest), 'If-None-Match': initial.headers().etag};
-        const unchanged = await guestContext.request.get(path, {headers: conditionalHeaders});
+        const conditionalHeaders = {...headersFor(reader), 'If-None-Match': initial.headers().etag};
+        const unchanged = await readerContext.request.get(path, {headers: conditionalHeaders});
         expect(unchanged.status()).toBe(304);
         expect(await unchanged.body()).toHaveLength(0);
-        expect(unchanged.headers()['x-surveyor-context']).toBe(guest.context);
-        const adminPath = `/api/v1/packing-lists/${list.id}/admins/${guest.activeProfile!.id}`;
-        const adminBaseline = await request.get(adminPath + '/edit-baseline', {headers: await commandHeadersForE2E(request)});
-        expect(adminBaseline.status()).toBe(200);
-        expect((await request.delete(adminPath, {headers: {...await commandHeadersForE2E(request),
-                'If-Match': (await adminBaseline.json()).editToken}})).status()).toBe(200);
-        const revoked = await guestContext.request.get(path, {headers: conditionalHeaders});
+        expect(unchanged.headers()['x-surveyor-context']).toBe(reader.context);
+
+        // Remove the actual named Read source through the usual selected policy, review and confirmed Save.
+        const access = `/api/v1/access/packing/${list.id}`;
+        const headers = await commandHeadersForE2E(request);
+        const selection = JSON.stringify({kind: 'policy', target});
+        const baselineResponse = await request.get(access, {headers: {...headers, 'X-Surveyor-Access-Selection': selection}});
+        expect(baselineResponse.status()).toBe(200);
+        const baseline: NormalizedPermissionPolicyBaselineContract = await baselineResponse.json();
+        expect(baseline.cells).toContainEqual({...read, value: 'allow'});
+        const draft: NormalizedPermissionAccessSaveContract = {groups: [], policies: [
+            {profileId: target.profileId, entry: 'remove', changes: [], editToken: baseline.editToken},
+        ]};
+        const review = await request.post(access, {headers, data: draft});
+        expect(review.status()).toBe(200);
+        const {reviewToken, prospectiveGroupIds}: NormalizedPermissionChangeReviewContract = await review.json();
+        expect((await request.patch(access, {headers, data: {draft, acknowledgement: {reviewToken, prospectiveGroupIds}}})).status()).toBe(200);
+        const revoked = await readerContext.request.get(path, {headers: conditionalHeaders});
         await expectProblem(revoked, 403, 'FORBIDDEN');
         expect(await revoked.text()).not.toContain(list.title);
     } finally {
-        await guestContext.close();
+        await readerContext.close();
     }
 });
 
@@ -1168,7 +1273,7 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
     const creationContext = await request.get('/api/v1/packing-lists/create-context', {headers});
     expect(creationContext.status()).toBe(200);
     const creation = {title: `Typed packing ${randomUUID()}`, description: null, eventId: null,
-        defaultPermissions: (await creationContext.json()).defaults,
+        permissions: {policies: (await creationContext.json()).policies, groups: []},
         items: [{title: 'Tent', description: null, maxAssignees: 2, requiredByAll: false},
         {title: 'Water', description: 'Drink bottle', maxAssignees: 1, requiredByAll: true}]};
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX2kAAAAASUVORK5CYII=', 'base64');
@@ -1192,7 +1297,7 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
         return response.json();
     }
 
-    /** Capture current Settings comparison evidence after each independent header/default command. */
+    /** Capture current Settings comparison evidence on either side of the independent header command. */
     async function settings(): Promise<ListSettingsContract> {
         const response = await request.get(`${root}/settings`, {headers});
         expect(response.status()).toBe(200);
@@ -1213,6 +1318,12 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
     const createdItem = await request.post(`${root}/items`, {headers, data: {title: 'Towels', description: null, maxAssignees: 1, requiredByAll: false}});
     expect(createdItem.status()).toBe(201);
     expect(createdItem.headers().location).toBe(`${root}#${(await createdItem.json()).id}`);
+    const access = `/api/v1/access/packing/${id}`;
+    const target = {kind: 'audience', audience: 'guest'} as const;
+    const selected = await request.get(access, {headers: {...headers,
+        'X-Surveyor-Access-Selection': JSON.stringify({kind: 'policy', target})}});
+    expect(selected.status()).toBe(200);
+    const audience: NormalizedPermissionPolicyBaselineContract = await selected.json();
     const beforeHeader = await settings();
     expect((await request.put(`${root}/header`, {headers: {...headers, 'If-Match': beforeHeader.settingsToken}, multipart: {
             image: {name: 'replacement.png', mimeType: 'image/png', buffer: png},
@@ -1220,9 +1331,19 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
     const afterHeader = await settings();
     expect(afterHeader.headerVersion).not.toBe(beforeHeader.headerVersion);
 
-    // A changed image does not invalidate an independently reviewed audience mask.
-    expect((await request.put(`${root}/default-permissions`, {headers: {...headers, 'If-Match': beforeHeader.settingsToken}, data: {guest: 16}})).status()).toBe(200);
-    await expectProblem(await request.put(`${root}/default-permissions`, {headers: {...headers, 'If-Match': beforeHeader.settingsToken}, data: {guest: 0}}), 412, 'PRECONDITION_FAILED');
+    // The saved image leaves the earlier audience comparison valid. The next policy writer cannot reuse that baseline.
+    const read = {capability: 'resource.read', responsibility: 'use'} as const;
+    const draft: NormalizedPermissionAccessSaveContract = {groups: [], policies: [
+        {target, editToken: audience.editToken, changes: [{...read, value: 'allow'}]},
+    ]};
+    const review = await request.post(access, {headers, data: draft});
+    expect(review.status()).toBe(200);
+    const acknowledgement: NormalizedPermissionReviewAcknowledgementContract = await review.json();
+    expect((await request.patch(access, {headers, data: {draft, acknowledgement: {reviewToken: acknowledgement.reviewToken,
+                prospectiveGroupIds: acknowledgement.prospectiveGroupIds}}})).status()).toBe(200);
+    await expectProblem(await request.post(access, {headers, data: {groups: [], policies: [
+        {target, editToken: audience.editToken, changes: [{...read, value: 'deny'}]},
+    ]}}), 412, 'PRECONDITION_FAILED');
     expect((await request.delete(root, {headers})).status()).toBe(200);
     await expectProblem(await request.get(root, {headers}), 404, 'NOT_FOUND');
 });

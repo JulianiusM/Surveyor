@@ -199,6 +199,76 @@ async function mounted(component: Component, props: Record<string, unknown>,
 }
 
 describe('Overview Packing lifecycle actions', () => {
+    it('explains Duplicate only for a qualified guest Overview card and clears the prior actor link', async () => {
+        const equipment: EntityCardWithActions = {...card, type: 'packing', title: 'Shared equipment', url: `/packing/${otherId}`};
+        const schedule: OverviewCardContract = {...card, id: eventId, type: 'activity', title: 'Readmitted schedule',
+            url: `/activity/${eventId}`};
+        const guest: SessionViewContract & TestSessionProof = {...session, kind: 'guest', context: 'overview-guest-context-1234567890'};
+        const guestManaged = deferred<void>();
+        let current = session;
+        let requestedGuestManaged = false;
+
+        /** Deliver separate ordinary cards and an Access-only row from the current Session and exact collection. */
+        async function readDuplicateAvailability(request: Request): Promise<Response> {
+            const actor = current;
+            const url = new URL(request.url);
+            const managed = url.searchParams.get('collection') === 'owner';
+            let projection: SessionViewContract | OverviewRegionContract = actor;
+            if (url.pathname === '/api/v1/overview') {
+                const isGuest = actor.kind === 'guest';
+                if (managed && isGuest) {
+                    requestedGuestManaged = true;
+                    await guestManaged.promise;
+                }
+                const managedEquipment = {...equipment, capabilities: {...equipment.capabilities,
+                    ...(isGuest ? {duplicateRequiresAccount: true as const} : {duplicate: true})}};
+                const items = managed ? [managedEquipment, schedule] : [equipment];
+                projection = {...region(request), collection: managed ? 'owner' : 'participant',
+                    availableTypes: managed ? ['packing', 'activity'] : ['packing'], pageSize: 24,
+                    totalEntities: items.length, regionEntities: items.length, matchingEntities: items.length,
+                    totalCards: items.length, hasNext: false, items,
+                    ...(managed && isGuest ? {accessEntries: [{title: 'Access-only rides',
+                        resource: {resourceType: 'drivers' as const, resourceId: profileId}}]} : {})};
+            }
+            return new Response(JSON.stringify(projection), {headers: {'Content-Type': 'application/json',
+                'X-Surveyor-Context': actor.context}});
+        }
+
+        const {wrapper, context, router, request} = await mounted(OverviewPage, {}, readDuplicateAvailability);
+        const duplicateLink = `a[href="${equipment.url}/duplicate"]`;
+        const managed = () => wrapper.get('[data-collection="owner"][data-region="main"]');
+        expect(managed().get(duplicateLink).text()).toBe('Duplicate');
+
+        try {
+            current = guest;
+            await context.refreshSession();
+            await flushPromises();
+            expect(requestedGuestManaged).toBe(true);
+            expect(wrapper.find(duplicateLink).exists()).toBe(false);
+            expect(managed().find('article.js-item').exists()).toBe(false);
+        } finally {
+            guestManaged.resolve(undefined);
+            await flushPromises();
+        }
+
+        const reason = context.messages.value.t('common.actorPrerequisite.fullAccount');
+        const duplicateAction = 'button.btn-info, a[href$="/duplicate"]';
+        const equipmentCard = managed().get('article[data-type="packing"]');
+        const blocked = equipmentCard.get('button.btn-info[aria-disabled="true"]');
+        expect(blocked.text()).toContain('Duplicate');
+        expect(blocked.attributes('type')).toBe('button');
+        expect(blocked.attributes('title')).toBe(reason);
+        expect(blocked.get(`#${blocked.attributes('aria-describedby')}`).text()).toBe(reason);
+        expect(managed().get('article[data-type="activity"]').find(duplicateAction).exists()).toBe(false);
+        expect(wrapper.get('[data-collection="participant"] article').find(duplicateAction).exists()).toBe(false);
+        expect(managed().get('li.list-group-item').text()).toContain('Access-only rides');
+        expect(managed().get('li.list-group-item').find(duplicateAction).exists()).toBe(false);
+        expect(wrapper.find(duplicateLink).exists()).toBe(false);
+        await blocked.trigger('click');
+        expect(router.currentRoute.value.path).toBe('/users/dashboard');
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
     it('opens hidden regions from initial and same-page query navigation without losing their filters', async () => {
         const {wrapper, router, request} = await mounted(OverviewPage, {}, async request => {
             const query = new URL(request.url).searchParams;

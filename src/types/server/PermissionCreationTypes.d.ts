@@ -50,6 +50,9 @@ export type PermissionRootCreation = (manager: EntityManager, rootId: string, ow
 /** Validate/serialize the actual receipt while root, children and all submitted settings can still roll back. */
 export type PermissionCreationPreparation = (result: EntityCreationResultContract) => void | Promise<void>;
 
+/** Prepare one native root writer from its admitted request upload before normalized creation starts. */
+export type PermissionCreationFileRequest = (headerPath: string | undefined) => Omit<PermissionCreationRequest, 'prepare'>;
+
 /** A captured source entry creates one root and final normalized settings without entering administration after FK locks. */
 export interface PermissionCreationRequest {
     readonly resourceType: PermissionCreationResourceType;

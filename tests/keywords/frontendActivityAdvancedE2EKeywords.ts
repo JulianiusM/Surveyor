@@ -14,6 +14,7 @@ import type {
     ActivityRecommendationInputContract,
     ActivityRecommendationsContract,
     ActivityRequirementsContract,
+    NormalizedActivityRecommendationsContract,
     SessionViewContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {AdvancedActivityFixtureOptions, ActivitySwapFixtureSelection} from '../../src/types/tests/TestDomainTypes';
@@ -29,7 +30,7 @@ import {createProfileForE2E, selectProfileForE2E} from './identity/commands';
 import {updateEntityMetadataForE2E} from './resources/commands';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
 
 /**
@@ -49,7 +50,8 @@ export async function createAdvancedActivityForE2E(request: APIRequestContext,
     // registration. Ordinary fixtures retain their original four-day Event and
     // two-day plan; no business or attendance rule is bypassed for the test.
     if (options.period) await updateEntityMetadataForE2E(request, 'events', event.id, options.period);
-    expect((await request.put(`/api/v1/events/${event.id}/registration`, {headers: await commandHeadersForE2E(request), data: {arrivalDate: attendance.startDate, departureDate: attendance.endDate, dietary: ['MEAT']}})).status()).toBe(200);
+    const attendanceInput = {arrivalDate: attendance.startDate, departureDate: attendance.endDate, dietary: ['MEAT' as const]};
+    expect((await confirmFrontendEventAttendance(request, event.id, {kind: 'save', input: attendanceInput})).status()).toBe(200);
     const plan = await createActivityForE2E(request, event.id, options.period);
 
     // The base fixture's breakfast occurs on arrival morning. Advanced
@@ -72,7 +74,7 @@ export async function createAdvancedActivityForE2E(request: APIRequestContext,
     const other = roster.profiles.find(profile => profile.name === name)!;
     expect(other).toBeTruthy();
     await selectProfileForE2E(request, other.id);
-    expect((await request.put(`/api/v1/events/${event.id}/registration`, {headers: await commandHeadersForE2E(request), data: {arrivalDate: attendance.startDate, departureDate: attendance.endDate, dietary: ['MEAT']}})).status()).toBe(200);
+    expect((await confirmFrontendEventAttendance(request, event.id, {kind: 'save', input: attendanceInput})).status()).toBe(200);
     if (options.secondAssigned) await assignActivityForE2E(request, plan.id, plan.view.slots[1]!.id);
     await selectProfileForE2E(request, owner.id);
 
@@ -138,7 +140,7 @@ export async function createActivitySwapPairsForE2E(request: APIRequestContext) 
             const profile = session.profiles.find(candidate => candidate.name === name);
             expect(profile).toBeTruthy();
             await selectProfileForE2E(request, profile!.id);
-            expect((await request.put(`/api/v1/events/${plan.event.id}/registration`, {headers: await commandHeadersForE2E(request), data: {
+            expect((await confirmFrontendEventAttendance(request, plan.event.id, {kind: 'save', input: {
                     arrivalDate: plan.attendance.startDate, departureDate: plan.attendance.endDate, dietary: ['MEAT'],
                 }})).status()).toBe(200);
             await assignActivityForE2E(request, plan.id, slot.id);
@@ -221,7 +223,8 @@ export async function readActivityRecommendationsForE2E(request: APIRequestConte
         headers: await frontendEventHeaders(request),
     });
     expect(response.status()).toBe(200);
-    return response.json() as Promise<ActivityRecommendationsContract>;
+    const result: NormalizedActivityRecommendationsContract = await response.json();
+    return result.view;
 }
 
 /**

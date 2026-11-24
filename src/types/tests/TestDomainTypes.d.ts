@@ -9,7 +9,7 @@ import type {
     ActivityAssignmentInputContract,
     ActivityCreateInputContract,
     DriversListViewContract,
-    EntityEventChangeInputContract,
+    NormalizedPermissionCreationSettingsContract,
     PackingCreateInputContract,
     PermissionDefaultsPatchContract,
 } from '../shared/ApiSchemas';
@@ -107,6 +107,7 @@ export interface E2ECreateCase<TForm extends E2ECreateForm> {
     expectedViewText: string;
     expectedDetailTexts: string[];
     form: TForm;
+    permissions?: NormalizedPermissionCreationSettingsContract;
 }
 
 /**
@@ -274,12 +275,6 @@ export type SharedEntityRoutingCallsActorBody = {
 };
 
 /**
- * Reuse the exact authored Event-association change input for E2E commands.
- * Both desired and expected nullable Event IDs retain the production contract instead of drifting in a test-only copy.
- */
-export type E2eCoreKeywordsUpdateEntityEventForE2EDataEventIdExpectedEventId = EntityEventChangeInputContract;
-
-/**
  * Select optional prepared assignments/recommendation state and a canonical creation-period projection for the advanced Activity fixture.
  */
 export type AdvancedActivityFixtureOptions = {
@@ -418,11 +413,6 @@ export interface QueryLimitCase {
  * Observe the nullable process-list SQL text used to identify the fixture's actual lock waiters.
  */
 export type EntityArchivalCountPrimaryLockWaitersInfo = {Info: string | null};
-
-/**
- * Retain the settings token read by the E2E header adapter; the executable keyword still supplies actor and CSRF evidence.
- */
-export type E2eCoreKeywordsEntitySettingsHeadersForE2ESettingsToken = {settingsToken: string};
 
 /**
  * Pair an attachment-removal API path with the expected persisted nullable/absent filename in the integration matrix.

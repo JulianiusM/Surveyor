@@ -70,7 +70,7 @@ function preventUnavailable(event: MouseEvent): void {
         :class="[unstyled ? undefined : ['btn', `btn-${variant}`], unavailableReason && 'disabled frontend-action-prerequisite']"
         :disabled="action.disabled.value && !unavailableReason" :aria-disabled="unavailableReason ? true : undefined"
         :aria-busy="action.pending.value" :aria-describedby="unavailableReason ? reasonId : undefined"
-        :title="unavailableReason" @click.capture="preventUnavailable">
+        :title="unavailableReason ?? title" @click.capture="preventUnavailable">
 
         <!-- Operation ownership is independent of its visual treatment. Existing
              no-spinner actions still expose busy state and retain pending focus. -->

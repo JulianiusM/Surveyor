@@ -18,7 +18,7 @@ import {
     test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route,
 } from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
+import {createE2ELogin, createE2EPackingList, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {createProfileForE2E, loginForE2E} from '../keywords/identity/commands';
 import {createResourceViaForm} from '../keywords/resources/creation';
 import {readAccountRegistrationCountsForE2E, readGuestRegistrationCountsForE2E, readIdentityRegistrationCountsForE2E} from '../keywords/identity/observations';
@@ -55,7 +55,7 @@ function passwordInputValidity(input: HTMLElement) {
 async function createGuestEntryList(request: APIRequestContext) {
     await loginForE2E(request, createE2ELogin());
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'self.contribute', 'participants.read')]};
     return createResourceViaForm(request, input);
 }
 
@@ -407,7 +407,7 @@ test('identity commands bind old admission and new results while retaining local
     const login = await identity(await request.post('/api/v1/auth/login', {headers: headers(anonymous), data: credentials}), anonymous);
     expect(login).toMatchObject({session: {kind: 'account'}, personalLink: null, redirect: null});
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'self.contribute', 'participants.read')]};
     const list = await createResourceViaForm(request, input);
     const obsolete = await request.post('/api/v1/auth/logout', {headers: headers(anonymous)});
 
@@ -449,10 +449,10 @@ test('identity commands bind old admission and new results while retaining local
     try {
         expect((await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(restored.session)})).status()).toBe(200);
         await expiredContext.clearCookies();
-        await identityProblem(await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(restored.session)}), 401, 'AUTH_REQUIRED');
+        await identityProblem(await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(restored.session)}), 409, 'SESSION_CONTEXT_CHANGED');
         const expired = await session(expiredContext.request);
         expect(expired).toMatchObject({kind: 'anonymous', activeProfile: null, profiles: []});
-        await identityProblem(await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(expired)}), 401, 'AUTH_REQUIRED');
+        await identityProblem(await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(expired)}), 403, 'FORBIDDEN');
     } finally { await expiredContext.close(); }
 
     const logout = await identity(await request.post('/api/v1/auth/logout', {headers: headers(afterRestore)}), afterRestore);

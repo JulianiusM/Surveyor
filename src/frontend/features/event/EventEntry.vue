@@ -28,6 +28,7 @@ import {eventDeniedQueries} from './reading/useEventSection';
 import EventPage from './EventPage.vue';
 import EntityEntryPage from '../../components/entity/EntityEntryPage.vue';
 import GuestEntryPage from '../identity/GuestEntryPage.vue';
+import {validateEventDeadlineReturnToken} from '../../../../.generated/api/v1/browser/validateEventDeadlineReturnToken.mjs';
 
 const context = useFrontend();
 const api = useEventApi(context);
@@ -35,7 +36,10 @@ const route = useRoute();
 const eventId = computed(() => uuidKey(String(route.params.eventId)));
 const guestRoute = computed(() => resourceRouteIntent(route) === 'guest');
 const intent = computed(() => resourceRouteIntent(route));
-const regToken = computed(() => typeof route.query.regToken === 'string' ? route.query.regToken : undefined);
+const regToken = computed(() => {
+    const token = route.query.regToken;
+    return typeof token === 'string' && validateEventDeadlineReturnToken(token) ? token : undefined;
+});
 
 // A token-changing visit obtains its own canonical admission. This feature
 // family uses an ordinal; shared page entry also binds the exact document URL.

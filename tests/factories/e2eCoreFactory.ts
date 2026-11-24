@@ -12,7 +12,16 @@ import type {E2eCoreFactoryCreateE2EPasswordResetAccountUserProfile, E2ELoginCre
 import type {E2ECreateCase, E2EEventForm, E2ESurveyForm, E2EActivityPlanForm, E2EDriversListForm, E2EPackingListForm} from '../../src/types/tests/TestDomainTypes';
 import type {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import type {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
+import type {NormalizedPermissionAudienceContract, NormalizedPermissionCreationSettingsContract} from '../../src/types/shared/ApiSchemas';
 import {randomUUID} from 'node:crypto';
+
+/** Set explicit local Use grants for a selected audience in the disposable creation fixture. */
+export function initialAudienceAllows(audience: NormalizedPermissionAudienceContract, ...capabilities: string[]):
+    NormalizedPermissionCreationSettingsContract['policies'][number] {
+    return {target: {kind: 'audience', audience}, cells: capabilities.map(capability => ({
+        capability, responsibility: 'use', value: 'allow',
+    }))};
+}
 
 /**
  * Return the configured E2E seed account's username and password, with the existing local fixture defaults.

@@ -22,6 +22,7 @@ import {
     prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
 import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
+import {requestLocale} from '../../../modules/lib/transport/http';
 import settings from '../../../modules/settings';
 import {getIdentityAdmission} from '../../../middleware/identityAdmission';
 import type {ApiOperationId} from '../../../../types/shared/ApiTypes';
@@ -48,7 +49,7 @@ router.post('/profiles/migration/token', asyncHandler(async function requestProf
     sendPreparedJson(req, res, result);
 }));
 
-/** Retain the existing transfer operation and return only its own scalar completion evidence. */
+/** Require the receiver's current reviewed evidence and return the existing scalar completion. */
 router.post('/profiles/migration/execute', asyncHandler(async function executeIdentityProfileMigration(req, res) {
     await admit(req, res, 'executeIdentityProfileMigration');
 
@@ -56,7 +57,8 @@ router.post('/profiles/migration/execute', asyncHandler(async function executeId
     function prepareMigration(result: ProfileWorkflowCompletionContract) {
         return prepareValidatedJson(req, 'executeIdentityProfileMigration', 200, result, result.resultingContext);
     }
-    const result = await userController.executeIdentityProfileMigration(req, req.body.token, prepareMigration);
+    const result = await userController.executePreparedIdentityProfileMigration(req, req.body.token, req.body.acknowledgement,
+        prepareMigration, requestLocale(req));
     sendPreparedJson(req, res, result);
 }));
 
@@ -306,14 +308,13 @@ router.get('/profiles/entry', asyncHandler(async function getProfileAdministrati
         userController.getProfileAdministrationEntry(req.apiActor!, view, req.query.returnTo));
 }));
 
-/** Resolve an explicit private capability preview without changing the admitted identity or profile. */
+/** Return the exact token-admitted identity and current receiver-qualified review without changing Profile control. */
 router.post('/profiles/migration/preview', asyncHandler(async function previewIdentityProfileMigration(req, res) {
     await admit(req, res, 'previewIdentityProfileMigration');
 
-    // Pure preview uses its generated read projection. The separate explicit JSON
-    // execution command retains the existing shared transfer and cleanup sequence.
+    // The token stays in the no-store body. Confirmation separately rechecks the held review before the native writer.
     sendValidatedJson(req, res, 'previewIdentityProfileMigration', 200,
-        await userController.getProfileMigrationPreview(req.apiActor!, req.body.token));
+        await userController.reviewPreparedIdentityProfileMigration(req, req.body.token, requestLocale(req)));
 }));
 
 /** Read settings through the business owner's current profile ownership check. */

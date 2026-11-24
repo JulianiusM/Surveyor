@@ -5,15 +5,16 @@
  * withRoot is an ordinary lookup, while command owners create their own required locked boundaries.
  */
 
-import {
-    readEventLinkSelection, getEntityViewAdmission,
-} from '../modules/event/linkage';
+import {getEntityViewAdmission} from '../modules/event/linkage';
+import {readPermissionEventPickerOptions} from '../modules/event/reading/discovery';
+import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
+import {createPreparedActivity, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 import * as controller from '../controller/activityController';
 
 import * as service from '../modules/database/services/ActivityService';
 import type {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
-import {readPermissionActivityView} from '../modules/activity/reading/reading';
+import {readPermissionActivitySlotActionView} from '../modules/activity/reading/reading';
 
 /** Activity preserves its opaque address and inherited root/default commit order. */
 export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
@@ -30,25 +31,17 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
 
     /** Preserve the ordinary Activity calendar query within the normalized view. */
     ordinaryDetail(id, reader, query) {
-        return readPermissionActivityView(id, reader, typeof query.windowStart === 'string' ? query.windowStart : undefined);
+        return readPermissionActivitySlotActionView(id, reader, typeof query.windowStart === 'string' ? query.windowStart : undefined);
     },
-    formContext: controller.activityFormContext,
-    readCreateContext: controller.readActivityCreateContext,
+    readCreateContext: actor => readPreparedCreationContext('activity', actor),
+    readPreparedCreateEntry: (admission, returnTo, eventId) => readPreparedCreationEntry('activity', admission, returnTo, eventId),
 
     /** Repeat account-only creation admission before the shared factory allocates an upload. */
     requireCreation(actor) { controller.readActivityCreateContext(actor); },
-    selectEvent: readEventLinkSelection,
-    searchEvents: controller.searchActivityEvents,
-
-    /** Pass receipt/image handoff callbacks to the actual creator, retaining its root/slot then defaults completion order. */
-    create(input, file, actor, lifecycle) {
-
-        // The root/slot commit releases the upload even when later default saving
-        // fails. Receipt preparation remains inside the original creation owner.
-        return controller.createActivityPlan(input, file, actor, lifecycle.prepare, lifecycle.retainImage);
-    },
-    creation: {imageOwnership: 'controller-notification', receipt: 'controller', location: false},
-    duplicate: controller.readActivityDuplicate,
+    searchEvents: (query, _actor, admission) => readPermissionEventPickerOptions(query, admission),
+    create: (input, file, _actor, {prepare}, admission) => createPreparedActivity(input, file, admission, prepare),
+    creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: false},
+    duplicate: (id, actor, eventId, admission) => readPreparedDuplicate('activity', id, ordinaryPermissionSession(actor, admission), eventId),
     detail: controller.readActivityPlan,
     header: controller.readActivityHeaderPath,
 

@@ -17,7 +17,7 @@ import {
 import {
     getMigrationColumnEncoding, migrationColumnDefault, migrationColumnLength, migrationReferenceColumn, migrationSchemaColumnDefinition
 } from '../modules/database/utils/migrations/columns';
-import type {MigrationCheckRow, UuidMigrationPlan} from '../../types/server/MigrationTypes';
+import type {MigrationCheckRow} from '../../types/server/MigrationTypes';
 import {
     applyUuidCanonicalization, prepareUuidCanonicalization, projectedUuidTable, UUID_MIGRATION_STORAGE,
 } from './uuidCanonicalization';
@@ -46,11 +46,10 @@ async function assertFullLengthIndexes(runner: QueryRunner, tableName: string, i
  * references and the frozen ordinary-string UUID shape shared by both supported database engines.
  * Return fresh Table metadata in dependency order without importing live entities/catalogues or issuing target DDL.
  */
-async function permissionSchema(runner: QueryRunner, conversion: UuidMigrationPlan): Promise<Table[]> {
+export async function frozenPermissionStorageSchema(runner: QueryRunner, profiles: Table | undefined): Promise<Table[]> {
 
     // Existing native/text Profile keys were admitted by conversion preflight; every new FK uses its projected target.
     // Event identity is not mirrored here: optional selection belongs directly to its actual resource.
-    const profiles = projectedUuidTable(conversion, 'profiles');
     const profileId = profiles?.findColumnByName('id');
     if (!profileId) throw new Error('Permission storage requires profiles.id');
     const engines = await getMigrationTableEngines(runner, ['profiles']);
@@ -213,7 +212,7 @@ async function permissionSchema(runner: QueryRunner, conversion: UuidMigrationPl
  * full-length identity and resolved references, permitting only compatible additive structure.
  * Unsupported identity, uniqueness, lifetime or rows throw without DDL; reversal separately refuses before reads.
  */
-async function inspectTable(runner: QueryRunner, expected: Table,
+export async function inspectFrozenPermissionStorageTable(runner: QueryRunner, expected: Table,
     checks: readonly MigrationCheckRow[], projected?: Table): Promise<void> {
     const actual = projected ?? await runner.getTable(expected.name);
     if (!actual) return;
@@ -320,10 +319,10 @@ export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInt
 
         // Finish physical Profile and existing target compatibility checks before a target CREATE can commit.
         const conversion = await prepareUuidCanonicalization(runner);
-        const tables = await permissionSchema(runner, conversion);
+        const tables = await frozenPermissionStorageSchema(runner, projectedUuidTable(conversion, 'profiles'));
         const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
         for (const table of tables) {
-            await inspectTable(runner, table, checks, projectedUuidTable(conversion, table.name));
+            await inspectFrozenPermissionStorageTable(runner, table, checks, projectedUuidTable(conversion, table.name));
 
             // Existing equivalent constraints may use a later/generated name; no DDL will name them here.
             if (!await tableExists(runner, table.name)) {
@@ -353,7 +352,7 @@ export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInt
 
         // Re-read actual physical metadata after creation; projected preflight alone cannot establish final schema adoption.
         const finalChecks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
-        for (const table of tables) await inspectTable(runner, table, finalChecks);
+        for (const table of tables) await inspectFrozenPermissionStorageTable(runner, table, finalChecks);
     }
 
     /**

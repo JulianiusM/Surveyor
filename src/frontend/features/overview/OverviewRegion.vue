@@ -665,7 +665,12 @@ function followNavigation(event: MouseEvent, values: Record<string, string | und
  */
 function navigationKey(parameters: Query): string {
     return JSON.stringify([parameters.q || '', parameters.type || 'all', parameters.page || '1',
-    parameters.childPage || '1', parameters.eventId || '']);
+    parameters.childPage || '1', parameters.eventId || '', parameters.accessPage || '1']);
+}
+
+/** Page through the separately qualified manager list while retaining ordinary card navigation. */
+function pageAccess(page: number): void {
+    void navigate({accessPage: page > 1 ? String(page) : undefined}, 'push', 'page');
 }
 
 /**
@@ -728,7 +733,8 @@ async function deliverNavigation(read: NavigationRead): Promise<void> {
         // validated projection under its canonical key so the observer needs no extra GET.
         const canonical = {...read.parameters, q: result.q || undefined, type: result.type === 'all' ? undefined : result.type,
             page: result.page > 1 ? String(result.page) : undefined,
-            childPage: result.childPage > 1 ? String(result.childPage) : undefined, eventId: result.eventId || undefined};
+            childPage: result.childPage > 1 ? String(result.childPage) : undefined, eventId: result.eventId || undefined,
+            accessPage: result.accessPagination && result.accessPagination.page > 1 ? String(result.accessPagination.page) : undefined};
         if (JSON.stringify(canonical) !== JSON.stringify(read.parameters))
             context.queryClient.setQueryData(overviewKeys.region(read.scope.context, read.scope.locale, canonical), result);
         read.parameters = canonical;
@@ -780,7 +786,7 @@ function targetQuery(parameters: Query): LocationQuery {
     // Start from current/pending whole-page navigation, then replace only this prefix.
     const result = navigationQuery({});
     const values = {q: parameters.q, type: parameters.type, page: parameters.page,
-        childPage: parameters.childPage, event: parameters.eventId};
+        childPage: parameters.childPage, event: parameters.eventId, accessPage: parameters.accessPage};
     for (const [name, value] of Object.entries(values)) {
         if (value === undefined) delete result[prefix.value + name];
         else result[prefix.value + name] = String(value);
@@ -1157,11 +1163,11 @@ function page(next: number): void {
                         </li>
                     </ul>
                     <!-- The prepared host reads this separate page without changing ordinary Overview filters or page history. -->
-                    <div v-if="openPreparedAccess && pagePreparedAccess && displayed.accessPagination" class="d-flex gap-2">
+                    <div v-if="openPreparedAccess && displayed.accessPagination" class="d-flex gap-2">
                         <ActionButton v-if="displayed.accessPagination.hasPrevious" :disabled="actionsBlocked"
-                            @click="pagePreparedAccess(displayed.accessPagination.page - 1)">{{ messages.t('overview.previous') }}</ActionButton>
+                            @click="pageAccess(displayed.accessPagination.page - 1)">{{ messages.t('overview.previous') }}</ActionButton>
                         <ActionButton v-if="displayed.accessPagination.hasNext" :disabled="actionsBlocked"
-                            @click="pagePreparedAccess(displayed.accessPagination.page + 1)">{{ messages.t('overview.next') }}</ActionButton>
+                            @click="pageAccess(displayed.accessPagination.page + 1)">{{ messages.t('overview.next') }}</ActionButton>
                     </div>
                 </template>
             </section>

@@ -1,5 +1,5 @@
 /**
- * Prepares Event connection choices for the dormant normalized permission selectors.
+ * Prepares authorized Event connection choices for the shared permission selectors.
  * The shared actor/snapshot and query owners require a controlled Profile and conjoin both mandatory
  * connection Uses with captured candidate scope before executing bounded title/identity result queries.
  * Return bounded title/identity context without treating connection authority as ordinary Event Read.
@@ -14,17 +14,20 @@
 import type {EventPickerOptionsContract, NormalizedPermissionEventConnectionInventoryContract,
     NormalizedPermissionEventConnectionInventoryQueryContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {PermissionChildSettingsEvent} from '../../../../types/server/EventTypes';
 import type {ArchiveReference} from '../../../../types/server/ArchiveTypes';
+import type {EntityBase} from '../../../../types/server/UserTypes';
 import type {EntityManager} from 'typeorm';
-import type {PermissionConnectionPresentation, PermissionConnectionPosition, PermissionRecipient, SessionLike} from '../../../../types/server/PermissionTypes';
+import type {PermissionConnectionPresentation, PermissionConnectionPosition, PermissionReadContext, PermissionRecipient, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {getPermissionEventConnectionChoiceIds, readPermissionConnection, readPermissionConnections} from '../../database/services/EntityAdminService';
 import {readEventConnectionChildPage, resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
+import {getEventById} from '../../database/services/EventService';
 import {APIError} from '../../lib/errors';
 import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getPreparedPermissionBatchOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
 import {preparedPermissionsAllow} from '../../permissions/evaluation/compilation';
-import {withPermissionActorRead} from '../../permissions/reading/reading';
+import {readPermissionSourceContext, withPermissionActorRead} from '../../permissions/reading/reading';
 import {encodeEventCursor, decodeEventCursor, readEventConnectionAuthority} from '../linkage';
 import {presentEventPickerOption, presentEventPickerOptions} from './presentation';
 
@@ -34,6 +37,31 @@ const connectionPairs = [
 ] as const;
 
 const connectionInventoryPageSize = 24;
+
+/** Read parent calendar and appearance context only under independent Event Read. */
+export async function readPermissionChildReadableEvent(manager: EntityManager, root: EntityBase, context: PermissionReadContext) {
+    if (!root.eventId) return null;
+    try {
+        const parent = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: root.eventId}, context.recipient);
+        return await getEventById(parent.resource.resourceId, manager);
+    } catch (error) {
+        if (error instanceof APIError && error.status === 403) return null;
+        throw error;
+    }
+}
+
+/** Supply the current child Settings comparison with the applicable Event or minimal connection fields. */
+export async function readPermissionChildSettingsEvent(manager: EntityManager, root: EntityBase, context: PermissionReadContext,
+    mayManageConnection: boolean): Promise<PermissionChildSettingsEvent> {
+    const parent = await readPermissionChildReadableEvent(manager, root, context);
+    if (parent) return {currentEvent: {id: parent.id, title: parent.title, startDate: parent.startDate, endDate: parent.endDate,
+        url: '/event/' + encodeURIComponent(parent.id)}, parentReadable: true};
+
+    // Connection Read may provide comparison identity and title independently from ordinary Event Read.
+    const connection = root.eventId && mayManageConnection ? await readPermissionConnection(manager, context.resource) : null;
+    return {currentEvent: connection?.eventId ? {id: connection.eventId, title: connection.eventTitle,
+        startDate: null, endDate: null, url: null} : null, parentReadable: !root.eventId};
+}
 
 /**
  * Deliver one held page of an Event's actual connections without ordinary Event or child Read.
@@ -145,11 +173,19 @@ async function connectionChoices(manager: EntityManager, recipient: PermissionRe
  * Capture bounded title search/limit and read internal connection context for the supplied session.
  * The shared actor owner rechecks actual Profile control and supplies the held manager/recipient to
  * the one connection query. Return its admitted minimal values without a wire calendar projection,
- * ordinary Event Read, relationship write or activation of the current live selector routes.
+ * ordinary Event calendar fields or relationship writes.
  */
 export function readPermissionEventConnectionChoices(session: SessionLike, term = '', limit = 25): Promise<readonly PermissionConnectionPresentation[]> {
     const search = captureSearch(term, limit);
     return withPermissionActorRead(session, (manager, recipient) => connectionChoices(manager, recipient, search, limit));
+}
+
+/** Resolve only the explicitly selected destination on this already admitted source snapshot. */
+export async function readPermissionEventConnectionSelection(manager: EntityManager, recipient: PermissionRecipient, id: string) {
+    if (!isUuidIdentity(id)) throw new APIError('Invalid connection selection', {}, 400);
+    if (!recipient.profileId) return null;
+    const [selected] = await connectionChoices(manager, recipient, '', 1, undefined, canonicalUuid(id));
+    return selected ? presentEventPickerOption({id: selected.resource.resourceId, title: selected.title}) : null;
 }
 
 /**
@@ -157,9 +193,9 @@ export function readPermissionEventConnectionChoices(session: SessionLike, term 
  * Copy the input before asynchronous admission, validate its finite scalar keys and reject nontrivial
  * private filters instead of ignoring them. Bound cursor length and selected UUID, then read a current
  * actor-scoped page plus independently admitted selected context. Return the shared generated envelope
- * with supported-detail-filters=false; this dormant adapter grants no ordinary Event or child Read.
+ * with supported-detail-filters=false. Ordinary Event and child Read use their independent entry owners.
  */
-export function readPermissionEventPickerOptions(query: unknown, session: SessionLike): Promise<EventPickerOptionsContract> {
+export function readPermissionEventPickerOptions(query: unknown, session: SessionLike | ApiSessionAdmissionEvidence): Promise<EventPickerOptionsContract> {
 
     // Capture accepted scalar input now; later actor admission cannot retarget a caller-mutated query object.
     if (!query || typeof query !== 'object' || Array.isArray(query)) throw new APIError('Invalid connection search', {}, 400);

@@ -646,17 +646,13 @@ export async function reconcileInvoiceProofs(input: unknown, action: InvoiceProo
     return locked.result;
 }
 
-/** Authorize the saved proof and resolve a readable file inside the configured invoice directory. */
+/** Return the same missing-proof response for absent evidence and a refused foreign proof. Resolve authorized files inside the invoice directory. */
 export async function getInvoiceProofPath(invoice: EventInvoice | null, actorRegId: number | undefined, hasManagePermission: boolean): Promise<string> {
-    if (!invoice?.proofPath) {
+
+    // Qualify the authenticated actor before inspecting any saved file path.
+    const isSubmitter = actorRegId !== undefined && actorRegId === invoice?.registrationId;
+    if (!invoice?.proofPath || (!hasManagePermission && !isSubmitter)) {
         throw new APIError(invoiceText('invoiceProofNotFound'), {}, 404);
-    }
-
-    // Route context supplies the authenticated actor and effective organizer permission.
-    const isSubmitter = actorRegId !== undefined && actorRegId === invoice.registrationId;
-
-    if (!hasManagePermission && !isSubmitter) {
-        throw new APIError(invoiceText('youDoNotHavePermissionToViewThisProof'), {}, 403);
     }
 
     // Sanitize and validate the proof path to prevent directory traversal

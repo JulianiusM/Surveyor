@@ -1,10 +1,13 @@
 /** Deliver the existing normalized Access editor, selections and reviewed Save through one scoped HTTP family. */
 
-import type {EntityAdministratorProfileOptionsContract, NormalizedPermissionAccessEditorContract,
+import type {ApiOperationMap, EntityAdministratorProfileOptionsContract, NormalizedPermissionAccessEditorContract,
+    NormalizedPermissionAssociationChangeContract,
     NormalizedPermissionAccessSaveContract, NormalizedPermissionAccessSaveResultContract,
     NormalizedPermissionCandidatePurposeContract, NormalizedPermissionChangeReviewContract,
     NormalizedPermissionGroupEditorContract, NormalizedPermissionPolicyBaselineContract,
-    NormalizedPermissionRecipientEditorContract, NormalizedPermissionReviewAcknowledgementContract} from '../../../types/shared/ApiSchemas';
+    NormalizedPermissionInheritanceChangeContract,
+    NormalizedPermissionRecipientEditorContract, NormalizedPermissionReviewAcknowledgementContract,
+    NormalizedPermissionReviewItemRemedyContract, NormalizedPermissionReviewRegistrationRemedyContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendTransportValidator} from '../../../types/browser/FrontendAppTypes';
 import type {PreparedAccessResource} from '../../../types/browser/FrontendPermissionTypes';
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
@@ -19,13 +22,102 @@ import {validateNormalizedPermissionChangeReview} from '../../../../.generated/a
 import {validateNormalizedPermissionGroupEditor} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionGroupEditor.mjs';
 import {validateNormalizedPermissionPolicyBaseline} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionPolicyBaseline.mjs';
 import {validateNormalizedPermissionRecipientEditor} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionRecipientEditor.mjs';
+import {validateNormalizedPermissionRemedyPresence} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionRemedyPresence.mjs';
+import {validateNormalizedPermissionRemedyResult} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionRemedyResult.mjs';
+import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
+import {validateNormalizedPermissionAssociationBaseline} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionAssociationBaseline.mjs';
+import {validateNormalizedPermissionAssociationChange} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionAssociationChange.mjs';
+import {validateNormalizedPermissionAssociationResult} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionAssociationResult.mjs';
+import {validateNormalizedPermissionInheritanceBaseline} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionInheritanceBaseline.mjs';
 
 const route = '/access/{resourceType}/{resourceId}';
+const remedyRoute = '/access/contribution-remedies';
+const associationRoute = '/access/{resourceType}/{resourceId}/association';
+const inheritanceRoute = '/access/{resourceType}/{resourceId}/inheritance';
+const eventUnlinkRoute = '/access/events/{eventId}/connections/{resourceType}/{resourceId}';
 
 /** Bind one generated transport per current frontend application. */
 class PreparedAccessApi {
     constructor(private readonly transport: FrontendApi) {}
 
+    /** Read only the comparison for one child the Event caller already knows. */
+    async eventUnlink(resource: ApiOperationMap['getEventConnectionUnlink']['parameters']['path'], scope: FrontendRequestScope) {
+        const result = await this.transport.client.GET(eventUnlinkRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, cache: 'no-store',
+        });
+        return this.transport.read('getEventConnectionUnlink', result, validateNormalizedPermissionAssociationChange, scope, undefined, true).data;
+    }
+
+    /** Review the exact fixed Event-side unlink with its protected comparison. */
+    async reviewEventUnlink(resource: ApiOperationMap['getEventConnectionUnlink']['parameters']['path'], editToken: string, scope: FrontendRequestScope) {
+        const result = await this.transport.client.POST(eventUnlinkRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, body: {editToken}, cache: 'no-store',
+        });
+        return this.transport.read('reviewEventConnectionUnlink', result, validateNormalizedPermissionChangeReview, scope, undefined, true).data;
+    }
+
+    /** Complete only the reviewed Event-side unlink and decode its change receipt. */
+    async saveEventUnlink(resource: ApiOperationMap['getEventConnectionUnlink']['parameters']['path'], editToken: string,
+        acknowledgement: NormalizedPermissionReviewAcknowledgementContract, scope: FrontendRequestScope) {
+        const result = await this.transport.client.PATCH(eventUnlinkRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, body: {editToken, acknowledgement}, cache: 'no-store',
+        });
+        return this.transport.read('saveEventConnectionUnlink', result, validateMutationResult, scope).data;
+    }
+
+    /** Read only the accepted optional pairs and their protected comparison evidence. */
+    async inheritance(resource: ApiOperationMap['getResourceInheritance']['parameters']['path'], scope: FrontendRequestScope) {
+        const result = await this.transport.client.GET(inheritanceRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, cache: 'no-store',
+        });
+        return this.transport.read('getResourceInheritance', result, validateNormalizedPermissionInheritanceBaseline, scope, undefined, true).data;
+    }
+
+    /** Review the proposed optional set without issuing any relationship writes. */
+    async reviewInheritance(resource: ApiOperationMap['getResourceInheritance']['parameters']['path'],
+        draft: NormalizedPermissionInheritanceChangeContract, scope: FrontendRequestScope) {
+        const result = await this.transport.client.POST(inheritanceRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, body: draft, cache: 'no-store',
+        });
+        return this.transport.read('reviewResourceInheritance', result, validateNormalizedPermissionChangeReview, scope, undefined, true).data;
+    }
+
+    /** Submit the reviewed set once and decode the identity-free receipt. */
+    async saveInheritance(resource: ApiOperationMap['getResourceInheritance']['parameters']['path'],
+        draft: NormalizedPermissionInheritanceChangeContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope) {
+        const result = await this.transport.client.PATCH(inheritanceRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, body: {draft, acknowledgement}, cache: 'no-store',
+        });
+        return this.transport.read('saveResourceInheritance', result, validateMutationResult, scope).data;
+    }
+
+    /** Read the current connection token through independent connection admission. */
+    async association(resource: ApiOperationMap['getResourceAssociation']['parameters']['path'], scope: FrontendRequestScope) {
+        const result = await this.transport.client.GET(associationRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, cache: 'no-store',
+        });
+        return this.transport.read('getResourceAssociation', result, validateNormalizedPermissionAssociationBaseline, scope, undefined, true).data;
+    }
+
+    /** Review the submitted child-side draft without changing either resource. */
+    async reviewAssociation(resource: ApiOperationMap['getResourceAssociation']['parameters']['path'],
+        draft: NormalizedPermissionAssociationChangeContract, scope: FrontendRequestScope) {
+        const result = await this.transport.client.POST(associationRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, body: draft, cache: 'no-store',
+        });
+        return this.transport.read('reviewResourceAssociation', result, validateNormalizedPermissionChangeReview, scope, undefined, true).data;
+    }
+
+    /** Save the exact reviewed draft once; the caller owns delivery recovery. */
+    async saveAssociation(resource: ApiOperationMap['getResourceAssociation']['parameters']['path'],
+        draft: NormalizedPermissionAssociationChangeContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope) {
+        const result = await this.transport.client.PATCH(associationRoute, {
+            params: {path: resource, header: this.transport.headers(scope)}, body: {draft, acknowledgement}, cache: 'no-store',
+        });
+        return this.transport.read('saveResourceAssociation', result, validateNormalizedPermissionAssociationResult, scope).data;
+    }
     /** Read the exact resource editor snapshot without an ordinary resource or legacy Settings read. */
     async editor(resource: PreparedAccessResource, scope: FrontendRequestScope,
         signal?: AbortSignal): Promise<NormalizedPermissionAccessEditorContract> {
@@ -94,6 +186,37 @@ class PreparedAccessApi {
             params: {path: resource, header: this.transport.headers(scope)}, body: {draft, acknowledgement}, cache: 'no-store',
         });
         return this.transport.read('savePreparedResourceAccess', result, validateNormalizedPermissionAccessSaveResult, scope).data;
+    }
+
+    /** Recover only the current actor's own source presence; this POST never replay a source mutation. */
+    async remedyPresence(remedy: NormalizedPermissionReviewItemRemedyContract | NormalizedPermissionReviewRegistrationRemedyContract,
+        scope: FrontendRequestScope): Promise<boolean> {
+        const result = await this.transport.client.POST(remedyRoute, {params: {header: this.transport.headers(scope)},
+            body: {kind: 'inspect', remedy}, cache: 'no-store'});
+        return this.transport.read('inspectAccessContributionRemedy', result, validateNormalizedPermissionRemedyPresence,
+            scope, undefined, true).data.present;
+    }
+
+    /** Read the exact registration cancellation's separately permitted consequences. */
+    async reviewRegistrationRemedy(remedy: NormalizedPermissionReviewRegistrationRemedyContract, scope: FrontendRequestScope) {
+        const result = await this.transport.client.POST(remedyRoute, {params: {header: this.transport.headers(scope)},
+            body: {kind: 'review', remedy}, cache: 'no-store'});
+        return this.transport.read('inspectAccessContributionRemedy', result, validateNormalizedPermissionChangeReview, scope, undefined, true).data;
+    }
+
+    /** Apply the already confirmed item action through its original guarded writer. */
+    async applyItemRemedy(remedy: NormalizedPermissionReviewItemRemedyContract, scope: FrontendRequestScope) {
+        const result = await this.transport.client.PATCH(remedyRoute, {params: {header: this.transport.headers(scope)},
+            body: remedy, cache: 'no-store'});
+        return this.transport.read('applyAccessContributionRemedy', result, validateNormalizedPermissionRemedyResult, scope).data;
+    }
+
+    /** Confirm the independent registration review without affecting the initiating Access draft. */
+    async applyRegistrationRemedy(remedy: NormalizedPermissionReviewRegistrationRemedyContract,
+        acknowledgement: NormalizedPermissionReviewAcknowledgementContract, scope: FrontendRequestScope) {
+        const result = await this.transport.client.PATCH(remedyRoute, {params: {header: this.transport.headers(scope)},
+            body: {remedy, acknowledgement}, cache: 'no-store'});
+        return this.transport.read('applyAccessContributionRemedy', result, validateMutationResult, scope).data;
     }
 }
 

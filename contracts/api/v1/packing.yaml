@@ -4,7 +4,7 @@
 # The server owns capacity and mutation admission; a browser's personal Packed checklist remains its separate local state.
 schemas:
   PackingCreateEntry:
-    $ref: ./common.yaml#/schemas/EntityCreationEntry
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
   PackingResourceEntry:
     $ref: ./common.yaml#/schemas/EntityResourceEntry
   PackingAssignee:
@@ -358,14 +358,6 @@ schemas:
     $ref: ./common.yaml#/schemas/ListOrderBaseline
   PackingItemOrder:
     $ref: ./common.yaml#/schemas/ListItemOrderInput
-  PackingEventChange:
-    $ref: ./common.yaml#/schemas/EntityEventChangeInput
-  PackingEventChanged:
-    $ref: ./common.yaml#/schemas/EntityEventChangeResult
-  PackingProfileOption:
-    $ref: ./common.yaml#/schemas/EntityAdministratorProfileOption
-  PackingProfileOptions:
-    $ref: ./common.yaml#/schemas/EntityAdministratorProfileOptions
   PackingAdmin:
     $ref: ./common.yaml#/schemas/EntityAdministrator
   PackingAdminInput:
@@ -391,7 +383,7 @@ schemas:
       - data
     properties:
       data:
-        $ref: "#/schemas/PackingCreateInput"
+        $ref: "./common.yaml#/schemas/NormalizedPackingCreateInput"
       image:
         type: string
         format: binary
@@ -732,7 +724,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "./packing.yaml#/schemas/PackingCreateContext"
+                $ref: "./common.yaml#/schemas/NormalizedPermissionCreationContext"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /packing-lists:
@@ -838,7 +830,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "./packing.yaml#/schemas/PackingDuplicate"
+                $ref: "./common.yaml#/schemas/NormalizedPackingDuplicate"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /packing-lists/{listId}/settings:
@@ -1024,201 +1016,6 @@ paths:
             application/json:
               schema:
                 $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /packing-lists/{listId}/event:
-    put:
-      operationId: changePackingEvent
-      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
-      summary: change Packing Event
-      description: Current authorization is always required. An already selected event returns unchanged without writing, even with an absent or stale comparison; an actual relationship change requires the reviewed If-Match and expectedEventId.
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/EventIfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/EntityEventChangeResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./packing.yaml#/schemas/PackingEventChange"
-  /packing-lists/{listId}/default-permissions:
-    get:
-      operationId: getPackingDefaultsBaseline
-      x-surveyor-command: {retryPolicy: read, precondition: none}
-      summary: Read only granted audience masks for a reviewed defaults update
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: Current independently authorized field baseline
-          headers:
-            ETag:
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: "./packing.yaml#/schemas/PackingDefaultsBaseline"
-        "304":
-          description: Authorized baseline unchanged; no response body
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-    put:
-      operationId: updatePackingDefaults
-      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
-      summary: update Packing Defaults
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./common.yaml#/schemas/PermissionDefaultsPatch"
-  /packing-lists/{listId}/admins:
-    post:
-      operationId: addPackingAdmin
-      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
-      summary: add Packing Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./packing.yaml#/schemas/PackingAdminInput"
-  /packing-lists/{listId}/admins/{profileId}/edit-baseline:
-    get:
-      operationId: getPackingAdminBaseline
-      x-surveyor-command: {retryPolicy: read, precondition: none}
-      summary: Read only one granted administrator mask or new-grant marker
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/ProfileId"
-        - $ref: "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: Current independently authorized field baseline
-          headers:
-            ETag:
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: "./packing.yaml#/schemas/PackingAdminBaseline"
-        "304":
-          description: Authorized baseline unchanged; no response body
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /packing-lists/{listId}/admins/{profileId}:
-    patch:
-      operationId: updatePackingAdmin
-      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
-      summary: update Packing Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/ProfileId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./packing.yaml#/schemas/PackingAdminPatch"
-    delete:
-      operationId: deletePackingAdmin
-      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
-      summary: delete Packing Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/ProfileId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /packing-lists/{listId}/profiles:
-    get:
-      operationId: searchPackingProfiles
-      x-surveyor-command: {retryPolicy: read, precondition: none}
-      summary: search Packing Profiles
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/SearchQuery"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./packing.yaml#/schemas/PackingProfileOptions"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /packing-lists/{listId}/header/edit-baseline:

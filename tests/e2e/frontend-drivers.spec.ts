@@ -6,28 +6,29 @@
  * closed. Selected viewport measurements and optional screenshots complement persisted command/authority assertions.
  */
 
-import type {DriversHeaderBaselineContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {DriversHeaderBaselineContract} from '../../src/types/shared/ApiSchemas';
 import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {DriversTestView as DriversView} from '../../src/types/tests/TestDomainTypes';
 
-import {expect, test, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
+import {expect, test, type APIRequestContext, type Locator, type Page, type Route, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {createE2EDriversList, createE2ELogin} from '../factories/e2eCoreFactory';
+import {createE2EDriversList, createE2ELogin, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {createResourceViaForm} from '../keywords/resources/creation';
+import {confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E, reviewResourceAssociationInBrowserForE2E,
+    saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {loginForE2E} from '../keywords/identity/commands';
 import {projectCreationPermissionDisclosure} from '../keywords/presentation/comparison';
 import {readVisiblePresentation} from '../keywords/presentation/inspection';
 import {withProfileWorkflowFixtureForE2E} from '../keywords/identity/fixtures';
 import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/presentation/layout';
-import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
+import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders as apiHeaders} from '../keywords/frontendEventE2EKeywords';
 import {
     captureDriversSettingsPresentation, createDriversSettingsFixture, exerciseDriversAdministratorForE2E,
     observeDriversSettingsCommand, openDriversSettingsForE2E, readDriversSettingsForE2E,
     selectDriversSettingsSurface,
 } from '../keywords/frontendDriversE2EKeywords';
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
 
 /** Create real records through the built versioned commands used by the application. */
@@ -35,7 +36,7 @@ async function driversFixture(request: APIRequestContext) {
     await loginForE2E(request, createE2ELogin());
     const input = createE2EDriversList();
     input.title = input.form.title = `P3 journeys ${randomUUID().slice(0, 8)}`;
-    Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW', 'defaultPerms[public][1]': 'ITEM_ADD'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'items.add', 'self.contribute', 'participants.read')]};
     const resource = await createResourceViaForm(request, input);
     expect((await request.post(`/api/v1/drivers-lists/${resource.id}/items`, {
         headers: await apiHeaders(request), data: {title: 'Submitted ride title', description: 'Airport pickup', maxAssignees: 2},
@@ -438,7 +439,7 @@ test('Drivers settings panes remain usable on desktop and mobile with one persis
         // A fresh dialog resets its presentation state for this viewport while
         // the same read-only persisted predecessor serves every pane.
         const frontend = await openDriversSettingsForE2E(page, resource.path);
-        for (const surface of ['General', 'General with image controls', 'Linked event', 'Access', 'Administrators', 'Actions'] as const) {
+        for (const surface of ['General', 'General with image controls', 'Linked event', 'Access', 'Personal permissions', 'Actions'] as const) {
             await selectDriversSettingsSurface(frontend, page, surface, event);
             await captureDriversSettingsPresentation(page, info, `vue-${width}-${surface}`, frontend);
         }
@@ -448,16 +449,24 @@ test('Drivers settings panes remain usable on desktop and mobile with one persis
 
 /** Exercise each injected settings operation and reload its saved effects, including stale image-token refusal.
  * A separate owned page observes inherited archive state while the original document retains its deletion/navigation witness. */
-test('Drivers settings UI saves metadata, defaults, administrators, images, event linkage and lifecycle without document replacement', async function exerciseDriversSettings({page}) {
+test('Drivers settings UI saves metadata, audience and Personal policies, images, Event linkage and lifecycle without document replacement', async function exerciseDriversSettings({page}) {
     test.setTimeout(150_000);
     const {event, resource} = await createDriversSettingsFixture(page);
+    const apiRoot = `/api/v1/drivers-lists/${resource.id}`;
+    const scope = {resourceType: 'drivers', resourceId: resource.id} as const;
     const dialog = await openDriversSettingsForE2E(page, resource.path);
     await page.evaluate(() => { document.documentElement.dataset.frontendDocument = 'drivers-settings-review'; });
     const navigation: string[] = [];
+    const confirmations: string[] = [];
+    let deletionRequests = 0;
     page.on('request', function captureNavigation(request) {
         if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation.push(request.url());
+        if (request.method() === 'DELETE' && new URL(request.url()).pathname === apiRoot) deletionRequests++;
     });
-    page.on('dialog', function confirmUserCommand(confirmation) { void confirmation.accept(); });
+    page.on('dialog', async function confirmUserCommand(confirmation) {
+        await confirmation.accept();
+        confirmations.push(confirmation.message());
+    });
 
     // Metadata has an independent sparse command and retains the same dialog.
     const title = resource.title + ' edited';
@@ -471,19 +480,14 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     await expect(page.locator('main h1')).toHaveText(title);
     await expect(dialog.locator('[name="title"]')).toBeEnabled();
 
-    // A changed public audience proves this feature's injected default operation,
-    // rather than only rendering a reused matrix with no production consumer.
+    // Confirm a local Everyone choice through the shared Access editor and its persisted result.
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    const baseline = await readDriversSettingsForE2E(page.request, resource.id);
-    const access = baseline.access!;
-    await dialog.locator('.perm-matrix select').first().selectOption('public');
-    const permission = access.permissions[0]!;
-    const checkbox = dialog.locator(`.perm-matrix input[id$="-${permission.key}"]`);
-    await checkbox.setChecked(!(access.defaults.public & permission.bit));
-    await observeDriversSettingsCommand(page, resource.id, '/default-permissions', 'PUT', async function saveAudience() {
-        await dialog.getByRole('button', {name: 'Update permissions', exact: true}).click();
-    });
-    expect((await readDriversSettingsForE2E(page.request, resource.id)).access!.defaults.public).toBe(access.defaults.public ^ permission.bit);
+    await dialog.getByRole('combobox', {name: 'Access', exact: true}).selectOption({label: 'Everyone'});
+    await dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true}).selectOption('allow');
+    await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
+    const access = await readResourceAccessForE2E(page.request, scope);
+    const everyone = access.policies.find(({baseline}) => baseline.target.kind === 'audience' && baseline.target.audience === 'everyone');
+    expect(everyone?.baseline.cells).toContainEqual({capability: 'resource.read', responsibility: 'use', value: 'allow'});
 
     // Shared-account profiles accumulate across the broad suite. A unique
     // existing account/profile fixture makes the discovered target unambiguous;
@@ -501,7 +505,7 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     const headerBaseline = await (await page.request.get(`/api/v1/drivers-lists/${resource.id}/header/edit-baseline`,
         {headers: await apiHeaders(page.request)})).json() as DriversHeaderBaselineContract;
     await image.locator('input[type="file"]').setInputFiles('src/public/img/logo.png');
-    await observeDriversSettingsCommand(page, resource.id, '/header', 'PUT', async function uploadImage() {
+    await observeDriversSettingsCommand(page, resource.id, `${apiRoot}/header`, 'PUT', async function uploadImage() {
         await image.getByRole('button', {name: 'Upload', exact: true}).click();
     });
     const uploadedHeader = (await readDriversSettingsForE2E(page.request, resource.id)).headerUrl!;
@@ -512,7 +516,7 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     expect((await page.request.delete(`/api/v1/drivers-lists/${resource.id}/header`, {
         headers: {...await apiHeaders(page.request), 'If-Match': headerBaseline.editToken},
     })).status()).toBe(412);
-    await observeDriversSettingsCommand(page, resource.id, '/header', 'DELETE', async function removeImage() {
+    await observeDriversSettingsCommand(page, resource.id, `${apiRoot}/header`, 'DELETE', async function removeImage() {
         await image.getByRole('button', {name: 'Remove image', exact: true}).click();
     });
     expect((await readDriversSettingsForE2E(page.request, resource.id)).headerUrl).toBeNull();
@@ -523,17 +527,18 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     const choice = dialog.locator(`button[data-event-id="${event.id}"]`);
     await expect(choice).toBeVisible();
     await choice.click();
-    await observeDriversSettingsCommand(page, resource.id, '/event', 'PUT', async function saveEvent() {
+    const association = await reviewResourceAssociationInBrowserForE2E(page, dialog, scope);
+    await observeDriversSettingsCommand(page, resource.id, association, 'PATCH', async function saveEvent() {
         await dialog.getByRole('button', {name: 'Save event link', exact: true}).click();
     });
     expect((await readDriversSettingsForE2E(page.request, resource.id)).currentEvent!.id).toBe(event.id);
 
     await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
-    await observeDriversSettingsCommand(page, resource.id, '/archive', 'POST', async function archiveRoot() {
+    await observeDriversSettingsCommand(page, resource.id, `${apiRoot}/archive`, 'POST', async function archiveRoot() {
         await dialog.getByRole('button', {name: 'Archive for everyone', exact: true}).click();
     });
     expect((await readDriversSettingsForE2E(page.request, resource.id)).archive.direct).toBe(true);
-    await observeDriversSettingsCommand(page, resource.id, '/restore', 'POST', async function restoreRoot() {
+    await observeDriversSettingsCommand(page, resource.id, `${apiRoot}/restore`, 'POST', async function restoreRoot() {
         await dialog.getByRole('button', {name: 'Restore for everyone', exact: true}).click();
     });
     expect((await readDriversSettingsForE2E(page.request, resource.id)).archive.direct).toBe(false);
@@ -570,18 +575,57 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
         await expectUsableFrontendLayout(inheritedDialog);
     } finally { await inheritedPage.close(); }
 
-    await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
-    await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
+    await page.bringToFront();
+    await expect.poll(() => page.evaluate(() => document.visibilityState === 'visible' && document.hasFocus())).toBe(true);
+    const linkPath = '/api/v1/access/drivers/' + resource.id + '/links?offset=0';
+    const linkPattern = (url: URL) => url.pathname + url.search === linkPath;
+    const releaseLinks = createBrowserReadGate();
+    const deliveredLinks = createBrowserReadGate();
+    let handlingLinks = false;
+    const remove = dialog.getByRole('button', {name: 'Delete permanently', exact: true});
+    const previousConfirmations = confirmations.length;
 
-    const removed = page.waitForResponse(function matchDeletion(response) {
-        return response.request().method() === 'DELETE' && new URL(response.url()).pathname === `/api/v1/drivers-lists/${resource.id}`;
-    });
-    await dialog.getByRole('button', {name: 'Delete permanently', exact: true}).click();
-    expect((await removed).status()).toBe(200);
+    /** Hold only the new drawer's real initial Links GET and deliver its original server response. */
+    async function holdInitialLinks(route: Route): Promise<void> {
+        handlingLinks = true;
+        try {
+            await releaseLinks.promise;
+            await route.fulfill({response: await route.fetch()});
+        } finally { deliveredLinks.release(); }
+    }
+
+    await page.route(linkPattern, holdInitialLinks, {times: 1});
+    try {
+        const [initialLinks] = await Promise.all([
+            page.waitForRequest(request => request.method() === 'GET' && request.url().endsWith(linkPath), {timeout: 5_000}),
+            page.getByRole('button', {name: 'Entity settings', exact: true}).click(),
+        ]);
+        await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
+        await expect(remove).toBeDisabled();
+        expect(confirmations).toHaveLength(previousConfirmations);
+        expect(deletionRequests).toBe(0);
+        const links = page.waitForResponse(response => response.request() === initialLinks, {timeout: 5_000});
+        releaseLinks.release();
+        expect((await links).status()).toBe(200);
+    } finally {
+        releaseLinks.release();
+        if (handlingLinks) await deliveredLinks.promise;
+        await page.unroute(linkPattern, holdInitialLinks);
+    }
+    await expect(remove).toBeEnabled();
+    const deletion = createTranslator('en').t('packing.confirmDelete');
+    const [removed] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === 'DELETE' && new URL(response.url()).pathname === apiRoot,
+            {timeout: 5_000}),
+        remove.click(),
+        expect.poll(() => confirmations.slice(previousConfirmations)).toEqual([deletion]),
+    ]);
+    expect(removed.status()).toBe(200);
     await expect(page).toHaveURL('/users/dashboard');
     expect((await page.request.get(`/drivers/${resource.id}`)).status()).toBe(404);
     expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('drivers-settings-review');
     expect(navigation).toEqual([]);
+    expect(deletionRequests).toBe(1);
 });
 
 for (const width of [390]) {
@@ -591,15 +635,15 @@ for (const width of [390]) {
     test(`compares restricted Drivers actions and description-only settings at ${width}px`, async function compareRestrictedDrivers({page, browser, baseURL}, info) {
         test.setTimeout(90_000);
         const resource = await driversFixture(page.request);
-        const original = await readDriversSettingsForE2E(page.request, resource.id);
+        const scope = {resourceType: 'drivers', resourceId: resource.id} as const;
 
-        // Standalone page admission remains broader than assignment authority.
-        // Clear only this unique fixture's audience grants, using the real owner.
-        const changed = await page.request.put(`/api/v1/drivers-lists/${resource.id}/default-permissions`, {
-            headers: {...await apiHeaders(page.request), 'If-Match': original.settingsToken},
-            data: {participant: 0, guest: 0, authenticated: 0, public: 0},
-        });
-        expect(changed.status()).toBe(200);
+        // Keep ordinary Read while withdrawing all fixture Profile contribution and participant Uses.
+        await saveResourcePoliciesForE2E(page.request, scope, [{target: {kind: 'audience', audience: 'profile'}, changes: [
+            {capability: 'self.contribute', responsibility: 'use', value: 'inherit'},
+            {capability: 'items.add', responsibility: 'use', value: 'inherit'},
+            {capability: 'participants.read', responsibility: 'use', value: 'inherit'},
+            {capability: 'items.own.manage', responsibility: 'use', value: 'deny'},
+        ]}]);
 
         const restricted = await browser.newContext({baseURL, viewport: {width, height: 900}});
         try {
@@ -609,7 +653,6 @@ for (const width of [390]) {
             });
             expect(joined.status()).toBe(200);
             const participant = await restricted.newPage();
-            const session = await (await restricted.request.get('/api/v1/session')).json() as SessionViewContract;
             const deniedView = await readDrivers(restricted.request, resource.id);
             expect(deniedView.capabilities).toMatchObject({selfAssign: false, addItem: false, reorder: false, manageSettings: false});
 
@@ -635,20 +678,15 @@ for (const width of [390]) {
             expect(rejected.status()).toBe(403);
             expect((await readDrivers(restricted.request, resource.id)).items[0].assignedCount).toBe(0);
 
-            // One independently granted field must not reveal the owner-only
-            // title, header, event, administrator or lifecycle controls.
-            const baseline = await readDriversSettingsForE2E(page.request, resource.id);
-            const grant = await page.request.post(`/api/v1/drivers-lists/${resource.id}/admins`, {
-                headers: {...await apiHeaders(page.request), 'If-Match': baseline.settingsToken},
-                data: {profileId: session.activeProfile!.id, mask: PERM.EDIT_DESC},
-            });
-            expect(grant.status()).toBe(200);
+            // One separately granted Guest field reveals just description Settings on this fixture.
+            await saveResourcePoliciesForE2E(page.request, scope, [{target: {kind: 'audience', audience: 'guest'},
+                changes: [{capability: 'resource.description.edit', responsibility: 'use', value: 'allow'}]}]);
             const admitted = await readDriversSettingsForE2E(restricted.request, resource.id);
             expect(admitted.editableFields).toEqual(['description']);
             expect(admitted.access).toBeNull();
 
             const dialog = await openDriversSettingsForE2E(participant, resource.path, 'description');
-            await expect(dialog.locator('[name="title"],input[type="file"],.perm-matrix')).toHaveCount(0);
+            await expect(dialog.locator('[name="title"],input[type="file"],[data-permission-search]')).toHaveCount(0);
             await expect(dialog.getByRole('tab')).toHaveCount(0);
             await expect(dialog.getByRole('button', {name: 'Delete permanently', exact: true})).toHaveCount(0);
             await captureDriversSettingsPresentation(participant, info,

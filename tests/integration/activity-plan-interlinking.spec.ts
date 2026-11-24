@@ -22,7 +22,9 @@ import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
-import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
+import {readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
+    savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {generateFairRecommendations} from '../../src/backend/modules/activity/allocation/fairAssignment';
 import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendations/recommendationFingerprint';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -34,7 +36,7 @@ import * as recommendationService from '../../src/backend/modules/database/servi
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
-    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+    createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -414,18 +416,37 @@ describe('activity plan interlinking',
 
         /**
          * Persist the sibling conflict and establish the target's actual overlap digest before relinking.
-         * Move that sibling through the real Event-link operation with current expected-parent evidence.
-         * The old Event's warning graph must immediately omit the conflict while the moved plan retains its saved assignment.
+         * Preview and confirm the shared connection command against the actual parent and a stored Session.
+         * A failed receipt leaves the warning graph intact. A successful move removes the conflict and preserves the assignment.
          */
         it('updates the interlinking scope immediately when a plan moves to another event', withIntegrationDatabaseFixture(async () => {
             const {eventId, first, second} = await createLinkedFixture();
             await assign(second.slot.id);
-            expect((await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).overlapConfirmation).toBeDefined();
+            const originalWarning = await getAssignmentWarningPreview(first.id, first.slot.id, participantSession());
+            expect(originalWarning.overlapConfirmation).toBeDefined();
 
-            // Move the real sibling to a different Event with current parent evidence, then inspect changed collision scope and retained assignment separately.
+            // The shared browser command reads the current connection before reviewing the selected destination.
             const destination = await createIntegrationEvent(owner.id, 'Other activity event');
-            const plan = (await activityService.getActivityPlanById(second.id))!;
-            await changeEntityEvent('activity', plan, {eventId: destination, expectedEventId: eventId}, {profile: owner, auth: {user: owner.user!}});
+            const resource = {resourceType: 'activity', resourceId: second.id} as const;
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            const baseline = await readPreparedPermissionAssociation(resource, admission);
+            expect(baseline.connection).toMatchObject({resource, event: {id: eventId}});
+            const draft = {eventId: destination, expectedEventId: baseline.connection.event?.id ?? null, editToken: baseline.editToken};
+            const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, admission, draft);
+            const acknowledgement = {reviewToken, prospectiveGroupIds};
+            expect((await activityService.getActivityPlanById(second.id))?.eventId).toBe(eventId);
+
+            // A rejected receipt must roll back the real move under the same locks, leaving the exact original warning.
+            await expect(savePreparedPermissionAssociation(resource, admission, draft, acknowledgement, undefined, () => {
+                throw new Error('Controlled Activity connection receipt failure');
+            })).rejects.toThrow('Controlled Activity connection receipt failure');
+            expect((await activityService.getActivityPlanById(second.id))?.eventId).toBe(eventId);
+            expect(await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).toEqual(originalWarning);
+
+            // Confirm unchanged evidence and inspect both the old collision scope and the moved plan's saved assignment.
+            await expect(savePreparedPermissionAssociation(resource, admission, draft, acknowledgement))
+                .resolves.toEqual({changed: true, eventId: destination});
+            expect((await activityService.getActivityPlanById(second.id))?.eventId).toBe(destination);
             expect((await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).overlapConfirmation).toBeUndefined();
             expect(await activityService.getActivitySlotAssignments(second.id, participant.id)).toEqual([second.slot.id]);
         }));

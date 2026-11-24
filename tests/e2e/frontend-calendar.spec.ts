@@ -187,13 +187,14 @@ async function inspectEventCalendar(page: Page, info: TestInfo, fixture: Calenda
     const links = page.locator('.reg-links');
     await links.locator('.accordion-button').click();
     const row = links.locator(`[data-link-id="${link.id}"]`);
-    await expect(row.locator('td').nth(1)).toHaveText(wording.linkCreated);
-    await expect(row.locator('td').nth(2)).toHaveText(wording.linkExpires);
+    const expiry = row.getByRole('cell', {name: wording.linkExpires, exact: true});
+    await expect(row.getByRole('cell', {name: wording.linkCreated, exact: true})).toBeVisible();
+    await expect(expiry).toBeVisible();
 
     // On mobile the token fills the initial local table viewport. Reveal the
     // actual timestamp columns through ordinary scrolling before preserving
     // pixels; a text assertion alone does not make those dates visually reviewed.
-    await row.locator('td').nth(2).scrollIntoViewIfNeeded();
+    await expiry.scrollIntoViewIfNeeded();
     await captureActivityPresentation(page, info, 'vue-calendar-link-instants', links, ['th', 'td', 'button']);
 }
 

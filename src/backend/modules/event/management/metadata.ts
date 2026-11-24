@@ -64,19 +64,25 @@ export function admittedPermissionEventMetadataFields(read: PermissionEventMetad
     return title || description || configure ? {title, description, configure} : undefined;
 }
 
-/** Project the Event’s own supported settings and separately qualified shared title/description. */
-function baseline(context: PermissionEventMetadataContext): PermissionEventMetadataBaseline {
-    const {event, read, session} = context;
+/** Select only the fields the current Event metadata writer can accept from this actor. */
+export function projectPermissionEventMetadataFields(event: PermissionEventMetadataContext['event'], read: PermissionEventMetadataContext['read']) {
     const fields = admittedPermissionEventMetadataFields(read);
-    if (!fields) throw new ApiProblem('FORBIDDEN');
+    if (!fields) return undefined;
     const {title, description, configure} = fields;
-    const values = {...(title ? {title: event.title} : {}), ...(description ? {description: event.description ?? null} : {}),
+    return {...(title ? {title: event.title} : {}), ...(description ? {description: event.description ?? null} : {}),
         ...(configure ? {location: event.location ?? null, startDate: event.startDate, endDate: event.endDate,
             bindingDeadline: deadlineInputValue(event.bindingDeadline, event.timezone), deadlineTz: event.timezone || 'UTC',
             maxParticipants: event.maxParticipants ?? null, allowRegDateUpdatesAfterDeadline: Boolean(event.allowRegDateUpdatesAfterDeadline),
             allowRegCancelationAfterDeadline: Boolean(event.allowRegCancelationAfterDeadline),
             requireDietaryInfo: Boolean(event.requireDietaryInfo), allowDietComment: Boolean(event.allowDietComment),
             allowRegDietUpdateAfterDeadline: Boolean(event.allowRegDietUpdateAfterDeadline)} : {})};
+}
+
+/** Project the Event's supported settings and their same-snapshot comparison. */
+function baseline(context: PermissionEventMetadataContext): PermissionEventMetadataBaseline {
+    const {event, read, session} = context;
+    const values = projectPermissionEventMetadataFields(event, read);
+    if (!values) throw new ApiProblem('FORBIDDEN');
     return {values, editToken: comparisonToken('event-metadata', uuidKey(event.id), session, values)};
 }
 

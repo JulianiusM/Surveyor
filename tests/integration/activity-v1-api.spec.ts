@@ -30,8 +30,11 @@ import * as activityService from '../../src/backend/modules/database/services/Ac
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
+import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import {prepareValidatedJsonVariants} from '../../src/backend/modules/api/transport';
+import {prepareValidatedJson} from '../../src/backend/modules/api/transport';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {applyPermissionActivityRecommendations} from '../../src/backend/modules/activity/management/recommendations';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import activityRouter from '../../src/backend/routes/api/v1/activity';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -49,7 +52,7 @@ import type {ApiActor} from '../../src/types/server/ApiServerTypes';
 
 import type {RecommendationGenerationOutcome} from '../../src/types/server/ActivityTypes';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
-import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -315,7 +318,8 @@ describe('versioned Activity production operations', () => {
         const csrf = 'activity-delete-csrf-123456789012345678';
         const app = express();
         app.use(express.json());
-        app.use(session({secret: 'activity-delete-http-fixture', resave: false, saveUninitialized: false}));
+        app.use(session({store: createSessionStore(AppDataSource.manager), secret: 'activity-delete-http-fixture',
+            resave: false, saveUninitialized: false}));
 
         /** Persist the saved organizer and fixed transport tokens through the fixture's ordinary Session middleware. */
         app.post('/seed', function seedOwner(req, res) {
@@ -622,24 +626,26 @@ describe('versioned Activity production operations', () => {
         // generated work. Approved review/application writes still use production DBAL.
         const trigger = 'trg_test_activity_followup_failure';
         let triggerCreated = false;
-        let prepared: Readonly<Record<RecommendationGenerationOutcome, PreparedApiJsonResponse>> | undefined;
+        const prepared = new Map<RecommendationGenerationOutcome, PreparedApiJsonResponse>();
         const request = {headers: {}, apiActor: {context: 'activity-completion-fixture'}, get: () => undefined,
             acceptsLanguages: () => ['en']} as unknown as Request;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         try {
             await AppDataSource.query(`CREATE TRIGGER ${trigger} BEFORE INSERT ON activity_assignment_recommendations
                 FOR EACH ROW BEGIN IF NEW.entity_id = '${id}' AND NEW.status = 'PENDING' THEN
                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic generation persistence failure'; END IF; END`);
             triggerCreated = true;
-            const result = await nativeActivity.applyActivityRecommendations(id, {recommendations: [{id: saved.id,
-                    itemId: slot.id, profileId: participant.id, status: 'APPROVED', operation: 'ASSIGN', manual: true}]}, actor(owner),
+            const result = await applyPermissionActivityRecommendations(id, {recommendations: [{id: saved.id,
+                    itemId: slot.id, profileId: participant.id, status: 'APPROVED', operation: 'ASSIGN', manual: true}]}, admission,
 
-                /** Validate and serialize every finite outcome while application completion can still reject before commit. */
-                function prepareApplication(variants) {
-                    prepared = prepareValidatedJsonVariants(request, 'applyActivityRecommendations', 200, variants);
+                /** Prepare each canonical reply before application commits, as the live transport does. */
+                function prepareApplication(variant) {
+                    prepared.set(variant.generationOutcome, prepareValidatedJson(request, 'applyActivityRecommendations', 200, variant));
                 });
-            expect(result).toMatchObject({applied: 1, skipped: 0, generationOutcome: 'failed'});
-            expect(JSON.parse(prepared!.failed.json)).toEqual(result);
-            expect(prepared!.failed.status).toBe(200);
+            expect(result).toMatchObject({changed: true, applied: 1, skipped: 0, generationOutcome: 'failed'});
+            expect([...prepared.keys()].sort()).toEqual(['complete', 'failed', 'not-required']);
+            expect(JSON.parse(prepared.get('failed')!.json)).toEqual(result);
+            expect(prepared.get('failed')?.status).toBe(200);
             expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([slot.id]);
             expect((await recommendationService.getRecommendations(id)).find(row => row.id === saved.id)?.status).toBe('APPLIED');
             expect(await activityService.getActivitySlotAssignments(id, other.id)).toEqual([]);

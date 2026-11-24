@@ -9,13 +9,10 @@
 import type {
     BasicEntityMetadataPatchContract,
     EntityAdministratorBaselineContract,
-    EntityAdministratorProfileOptionsContract,
     EntityCreationContextContract,
     EntityCreationResultContract,
     EntityDescriptionBaselineContract,
     EntityDescriptionPatchContract,
-    EntityEventChangeInputContract,
-    EntityEventChangeResultContract,
     EntityHeaderBaselineContract,
     EntityPermissionDefaultsBaselineContract,
     ListAssignmentResultContract,
@@ -58,7 +55,6 @@ import {applyListItemPatch, createListItem} from '../modules/lists/management/it
 import {listOrderComparison} from '../modules/lists/management/actions';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
-    changeEntityEvent, getEntityViewAdmission,
 } from '../modules/event/linkage';
 import {
     withListRootLock, getLockedListAssignment, withListCreationTransaction,
@@ -67,12 +63,11 @@ import {applyListMembership, listSelfAssignedItemIds, requireListAssignmentHandl
 import {
     saveListMetadata, listPermissions, assertListContext, listDescriptionBaseline, mayEditListMetadataField,
 } from '../modules/lists/metadata';
-import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
+import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues } from './lists/reading';
 import { authorizeListRead, listItemPermissions, mayOpenListSettings } from './lists/authority';
-import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, entityCreationPermissionContext } from './entity/access';
+import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, completeDefaults, entityCreationPermissionContext } from './entity/access';
 import { updateListItem, deleteListItem, reorderListItems, deleteListAssignment } from './lists/commands';
 import { normalizeBasicProperties } from './entity/properties';
-import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 
 
 import {hasAccountProfile} from './userController';
@@ -243,13 +238,20 @@ export async function fetchForDuplicate(list: PackingList) {
 }
 
 /** Check existing ownership and compose permission cleanup with this feature's deletion DBAL. */
-export async function deleteEntity(list: PackingList, session: SessionLike, manager?: EntityManager, admitted?: PermissionCleanupAdmission) {
+export async function deleteEntity(list: Pick<PackingList, 'id' | 'ownerId'>, session: SessionLike, manager?: EntityManager,
+    admitted?: PermissionCleanupAdmission) {
 
     // Deletion is profile-owned, including guest owners; an administrator's full
     // permission mask does not transfer ownership. Both transports use this check.
     if (!isOwner(session, list.ownerId)) throw new APIError('Forbidden', {}, 403);
     return deleteRootWithPermissionState({type: 'packing', id: list.id},
-        function removeStoredList(transaction, current) { return packingService.deletePackingList(current.id, transaction); }, manager,
+        async function removeStoredList(transaction, current) {
+
+            // Select the committed header cleanup reference from the same locked row as the permanent deletion.
+            const stored = requireList(await packingService.getPackingSnapshotRoot(transaction, current.id));
+            await packingService.deletePackingList(current.id, transaction);
+            return stored.headerImg ?? undefined;
+        }, manager,
         async function admitCurrentList(transaction, current) {
             if (!isOwner(session, current.ownerId)) throw new APIError('Forbidden', {}, 403);
             await admitted?.(transaction, current);
@@ -849,52 +851,6 @@ export async function setPackingAdmin(
     });
 }
 
-/** Authorize scoped administrator discovery before using the secure
- * account search. Its projected options exclude guest credentials and raw emails;
- * the route uses the shared per-IP limiter and admitted API context. */
-export async function searchPackingProfiles(id: string, query: string, session: SessionLike): Promise<EntityAdministratorProfileOptionsContract> {
-    await packingService.withPackingReadSnapshot(id, async function requireManagement(manager, row) {
-        if (!mayPerformPackingMethod(await listPermissions('packing', manager, requireList(row), session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
-    });
-
-    // Reuse the account-only secure search; no guest-token discovery or raw emails enter this DTO.
-    return searchEntityProfiles(query);
-}
-
-/** The shared Event linkage feature remains authoritative; adapt only its conflict into the stable contract. */
-export async function changePackingEvent(
-    id: string,
-    body: EntityEventChangeInputContract,
-    session: SessionLike,
-    token?: string
-): Promise<EntityEventChangeResultContract> {
-    requireApiProfileId(session);
-    const list = requireList(await packingService.getPackingListById(id));
-    try {
-
-        /** The shared relink owner already checked source/target method authority;
-         * compare only this actor's reviewed association inside those same locks. */
-        async function validateContext(manager: EntityManager): Promise<void> {
-            const current = requireList(await packingService.getPackingSnapshotRoot(manager, id));
-            await listPermissions('packing', manager, current, session);
-            requireFieldComparison(token, await listSettingsToken('packing', manager, current, session), ['eventId']);
-        }
-
-        /** Use the shared admission owner and this transaction's resulting association for the exact v1 receipt. */
-        async function prepareEventCompletion(manager: EntityManager, outcome: EntityMutationOutcome): Promise<EntityEventChangeResultContract> {
-
-            // Membership and grants must be read on the mutation's connection, so a failed
-            // projection still rolls back the relink rather than rejecting a committed write.
-            const canView = await getEntityViewAdmission('packing', outcome.root, session, manager) === 'render';
-            return {changed: outcome.changed, canView};
-        }
-        return await changeEntityEvent('packing', list, body, session, undefined, validateContext, {prepare: prepareEventCompletion});
-    } catch (error) {
-        if (error instanceof APIError && error.status === 409) throw new ApiProblem('RESOURCE_CONFLICT');
-        throw error;
-    }
-}
-
 /**
  * Adapt Packing's archive/restore command to the existing lifecycle feature, keeping
  * its locked authorization and persistence authoritative. The response acknowledges the
@@ -980,8 +936,7 @@ export async function deletePackingList(id: string, session: SessionLike, expect
 
         // Check the locked current owner, independently of account-only creation admission
         // and administrator grants. Profile ownership also includes an established guest.
-        await deleteEntity(list, session, manager, admitted);
-        return list.headerImg;
+        return deleteEntity(list, session, manager, admitted);
     });
     if (oldPath) removeImage(oldPath);
     return {changed: true};

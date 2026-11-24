@@ -8,19 +8,16 @@
 
 
 import type {
-    DriversAdminInputContract,
     DriversCreateEntryContract,
-    DriversCreateInputContract,
+    NormalizedDriversCreateInputContract,
     DriversCreatedContract,
-    DriversDuplicateContract,
-    DriversEventChangeContract,
+    NormalizedDriversDuplicateContract,
     DriversItemPatchContract,
     DriversMetadataPatchContract,
     DriversNewItemContract,
     DriversResourceEntryContract,
     DriversSettingsContract,
     GuestRegistrationInputContract,
-    PermissionDefaultsPatchContract,
 } from '../../../types/shared/ApiSchemas';
 import type {DriversApiList as List, DriversApiMetadata as Metadata, DriversApiAssignment as Assignment} from '../../../types/browser/FrontendListTypes';
 
@@ -37,15 +34,13 @@ import {
     validateDriversAssignmentResult,
 } from '../../../../.generated/api/v1/browser/validateDriversAssignmentResult.mjs';
 import {validateDriversSettings} from '../../../../.generated/api/v1/browser/validateDriversSettings.mjs';
-import {validateDriversDuplicate} from '../../../../.generated/api/v1/browser/validateDriversDuplicate.mjs';
-import {validateDriversCreateInput} from '../../../../.generated/api/v1/browser/validateDriversCreateInput.mjs';
+import {validateNormalizedDriversDuplicate} from '../../../../.generated/api/v1/browser/validateNormalizedDriversDuplicate.mjs';
+import {validateNormalizedDriversCreateInput} from '../../../../.generated/api/v1/browser/validateNormalizedDriversCreateInput.mjs';
 import {validateDriversCreated} from '../../../../.generated/api/v1/browser/validateDriversCreated.mjs';
 import {validateDriversNewItem} from '../../../../.generated/api/v1/browser/validateDriversNewItem.mjs';
 import {validateDriversItemPatch} from '../../../../.generated/api/v1/browser/validateDriversItemPatch.mjs';
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateEventPickerOptions} from '../../../../.generated/api/v1/browser/validateEventPickerOptions.mjs';
-import {validateDriversEventChanged} from '../../../../.generated/api/v1/browser/validateDriversEventChanged.mjs';
-import {validateDriversProfileOptions} from '../../../../.generated/api/v1/browser/validateDriversProfileOptions.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateDriversCreateEntry} from '../../../../.generated/api/v1/browser/validateDriversCreateEntry.mjs';
 import {validateDriversResourceEntry} from '../../../../.generated/api/v1/browser/validateDriversResourceEntry.mjs';
@@ -241,7 +236,7 @@ export class DriversApi {
      * creation or destination linkage, which the separate entry and creation commands must still establish.
      */
     async duplicate(listId: string, scope: FrontendRequestScope, signal?: AbortSignal,
-        eventId?: string): Promise<DriversDuplicateContract> {
+        eventId?: string): Promise<NormalizedDriversDuplicateContract> {
         const transport = this.transport;
 
         /**
@@ -254,7 +249,7 @@ export class DriversApi {
                 params: {path: {listId}, query: {eventId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson(`drivers/${listId}/duplicate/${eventId ?? ''}`, scope, readDuplicate, 'getDriversDuplicate', validateDriversDuplicate, signal)).data;
+        return (await transport.readJson(`drivers/${listId}/duplicate/${eventId ?? ''}`, scope, readDuplicate, 'getDriversDuplicate', validateNormalizedDriversDuplicate, signal)).data;
     }
 
     /**
@@ -263,12 +258,12 @@ export class DriversApi {
      * and account/Event permission remain server-owned. The optional image is not a second handwritten data
      * shape, and uncertain delivery never proves absence or authorizes replaying this non-idempotent creation.
      */
-    async createDrivers(input: DriversCreateInputContract, image: File | null,
+    async createDrivers(input: NormalizedDriversCreateInputContract, image: File | null,
         scope: FrontendRequestScope): Promise<DriversCreatedContract> {
 
         // Validate machine data before adapting it to the established multipart envelope.
         // The image is a separate part rather than a second handwritten creation schema.
-        if (!validateDriversCreateInput(input)) throw generatedInputError(validateDriversCreateInput.errors, driversInputField);
+        if (!validateNormalizedDriversCreateInput(input)) throw generatedInputError(validateNormalizedDriversCreateInput.errors, driversInputField);
 
         const form = createMultipartForm(input, image);
 
@@ -363,88 +358,6 @@ export class DriversApi {
             });
         }
         return (await transport.readJson(`drivers/events/${JSON.stringify(query)}`, scope, readEventOptions, 'searchDriversEvents', validateEventPickerOptions, signal)).data;
-    }
-
-    /**
-     * Apply the supplied Event-change input to listId against the settings token the caller reviewed.
-     * Send If-Match and captured actor headers, then validate the association-change result before returning it.
-     * The existing server association owner rechecks source/destination eligibility; picker discovery alone
-     * cannot authorize this write and the adapter never substitutes a more recent comparison token.
-     */
-    async linkEvent(listId: string, input: DriversEventChangeContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('changeDriversEvent', await this.transport.client.PUT('/drivers-lists/{listId}/event', {
-            params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateDriversEventChanged, scope).data;
-    }
-
-    /**
-     * Replace the selected list's default-permission mask fields with defaults under reviewed token/scope.
-     * Send the generated body and If-Match once, returning a validated mutation acknowledgement. The server owns
-     * allowed mask bits, field/method grants and conflict checks; these defaults describe later feature behavior
-     * and do not independently grant the acting browser a command or settings admission.
-     */
-    async setDefaults(listId: string, defaults: PermissionDefaultsPatchContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateDriversDefaults', await this.transport.client.PUT('/drivers-lists/{listId}/default-permissions', {
-            params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: defaults, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Search admitted account-Profile choices for listId using q, captured actor scope and optional signal.
-     * Keep list and query in the transport read family and validate the generated Profile-option response.
-     * The server owns management discovery and filtering; displayed usernames/Profile IDs are assignment choices,
-     * not a request to switch the current actor, and cancellation/recovery remain attached to this read.
-     */
-    async profiles(listId: string, q: string, scope: FrontendRequestScope, signal?: AbortSignal) {
-        const transport = this.transport;
-
-        /**
-         * Dispatch the enclosing list-scoped Profile search with its exact q query and captured headers.
-         * Carry cancellation and no-store; the enclosing method validates the option projection and the mounted picker
-         * controls publication, so this callback cannot promote a search result into identity or administrator state.
-         */
-        function readProfileOptions() {
-            return transport.client.GET('/drivers-lists/{listId}/profiles', {
-                params: {path: {listId}, query: {q}, header: transport.headers(scope)}, signal, cache: 'no-store',
-            });
-        }
-        return (await transport.readJson(`drivers/${listId}/profiles/${q}`, scope, readProfileOptions, 'searchDriversProfiles', validateDriversProfileOptions, signal)).data;
-    }
-
-    /**
-     * Add the administrator described by input to listId under the reviewed settings token and actor scope.
-     * Send one generated command body with If-Match and return its validated acknowledgement. Profile admission,
-     * mask validity and management permission stay server-owned; search visibility does not establish any grant,
-     * and uncertain completion does not authorize automatically replaying administrator creation.
-     */
-    async addAdmin(listId: string, input: DriversAdminInputContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('addDriversAdmin', await this.transport.client.POST('/drivers-lists/{listId}/admins', {
-            params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Set profileId's administrator mask on listId using the caller's reviewed token and captured scope.
-     * Return a validated mutation receipt after one PATCH with If-Match; the server enforces mask/grant/conflict
-     * rules. This edits the selected administrator record and neither selects the acting Profile nor refreshes
-     * an old draft's comparison evidence after concurrent settings changes.
-     */
-    async updateAdmin(listId: string, profileId: string, mask: number, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateDriversAdmin', await this.transport.client.PATCH('/drivers-lists/{listId}/admins/{profileId}', {
-            params: {path: {listId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: {mask}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Remove profileId's administrator membership from listId under the reviewed token and actor scope.
-     * Send If-Match and validate the acknowledgement; server policy determines whether this actor may remove
-     * that membership. No local permission recalculation or Profile switch occurs here, and the mounted owner
-     * refreshes admitted settings only through the existing command result/recovery lifecycle.
-     */
-    async removeAdmin(listId: string, profileId: string, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('deleteDriversAdmin', await this.transport.client.DELETE('/drivers-lists/{listId}/admins/{profileId}', {
-            params: {path: {listId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
     }
 
     /**
@@ -571,7 +484,7 @@ function driversInputField(path: string): FrontendInputField | undefined {
     if (path === '/description') return {label: 'packing.description'};
     if (path === '/maxAssignees') return {label: 'packing.maxNumber'};
     if (path === '/eventId') return {label: 'eventPicker.currentEvent'};
-    if (path.startsWith('/defaultPermissions')) return {label: 'packing.groupPermissions'};
+    if (path.startsWith('/permissions')) return {label: 'packing.access'};
     return undefined;
 }
 

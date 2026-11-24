@@ -23,6 +23,7 @@ import type {
     ActivityViewContract,
     ActivityWarningContract,
     ActivityWarningPreviewContract,
+    NormalizedActivityRecommendationsContract,
 } from '../shared/ApiSchemas';
 import type {FrontendResponseStatus} from '../shared/FrontendTypes';
 import type {FrontendEditorEmits, FrontendCloseEmits} from './FrontendComponentTypes';
@@ -162,12 +163,18 @@ export type ActivityScheduleProps = {
  * Generated slot projections and saved assignment IDs identify the selected operation; the schedule does not dispatch those APIs.
  */
 export type ActivityScheduleEmits = {edit: [slot: ActivitySlotViewContract]; add: [day: string]; remove: [slot: ActivitySlotViewContract];
-assign: [slot: ActivitySlotViewContract, assigned: boolean, role?: string]; removeAssignment: [id: string]; roles: [slot: ActivitySlotViewContract]; editing: [active: boolean]; denied: [source?: Event]; window: [start: string]};
+assign: [slot: ActivitySlotViewContract, assigned: boolean, role?: string]; removeAssignment: [id: string]; roles: [slot: ActivitySlotViewContract]; editing: [active: boolean]; window: [start: string]};
 
 /**
  * Identify the Activity Settings dialog's plan/title and optional independently admitted metadata availability.
  */
-export type ActivitySettingsProps = {planId: string; planTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean};
+export type ActivitySettingsProps = {
+    planId: string;
+    planTitle?: string;
+    metadataAvailable?: boolean;
+    preparedAccess?: boolean;
+    preparedSettings?: boolean;
+};
 
 /**
  * Supply the selected day, optional admitted slot/role options and current creation/disabled state to a slot draft.
@@ -183,6 +190,8 @@ export type ActivitySlotEditorProps = {
     allRoles?: ActivityRoleContract[];
 
     roleCreationAdmission: boolean;
+
+    actionsAvailable: boolean;
 
     disabled?: boolean;
 
@@ -218,8 +227,10 @@ export type ActivityTextFieldsProps = {
 /**
  * Present the owning Activity workflow's reviewed warnings, slot labels and confirmation availability.
  * Pending, blocked and confirmDisabled retain distinct caller-owned interaction states; rendering warnings itself changes no assignment.
+ * The self-assignment caller can withhold confirmation or supply its current actor prerequisite while keeping the review readable.
  */
-export type ActivityWarningsProps = {open: boolean; title: string; warnings: ActivityWarningContract[]; slots: ActivitySlotViewContract[]; pending?: boolean; blocked?: boolean; confirmDisabled?: boolean; confirmLabel?: string};
+export type ActivityWarningsProps = {open: boolean; title: string; warnings: ActivityWarningContract[]; slots: ActivitySlotViewContract[];
+    pending?: boolean; blocked?: boolean; confirmDisabled?: boolean; confirmVisible?: boolean; confirmUnavailableReason?: string; confirmLabel?: string};
 
 /**
  * Return explicit close or confirmation intent to the Activity workflow that owns the frozen preview and command.
@@ -347,7 +358,8 @@ export interface ActivityManualRecommendation {
 /**
  * Name the generated admitted recommendation workspace used by review, chooser and schedule consumers.
  */
-export type ActivityRecommendationWorkspace = ActivityRecommendationsContract;
+export type ActivityRecommendationWorkspace = ActivityRecommendationsContract
+    & Pick<NormalizedActivityRecommendationsContract, 'completeReview' | 'disclosure'>;
 
 /**
  * Name the generated whole-review preview, including warnings and its current comparison evidence.
@@ -372,7 +384,7 @@ export type ActivityRecommendationDraftInput = ActivityRecommendationReviewContr
 export type ActivityRecommendationEditorProps = {
     slotId: string;
 
-    workspace: ActivityRecommendationsContract;
+    workspace: ActivityRecommendationWorkspace;
 
     view: ActivityViewContract;
 

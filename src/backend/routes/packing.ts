@@ -4,11 +4,11 @@
 import type {NextFunction, Request, Response} from 'express';
 import {renderFrontend} from '../modules/frontendRenderer';
 import {ExpectedError} from '../modules/lib/errors';
-import {createGuestFlowHeaderRouter, createGuestFlowRouter} from '../middleware/guestFlowFactory';
+import {createPermissionResourceDocumentRouter} from '../middleware/guestFlowFactory';
 import {packingFlow} from './packingFlow';
 import {bootstrap} from '../middleware/frontendDocuments';
 
-const router = createGuestFlowRouter(packingFlow);
+const router = createPermissionResourceDocumentRouter(packingFlow);
 
 router.use(/** Render only recognized Packing admission failures with their
  * existing status and localized safe message. Other errors and rendering failures
@@ -38,7 +38,5 @@ router.use(/** Render only recognized Packing admission failures with their
             next(renderError);
         }
     });
-
-router.use(createGuestFlowHeaderRouter(packingFlow));
 
 export default router;

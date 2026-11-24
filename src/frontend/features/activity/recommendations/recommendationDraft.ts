@@ -11,7 +11,8 @@
 
 import type {ActivityRecommendationReviewContract} from '../../../../types/shared/ApiSchemas';
 import {RecommendationDraftError} from './errors';
-import type {ActivityRecommendationWorkspace as Workspace, ActivityRecommendationDraftInput as Input, ActivityManualRecommendation, ActivityRecommendationDraftRow, ActivityRecommendationRelationship, ActivityRecommendationRow, ActivityRecommendationKeyFactory} from '../../../../types/browser/FrontendActivityTypes';
+import type {ActivityRecommendationDraftInput as Input, ActivityManualRecommendation, ActivityRecommendationDraftRow, ActivityRecommendationRelationship, ActivityRecommendationRow, ActivityRecommendationKeyFactory} from '../../../../types/browser/FrontendActivityTypes';
+import type {ActivityRecommendationsContract as Workspace} from '../../../../types/shared/ApiSchemas';
 
 import type {FrontendPlainMessageKey} from '../../../../types/browser/FrontendUiTypes';
 

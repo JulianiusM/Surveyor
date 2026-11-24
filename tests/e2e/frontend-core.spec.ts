@@ -9,6 +9,8 @@ import type {
     EntityCreationResultContract,
     EventViewContract,
     ListSettingsContract,
+    NormalizedPermissionAccessEditorContract,
+    NormalizedPermissionCellContract,
     OverviewRegionContract,
     PackingDuplicateItemContract,
     PackingListViewContract,
@@ -16,7 +18,6 @@ import type {
 import type {PersonalVisibility} from '../../src/types/server/ArchiveTypes';
 import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {FrontendCoreCaptureStateOptionsViewportOnlyReachable, FrontendCoreOrdersItemIdPosition, FrontendCoreConfirmationsTypeMessage, FrontendCoreWritesMethodPath, FrontendCoreHeldControlOperation as HeldControlOperation} from '../../src/types/tests/TestFrontendTypes';
-import type {FrontendCoreChangedPermissionsKeyChecked} from '../../src/types/tests/TestPermissionTypes';
 import type {TestSessionView as Session} from '../../src/types/tests/TestIdentityTypes';
 
 import type {ListViewWithActions} from '../../src/types/server/ListTypes';
@@ -28,10 +29,12 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import {
-    createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey,
+    createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey, initialAudienceAllows,
 } from '../factories/e2eCoreFactory';
 import {createProfileForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E} from '../keywords/identity/commands';
 import {createResourceViaForm} from '../keywords/resources/creation';
+import {confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E, reviewResourceAssociationInBrowserForE2E,
+    saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {createPackingOverviewRootsForE2E} from '../keywords/resources/fixtures';
 import {expectMobileOverviewActionRows, expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {projectCreationPermissionDisclosure} from '../keywords/presentation/comparison';
@@ -91,7 +94,7 @@ async function packingFixture(request: APIRequestContext, publicView = false) {
     await loginForE2E(request, createE2ELogin());
     const input = createE2EPackingList();
     input.title = input.form.title = `Vue packing ${randomUUID()}`;
-    if (publicView) Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
+    if (publicView) input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'self.contribute', 'participants.read')]};
     return createResourceViaForm(request, input);
 }
 
@@ -618,7 +621,7 @@ test('boots real create and duplicate skeletons before exposing working controls
         let commands = 0;
         const png = readFileSync('src/public/img/logo.png');
         const title = `Early ${intent} ${randomUUID()}`;
-        const changedPermissions: FrontendCoreChangedPermissionsKeyChecked[] = [];
+        const changedPermissions: NormalizedPermissionCellContract[] = [];
 
         /** Hold only built client initialization while the real server's creation/duplicate skeleton is inspected. */
         async function holdClient(route: Route): Promise<void> {
@@ -655,12 +658,13 @@ test('boots real create and duplicate skeletons before exposing working controls
             const permissionDisclosure = page.locator('[data-creation-permissions] .accordion-button');
             await expect(permissionDisclosure).toHaveAttribute('aria-expanded', 'false');
             await permissionDisclosure.click();
-            const permissions = page.locator('.perm-matrix input[type="checkbox"]');
-            for (const checkbox of (await permissions.all()).slice(0, 2)) {
-                const checked = !(await checkbox.isChecked());
-                const key = (await checkbox.getAttribute('id'))!.split('-').at(-1)!;
-                changedPermissions.push({key, checked});
-                await checkbox.setChecked(checked);
+            const audience = await page.locator('[data-creation-permission-audience]').inputValue();
+            const permissions = page.locator('select[data-creation-capability][data-creation-responsibility="use"]');
+            for (const cell of (await permissions.all()).slice(0, 2)) {
+                const value = await cell.inputValue() === 'allow' ? 'deny' : 'allow';
+                const capability = (await cell.getAttribute('data-creation-capability'))!;
+                changedPermissions.push({capability, responsibility: 'use', value});
+                await cell.selectOption(value);
             }
             expect(changedPermissions).toHaveLength(2);
             await page.locator('#create-header').setInputFiles({name: 'early.png', mimeType: 'image/png', buffer: png});
@@ -681,12 +685,12 @@ test('boots real create and duplicate skeletons before exposing working controls
             expect(commands).toBe(1);
 
             const actor = await bootstrap(page.request);
-            const settingsRead = await page.request.get(`/api/v1/packing-lists/${result.id}/settings`, {headers: headers(actor)});
+            const settingsRead = await page.request.get(`/api/v1/access/packing/${result.id}`, {headers: headers(actor)});
             expect(settingsRead.status()).toBe(200);
-            const saved = await settingsRead.json() as ListSettingsContract;
+            const saved = await settingsRead.json() as NormalizedPermissionAccessEditorContract;
+            const savedAudience = saved.policies.find(({baseline}) => baseline.target.kind === 'audience' && baseline.target.audience === audience);
             for (const changed of changedPermissions) {
-                const bit = saved.access!.permissions.find(permission => permission.key === changed.key)!.bit;
-                expect(Boolean(saved.access!.defaults.participant & bit)).toBe(changed.checked);
+                expect(savedAudience?.baseline.cells).toContainEqual(changed);
             }
             expect(persisted.headerUrl).not.toBeNull();
             const upload = await page.request.get(persisted.headerUrl!, {headers: headers(actor)});
@@ -1005,7 +1009,7 @@ test('shared entry preserves header creation admission, exact duplicate login re
     const credentials = createE2ELogin();
     await loginForE2E(request, credentials);
     const input = createE2EPackingList();
-    Object.assign(input.form, {'defaultPerms[public][0]': 'DATA_DUPLICATE'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('everyone', 'resource.read', 'resource.duplicate')]};
     const list = await createResourceViaForm(request, input);
     const anonymous = await browser.newContext({baseURL});
     const guest = await browser.newContext({baseURL});
@@ -1061,7 +1065,13 @@ test('shared entry preserves header creation admission, exact duplicate login re
         await expect(visitor.locator('#create-title')).toHaveValue(list.title);
         expect(await visitor.evaluate(() => document.documentElement.dataset.entryDocument)).toBe('duplicate');
 
-        // Inspect canonical guest entry before consuming its fields.
+        // Make the same source private to signed-out readers while allowing the guest to continue after registration.
+        await saveResourcePoliciesForE2E(request, {resourceType: 'packing', resourceId: list.id}, [
+            {target: {kind: 'audience', audience: 'everyone'},
+                changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]},
+            {target: {kind: 'audience', audience: 'profile'},
+                changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]},
+        ]);
         const guestPage = await guest.newPage();
         await guestPage.goto(`${list.path}/guest`, {waitUntil: 'domcontentloaded'});
         await captureState(guestPage, testInfo, 'canonical-guest-entry');
@@ -1407,8 +1417,8 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
         const guest = await bootstrap(guestContext.request);
         expect(guest.kind).toBe('guest');
         const readOnly = await guestContext.request.get(`/api/v1/packing-lists/${list.id}/metadata`, {headers: headers(guest)});
-        expect(readOnly.status()).toBe(200);
-        expect(await readOnly.json()).toMatchObject({values: {}, editableFields: []});
+        expect(readOnly.status()).toBe(403);
+        expect(await readOnly.json()).toMatchObject({code: 'FORBIDDEN'});
         const mobile = await guestContext.newPage();
         await mobile.goto(`/packing/${list.id}`, {waitUntil: 'domcontentloaded'});
         await expect(mobile.getByRole('heading', {name: list.title, exact: true})).toBeVisible();
@@ -1444,16 +1454,23 @@ test('pristine properties Save sends no command and pending work freezes Setting
     const noChanges = 'There are no property changes to save.';
 
     const metadataPattern = '**/api/v1/packing-lists/' + list.id + '/metadata';
-    const settingsPattern = '**/api/v1/packing-lists/' + list.id + '/settings';
     const writeStarted = readGate();
     const writeGate = readGate();
-    const settingsStarted = readGate();
-    const settingsGate = readGate();
+    const metadataReadStarted = readGate();
+    const metadataReadGate = readGate();
     let frontendWrites = 0;
 
     /** Commit the real PATCH, holding only its response. The component still owns
      * a pending command until that delivery and its genuine dependent read finish. */
     async function holdPropertiesResponse(route: Route): Promise<void> {
+        if (route.request().method() === 'GET') {
+            if (frontendWrites) {
+                metadataReadStarted.release();
+                await metadataReadGate.promise;
+            }
+            await route.continue();
+            return;
+        }
         if (route.request().method() !== 'PATCH') { await route.continue(); return; }
         frontendWrites++;
         const committed = await route.fetch();
@@ -1463,13 +1480,7 @@ test('pristine properties Save sends no command and pending work freezes Setting
         await route.fulfill({response: committed});
     }
 
-    /** After a real metadata PATCH starts, hold the following Settings dispatch as a separate pending phase. */
-    async function holdDependentSettings(route: Route): Promise<void> {
-        if (frontendWrites) { settingsStarted.release(); await settingsGate.promise; }
-        await route.continue();
-    }
     await page.route(metadataPattern, holdPropertiesResponse);
-    await page.route(settingsPattern, holdDependentSettings);
     try {
         await page.goto('/packing/' + list.id + '?locale=en', {waitUntil: 'domcontentloaded'});
         await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
@@ -1484,31 +1495,21 @@ test('pristine properties Save sends no command and pending work freezes Setting
         expect(frontendWrites).toBe(0);
         await captureState(page, testInfo, 'frontend-pristine-properties', dialog, {viewportOnly: true});
 
-        // Make Review a real rendered control rather than an empty selector. Keep a
-        // local audience draft while a second HTTP client changes that same mask.
-        // The normal focus refresh discovers its conflict without replacing any UI.
-        const actor = await bootstrap(page.request);
-        const settingsRead = await page.request.get(`/api/v1/packing-lists/${list.id}/settings`, {headers: headers(actor)});
-        expect(settingsRead.status()).toBe(200);
-        const snapshot = await settingsRead.json() as ListSettingsContract;
-        expect(snapshot.access).not.toBeNull();
-        const accessPermission = snapshot.access!.permissions.find(permission => permission.key === 'ACCESS_VIEW')!;
-        const titlePermission = snapshot.access!.permissions.find(permission => permission.key === 'EDIT_TITLE')!;
-        expect(accessPermission).toBeDefined();
-        expect(titlePermission).toBeDefined();
+        // Make a real overlapping cell conflict so the visible Access Review control participates in the lock.
+        const resource = {resourceType: 'packing', resourceId: list.id} as const;
         await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-        await dialog.getByLabel('Permission audience', {exact: true}).selectOption('guest');
-        await dialog.locator('#settings-defaults-guest-ACCESS_VIEW').setChecked(!(snapshot.access!.defaults.guest & accessPermission.bit));
-        expect((await page.request.put(`/api/v1/packing-lists/${list.id}/default-permissions`, {
-            headers: {...headers(actor), 'If-Match': snapshot.settingsToken},
-            data: {guest: snapshot.access!.defaults.guest ^ titlePermission.bit},
-        })).status()).toBe(200);
-        const refreshedSettings = page.waitForResponse(response =>
-            new URL(response.url()).pathname === `/api/v1/packing-lists/${list.id}/settings`
+        const policies = dialog.getByRole('combobox', {name: 'Access', exact: true, includeHidden: true});
+        await policies.selectOption({label: 'Guests'});
+        await dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true}).selectOption('allow');
+        await saveResourcePoliciesForE2E(page.request, resource, [{target: {kind: 'audience', audience: 'guest'},
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]}]);
+        const refreshedAccess = page.waitForResponse(response =>
+            new URL(response.url()).pathname === `/api/v1/access/packing/${list.id}`
             && response.request().method() === 'GET' && response.status() === 200);
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await refreshedSettings;
-        const review = dialog.locator('#frontend-access-defaults').getByRole('button', {name: 'Review changes', exact: true, includeHidden: true});
+        await refreshedAccess;
+        const review = dialog.getByRole('button', {name: 'Review changes', exact: true, includeHidden: true})
+            .and(dialog.locator('#frontend-settings-access > fieldset > section > button:not([data-permission-review-request])'));
         await expect(review).toBeVisible();
         await expect(review).toBeEnabled();
         await dialog.getByRole('tab', {name: 'General', exact: true}).click();
@@ -1546,7 +1547,7 @@ test('pristine properties Save sends no command and pending work freezes Setting
             await page.keyboard.press('ArrowRight');
             await page.keyboard.press('ArrowDown');
             await expect(dialog.locator('#frontend-settings-tab-general')).toHaveAttribute('aria-selected', 'true');
-            await expect(dialog.locator('#frontend-access-defaults-tab')).toHaveAttribute('aria-selected', 'true');
+            await expect(policies.locator('option:checked')).toHaveText('Guests');
             await page.keyboard.press('Escape');
             await expect(dialog).toBeVisible();
         }
@@ -1555,32 +1556,31 @@ test('pristine properties Save sends no command and pending work freezes Setting
         await captureState(page, testInfo, 'frontend-properties-command-pending', dialog, {viewportOnly: true});
 
         writeGate.release();
-        await settingsStarted.promise;
+        await metadataReadStarted.promise;
         await expectFrozenSettings();
         await captureState(page, testInfo, 'frontend-properties-dependent-read-pending', dialog, {viewportOnly: true});
-        settingsGate.release();
+        metadataReadGate.release();
         await expect(save).toBeEnabled();
         await expect(dialog.getByRole('button', {name: 'Close', exact: true}).last()).toBeEnabled();
         expect(frontendWrites).toBe(1);
         expect((await readPacking(page.request, list.id)).title).toBe(submitted);
 
-        // Both tab groups and their disclosure recover after the same operation;
+        // Settings navigation and the independent Access draft recover after the same operation;
         // keyboard navigation must not remain detached after its disabled interval.
         await dialog.getByRole('tab', {name: 'General', exact: true}).focus();
         await page.keyboard.press('ArrowRight');
         await expect(dialog.getByRole('tab', {name: 'Linked event', exact: true})).toBeFocused();
         await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
         await expect(review).toBeEnabled();
-        await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
-        const admins = dialog.locator('#frontend-access-admins');
-        await expect(admins.getByRole('button', {name: 'Add', exact: true}).first()).toBeEnabled();
-        await admins.getByRole('button', {name: 'Add', exact: true}).first().click();
-        await expect(admins.getByLabel('User (name or email)', {exact: true})).toBeVisible();
+        await expect(dialog.locator('[data-permission-links]').getByRole('button', {name: 'Refresh', exact: true})).toBeEnabled();
+        const add = dialog.getByRole('button', {name: 'Add person', exact: true}).first();
+        await expect(add).toBeEnabled();
+        await add.click();
+        await expect(dialog.locator('[data-permission-search]')).toBeVisible();
     } finally {
         writeGate.release();
-        settingsGate.release();
-        await page.unroute(metadataPattern, holdPropertiesResponse);
-        await page.unroute(settingsPattern, holdDependentSettings);
+        metadataReadGate.release();
+        await page.unrouteAll({behavior: 'wait'});
     }
 });
 
@@ -1860,6 +1860,7 @@ test('frontend settings manage delegated access, header images, event links and 
     Object.assign(eventInput.form, {startDate: '2099-10-07', endDate: '2099-10-09'});
     const event = await createResourceViaForm(page.request, eventInput);
     const delegate = await browser.newContext({baseURL});
+    const scope = {resourceType: 'packing', resourceId: resource.id} as const;
     try {
 
         // The native administrator search deliberately lists full-account profiles.
@@ -1879,33 +1880,32 @@ test('frontend settings manage delegated access, header images, event links and 
             () => dialog.getByRole('button', {name: 'Save properties', exact: true}).click());
         await expect(dialog.getByRole('button', {name: 'Save properties', exact: true})).toBeEnabled();
         await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-        await dialog.getByRole('tab', {name: 'Group Permissions', exact: true}).click();
-        await dialog.getByLabel('Permission audience', {exact: true}).selectOption('guest');
-        await dialog.locator('#settings-defaults-guest-ACCESS_VIEW').check();
-        await packingCommand(page, resource.id, '/default-permissions', 'PUT',
-            () => dialog.getByRole('button', {name: 'Update permissions', exact: true}).click());
-        await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
-        const admins = dialog.locator('#frontend-access-admins');
-        await admins.getByRole('button', {name: 'Add', exact: true}).click();
-        await admins.getByLabel('User (name or email)', {exact: true}).fill(delegateName);
-        await expect(admins.locator('#profile-results option')).toHaveCount(1);
-        const selectedValue = await admins.locator('#profile-results option').getAttribute('value');
-        expect(selectedValue).toBeTruthy();
-        await admins.getByLabel('User (name or email)', {exact: true}).fill(selectedValue!);
-        await packingCommand(page, resource.id, '/admins', 'POST',
-            () => admins.locator('form').getByRole('button', {name: 'Add', exact: true}).click());
-        const card = admins.locator('.accordion-item').filter({hasText: delegateName});
-        await card.locator('.accordion-button').click();
-        await card.locator(`#admin-${delegateSession.activeProfile!.id}-EDIT_TITLE`).check();
-        await packingCommand(page, resource.id, `/admins/${delegateSession.activeProfile!.id}`, 'PATCH',
-            () => card.getByRole('button', {name: 'Save', exact: true}).click());
+        const policies = dialog.getByRole('combobox', {name: 'Access', exact: true});
+        await policies.selectOption({label: 'Guests'});
+        await dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true}).selectOption('allow');
+        await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
+        const access = await readResourceAccessForE2E(page.request, scope);
+        expect(access.policies.find(({baseline}) => baseline.target.kind === 'audience' && baseline.target.audience === 'guest')?.baseline.cells)
+            .toContainEqual({capability: 'resource.read', responsibility: 'use', value: 'allow'});
+
+        const add = dialog.getByRole('button', {name: 'Add person', exact: true});
+        await add.first().click();
+        await dialog.locator('[data-permission-search]').fill(delegateName);
+        const candidates = dialog.locator('[data-permission-candidate]');
+        await expect(candidates.locator('option').filter({hasText: delegateName})).toHaveCount(1);
+        await candidates.selectOption(delegateProfile.id);
+        await add.last().click();
+        await expect(policies.locator('option:checked')).toHaveText(delegateName);
+        await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
+        await dialog.getByRole('combobox', {name: 'Edit resource title — Local setting', exact: true}).selectOption('allow');
+        await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
         const delegated = await delegate.request.get(`/api/v1/packing-lists/${resource.id}/metadata`, {headers: headers(delegateSession)});
         expect(delegated.status()).toBe(200);
         expect((await delegated.json()).editableFields).toEqual(['title']);
-        page.once('dialog', confirmation => confirmation.accept());
-        await packingCommand(page, resource.id, `/admins/${delegateSession.activeProfile!.id}`, 'DELETE',
-            () => card.getByRole('button', {name: 'Remove', exact: true}).click());
-        await expect(card).toHaveCount(0);
+        await dialog.getByRole('button', {name: 'Remove person', exact: true}).click();
+        await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
+        await expect(policies.locator('option').filter({hasText: delegateName})).toHaveCount(0);
+        expect((await delegate.request.get(`/api/v1/packing-lists/${resource.id}/metadata`, {headers: headers(delegateSession)})).status()).toBe(403);
 
         await dialog.getByRole('tab', {name: 'General', exact: true}).click();
         await dialog.locator('summary').filter({hasText: /^Header image$/}).click();
@@ -1923,9 +1923,10 @@ test('frontend settings manage delegated access, header images, event links and 
         const option = dialog.locator(`[data-event-id="${event.id}"]`);
         await expect(option).toBeVisible();
         await option.click();
-        page.once('dialog', confirmation => confirmation.accept());
-        await packingCommand(page, resource.id, '/event', 'PUT',
-            () => dialog.getByRole('button', {name: 'Save event link', exact: true}).click());
+        const association = await reviewResourceAssociationInBrowserForE2E(page, dialog, scope);
+        const linked = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === association);
+        await dialog.getByRole('button', {name: 'Save event link', exact: true}).click();
+        expect((await linked).status()).toBe(200);
         expect((await readPacking(page.request, resource.id)).currentEventId).toBe(event.id);
         await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
         page.once('dialog', confirmation => confirmation.accept());

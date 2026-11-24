@@ -8,6 +8,8 @@ import * as service from '../modules/database/services/EventService';
 import type {Event} from '../modules/database/entities/event/Event';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
 import {readPermissionEventView} from '../modules/event/reading/reading';
+import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
+import {createPreparedEvent, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 
 /** Event keeps opaque token navigation separate from attendance and admin authority. */
 export const eventFlow = createGuestFlow<'event', Event>({
@@ -33,12 +35,12 @@ export const eventFlow = createGuestFlow<'event', Event>({
     detailAddress: 'requested', guestAddress: 'stored',
     profiles: {detail: true, duplicate: false, header: false},
     ordinaryDetail: readPermissionEventView,
-    formContext: controller.eventFormContext,
-    readCreateContext: controller.readEventCreateContext,
+    readCreateContext: actor => readPreparedCreationContext('event', actor),
+    readPreparedCreateEntry: (admission, returnTo) => readPreparedCreationEntry('event', admission, returnTo),
     requireCreation: controller.requireEventCreation,
-    create: controller.createEvent,
-    creation: {imageOwnership: 'controller-entry', receipt: 'after-success', location: true},
-    duplicate: controller.readEventDuplicate,
+    create: (input, file, _actor, {prepare}, admission) => createPreparedEvent(input, file, admission, prepare),
+    creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: true},
+    duplicate: (id, actor, _eventId, admission) => readPreparedDuplicate('event', id, ordinaryPermissionSession(actor, admission)),
 
     /** Wrap the controller's admitted detail/admin projection for the shared transport without widening its fields. */
     async detail(id, actor, view) { return {data: await controller.readEvent(id, actor, view)}; },

@@ -27,6 +27,10 @@ import type {DirectDriversAssignment} from './DriversTypes';
 import type {EntityBase} from './UserTypes';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {PermView, SessionLike, PermissionListContent} from './PermissionTypes';
+import type {ApiCommandPreparation} from '../shared/ApiTypes';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
+import type {ArchiveTarget} from './ArchiveTypes';
+import type {Request} from 'express';
 
 import type {EntityManager} from 'typeorm';
 import type {PackingList} from '../../backend/modules/database/entities/packing/PackingList';
@@ -42,6 +46,17 @@ import type {DriversAssignment} from '../../backend/modules/database/entities/dr
  * The discriminator is server coordination input, not an independent public root-identity catalogue or permission grant.
  */
 export type ListType = 'packing' | 'drivers';
+
+/** Existing item mutation identities whose list writers prepare a MutationResult before commit. */
+export type PreparedListMutationOperation = `update${'Packing' | 'Drivers'}Item`
+    | `delete${'Packing' | 'Drivers'}${'Item' | 'Assignment'}` | `reorder${'Packing' | 'Drivers'}Items`;
+
+/** Forward the validated request, original Session and receipt boundary to a guarded list command. */
+export type PreparedListMutationExecution = (request: Request, admission: ApiSessionAdmissionEvidence,
+    prepare: ApiCommandPreparation<MutationResultContract>) => Promise<MutationResultContract>;
+
+/** A native list deletion returns its prior image only after using the caller's held manager. */
+export type PreparedListDeletion = (root: ArchiveTarget, session: SessionLike, manager: EntityManager) => Promise<string | undefined>;
 
 /**
  * Select the actual generated full list-view contract for the supplied finite feature family.
@@ -214,6 +229,7 @@ export interface ListMetadataPatches {
 export interface PermissionListMetadataBaseline {
     readonly values: BasicEntityMetadataPatchContract;
     readonly editToken: string;
+    readonly view: ListMetadataViews[ListType];
 }
 
 /**

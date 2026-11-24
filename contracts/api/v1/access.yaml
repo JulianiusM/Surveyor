@@ -1,5 +1,11 @@
 # Prepared Access ports for four existing editing hosts. Business authority and reviewed drafts remain shared.
 schemas:
+  NormalizedPermissionCreationProfileSearch:
+    type: object
+    additionalProperties: false
+    required: [query]
+    properties:
+      query: {type: string, maxLength: 200}
   NormalizedPermissionAccessSelection:
     oneOf:
       - type: object
@@ -49,7 +55,332 @@ schemas:
     properties:
       draft: {$ref: './common.yaml#/schemas/NormalizedPermissionAccessSave'}
       acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  NormalizedPermissionAssociationConfirmation:
+    type: object
+    additionalProperties: false
+    required: [draft, acknowledgement]
+    properties:
+      draft: {$ref: './common.yaml#/schemas/NormalizedPermissionAssociationChange'}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  NormalizedPermissionInheritanceConfirmation:
+    type: object
+    additionalProperties: false
+    required: [draft, acknowledgement]
+    properties:
+      draft: {$ref: './common.yaml#/schemas/NormalizedPermissionInheritanceChange'}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  NormalizedPermissionEventUnlinkReviewInput:
+    type: object
+    additionalProperties: false
+    required: [editToken]
+    properties:
+      editToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
+  NormalizedPermissionEventUnlinkConfirmation:
+    type: object
+    additionalProperties: false
+    required: [editToken, acknowledgement]
+    properties:
+      editToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  NormalizedPermissionRemedyPresence:
+    type: object
+    additionalProperties: false
+    required: [present]
+    properties:
+      present: {type: boolean}
+  NormalizedPermissionRemedyInspection:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, remedy]
+        properties:
+          kind: {const: inspect}
+          remedy:
+            oneOf:
+              - {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewItemRemedy'}
+              - {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewRegistrationRemedy'}
+      - type: object
+        additionalProperties: false
+        required: [kind, remedy]
+        properties:
+          kind: {const: review}
+          remedy: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewRegistrationRemedy'}
+  NormalizedPermissionRemedyConfirmation:
+    oneOf:
+      - {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewItemRemedy'}
+      - type: object
+        additionalProperties: false
+        required: [remedy, acknowledgement]
+        properties:
+          remedy: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewRegistrationRemedy'}
+          acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  NormalizedPermissionRemedyInspectionResult:
+    oneOf:
+      - {$ref: '#/schemas/NormalizedPermissionRemedyPresence'}
+      - {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+  NormalizedPermissionRemedyResult:
+    oneOf:
+      - {$ref: './common.yaml#/schemas/MutationResult'}
+      - {$ref: './common.yaml#/schemas/ListAssignmentResult'}
 paths:
+  /access/events/{eventId}/connections/{resourceType}/{resourceId}:
+    parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema: {$ref: './common.yaml#/schemas/Uuid'}
+      - name: resourceType
+        in: path
+        required: true
+        schema: {type: string, enum: [activity, packing, drivers]}
+      - name: resourceId
+        in: path
+        required: true
+        schema: {$ref: './common.yaml#/schemas/Uuid'}
+    get:
+      operationId: getEventConnectionUnlink
+      summary: Read the protected comparison for one known Event connection
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+      responses:
+        '200':
+          description: The exact Event-side unlink comparison
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/NormalizedPermissionAssociationChange'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    post:
+      operationId: reviewEventConnectionUnlink
+      summary: Review unlinking this exact tool from the Event
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionEventUnlinkReviewInput'}
+      responses:
+        '200':
+          description: Independently qualified unlink consequences
+          content:
+            application/json:
+              schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    patch:
+      operationId: saveEventConnectionUnlink
+      summary: Unlink this exact tool without changing the tool's ownership or content
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionEventUnlinkConfirmation'}
+      responses:
+        '200':
+          description: Whether the confirmed connection ended
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/MutationResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  /access/{resourceType}/{resourceId}/inheritance:
+    parameters:
+      - name: resourceType
+        in: path
+        required: true
+        schema: {type: string, enum: [activity, packing, drivers]}
+      - name: resourceId
+        in: path
+        required: true
+        schema: {$ref: './common.yaml#/schemas/Uuid'}
+    get:
+      operationId: getResourceInheritance
+      summary: Read the current optional inheritance selections
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+      responses:
+        '200':
+          description: Selections and comparison evidence without Event identity
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/NormalizedPermissionInheritanceBaseline'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    post:
+      operationId: reviewResourceInheritance
+      summary: Review a change to optional inheritance selections
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: './common.yaml#/schemas/NormalizedPermissionInheritanceChange'}
+      responses:
+        '200':
+          description: Qualified consequences of the selected pairs
+          content:
+            application/json:
+              schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    patch:
+      operationId: saveResourceInheritance
+      summary: Save the reviewed optional selections without changing the linked relationship
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionInheritanceConfirmation'}
+      responses:
+        '200':
+          description: Whether the exact reviewed selection changed
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/MutationResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  /access/creation-profiles/{resourceType}:
+    post:
+      operationId: searchResourceCreationProfiles
+      summary: Search currently admitted account profiles for an unfinished creation form
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+        - name: resourceType
+          in: path
+          required: true
+          schema: {type: string, enum: [activity, packing, drivers, event]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionCreationProfileSearch'}
+      responses:
+        '200':
+          description: Bounded creation profile choices
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/EntityAdministratorProfileOptions'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  /access/{resourceType}/{resourceId}/association:
+    parameters:
+      - name: resourceType
+        in: path
+        required: true
+        schema: {type: string, enum: [activity, packing, drivers]}
+      - name: resourceId
+        in: path
+        required: true
+        schema: {$ref: './common.yaml#/schemas/Uuid'}
+    get:
+      operationId: getResourceAssociation
+      summary: Read the current connection and its comparison baseline
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+      responses:
+        '200':
+          description: Independently admitted connection baseline
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/NormalizedPermissionAssociationBaseline'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    post:
+      operationId: reviewResourceAssociation
+      summary: Review the consequences of changing the current connection
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: './common.yaml#/schemas/NormalizedPermissionAssociationChange'}
+      responses:
+        '200':
+          description: Current consequences for this exact connection draft
+          content:
+            application/json:
+              schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    patch:
+      operationId: saveResourceAssociation
+      summary: Save the explicitly confirmed connection change
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionAssociationConfirmation'}
+      responses:
+        '200':
+          description: Committed connection result
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/NormalizedPermissionAssociationResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  /access/contribution-remedies:
+    post:
+      operationId: inspectAccessContributionRemedy
+      summary: Inspect current own source or review an own registration cancellation
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionRemedyInspection'}
+      responses:
+        '200':
+          description: Current own relationship or the independently admitted cancellation review
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionRemedyInspectionResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    patch:
+      operationId: applyAccessContributionRemedy
+      summary: Commit a separately confirmed own contribution action
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionRemedyConfirmation'}
+      responses:
+        '200':
+          description: The current source action's committed result
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionRemedyResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}
   /access/{resourceType}/{resourceId}:
     parameters:
       - name: resourceType

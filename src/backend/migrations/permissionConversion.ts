@@ -17,10 +17,8 @@ import {permissionPairKey} from '../../common/lib/permissionIdentifiers';
 import {isUuidIdentity} from '../../common/lib/uuid';
 import {getMigrationColumnStorage} from '../modules/database/utils/migrations/columns';
 import {getMigrationTableEngines, migrationIndexMatches} from '../modules/database/utils/migrations/metadata';
-import {encodePermissionWords, storePermissionCanonical} from '../modules/database/utils/permissionPolicyEncoding';
-import {compilePermissionPolicy} from '../modules/permissions/evaluation/compilation';
 import {
-    existingPermissionProfileCells, isExistingPermissionAssociationCell,
+    encodeLegacyConversionCells, existingPermissionProfileCells, isExistingPermissionAssociationCell,
     isPermissionConversionHost, mapPermissionConversionMask,
 } from './permissionConversionMapping';
 
@@ -76,12 +74,13 @@ async function admitLegacySchema(runner: QueryRunner): Promise<void> {
     const owningTables = [...Object.values(rootTables), ...Object.values(legacyItemTables).map(item => item.table)];
     const names = [...owningTables, 'profiles', legacyAudience, legacyPersonal];
     const engines = await getMigrationTableEngines(runner, names);
-    if (engines.length !== names.length || engines.some(row => row.engine?.toLowerCase() !== 'innodb')) {
+    if (engines.length !== names.length
+        || names.some(name => !engines.some(row => row.tableName === name && row.engine?.toLowerCase() === 'innodb'))) {
         refuse('missing or incompatible legacy table engine');
     }
 
     // Absence depends on the real canonical UUID key and native case-insensitive indexed equality.
-    for (const table of owningTables) {
+    for (const table of [...owningTables, 'profiles']) {
         const id = await getMigrationColumnStorage(runner, table, 'id');
         if (id?.columnType !== 'varchar(36)' || id.characterSet !== 'ascii' || id.collation !== 'ascii_general_ci' || id.isNullable
             || !await migrationIndexMatches(runner, table, 'PRIMARY', ['id'], true)) {
@@ -99,6 +98,19 @@ async function admitLegacySchema(runner: QueryRunner): Promise<void> {
         const personal = table === legacyPersonal;
         const constraint = personal ? 'uk_entity_admin_assignment_user' : 'uk_entity_perm_audience';
         const subject = personal ? 'profile_id' : 'audience';
+        const metadata = await runner.getTable(table);
+        const header = metadata?.findColumnByName('id');
+        const kind = metadata?.findColumnByName('entity_type');
+        if (header?.type !== 'int' || header.unsigned || header.isNullable
+            || header.generationStrategy !== 'increment' || kind?.type !== 'varchar' || kind.length !== '32' || kind.isNullable) {
+            refuse('incompatible legacy policy header or resource kind');
+        }
+        for (const name of ['created_at', 'updated_at']) {
+            const tracking = metadata?.findColumnByName(name);
+            if (tracking?.type !== 'timestamp' || tracking.precision !== 6 || tracking.isNullable) {
+                refuse('incompatible legacy policy tracking');
+            }
+        }
         if (!await migrationIndexMatches(runner, table, 'PRIMARY', ['id'], true)
             || !await migrationIndexMatches(runner, table, constraint, ['entity_type', 'entity_id', subject], true)) {
             refuse('incompatible legacy header identity or whole-subject uniqueness');
@@ -108,13 +120,25 @@ async function admitLegacySchema(runner: QueryRunner): Promise<void> {
             || reference.collation !== 'ascii_general_ci' || reference.isNullable) {
             refuse('incompatible legacy physical resource identifier');
         }
-    }
 
-    const personal = await runner.getTable(legacyPersonal);
-    if (!personal?.foreignKeys.some(key => key.columnNames.join() === 'profile_id'
-        && key.referencedTableName === 'profiles' && key.referencedColumnNames.join() === 'id'
-        && key.onDelete === 'CASCADE' && key.onUpdate === 'CASCADE')) {
-        refuse('incompatible legacy named Profile lifetime');
+        // Retain the actual source family and attribution instead of relying on ambiguous NULL or enum coercions.
+        const subjectColumn = metadata?.findColumnByName(subject);
+        if (personal) {
+            const profile = await getMigrationColumnStorage(runner, table, subject);
+            const creator = metadata?.findColumnByName('created_by');
+
+            // Historical legacy metadata permitted NULL, while each retained source row still requires a real Profile.
+            if (profile?.columnType !== 'varchar(36)' || profile.characterSet !== 'ascii' || profile.collation !== 'ascii_general_ci'
+                || creator?.type !== 'int' || creator.unsigned || !creator.isNullable
+                || !metadata?.foreignKeys.some(key => key.columnNames.join() === 'profile_id'
+                    && key.referencedTableName === 'profiles' && key.referencedColumnNames.join() === 'id'
+                    && key.onDelete === 'CASCADE' && key.onUpdate === 'CASCADE')) {
+                refuse('incompatible legacy named Profile or attribution');
+            }
+        } else if (subjectColumn?.type !== 'enum' || subjectColumn.isNullable
+            || !['participant', 'guest', 'authenticated', 'public'].every(value => subjectColumn.enum?.includes(value))) {
+            refuse('incompatible legacy audience');
+        }
     }
 }
 
@@ -328,14 +352,11 @@ function preparePolicyRows(drafts: ReadonlyMap<string, PermissionConversionPolic
         const id = original?.id ?? ++nextAudienceId;
         if (id > maxIdentity) refuse('insufficient target header identity space');
 
-        // Reuse the common writer's canonical ordering and matching compact bytes.
-        // This preparation is reviewed against the matched release before registration.
-        const prepared = compilePermissionPolicy(draft.root.type, [...draft.cells.values()]);
+        // Keep the release's selected policy meanings independent of later runtime catalogue revisions.
         rows.push({root: draft.root, id, sourceIds: draft.sourceRows.map(source => source.id),
             profileId: draft.profileId, audience: draft.audience, createdBy: original?.createdBy ?? null,
             createdAt: original?.createdAt ?? null, updatedAt: original?.updatedAt ?? null,
-            canonical: JSON.stringify(storePermissionCanonical(prepared.canonical)), layout: prepared.compiled.layout,
-            allow: encodePermissionWords(prepared.compiled.allow), deny: encodePermissionWords(prepared.compiled.deny)});
+            ...encodeLegacyConversionCells(draft.cells.values())});
     }
     return rows;
 }

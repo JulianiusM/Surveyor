@@ -5,9 +5,9 @@ documentation-metadata
 audience: operators; site reliability engineers; maintainers
 owner: application operators
 status: current
-last-verified: 2026-11-06
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: shared job cadence, permission coalescing, operational batch and approved SQL-template-cache settings reconciled; database support not narrowed; no deployment certification
+verification-scope: normalized permission consumers, ordinary point cache, Personal email and current migration command boundary inspected in release source
 source-anchors: src/backend/modules/entityArchival.ts; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/settings.ts; src/backend/server.ts; src/backend/app.ts; src/backend/modules/email.ts; src/backend/modules/oidc.ts; src/backend/modules/identity/; src/backend/middleware/identityAdmission.ts; src/backend/routes/api/v1/auth.ts; src/backend/modules/database/services/UserService.ts; contracts/api/v1/auth.yaml; src/backend/controller/activityController.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/common/lib/civilDate.ts; src/backend/modules/lib/files/fileCommons.ts; src/backend/modules/invoice/proofs/retention.ts; src/backend/modules/database/services/EventInvoiceService.ts; .github/workflows/ci.yml
 next-review: configuration-or-authentication-boundary-change
 -->
@@ -164,9 +164,10 @@ the TypeORM CLI.
 
 ### Permission reads and ordinary policy cache
 
-These bounds apply to the dormant permission evaluator and relational selector, which share the existing
-database pool. Limits apply per application process. They do not resize that pool or change admission for current legacy routes, sessions or writes.
-Capacity failure returns retryable unavailability rather than a permission Allow or Deny.
+The normalized authorization readers and relational selector share the existing database pool. Admission and
+queue limits apply per process. Mounted resource, Overview, Access and command paths use their own held
+current evidence and the ordinary point getter has the separately configured cache contract below. Capacity
+failure returns retryable unavailability without supplying an authorization decision.
 
 | Setting | Type | Built-in default | Used for | Production rule |
 |---|---|---|---|---|
@@ -209,7 +210,7 @@ sources. Expiry, eviction, oversized values and failed accounting can require a 
 
 ### SMTP and email branding
 
-Prepared Personal permission-change emails use the existing SMTP sender and relay.
+Personal permission-change emails use the existing SMTP sender and relay.
 
 | Setting | Type | Built-in default | Used for | Production rule |
 |---|---|---|---|---|

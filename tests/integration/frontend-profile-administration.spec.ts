@@ -433,7 +433,7 @@ describe('admitted common documents through the actual Express application', () 
         'preserves configured provider entry for admitted mixed-case route %s', withIntegrationDatabaseFixture(async path => {
             const previous = settings.value;
             const configured = vi.spyOn(settings, 'value', 'get').mockReturnValue({...previous,
-                localLoginEnabled: false, oidcEnabled: false});
+                localLoginEnabled: false, oidcEnabled: true});
             try {
                 const target = path + '?next=%2Fhelp&locale=de';
                 const response = await createHttpActor().dispatch(target);

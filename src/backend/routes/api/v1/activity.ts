@@ -5,14 +5,17 @@
 
 /**
  * Adapts Activity reads and commands to generated version-one contracts and shared route factories.
- * Controllers/features retain current authority, workload, warning and transaction policy. Simple
- * acknowledgements are prepared before their existing commands; recommendation application prepares
- * finite result variants inside its assignment transaction. Recovery reads and job polling dispatch no work.
+ * Controllers and feature modules retain authority, workload, warnings and transaction policy.
+ * Guarded writers prepare acknowledgements before commit. Recommendation application prepares finite
+ * result variants inside its assignment transaction. Recovery reads and job polling dispatch no work.
  */
 
-import type {ActivityMutationExecution, ActivitySimpleMutationOperation, RecommendationGenerationOutcome} from '../../../../types/server/ActivityTypes';
+import type {ActivitySimpleMutationOperation, PreparedActivityMutationExecution,
+    RecommendationGenerationOutcome} from '../../../../types/server/ActivityTypes';
+import type {ActivityMetadataContract, ActivityRecommendationQueuedContract, MutationResultContract,
+    NormalizedActivityRecommendationApplyResultContract, NormalizedActivityRecommendationsContract} from '../../../../types/shared/ApiSchemas';
 import type {RequirementPageSection} from '../../../../types/shared/ActivityRequirementTypes';
-import {Router, type ErrorRequestHandler, type Request, type Response} from 'express';
+import {Router, type ErrorRequestHandler} from 'express';
 import * as activityApi from '../../../controller/activityController';
 
 import type {PreparedApiJsonResponse} from '../../../../types/shared/ApiTypes';
@@ -20,360 +23,326 @@ import {ApiProblem} from '../../../modules/api/errors';
 import {declaredApiProblem} from '../../../modules/api/problem';
 import {APIError} from '../../../modules/lib/errors';
 import {RecommendationQueueFullError} from '../../../modules/activity/recommendations/errors';
-import {requireApiContext} from '../../../modules/api/session';
+import {captureApiSessionAdmission, requireApiContext} from '../../../modules/api/session';
 import {
-    prepareValidatedJson, prepareValidatedJsonVariants, sendPreparedJson, sendValidatedJson,
+    executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson,
     validateOperationRequest,
 } from '../../../modules/api/transport';
 import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
-import {
-    createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter,
-    createUserSearchApiRouter,
-} from '../../../middleware/adminApiFactory';
-import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../middleware/guestFlowFactory';
+import {createEntityArchiveApiRouter} from '../../../middleware/adminApiFactory';
+import {createGuestFlowGuestRouter, createPermissionCreationApiRouter,
+    createPreparedOrdinaryApiRouter} from '../../../middleware/guestFlowFactory';
 import {activityFlow} from '../../activityFlow';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import {attachAssignRoleRoutes} from '../../../middleware/assignFlowFactory';
+import {createPermissionActivitySlot, deletePermissionActivitySlot, patchPermissionActivitySlot, readPermissionActivityOrderBaseline,
+    readPermissionActivitySlotBaseline, reorderPermissionActivitySlots} from '../../../modules/activity/management/slots';
+import {createPermissionActivityRole} from '../../../modules/activity/management/roles';
+import {deletePermissionActivityAssignment, replacePermissionActivityAssignmentRoles} from '../../../modules/activity/management/assignments';
+import {createPermissionActivityTextField, deletePermissionActivityTextField,
+    patchPermissionActivityTextField} from '../../../modules/activity/management/text';
+import {previewPermissionActivityAssignment, setPermissionActivitySelfAssignment} from '../../../modules/activity/management/selfAssignment';
+import {applyPermissionActivityRecommendations, enterPermissionActivityRecommendations, previewPermissionActivityRecommendations,
+    queuePermissionActivityRecommendations, readPermissionActivityRecommendationJob,
+    readPermissionActivityRecommendations} from '../../../modules/activity/management/recommendations';
+import {archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival} from '../../../modules/entityArchival';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entityHeader';
+import {readPermissionActivityMetadata, savePermissionActivityMetadata} from '../../../modules/activity/management/metadata';
+import {removePermissionActivityPlan} from '../../../controller/activityController';
+import {canonicalUuid} from '../../../../common/lib/uuid';
+import {readPermissionActivitySettings} from '../../../modules/activity/reading/reading';
+import {readPermissionEventPickerOptions} from '../../../modules/event/reading/discovery';
 
-const router = Router();
-router.use(createGuestFlowApiRouter(activityFlow));
-
-/** Existing basic operations keep their existing transaction/order guarantees.
- * Prepare their invariant receipt before invoking the business owner; delivery
- * performs no mutable-session admission, projection read or automatic replay. */
-async function sendActivityMutation(req: Request, res: Response, operation: ActivitySimpleMutationOperation,
-    execute: ActivityMutationExecution): Promise<void> {
-    const prepared = prepareValidatedJson(req, operation, 200, {changed: true});
-    await execute();
-    sendPreparedJson(req, res, prepared);
+/** Compose canonical Activity routes with the preserved native requirements workflow on the held permission source. */
+export function createPreparedActivityApiRouter(): Router {
+    const prepared = Router();
+    bindPreparedActivitySchedule(prepared);
+    bindPreparedActivityCoordination(prepared);
+    bindPreparedActivityLifecycle(prepared);
+    bindPreparedActivityRecommendationOperations(prepared);
+    bindActivityMetadata(prepared);
+    bindActivitySettings(prepared);
+    bindActivityRequirements(prepared);
+    prepared.use(createPermissionCreationApiRouter(activityFlow));
+    prepared.use(createPreparedOrdinaryApiRouter(activityFlow));
+    prepared.use(activityConflict);
+    prepared.use(createGuestFlowGuestRouter(activityFlow));
+    return prepared;
 }
 
-createEntityPropertyApiRouter<'activity'>(router, {
-    entityType: 'activity', parameter: 'planId',
-    read: {operation: 'getActivityMetadata', requireProfile: false,
-        read: ({id, actor}) => activityApi.readActivityMetadata(id, actor)},
-    update: {operation: 'updateActivityMetadata', requireProfile: false, delivery: 'controller',
-        async execute({id, body, actor, ifMatch}, prepare) {
-            const result = await activityApi.patchActivityMetadata(id, body, actor, ifMatch, prepare);
-            return {etag: result.etag};
-        }},
-    event: {operation: 'updateActivityEvent', requireProfile: true, delivery: 'controller',
-        async execute({id, body, actor, ifMatch}, prepare) {
-            await activityApi.changeActivityEvent(id, body, actor, ifMatch, prepare);
-        }},
-});
+/** Validate the existing route and capture response bytes inside the original guarded Activity writer. */
+function preparedActivityMutation(operation: ActivitySimpleMutationOperation, execute: PreparedActivityMutationExecution) {
+    return asyncHandler(async function prepareActivityCommand(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, operation);
 
-/** Read the Profile-admitted settings projection through the existing controller and generated response contract. */
-router.get('/:planId/settings', asyncHandler(async function getActivitySettings(req, res) {
-    const actor = await requireApiContext(req, res, true);
-    validateOperationRequest(req, 'getActivitySettings');
-    sendValidatedJson(req, res, 'getActivitySettings', 200, await activityApi.readActivitySettings(String(req.params.planId), actor));
-}));
-
-/** Return the independently admitted audience-default baseline and its current comparison token. */
-router.get('/:planId/default-permissions', asyncHandler(async function getActivityDefaultsBaseline(req, res) {
-    const actor = await requireApiContext(req, res);
-    validateOperationRequest(req, 'getActivityDefaultsBaseline');
-    const result = await activityApi.readActivityDefaultsBaseline(String(req.params.planId), actor);
-    sendValidatedJson(req, res, 'getActivityDefaultsBaseline', 200, result, result.editToken);
-}));
-
-createEntityAdminApiRouter<'activity'>(router, {
-    entityType: 'activity', parameter: 'planId',
-    baseline: {operation: 'getActivityAdminBaseline', requireProfile: false,
-        async read({id, profileId, actor}) {
-            const data = await activityApi.readActivityAdminBaseline(id, profileId, actor);
-            return {data, etag: data.editToken};
-        }},
-    add: {operation: 'addActivityAdmin', requireProfile: false, delivery: 'invariant', result: {changed: true},
-        execute: ({id, body, actor, ifMatch}) => activityApi.setActivityAdmin(id, body.profileId, body.mask, actor, ifMatch)},
-    update: {operation: 'updateActivityAdmin', requireProfile: false, delivery: 'invariant', result: {changed: true},
-        execute: ({id, profileId, body, actor, ifMatch}) => activityApi.setActivityAdmin(id, profileId, body.mask, actor, ifMatch)},
-    remove: {operation: 'deleteActivityAdmin', requireProfile: false, delivery: 'invariant', result: {changed: true},
-        execute: ({id, profileId, actor, ifMatch}) => activityApi.setActivityAdmin(id, profileId, null, actor, ifMatch)},
-});
-
-/** Return header-edit authority/comparison evidence without treating the baseline as permission to read image bytes. */
-router.get('/:planId/header/edit-baseline', asyncHandler(async function getActivityHeaderBaseline(req, res) {
-    const actor = await requireApiContext(req, res);
-    validateOperationRequest(req, 'getActivityHeaderBaseline');
-    const result = await activityApi.readActivityHeaderBaseline(String(req.params.planId), actor);
-    sendValidatedJson(req, res, 'getActivityHeaderBaseline', 200, result, result.editToken);
-}));
-
-/** Read only currently editable slot fields through the controller's independent method baseline. */
-router.get('/:planId/slots/:slotId/edit-baseline', asyncHandler(async function getActivitySlotBaseline(req, res) {
-    const actor = await requireApiContext(req, res);
-    validateOperationRequest(req, 'getActivitySlotBaseline');
-    const result = await activityApi.readActivitySlotBaseline(String(req.params.planId), String(req.params.slotId), actor);
-    sendValidatedJson(req, res, 'getActivitySlotBaseline', 200, result, result.editToken);
-}));
-
-/** Return the compared schedule order for the requested calendar window with its actor-bound token. */
-router.get('/:planId/slot-order', asyncHandler(async function getActivityOrderBaseline(req, res) {
-    const actor = await requireApiContext(req, res);
-    validateOperationRequest(req, 'getActivityOrderBaseline');
-    const result = await activityApi.readActivityOrderBaseline(String(req.params.planId), actor, req.query.windowStart);
-    sendValidatedJson(req, res, 'getActivityOrderBaseline', 200, result, result.editToken);
-}));
-
-/** Submit reviewed sparse audience masks through the shared permission owner, preparing the fixed receipt before the command. */
-router.put('/:planId/default-permissions', asyncHandler(async function updateActivityDefaults(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Compare reviewed audience masks before existing permission persistence.
-    validateOperationRequest(req, 'updateActivityDefaults');
-    await sendActivityMutation(req, res, 'updateActivityDefaults', async function performMutation() {
-        await activityApi.setActivityDefaults(String(req.params.planId), req.body, actor, req.get('If-Match'));
+        // Every owner prepares its own result while rollback is possible. Nothing is reloaded after commit.
+        const {prepared} = await executePreparedJson(
+            (result: MutationResultContract) => prepareValidatedJson(req, operation, 200, result),
+            prepare => execute(req, admission, prepare));
+        if (!prepared) throw new ApiProblem('INTERNAL_ERROR');
+        sendPreparedJson(req, res, prepared);
     });
-}));
+}
 
-/** Add a generated-contract slot draft through existing Quick Add validation with the fixed acknowledgement prepared first. */
-router.post('/:planId/slots', asyncHandler(async function addActivitySlot(req, res) {
-    const actor = await requireApiContext(req, res);
+/** Route current slot, order and own-commitment controls to their held authority and existing writers. */
+function bindPreparedActivitySchedule(prepared: Router): void {
+    const plan = '/:planId';
+    const slot = `${plan}/slots/:slotId`;
+    prepared.get(`${slot}/edit-baseline`, asyncHandler(async function getCurrentActivitySlot(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivitySlotBaseline');
 
-    // Delegate admitted day, role choices and fields to the existing Quick Add operation.
-    validateOperationRequest(req, 'addActivitySlot');
-    await sendActivityMutation(req, res, 'addActivitySlot', async function performMutation() {
-        await activityApi.createActivitySlot(String(req.params.planId), req.body, actor);
+        // This baseline exposes only independently editable fields of the actual contained slot.
+        const baseline = await readPermissionActivitySlotBaseline(String(req.params.planId), String(req.params.slotId), admission);
+        sendValidatedJson(req, res, 'getActivitySlotBaseline', 200, baseline, baseline.editToken);
+    }));
+    prepared.get(`${plan}/slot-order`, asyncHandler(async function getCurrentActivityOrder(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivityOrderBaseline');
+
+        // The same calendar window and complete compared order feed the guarded partial reorder command.
+        const windowStart = typeof req.query.windowStart === 'string' ? req.query.windowStart : undefined;
+        const baseline = await readPermissionActivityOrderBaseline(String(req.params.planId), admission, windowStart);
+        sendValidatedJson(req, res, 'getActivityOrderBaseline', 200, baseline, baseline.editToken);
+    }));
+
+    // Dispatch only finite prepared operations on the existing routes and transport contracts.
+    prepared.post(`${plan}/slots`, preparedActivityMutation('addActivitySlot', (req, admission, prepare) =>
+        createPermissionActivitySlot(String(req.params.planId), req.body, admission, prepare)));
+    prepared.patch(slot, preparedActivityMutation('updateActivitySlot', (req, admission, prepare) =>
+        patchPermissionActivitySlot(String(req.params.planId), String(req.params.slotId), req.body, req.get('If-Match'), admission, prepare)));
+    prepared.delete(slot, preparedActivityMutation('deleteActivitySlot', (req, admission, prepare) =>
+        deletePermissionActivitySlot(String(req.params.planId), String(req.params.slotId), admission, prepare)));
+    prepared.put(`${plan}/slot-order`, preparedActivityMutation('updateActivityOrder', (req, admission, prepare) =>
+        reorderPermissionActivitySlots(String(req.params.planId), req.body, req.get('If-Match'), admission, prepare)));
+    attachAssignRoleRoutes(prepared, {
+        path: `${slot}/self-assignment`, entityParameter: 'planId', itemParameter: 'slotId',
+        requireProfile: false, captureOriginalSession: true,
+        command: {operation: 'setActivityAssignment', delivery: 'transaction',
+            execute({entityId, itemId, body, originalSession}, prepare) {
+                if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
+                return setPermissionActivitySelfAssignment(entityId, itemId, body, originalSession, prepare);
+            }},
     });
-}));
+    prepared.post(`${slot}/warnings`, asyncHandler(async function readCurrentAssignmentWarnings(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'previewActivityAssignment');
 
-/** Apply only submitted reviewed slot fields through current field authority and the shared command's existing write order. */
-router.patch('/:planId/slots/:slotId', asyncHandler(async function updateActivitySlot(req, res) {
-    const actor = await requireApiContext(req, res);
+        // The existing warning acknowledgement retains the full evidence while the response omits hidden details.
+        const result = await previewPermissionActivityAssignment(String(req.params.planId), String(req.params.slotId),
+            req.body.profileId, admission);
+        sendValidatedJson(req, res, 'previewActivityAssignment', 200, result);
+    }));
+}
 
-    // Apply sparse granted slot fields with their reviewed token.
-    validateOperationRequest(req, 'updateActivitySlot');
-    await sendActivityMutation(req, res, 'updateActivitySlot', async function performMutation() {
-        await activityApi.patchActivitySlot(String(req.params.planId), String(req.params.slotId), req.body, actor, req.get('If-Match'));
+/** Bind role structure, assignment coordination and text structure independently of other Activity controls. */
+function bindPreparedActivityCoordination(prepared: Router): void {
+    const plan = '/:planId';
+    prepared.post(`${plan}/roles`, preparedActivityMutation('addActivityRole', (req, admission, prepare) =>
+        createPermissionActivityRole(String(req.params.planId), req.body, admission, prepare)));
+    prepared.put(`${plan}/slots/:slotId/role-assignments`, preparedActivityMutation('updateActivityRoleAssignments', (req, admission, prepare) =>
+        replacePermissionActivityAssignmentRoles(String(req.params.planId), String(req.params.slotId), req.body, admission, prepare)));
+    prepared.delete(`${plan}/assignments/:assignmentId`, preparedActivityMutation('removeActivityAssignment', (req, admission, prepare) =>
+        deletePermissionActivityAssignment(String(req.params.planId), String(req.params.assignmentId), admission, prepare)));
+    prepared.post(`${plan}/text-fields`, preparedActivityMutation('addActivityTextField', (req, admission, prepare) =>
+        createPermissionActivityTextField(String(req.params.planId), req.body, admission, prepare)));
+    prepared.put(`${plan}/text-fields/:textFieldId`, preparedActivityMutation('updateActivityTextField', (req, admission, prepare) =>
+        patchPermissionActivityTextField(String(req.params.planId), String(req.params.textFieldId), req.body, req.get('If-Match'),
+            admission, prepare)));
+    prepared.delete(`${plan}/text-fields/:textFieldId`, preparedActivityMutation('deleteActivityTextField', (req, admission, prepare) =>
+        deletePermissionActivityTextField(String(req.params.planId), String(req.params.textFieldId), admission, prepare, req.get('If-Match'))));
+}
+
+/** Preserve the current metadata routes and compare only independently editable fields under the held writer. */
+function bindActivityMetadata(router: Router): void {
+    const route = '/:planId/metadata';
+    router.get(route, asyncHandler(async function getMetadata(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivityMetadata');
+        const id = canonicalUuid(String(req.params.planId));
+        const result = await readPermissionActivityMetadata(id, admission);
+        sendValidatedJson(req, res, 'getActivityMetadata', 200, activityMetadataResult(id, result.values), result.editToken);
+    }));
+    router.patch(route, asyncHandler(async function updateMetadata(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'updateActivityMetadata');
+        const id = canonicalUuid(String(req.params.planId));
+
+        // Prepare generated metadata bytes in the writer transaction. Delivery supplies the comparison from that same result.
+        const {operationResult, prepared} = await executePreparedJson(
+            (result: Awaited<ReturnType<typeof savePermissionActivityMetadata>>) =>
+                prepareValidatedJson(req, 'updateActivityMetadata', 200, activityMetadataResult(id, result.values)),
+            prepare => savePermissionActivityMetadata(id, req.body, req.get('If-Match'), admission, prepare));
+        if (!prepared) throw new ApiProblem('INTERNAL_ERROR');
+        res.set('ETag', operationResult.editToken);
+        sendPreparedJson(req, res, prepared);
+    }));
+}
+
+/** Select the metadata field list from the same current values supplied by its owner. */
+function activityMetadataResult(id: string, values: ActivityMetadataContract['values']): ActivityMetadataContract {
+    return {entityType: 'activity', id, values, editableFields: Object.keys(values) as ActivityMetadataContract['editableFields']};
+}
+
+/** Existing Settings and Event picker routes use independent current source admission. */
+function bindActivitySettings(router: Router): void {
+    router.get('/events', asyncHandler(async function activityEventOptions(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res, true);
+        validateOperationRequest(req, 'searchActivityEvents');
+        sendValidatedJson(req, res, 'searchActivityEvents', 200, await readPermissionEventPickerOptions(req.query, admission));
+    }));
+    router.get('/:planId/settings', asyncHandler(async function activitySettings(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivitySettings');
+        const result = await readPermissionActivitySettings(String(req.params.planId), admission);
+        sendValidatedJson(req, res, 'getActivitySettings', 200, result);
+    }));
+}
+
+/** Keep the native linked editor while qualifying its actual protected calculation and override inputs. */
+function bindActivityRequirements(router: Router): void {
+    const path = '/:planId/requirements';
+    router.get(path, asyncHandler(async function activityRequirements(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivityRequirements');
+        const result = await activityApi.readPermissionActivityRequirementWorkspace(String(req.params.planId), admission,
+            req.query.page === undefined ? 1 : Number(req.query.page), (req.query.section ?? 'stays') as RequirementPageSection);
+        sendValidatedJson(req, res, 'getActivityRequirements', 200, result);
+    }));
+    router.put(path, preparedActivityMutation('updateActivityRequirements', (req, admission, prepare) =>
+        activityApi.savePermissionActivityRequirementWorkspace(String(req.params.planId), req.body, admission, prepare)));
+}
+
+/** Keep Activity's canonical archive and header paths on the shared lifecycle and upload transports. */
+function bindPreparedActivityLifecycle(prepared: Router): void {
+    prepared.delete('/:planId', asyncHandler(async function deleteActivityPlan(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res, true);
+        validateOperationRequest(req, 'deleteActivityPlan');
+        const reply = prepareValidatedJson(req, 'deleteActivityPlan', 200, {changed: true});
+        await removePermissionActivityPlan(String(req.params.planId), admission);
+        sendPreparedJson(req, res, reply);
+    }));
+    createEntityArchiveApiRouter<'activity'>(prepared, {
+        entityType: 'activity', parameter: 'planId',
+        archive: {operation: 'archiveActivityPlan', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
+            async execute({id, originalSession}, prepare) {
+                if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
+                await archivePermissionEntity({type: 'activity', id}, originalSession, prepare);
+            }},
+        restore: {operation: 'restoreActivityPlan', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
+            async execute({id, originalSession}, prepare) {
+                if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
+                await restorePermissionEntity({type: 'activity', id}, originalSession, prepare);
+            }},
+        automatic: {operation: 'setActivityAutomaticArchival', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
+            async execute({id, body, originalSession}, prepare) {
+                if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
+                await setPermissionAutomaticArchival({type: 'activity', id}, body, originalSession, prepare);
+            }},
     });
-}));
+    prepared.get('/:planId/header/edit-baseline', asyncHandler(async function getCurrentActivityHeaderBaseline(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivityHeaderBaseline');
 
-/** Delete a currently scoped/admitted slot through its feature owner after preparing the invariant acknowledgement. */
-router.delete('/:planId/slots/:slotId', asyncHandler(async function deleteActivitySlot(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Scope the selected slot before its authorized deletion.
-    validateOperationRequest(req, 'deleteActivitySlot');
-    await sendActivityMutation(req, res, 'deleteActivitySlot', async function performMutation() {
-        await activityApi.removeActivitySlot(String(req.params.planId), String(req.params.slotId), actor);
-    });
-}));
-
-/** Submit reviewed positions for the selected calendar window, retaining Activity's partial-order contract and fixed receipt. */
-router.put('/:planId/slot-order', asyncHandler(async function updateActivityOrder(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Compare reviewed schedule order before persisting submitted positions.
-    validateOperationRequest(req, 'updateActivityOrder');
-    await sendActivityMutation(req, res, 'updateActivityOrder', async function performMutation() {
-        await activityApi.setActivityOrder(String(req.params.planId), req.body, actor, req.get('If-Match'));
-    });
-}));
-
-attachAssignRoleRoutes(router, {
-    path: '/:planId/slots/:slotId/self-assignment',
-    entityParameter: 'planId', itemParameter: 'slotId', requireProfile: false,
-
-    // The combined command retains named-role choice, warning confirmation and
-    // the original invariant acknowledgement prepared before its business call.
-    command: {operation: 'setActivityAssignment', delivery: 'invariant', result: {changed: true},
-        execute: ({entityId, itemId, actor, body}) => activityApi.setActivityAssignment(entityId, itemId, body, actor)},
-});
-
-/** Remove one contained signup under its actual organizer grant, preserving the existing precommand acknowledgement stage. */
-router.delete('/:planId/assignments/:assignmentId', asyncHandler(async function removeActivityAssignment(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Scope the assignment and retain the organizer removal grant.
-    validateOperationRequest(req, 'removeActivityAssignment');
-    await sendActivityMutation(req, res, 'removeActivityAssignment', async function performMutation() {
-        await activityApi.removeActivityAssignment(String(req.params.planId), String(req.params.assignmentId), actor);
-    });
-}));
-
-/** Create/reuse a plan role through the feature's existing management and name rules, with invariant receipt preparation first. */
-router.post('/:planId/roles', asyncHandler(async function addActivityRole(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Create the named plan role through its existing management policy.
-    validateOperationRequest(req, 'addActivityRole');
-    await sendActivityMutation(req, res, 'addActivityRole', async function performMutation() {
-        await activityApi.createActivityRole(String(req.params.planId), req.body, actor);
-    });
-}));
-
-/** Replace role links for current slot signups through the locked quota workflow; transport validation adds no separate write owner. */
-router.put('/:planId/slots/:slotId/role-assignments', asyncHandler(async function updateActivityRoleAssignments(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Replace role holders among current slot assignees through the quota transaction.
-    validateOperationRequest(req, 'updateActivityRoleAssignments');
-    await sendActivityMutation(req, res, 'updateActivityRoleAssignments', async function performMutation() {
-        await activityApi.setActivityRoleAssignments(String(req.params.planId), String(req.params.slotId), req.body, actor);
-    });
-}));
-
-/** Save a reviewed shared-text/title patch under their distinct method grants and the existing fixed-before-command receipt. */
-router.put('/:planId/text-fields/:textFieldId', asyncHandler(async function updateActivityTextField(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Compare the shared text draft and retain separate text/title permissions.
-    validateOperationRequest(req, 'updateActivityTextField');
-    await sendActivityMutation(req, res, 'updateActivityTextField', async function performMutation() {
-        await activityApi.patchActivityTextField(String(req.params.planId), String(req.params.textFieldId), req.body, actor, req.get('If-Match'));
-    });
-}));
-
-/** Remove an admitted plan-owned shared field through its management operation after preparing the invariant acknowledgement. */
-router.delete('/:planId/text-fields/:textFieldId', asyncHandler(async function deleteActivityTextField(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Scope the shared field before management-only removal.
-    validateOperationRequest(req, 'deleteActivityTextField');
-    await sendActivityMutation(req, res, 'deleteActivityTextField', async function performMutation() {
-        await activityApi.removeActivityTextField(String(req.params.planId), String(req.params.textFieldId), actor);
-    });
-}));
-
-createEntityArchiveApiRouter<'activity'>(router, {
-    entityType: 'activity', parameter: 'planId',
-    archive: {operation: 'archiveActivityPlan', requireProfile: false, delivery: 'invariant', result: {changed: true},
-        execute: ({id, actor}) => activityApi.setActivityArchived(id, true, actor)},
-    restore: {operation: 'restoreActivityPlan', requireProfile: false, delivery: 'invariant', result: {changed: true},
-        execute: ({id, actor}) => activityApi.setActivityArchived(id, false, actor)},
-    automatic: {operation: 'setActivityAutomaticArchival', requireProfile: true, delivery: 'invariant', result: {changed: true},
-        execute: ({id, body, actor}) => activityApi.setActivityAutomaticArchival(id, body, actor)},
-});
-
-createEntityHeaderUpdateRouter(router, {
-    parameter: 'planId', uploadOperation: 'uploadActivityHeader', deleteOperation: 'deleteActivityHeader',
-    requireProfile: false, admitUpload: activityApi.readActivityHeaderBaseline,
-    command: {
-        receipt: 'before-write',
-        execute({id, file, actor, ifMatch}) {
-            return activityApi.setActivityHeader(id, file, actor, ifMatch);
+        // This baseline compares the current header without disclosing its path or binary contents.
+        const result = await readPermissionHeaderBaseline('activity', String(req.params.planId), admission);
+        sendValidatedJson(req, res, 'getActivityHeaderBaseline', 200, result, result.editToken);
+    }));
+    createEntityHeaderUpdateRouter(prepared, {
+        parameter: 'planId', uploadOperation: 'uploadActivityHeader', deleteOperation: 'deleteActivityHeader',
+        requireProfile: false, captureOriginalSession: true,
+        admitUpload(id, _actor, originalSession) {
+            if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
+            return readPermissionHeaderBaseline('activity', id, originalSession);
         },
-    },
-});
-
-createUserSearchApiRouter<'activity'>(router, {
-    entityType: 'activity', parameter: 'planId',
-    search: {operation: 'searchActivityProfiles', requireProfile: false,
-        async read({id, query, actor}) {
-            return {data: await activityApi.searchActivityProfiles(id, String(query.q ?? ''), actor)};
-        }},
-});
-
-/** Preview one admitted assignment's warnings without saving a signup or granting disclosure beyond the controller projection. */
-router.post('/:planId/slots/:slotId/warnings', asyncHandler(async function previewActivityAssignment(req, res) {
-    const actor = await requireApiContext(req, res, true);
-    validateOperationRequest(req, 'previewActivityAssignment');
-    sendValidatedJson(req, res, 'previewActivityAssignment', 200,
-        await activityApi.previewActivityAssignment(String(req.params.planId), String(req.params.slotId), req.body, actor));
-}));
-
-/** Create validated shared plan text through its management owner, retaining precommand acknowledgement preparation. */
-router.post('/:planId/text-fields', asyncHandler(async function addActivityTextField(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Create shared plan text through its existing management operation.
-    validateOperationRequest(req, 'addActivityTextField');
-    await sendActivityMutation(req, res, 'addActivityTextField', async function createText() {
-        await activityApi.createActivityTextField(String(req.params.planId), req.body, actor);
+        command: {
+            receipt: 'controller',
+            execute({id, file, ifMatch, originalSession}, prepare) {
+                if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
+                return savePermissionHeader('activity', id, file, ifMatch, originalSession, prepare);
+            },
+        },
     });
-}));
+}
 
-/** Read private requirement analysis or the selected oversized read-only page after current management admission. */
-router.get('/:planId/requirements', asyncHandler(async function getActivityRequirements(req, res) {
-    const actor = await requireApiContext(req, res);
+/** Bind recommendation actions whose existing generated projections already support normalized authority. */
+function bindPreparedActivityRecommendationOperations(prepared: Router): void {
+    const path = '/:planId/recommendations';
+    prepared.get(path, asyncHandler(async function getRecommendations(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivityRecommendations');
+        const result = await readPermissionActivityRecommendations(String(req.params.planId), admission);
+        sendValidatedJson(req, res, 'getActivityRecommendations', 200, result);
+    }));
+    prepared.post(`${path}/entry`, asyncHandler(async function enterRecommendations(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'enterActivityRecommendations');
 
-    // Requirements remain a private management projection with generated scalar validation.
-    validateOperationRequest(req, 'getActivityRequirements');
-    sendValidatedJson(req, res, 'getActivityRequirements', 200,
-        await activityApi.readActivityRequirements(String(req.params.planId), actor,
-            req.query.page === undefined ? 1 : Number(req.query.page),
-            req.query.section as RequirementPageSection | undefined));
-}));
+        // Maintain the existing workspace once and prepare its qualified receipt before making any job observable.
+        const {prepared: reply} = await executePreparedJson(
+            (result: NormalizedActivityRecommendationsContract) => prepareValidatedJson(req, 'enterActivityRecommendations', 200, result),
+            prepare => enterPermissionActivityRecommendations(String(req.params.planId), admission, prepare));
+        if (!reply) throw new ApiProblem('INTERNAL_ERROR');
+        sendPreparedJson(req, res, reply);
+    }));
+    prepared.post(`${path}/apply`, asyncHandler(async function applyRecommendations(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'applyActivityRecommendations');
+        const replies = new Map<RecommendationGenerationOutcome, PreparedApiJsonResponse>();
 
-/** Submit settings, replacement rows and explicit removals to the coherent requirements transaction with its fixed receipt prepared first. */
-router.put('/:planId/requirements', asyncHandler(async function updateActivityRequirements(req, res) {
-    const actor = await requireApiContext(req, res);
+        /** Prepare every finite reply while the assignment transaction can still roll back. */
+        function prepare(result: NormalizedActivityRecommendationApplyResultContract): void {
+            replies.set(result.generationOutcome, prepareValidatedJson(req, 'applyActivityRecommendations', 200, result));
+        }
+        const result = await applyPermissionActivityRecommendations(String(req.params.planId), req.body, admission, prepare);
+        sendPreparedJson(req, res, replies.get(result.generationOutcome)!);
+    }));
+    prepared.post(`${path}/warnings`, asyncHandler(async function previewCurrentRecommendations(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'previewActivityRecommendations');
 
-    // Prepare the invariant receipt before the existing shared settings transaction.
-    validateOperationRequest(req, 'updateActivityRequirements');
-    await sendActivityMutation(req, res, 'updateActivityRequirements', async function saveRequirements() {
-        await activityApi.saveActivityRequirements(String(req.params.planId), req.body, actor);
-    });
-}));
+        // Preview selects qualified warnings without writing or dispatching recommendations.
+        const result = await previewPermissionActivityRecommendations(String(req.params.planId), req.body, admission);
+        sendValidatedJson(req, res, 'previewActivityRecommendations', 200, result);
+    }));
+    prepared.post(`${path}/auto`, asyncHandler(async function queueCurrentRecommendations(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'generateActivityRecommendations');
 
-/** Recover the current admitted recommendation workspace without maintaining proposals or enqueueing generation. */
-router.get('/:planId/recommendations', asyncHandler(async function getActivityRecommendations(req, res) {
-    const actor = await requireApiContext(req, res);
+        // The queue owner prepares its actual receipt before public dispatch and rechecks actor control on persistence.
+        const {prepared: reply} = await executePreparedJson(
+            (result: ActivityRecommendationQueuedContract) => prepareValidatedJson(req, 'generateActivityRecommendations', 202, result),
+            prepare => queuePermissionActivityRecommendations(String(req.params.planId), admission, prepare));
+        if (!reply) throw new ApiProblem('INTERNAL_ERROR');
+        sendPreparedJson(req, res, reply);
+    }));
+    prepared.get(`${path}/auto/:jobId`, asyncHandler(async function getCurrentRecommendationJob(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res);
+        validateOperationRequest(req, 'getActivityRecommendationJob');
 
-    // This recovery snapshot cannot maintain proposals or enqueue automatic work.
-    validateOperationRequest(req, 'getActivityRecommendations');
-    sendValidatedJson(req, res, 'getActivityRecommendations', 200,
-        await activityApi.readActivityRecommendations(String(req.params.planId), actor));
-}));
-
-/** Deliberately enter the admitted workspace, retaining its existing proposal maintenance and conditional generation effects. */
-router.post('/:planId/recommendations/entry', asyncHandler(async function enterActivityRecommendations(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Deliberate existing-equivalent workspace entry retains maintenance and possible enqueue.
-    validateOperationRequest(req, 'enterActivityRecommendations');
-    sendValidatedJson(req, res, 'enterActivityRecommendations', 200,
-        await activityApi.readActivityRecommendations(String(req.params.planId), actor, true));
-}));
-
-/** Preview the submitted review batch and its opaque overlap evidence without saving review or assignment changes. */
-router.post('/:planId/recommendations/warnings', asyncHandler(async function previewActivityRecommendations(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Preview is read-only but carries the exact draft and captured actor's CSRF context.
-    validateOperationRequest(req, 'previewActivityRecommendations');
-    sendValidatedJson(req, res, 'previewActivityRecommendations', 200,
-        await activityApi.previewActivityRecommendations(String(req.params.planId), req.body, actor));
-}));
-
-/** Apply the reviewed batch once, preparing all finite generation-outcome replies before assignment commit and selecting one afterward. */
-router.post('/:planId/recommendations/apply', asyncHandler(async function applyActivityRecommendations(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Apply once through the existing controller; no postcommit read renews admission.
-    validateOperationRequest(req, 'applyActivityRecommendations');
-    let prepared: Readonly<Record<RecommendationGenerationOutcome, PreparedApiJsonResponse>>;
-
-    // Reuse the same finite-receipt preparation as account/guest delivery.
-    // All variants are validated and serialized inside the assignment transaction.
-    const result = await activityApi.applyActivityRecommendations(String(req.params.planId), req.body, actor,
-        function prepareApplication(variants) {
-            prepared = prepareValidatedJsonVariants(req, 'applyActivityRecommendations', 200, variants);
-        });
-    sendPreparedJson(req, res, prepared![result.generationOutcome!]);
-}));
-
-/** Explicitly enqueue/coalesce generation through the coordinator and acknowledge its actual job identity with HTTP 202. */
-router.post('/:planId/recommendations/auto', asyncHandler(async function generateActivityRecommendations(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Explicit dispatch returns the coordinator's identity, including coalesced work.
-    validateOperationRequest(req, 'generateActivityRecommendations');
-    sendValidatedJson(req, res, 'generateActivityRecommendations', 202,
-        await activityApi.generateActivityRecommendations(String(req.params.planId), actor));
-}));
-
-/** Observe one admitted same-plan job, preserving missing/terminal states without dispatching or retrying work. */
-router.get('/:planId/recommendations/auto/:jobId', asyncHandler(async function getActivityRecommendationJob(req, res) {
-    const actor = await requireApiContext(req, res);
-
-    // Poll only the specified domain job; this endpoint cannot dispatch recommendations.
-    validateOperationRequest(req, 'getActivityRecommendationJob');
-    sendValidatedJson(req, res, 'getActivityRecommendationJob', 200,
-        await activityApi.readActivityRecommendationJob(String(req.params.planId), String(req.params.jobId), actor));
-}));
+        // Observe only the named job on this current plan, with no dispatch or automatic retry.
+        const result = await readPermissionActivityRecommendationJob(String(req.params.planId), String(req.params.jobId), admission);
+        sendValidatedJson(req, res, 'getActivityRecommendationJob', 200, result);
+    }));
+}
 
 /** Existing Activity owners report stale warning reviews, full slots and other
  * domain conflicts as existing APIError(409). Adapt that trusted class/status at
@@ -401,11 +370,5 @@ const activityConflict: ErrorRequestHandler = function activityConflict(error, _
     next(error instanceof APIError && !(error instanceof ApiProblem) && error.status === 409
         ? new ApiProblem('RESOURCE_CONFLICT') : error);
 };
-router.use(activityConflict);
 
-// Guest registration belongs to this domain but follows its business-error
-// adapter. Guest failures therefore reach the version's common Problem handler
-// without being reclassified as Activity command conflicts.
-router.use(createGuestFlowGuestRouter(activityFlow));
-
-export default router;
+export default createPreparedActivityApiRouter();

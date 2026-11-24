@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI agents
 owner: architecture maintainers
 status: current
-last-verified: 2026-11-09
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current class-family, subdomain, shared-contract and complete explanation boundaries reconciled; no installed-release or exhaustive verification claim
+verification-scope: mounted permission entry, Settings, Overview, Survey and temporary Finance ownership compared with release source
 source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity/; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/identity/session.ts; src/backend/modules/invoice/operations/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: architecture-or-help-delivery-change
 -->
@@ -201,18 +201,18 @@ registers the common image mutation pipeline; `assignFlowFactory` registers list
 combined self-membership/role command. These middleware owners preserve each feature's response-preparation and
 upload-cleanup timing rather than imposing another transaction. Standalone images and exports retain authorized
 document output adapters. Surveys keep their distinct participation/ownership model without joining the general
-permission system. `controller/entity/access.ts` and `properties.ts` coordinate shared access/property adapters;
-`controller/lists/authority.ts`, `reading.ts` and `commands.ts` coordinate matching Packing/Drivers workflows.
+permission system. `controller/entity/access.ts` and `properties.ts` coordinate shared access/property adapters.
+Mounted Packing/Drivers HTTP adapters share normalized list operations with explicit feature bindings.
 Ordinary guest and creation workflow composition remains with its existing middleware/configuration owners.
 
 Shared HTTP language negotiation lives in `src/backend/modules/lib/transport/http.ts`, independently of API wire contracts. The final
 generic error middleware uses bounded HTTP statuses and the shared catalog without calling a versioned response
 validator; a failed document/API projection therefore cannot repeat that failure in the last-resort delivery owner.
 
-`adminApiFactory` composes the existing administrator, property, archive/restore and scoped profile-search routes.
-Its typed callbacks invoke the existing feature operations, retaining their admission, comparison tokens and response
-preparation. Survey has no administrator/search routes; Event retains its distinct metadata adapter. Feature settings
-handlers retain admission and delegate matching permission orchestration to the shared controller. `referrerUpdater` preserves a valid internal return for login,
+`adminApiFactory` retains matching property and lifecycle adapters. Shared versioned Access routes independently
+admit policy inspection, candidate discovery, review and save. The existing feature adapters own admission,
+comparison tokens and response preparation for their fields and actions. Survey retains its standalone property and
+lifecycle policy. `referrerUpdater` preserves a valid internal return for login,
 registration and logout when no explicit destination was supplied, using the shared safe-return validation.
 
 ### Controllers
@@ -228,24 +228,18 @@ registration and logout when no explicit destination was supplied, using the sha
 
 Feature controllers expose their locally implemented public operations through named exports. Callers import those operations directly or through the controller namespace. Controllers do not instantiate class-based services and do not directly obtain TypeORM repositories.
 
-`controller/entity/access.ts` owns matching permission comparisons, administrator baselines/request adapters and
-safe profile-search projection; `modules/permissions/legacy/administrators.ts` and `defaults.ts` own shared
-administrator/default-grant business decisions.
-Packing, Drivers, Event and Activity retain their feature admission, private field policy
-and response preparation. Feature DBAL services retain the original snapshots, locks and commit boundaries;
-Activity's direct administration path retains its separate operation order. Matching Packing/Drivers metadata,
-context and settings reads use `controller/lists/reading.ts`; item/page subject admission uses
-`controller/lists/authority.ts`. All four features adopt `controller/entity/access.ts` for the single admitted ACL
-read/projection and static creation-permission context;
-feature gates, optional snapshot managers and query order remain explicit. Matching full settings, narrow baselines
-and writes key typed root/profile UUID components through the shared utility; captured actor/context and opaque
-comparison evidence retain their exact semantics.
+`controller/entity/access.ts` coordinates normalized Access reads and projections, exact candidate discovery and
+reviewed policy changes. Permission delivery, review and management modules own their corresponding business rules.
+`controller/entity/creation.ts` supplies the admitted creation and duplicate context. Packing, Drivers, Event and
+Activity retain their feature admission, private field policy and response preparation. Feature DBAL services keep
+their snapshots, locks and commit boundaries. The list command and reading paths delegate normalized metadata,
+item and assignment operations to their shared list owners with explicit feature bindings. Full settings, narrow
+baselines and writes key typed root/Profile UUID components through the shared utility. Captured actor/context
+and opaque comparison evidence retain their exact semantics.
 
-The maintainer's further 2026-10-26 instruction consolidates the earlier extractions into existing owners.
-`modules/api/transport.ts` owns comparison evidence, `modules/permissions/legacy/declarations.ts` owns shared method/field selection,
-and the existing `modules/entityArchival.ts` owns lifecycle presentation, commands and automatic archival.
-The 2026-11-14 repository-wide layout repair retains matching Packing/Drivers item admission and comparison in
-`controller/lists/authority.ts`, `reading.ts` and `commands.ts` with explicit feature policy and DBAL callbacks; their distinct lock, transaction and receipt timing stays in the feature adapters.
+`modules/api/transport.ts` owns comparison evidence. The normalized permission catalogue declares capability,
+responsibility and operation bindings. `modules/entityArchival.ts` owns lifecycle presentation, commands and
+automatic archival. Legacy permission modules remain available to retained predecessor comparisons.
 Pure participant projections live in `modules/lib/util.ts`, while card and header projections share
 `modules/lib/presentation/entityCards.ts`. Event and Overview supply their own admission and ownership decisions.
 Event PDF composition belongs to `modules/event/reading/exports.ts`; controllers supply admitted data and
@@ -269,12 +263,11 @@ implementation. Lookup keys identify equivalent UUID spellings; resolved rows re
 and presentation. Numeric identifiers and opaque security evidence keep their existing semantics. Feature owners
 retain ordering rules, authorization and persistence decisions rather than hiding them in identity helpers.
 
-`modules/event/linkage.ts` owns Event selection, linkage authorization and search for child creation and settings.
-It also owns Event parent projection, reassociation, child admission and locked root-date/deadline checks. The existing permission engine owns the
-general Event method-grant declaration used by routes, the Event controller and linkage. Shared settings normalize
-only already admitted parent fields through linkage, without another permission decision or database read.
-Search candidate filtering
-obtains a necessary bit there, then retains its complete permission check.
+`modules/event/reading/discovery.ts` owns the normalized destination picker. The permission catalogue declares
+connection operation requirements, and `modules/permissions/review/association.ts` applies them in the reviewed
+association sequence. Event linkage shares exact parent identity and established date/deadline rules. Settings
+project only admitted parent fields. Discovery filters candidates by normalized authority and keeps the final
+held check before projection.
 The Event controller coordinates child deletion through each child's controller. Children and their flow adapters
 import the linkage owner directly, so those dependencies no longer point back to the Event controller.
 
@@ -428,17 +421,16 @@ fulfills. A failure reaches the completion callback once; ordinary logout retain
 
 ## Authorization architecture
 
-The general permission system applies to events, activity plans, packing lists, and drivers lists. Surveys are an intentional exception with their own invitation and participation behavior.
+The general permission system applies to Events, Activity plans, Packing lists and Drivers lists. Surveys retain
+their own invitation, participation and owner-only lifecycle behavior.
 
-For a non-owner, the permission engine combines every applicable grant:
+The catalogue declares applicable capability and responsibility pairs. The evaluator resolves Allow, Deny and Inherit
+over fixed audiences, Groups, Personal policies and qualified Event inheritance. Root ownership, ordinary Read,
+delegation, item identity, private field disclosure and native participation rules have distinct checks. Anonymous
+ordinary Read denial uses the shared guest/login entry. Signed-in denial and unavailable reads keep their own outcomes.
 
-```text
-individual | public | authenticated | guest | participant
-```
-
-There are no deny records and no override hierarchy. Owners receive the complete permission mask. Item checks may include explicit parent-entity fallback permissions. Page admission, action permission, entity ownership, item ownership, event participation, and delegated administration are related but distinct checks.
-
-The complete bit, preset, default, audience, persistence, and evaluation contracts are maintained in [Permission-System Reference](PERMISSIONS_REFERENCE.md). User-facing recipes are in [Permissions and Sharing](user-guide/en/PERMISSIONS.md).
+The [permission reference](PERMISSIONS_REFERENCE.md) describes resolution, storage and operation admission. The
+[user guide](user-guide/en/PERMISSIONS.md) covers sharing workflows.
 
 ## Domain architecture
 
@@ -459,19 +451,21 @@ locked pool/invoice/coverage operations, request normalization, notifications, p
 The existing `EventInvoiceService.ts` remains pure DBAL. Shared type-only contracts live in
 `src/types/server/InvoicePoolTypes.d.ts`; no forwarding or barrel exports bridge old and new paths.
 
-Finance management commands carry the captured actor into the existing invoice feature owner. Inside the same write
-transaction, the DBAL locks the Event before the pool and the feature owner checks fresh, uncached management authority.
-Matching Event administrator/default-grant writers take the same Event fence, including when a manager already owns the
-transaction. A previously committed revocation rejects the waiting command; a later revocation waits for that authorized
-write. Public method grants and participant submission, self-close and self-takeover rules retain their separate admission.
+Finance management commands carry the captured actor into the invoice feature owner. Inside the same write
+transaction, the DBAL locks the Event before the pool and the feature owner checks fresh Event Read and Configure
+Event under the temporary Finance rule. The Event Access writer takes the same Event fence. A committed revocation
+rejects the waiting command. A later revocation waits for the admitted write. Participant Finance requires current
+ordinary Event Read and the controlled Profile’s current registration. Submission, self-close, self-takeover and
+retained-proof operations keep their own additional business and ownership checks.
 
 Pool lifecycle separates participant submission access from financial closure. OPEN allows participant invoices and
 self-service takeovers; ORGANIZER_ONLY is displayed as **Organizer invoices only** and disables both participant actions.
 These are independent pool states. Creation's **Invoice submissions** selector offers **Open for invoices** (the
 existing default) or **Organizer invoices only**, so a pool can start directly in either state and close from either.
 Organizers can move OPEN to ORGANIZER_ONLY with **Close participant invoices**, or ORGANIZER_ONLY to OPEN with
-**Open participant invoices**, after frontend confirmation. The server checks event ownership, permission, revision, and lifecycle under
-the pool lock. These transitions retain costs and allocation inputs without calculating shares. Either state can use
+**Open participant invoices**, after frontend confirmation. The server checks pool membership in the Event,
+temporary organizer Finance authority, revision and lifecycle. These transitions retain costs and allocation inputs
+without calculating shares. Either state can use
 the existing **Close pool & calculate** workflow to become CLOSED. A calculated CLOSED pool never reopens through
 submission-access controls. Organizer costs and invoice review remain available in all three states.
 
@@ -512,7 +506,7 @@ breakdowns, emails and PDF notes use the central notice. Applied responsibility 
 commit independently of general calculation emails; optional bulk notices exclude those recipients to avoid duplicates.
 No gross historical transfer amounts are inferred, and registration hard deletion retains its existing boundary.
 
-Participant submissions are attributed to registrations and require proof. Organizers with `MANAGE_ASSIGNMENTS` can
+Participant submissions are attributed to registrations and require proof. Organizers admitted by the temporary Finance gate can
 also record immediately accepted costs in any pool state without their own event registration. Proof is optional
 whether the organizer leaves **Paid by participant (optional)** at **No participant — shared pool expense** or selects
 the participant who paid. The unassigned default contributes shared costs without personal invoice credit. A selected
@@ -699,9 +693,9 @@ separate; reusable controls never grant authority.
 
 Generated local-input failures flow through the existing transport/command/feedback owners. Features supply visible
 field and optional row/day labels; shared typed diagnostics retain only safe generated rule metadata and translate
-at render time. Constraints remain in authored schemas and shared business checks in feature modules. Matching creation and
-duplicate permission matrices use `CreationPermissions`, a closed-by-default disclosure that keeps controls and
-drafts mounted while the existing form retains submission and admission.
+at render time. Constraints remain in authored schemas and shared business checks in feature modules. Matching creation
+and duplicate policy editing uses `PermissionCreationEditor` and the shared creation command owner. Feature forms retain
+their native inputs and file lifetime.
 
 The maintainer-approved R5 applies generated pre-dispatch validation at the shared transport boundary to every
 frontend operation: bodies, serialized parameters and authored header constraints, including multipart metadata and
@@ -825,7 +819,7 @@ differ from visible headings. SSR, initial hydration, warm navigation and locale
 
 Packing, Event, Drivers, Survey and Activity adopt `EntityEntryPage` for admission presentation, `EntitySettingsDialog` for settings composition
 and `EntityMetadataEditor` for metadata draft/command reconciliation. Packing, Event, Drivers and Activity additionally adopt
-`EntityAccessEditor` for audience/administrator interaction; standalone Surveys supply no Access operations.
+`PermissionAccessEditor` for reviewed Audience, Personal and Group policies. Standalone Surveys supply no Access operations.
 Generated feature APIs, query families, field controls and normalization remain injected. Lower controls
 and declaration contracts retain explicit data/events rather than infer feature authority. The shared identity
 `GuestEntryPage` owns name/email, advisory lookup and confirmed/unknown identity completion for all five resource types;
@@ -846,7 +840,7 @@ driver/passenger meanings in their feature owners. Activity also adopts `EntityA
 preserves native spacing and data hooks under the shared disclosed-identity guard. `AppTabList` shares native tab
 keyboard behavior and Reka focus ownership across Settings and Activity, while feature panels retain their lifetimes.
 `AppAccordionButton` shares trigger presentation and initialized activation across matching Event, Overview and
-administrator disclosures without owning open panels or reads. These shared Vue owners compose existing
+Access disclosures. Each feature keeps its open panels and reads. These shared Vue owners compose existing
 command/consent/confirmed-navigation lifetimes, while features retain their fields and
 generated operations. Packing/Drivers/Survey/Activity compose `useListCommands` from the existing detail-read owner for
 cooldowns, explicit stale recovery, guarded post-command refresh and deliberate unknown-creation review. Features
@@ -952,45 +946,45 @@ existing domain boundaries and independent reviewed evidence.
 
 ### Entity settings
 
-`controller/entity/properties.ts` supplies authorized root property projections; `controller/entity/access.ts`
-and `controller/lists/reading.ts` compose the shared access/settings reads using canonical feature policies.
-Feature controllers normalize input, and their existing services persist each property patch atomically.
-App-owned components/composables host image, permission, administrator and archival commands through explicit
-props/events and injected operations. Each section has its own draft and save boundary; pending writes freeze controls
-and successful writes obtain fresh permissions/context. General, Linked event, Access, and Actions tabs appear only when
-usable. Property families expand individually, and Access shows one audience or administrator editor at a time.
+`controller/entity/properties.ts` supplies shared root property adapters. `controller/entity/access.ts` coordinates
+the separate policy surface. Current feature Settings read owners supply qualified fields and actions. Feature
+controllers normalize input, and their existing services persist each property patch atomically.
+App-owned components and composables host image, reviewed policy and archival commands through explicit props,
+events and injected operations. Each section has its own draft and save boundary. Pending writes freeze controls,
+and successful writes obtain fresh relevant reads. General, Linked event, Access and Actions appear when admitted.
+Property families expand individually. Access shows one qualified policy target at a time.
 Feature composites remain separate where domain semantics differ. Packing, Event, Drivers, Survey and Activity use
 `EntitySettingsDialog` for matching settings reads, independent drafts and captured tokens. It composes
 `EntityMetadataEditor`, `EntityHeaderEditor` and `EntityLifecycleActions`; Packing, Event, Drivers and Activity additionally
-supply `EntityAccessEditor` operations. Standalone Surveys supply neither Access nor event-association operations.
+supply `PermissionAccessEditor` operations. Overview admits a separate Access-only entry for qualified management
+without ordinary Read. Standalone Surveys supply neither Access nor event-association operations.
 Features inject operations, query families, field policy and native wording; Packing, Drivers and Activity supply their
 `EntityEventEditor` operations. Reka supplies dialog/tab focus behavior.
 Mixed navigation uses the shared disclosure owner without competing Bootstrap DOM ownership. Shared timezone
 controls retain feature-owned deadline meaning, including omission of unchanged instants.
 
-Creation and later event linking use the actual submitted destination and the cumulative permission engine.
-The permission engine supplies query scope for event discovery. `EventService` applies those supplied predicates
-before the page limit; `eventController` rechecks effective attachment permission before returning options. The picker
+Creation and later Event linking authorize the actual submitted destination. The shared Event discovery owner
+applies normalized eligibility before the page limit and rechecks qualified destinations before projection. The picker
 replaces pages rather than accumulating DOM rows, preserves the selected event, and keeps bounded navigation history.
-`EntityLifecycleService` locks old/new parents in deterministic order, then the child. Its controller callback checks
-the expected relationship and authorizes the change while those locks remain held. Activity context changes invalidate generated
+The reviewed association command checks expected relationships and authoritative consequences under the existing
+deterministic parent/child locks. Activity context changes invalidate generated
 pending suggestions and jobs while preserving committed assignments, manual drafts, overrides, and review history.
-Surveys remain standalone with owner-only property editing. No new schema is required.
+Surveys remain standalone with owner-only property editing.
 
 ### Profile overview
 
 The dashboard keeps participation and administration separate, each with main and hidden regions. Its mixed card
 grid represents an eligible linked plan or list through its event card only when that event independently belongs to
-the same collection and region. Otherwise the child remains an ordinary card. Personal visibility never propagates
-from the event to its children, and event membership never substitutes for a child's own participation or administration.
+the same collection and region. Otherwise the child remains an ordinary card. A personal visibility preference
+applies to its exact resource. A connected child qualifies independently for ordinary participation or Access management.
 
-`UserService.getOverviewPages` composes the existing feature membership queries through native TypeORM CTE builders
+`UserService.getPermissionOverviewPages` composes membership and normalized management queries through native TypeORM CTE builders
 and ORM-generated UNION branches with distinct parameter namespaces. It
 applies lifecycle and personal placement, matches filters, maps children to eligible parent cards, and pages the
 combined set before returning card data. Counts distinguish underlying entities from displayed cards. A
 `REPEATABLE READ` snapshot covers page selection, totals, placement, and lifecycle inputs; the controller reuses that
 snapshot for archival presentation and batches permission checks for actions and optional fallback parent context.
-Only an event's `ACCESS_VIEW` grant allows new parent context on a child card.
+A fallback Event title and link require that Event’s own normalized Read.
 
 Existing Overview adapters share controller normalization and these service reads. The versioned projection supplies
 independent regions to `OverviewRegion`, `OverviewItems` and `OverviewCard`. Each loaded region renders at most one

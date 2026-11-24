@@ -23,26 +23,7 @@ schemas:
   ActivityCreateContext:
     "$ref": "./common.yaml#/schemas/EntityCreationContext"
   ActivityCreateEntry:
-    type: "object"
-    additionalProperties: false
-    required:
-      - "entry"
-      - "context"
-    properties:
-      entry:
-        "$ref": "./common.yaml#/schemas/PageEntryOutcome"
-      context:
-        anyOf:
-          -
-            "$ref": "#/schemas/ActivityCreateContext"
-          -
-            type: "null"
-      selectedEvent:
-        anyOf:
-          -
-            "$ref": "./events.yaml#/schemas/EventPickerOption"
-          -
-            type: "null"
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
   ActivityResourceEntry:
     "$ref": "./common.yaml#/schemas/EntityResourceEntry"
   ActivityCreated:
@@ -134,7 +115,7 @@ schemas:
       - "data"
     properties:
       data:
-        "$ref": "#/schemas/ActivityCreateInput"
+        "$ref": "./common.yaml#/schemas/NormalizedActivityCreateInput"
       image:
         type: "string"
         format: "binary"
@@ -491,6 +472,8 @@ schemas:
             type: "boolean"
           editTitle:
             type: "boolean"
+          editText:
+            type: "boolean"
           delete:
             type: "boolean"
   ActivityView:
@@ -644,6 +627,8 @@ schemas:
             type: "boolean"
           manageRequirements:
             type: "boolean"
+          manageText:
+            type: "boolean"
           manageRecommendations:
             type: "boolean"
           roleCreationAdmission:
@@ -690,9 +675,6 @@ schemas:
       - "id"
       - "values"
       - "editableFields"
-      - "currentEventId"
-      - "archived"
-      - "inheritedArchived"
     properties:
       entityType:
         type: "string"
@@ -1064,15 +1046,7 @@ schemas:
     type: string
     maxLength: 16000
   ActivityTextFieldPatch:
-    type: "object"
-    additionalProperties: false
-    required:
-      - "text"
-    properties:
-      title:
-        $ref: "#/schemas/ActivityTextTitle"
-      text:
-        $ref: "#/schemas/ActivityTextContents"
+    $ref: "#/schemas/NormalizedActivityTextPatch"
   NormalizedActivityTextPatch:
     description: Staged sparse shared-text editing; title management and existing-content editing are independently admitted.
     type: object
@@ -1120,20 +1094,10 @@ schemas:
                 - "null"
   ActivityEventOptions:
     "$ref": "./events.yaml#/schemas/EventPickerOptions"
-  ActivityEventChange:
-    "$ref": "./common.yaml#/schemas/EntityEventChangeInput"
-  ActivityEventChanged:
-    "$ref": "./common.yaml#/schemas/EntityEventChangeResult"
   ActivityDefaultsBaseline:
     "$ref": "./common.yaml#/schemas/EntityPermissionDefaultsBaseline"
   ActivityAdminBaseline:
     "$ref": "./common.yaml#/schemas/EntityAdministratorBaseline"
-  ActivityAdminInput:
-    "$ref": "./common.yaml#/schemas/EntityAdministratorInput"
-  ActivityAdminPatch:
-    "$ref": "./common.yaml#/schemas/EntityAdministratorPatch"
-  ActivityProfileOptions:
-    "$ref": "./common.yaml#/schemas/EntityAdministratorProfileOptions"
   ActivityHeaderBaseline:
     "$ref": "./common.yaml#/schemas/EntityHeaderBaseline"
   ActivityRequirementsInput:
@@ -1763,7 +1727,7 @@ schemas:
         type: string
         enum: [complete, limited]
   NormalizedActivityRecommendationApplyResult:
-    description: Application acknowledgement without disclosing hidden canonical operation counts.
+    description: Committed application result with independently qualified operation totals and warnings.
     type: object
     additionalProperties: false
     required: [changed, generationOutcome]
@@ -1772,6 +1736,16 @@ schemas:
         type: boolean
       generationOutcome:
         $ref: '#/schemas/ActivityRecommendationGenerationOutcome'
+      applied:
+        type: integer
+        minimum: 0
+      skipped:
+        type: integer
+        minimum: 0
+      warnings:
+        type: array
+        items:
+          $ref: '#/schemas/ActivityRecommendationWarning'
   ActivityRequirementRole:
     type: object
     additionalProperties: false
@@ -1996,7 +1970,7 @@ paths:
           content:
             "application/json":
               schema:
-                "$ref": "#/schemas/ActivityCreateContext"
+                "$ref": "./common.yaml#/schemas/NormalizedPermissionCreationContext"
         default:
           "$ref": "./common.yaml#/responses/Problem"
   "/activity-plans/events":
@@ -2313,7 +2287,7 @@ paths:
           content:
             "application/json":
               schema:
-                "$ref": "#/schemas/ActivityDuplicate"
+                "$ref": "./common.yaml#/schemas/NormalizedActivityDuplicate"
         default:
           "$ref": "./common.yaml#/responses/Problem"
   "/activity-plans/{planId}/metadata":
@@ -2420,325 +2394,6 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/schemas/ActivitySettings"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-  "/activity-plans/{planId}/event":
-    put:
-      operationId: "updateActivityEvent"
-      x-surveyor-command:
-        retryPolicy: "reconcile-only"
-        precondition: "settings"
-      summary: "update Activity Event"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/Csrf"
-        -
-          "$ref": "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/schemas/ActivityEventChanged"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              "$ref": "#/schemas/ActivityEventChange"
-  "/activity-plans/{planId}/default-permissions":
-    get:
-      operationId: "getActivityDefaultsBaseline"
-      x-surveyor-command:
-        retryPolicy: "read"
-        precondition: "none"
-      summary: "get Activity Defaults Baseline"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/schemas/ActivityDefaultsBaseline"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-    put:
-      operationId: "updateActivityDefaults"
-      x-surveyor-command:
-        retryPolicy: "reconcile-only"
-        precondition: "settings"
-      summary: "update Activity Defaults"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/Csrf"
-        -
-          "$ref": "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "./common.yaml#/schemas/MutationResult"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              "$ref": "./common.yaml#/schemas/PermissionDefaultsPatch"
-  "/activity-plans/{planId}/admins":
-    post:
-      operationId: "addActivityAdmin"
-      x-surveyor-command:
-        retryPolicy: "reconcile-only"
-        precondition: "settings"
-      summary: "add Activity Admin"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/Csrf"
-        -
-          "$ref": "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "./common.yaml#/schemas/MutationResult"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              "$ref": "#/schemas/ActivityAdminInput"
-  "/activity-plans/{planId}/admins/{profileId}/edit-baseline":
-    get:
-      operationId: "getActivityAdminBaseline"
-      x-surveyor-command:
-        retryPolicy: "read"
-        precondition: "none"
-      summary: "get Activity Admin Baseline"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          name: "profileId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/schemas/ActivityAdminBaseline"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-  "/activity-plans/{planId}/admins/{profileId}":
-    patch:
-      operationId: "updateActivityAdmin"
-      x-surveyor-command:
-        retryPolicy: "reconcile-only"
-        precondition: "settings"
-      summary: "update Activity Admin"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          name: "profileId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/Csrf"
-        -
-          "$ref": "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "./common.yaml#/schemas/MutationResult"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              "$ref": "#/schemas/ActivityAdminPatch"
-    delete:
-      operationId: "deleteActivityAdmin"
-      x-surveyor-command:
-        retryPolicy: "reconcile-only"
-        precondition: "settings"
-      summary: "delete Activity Admin"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          name: "profileId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          "$ref": "./common.yaml#/parameters/Csrf"
-        -
-          "$ref": "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "./common.yaml#/schemas/MutationResult"
-        default:
-          "$ref": "./common.yaml#/responses/Problem"
-  "/activity-plans/{planId}/profiles":
-    get:
-      operationId: "searchActivityProfiles"
-      x-surveyor-command:
-        retryPolicy: "read"
-        precondition: "none"
-      summary: "search Activity Profiles"
-      parameters:
-        -
-          "$ref": "./common.yaml#/parameters/Context"
-        -
-          "$ref": "./common.yaml#/parameters/Locale"
-        -
-          name: "planId"
-          in: "path"
-          required: true
-          schema:
-            "$ref": "./common.yaml#/schemas/Uuid"
-        -
-          name: "q"
-          in: "query"
-          schema:
-            type: "string"
-        -
-          "$ref": "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: "Authorized operation result"
-          headers:
-            X-Surveyor-Context:
-              schema:
-                type: "string"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/schemas/ActivityProfileOptions"
         default:
           "$ref": "./common.yaml#/responses/Problem"
   "/activity-plans/{planId}/header/edit-baseline":
@@ -3614,7 +3269,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/schemas/ActivityRecommendations"
+                $ref: "#/schemas/NormalizedActivityRecommendations"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /activity-plans/{planId}/recommendations/entry:
@@ -3640,7 +3295,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/schemas/ActivityRecommendations"
+                $ref: "#/schemas/NormalizedActivityRecommendations"
         default:
           $ref: "./common.yaml#/responses/Problem"
       x-surveyor-command:
@@ -3704,7 +3359,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/schemas/ActivityRecommendationApplyResult"
+                $ref: "#/schemas/NormalizedActivityRecommendationApplyResult"
         default:
           $ref: "./common.yaml#/responses/Problem"
       x-surveyor-command:

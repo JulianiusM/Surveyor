@@ -5,11 +5,13 @@
  * draft retention, civil dates and delivery recovery; no fixture runs a worker or proves persisted assignments. */
 
 import type {
-    ActivityCreateContextContract,
-    ActivityCreateInputContract,
+    ActivityAssignmentInputContract,
+    NormalizedActivityCreateInputContract,
     ActivityParticipantContract,
     ActivityRecommendationsContract,
+    ActivitySettingsContract,
     ActivitySlotPatchContract,
+    ActivitySlotViewContract,
     ActivityViewContract,
     SessionViewContract,
 } from '../../src/types/shared/ApiSchemas';
@@ -20,7 +22,7 @@ import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
-import {prepareFrontendInputContracts} from '../support/frontendContracts';
+import {permissionCreationFixture, prepareFrontendInputContracts} from '../support/frontendContracts';
 import {DOMWrapper, mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent, type Component} from 'vue';
@@ -52,8 +54,7 @@ const session: SessionViewContract & TestSessionProof = {
     profiles: [{id: otherId, name: 'Participant'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
-const definitions: ActivityCreateContextContract = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
+const definitions = permissionCreationFixture('activity');
 const slot: ActivitySlotViewWithActions = {
     id: slotId, day: '2030-06-01', position: 0, title: 'Breakfast help', description: 'Kitchen duties',
     startTime: '09:00:00', endTime: '10:00:00', maxAssignees: 2, assignedCount: 0, selfAssigned: false, selfRoles: [],
@@ -69,7 +70,8 @@ const view: TestActivityActionView = {
     allRoles: [{id: '1', title: 'Kitchen lead', description: null}], textFields: [], participants: [],
     counters: {participants: 1, open: 2, empty: 1}, orderToken: '"order-fixture"',
     capabilities: {editTitle: true, editDescription: true, editDates: true, addSlot: true, reorderSlots: true,
-        manageSettings: false, manageRequirements: true, manageRecommendations: false, exportSchedule: true, duplicate: true, remove: true, roleCreationAdmission: true, rulesWorkspace: false},
+        manageSettings: false, manageRequirements: true, manageText: true, manageRecommendations: false,
+        exportSchedule: true, duplicate: true, remove: true, roleCreationAdmission: true, rulesWorkspace: false},
 };
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
@@ -161,6 +163,122 @@ describe('Activity production frontend consumers', () => {
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
 
+    it('distinguishes Activity assignment unavailability from an actor prerequisite and full capacity', async () => {
+        const slotSelector = `[data-slotid="${slotId}"]`;
+        const noticeSelector = '#tab-schedule .alert-info';
+        const joinSelector = `${slotSelector} [data-action="assign"]`;
+        let actor = session;
+        let current: ActivityViewContract = {...view, canSelfAssign: false, slots: [slot]};
+        const {wrapper, request, context} = await mounted(ActivityPage, async input => {
+            const path = new URL(input.url).pathname;
+            return json(path === '/api/v1/session' ? actor : current, 200, actor.context);
+        });
+
+        // An admitted standalone schedule can withhold personal assignment without knowing a single reason.
+        expect(wrapper.get(noticeSelector).text()).toBe('You can’t take a slot right now. Check your active profile or ask the organizer about access and the deadline.');
+        expect(wrapper.get(slotSelector).text()).toContain('Participation unavailable');
+        expect(wrapper.find(joinSelector).exists()).toBe(false);
+
+        current = {...current, canSelfAssign: true, slots: [{...slot, assignedCount: slot.maxAssignees!}]};
+        await context.queryClient.refetchQueries({queryKey: activityKeys.detail(actor.context, planId), exact: true});
+        await flushPromises();
+        expect(wrapper.find(noticeSelector).exists()).toBe(false);
+        expect(wrapper.get(slotSelector).findAll('.badge').map(badge => badge.text())).toContain('Full');
+        expect(wrapper.find(joinSelector).exists()).toBe(false);
+
+        // A public plan can remain readable after changing to an account without a controlled Profile.
+        actor = {...session, context: 'activity-profileless-context-1234567890', csrfToken: 'activity-profileless-csrf-1234567890',
+            activeProfile: null, profiles: []};
+        current = {...current, canSelfAssign: false, slots: [slot], blockedActions: {selfAssign: 'profile'}};
+        await context.acceptIdentity({session: actor, personalLink: null});
+        await vi.waitFor(() => expect(context.queryClient.getQueryState(activityKeys.detail(actor.context, planId)))
+            .toMatchObject({status: 'success'}));
+        await flushPromises();
+        const reason = 'This action requires an active profile.';
+        expect(wrapper.get(noticeSelector).text()).toBe(reason);
+        const join = wrapper.get(joinSelector);
+        expect(join.attributes('title')).toBe(reason);
+        expect(join.attributes('aria-disabled')).toBe('true');
+        await join.trigger('click');
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
+    it('keeps Activity commitments visible while hiding unavailable ordinary Leave controls', async () => {
+        const role = {id: '1', name: 'Kitchen lead', maxQty: 1, assignedQty: 1, assignmentId: '17',
+            assigneeName: 'Participant', self: true};
+        const committed: ActivitySlotViewContract = {...slot, assignedCount: 1, selfAssigned: true,
+            selfRoles: [role.name], roles: [role], assignees: [{assignmentId: '17', name: 'Participant', roles: [role.name]}],
+            capabilities: {...slot.capabilities, editTitle: false, editCapacity: false, inlineMetadataAdmission: false}};
+        const slotSelector = `[data-slotid="${slotId}"]`;
+        const slotPath = `/api/v1/activity-plans/${planId}/slots/${slotId}`;
+        const leaveRole = `${slotSelector} [data-action="leave-role"]`;
+        const leaveSlot = `${slotSelector} [data-action="unassign"]`;
+        let current: ActivityViewContract = {...view, canSelfAssign: false, slots: [committed]};
+        const writes: ActivityAssignmentInputContract[] = [];
+        let previews = 0;
+        const {wrapper, context} = await mounted(ActivityPage, async request => {
+            const path = new URL(request.url).pathname;
+            if (path === `${slotPath}/warnings`) {
+                expect(request.method).toBe('POST');
+                expect(await request.json()).toEqual({});
+                previews += 1;
+                return json({warnings: [{type: 'overlap', confirmable: true}], overlapConfirmation: 'al1-review'});
+            }
+            if (request.method === 'GET') return json(current);
+            expect(request.method).toBe('PUT');
+            expect(path).toBe(`${slotPath}/self-assignment`);
+            const input: ActivityAssignmentInputContract = await request.json();
+            writes.push(input);
+
+            // Leaving a named role keeps the saved slot membership. Leaving the slot removes that membership.
+            const remaining = input.role ? [{...committed.assignees[0]!, roles: []}] : [];
+            current = {...current, slots: [{...committed, selfAssigned: !!input.role, assignedCount: remaining.length,
+                assignees: remaining, selfRoles: [], roles: [{...role, assignedQty: 0, assignmentId: null, assigneeName: null, self: false}]}]};
+            return json({changed: true});
+        });
+        expect(wrapper.get(slotSelector).attributes('data-my')).toBe('1');
+        expect(wrapper.get(`${slotSelector} [data-role-name="${role.name}"]`).text()).toContain(`${role.name}: Participant`);
+        expect(wrapper.find(`${leaveRole}, ${leaveSlot}, ${slotSelector} [data-action="assign"], ${slotSelector} [data-action="take-role"]`).exists()).toBe(false);
+        const readOnlySlot = wrapper.get(slotSelector);
+        expect(readOnlySlot.get('[data-max]').text()).toBe('2');
+        expect(readOnlySlot.find('[data-edit="Title"], [data-max][data-edit]').exists()).toBe(false);
+        expect(readOnlySlot.get('[data-edit="Description"]').text()).toBe(slot.description);
+        expect(writes).toHaveLength(0);
+
+        current = {...current, canSelfAssign: true};
+        await context.queryClient.refetchQueries({queryKey: activityKeys.detail(session.context, planId), exact: true});
+        await flushPromises();
+        await wrapper.get(leaveRole).trigger('click');
+        await vi.waitFor(() => expect(wrapper.find(leaveRole).exists()).toBe(false));
+        expect(wrapper.get(slotSelector).attributes('data-my')).toBe('1');
+        await wrapper.get(leaveSlot).trigger('click');
+        await vi.waitFor(() => expect(wrapper.find(leaveSlot).exists()).toBe(false));
+        expect(wrapper.get(slotSelector).attributes('data-my')).toBeUndefined();
+        expect(writes).toEqual([{assigned: false, role: role.name}, {assigned: false}]);
+
+        // The open warning review survives a fresh denial without retaining its stale action control.
+        await wrapper.get(`${slotSelector} [data-action="assign"]`).trigger('click');
+        await vi.waitFor(() => expect(document.querySelector('#assignmentWarningConfirm')).not.toBeNull());
+        expect(previews).toBe(1);
+        const warnings = document.querySelector('#assignmentWarningList');
+        expect(warnings?.querySelectorAll('li')).toHaveLength(1);
+        current = {...current, canSelfAssign: false};
+        await context.queryClient.refetchQueries({queryKey: activityKeys.detail(session.context, planId), exact: true});
+        await flushPromises();
+        expect(document.querySelector('#assignmentWarningList')).toBe(warnings);
+        expect(document.querySelector('#assignmentWarningConfirm')).toBeNull();
+        expect(document.querySelector('#assignmentWarningCancel')).not.toBeNull();
+        expect(writes).toHaveLength(2);
+
+        current = {...current, canSelfAssign: true};
+        await context.queryClient.refetchQueries({queryKey: activityKeys.detail(session.context, planId), exact: true});
+        await flushPromises();
+        expect(document.querySelector('#assignmentWarningList')).toBe(warnings);
+        expect(document.querySelector<HTMLButtonElement>('#assignmentWarningConfirm')?.disabled).toBe(false);
+        expect(previews).toBe(1);
+        expect(writes).toHaveLength(2);
+    });
+
     it('reads selected oversized windows, fences inline drafts and retains independent shared text', async () => {
         const {wrapper, request} = await mounted(ActivityPage, async input => {
             const next = new URL(input.url).searchParams.get('windowStart') === '2030-07-13';
@@ -171,7 +289,7 @@ describe('Activity production frontend consumers', () => {
                 weeks: [{start: startDate, days: [startDate]}],
                 slots: [{...slot, id: next ? otherId : slotId, day: startDate, title: next ? 'Later duty' : 'First duty'}],
                 textFields: [{id: planId, title: 'Shared note', text: 'Saved note', editToken: '"text-fixture"',
-                    capabilities: {edit: true, editTitle: true, delete: true}}]});
+                    capabilities: {edit: true, editText: true, editTitle: true, delete: true}}]});
         });
         const inline = wrapper.get(`[data-slotid="${slotId}"] small[tabindex="0"]`);
         await inline.trigger('dblclick');
@@ -467,7 +585,7 @@ describe('Activity production frontend consumers', () => {
                 source: 'none', attendanceDays: 2, attendance: {arrivalDate: '2030-06-01', departureDate: '2030-06-02'}, assignmentMode: 'FREE'};
             let current: ActivityViewContract = {...view, participants: [person], textFields: [{id: otherId,
                     title: 'Shared notes', text: 'Saved instructions', editToken: '"text-fixture"',
-                    capabilities: {edit: true, editTitle: true, delete: true}}]};
+                    capabilities: {edit: true, editText: true, editTitle: true, delete: true}}]};
             const {wrapper, context, request} = await mounted(ActivityPage, async () => json(current));
 
             // Shared text is a real independent business draft outside the panels.
@@ -636,18 +754,30 @@ describe('Activity production frontend consumers', () => {
         await helper.setValue('');
         const withHandles = structuredClone(current);
         current = {...current, slots: current.slots.map(saved => ({...saved,
+            capabilities: {...saved.capabilities!, manageAssignments: false},
             roles: saved.roles.map(role => { const omitted = {...role}; delete omitted.assignmentId; return omitted; }),
             assignees: saved.assignees.map(person => { const omitted = {...person}; delete omitted.assignmentId; return omitted; }),
         }))};
+        await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
+        await flushPromises();
+        expect(document.querySelector('#slotRoleAdminSave')).toBeNull();
+        expect(document.querySelector<HTMLSelectElement>('[data-role-name="Helper"] select')).toBe(helper.element);
+        expect((helper.element as HTMLSelectElement).value).toBe('');
+        document.querySelector<HTMLFormElement>('#slotRoleAdminForm')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await flushPromises();
+        expect(writes).toHaveLength(0);
+
         delete current.capabilities;
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
+        expect(document.querySelector('#slotRoleAdminSave')).toBeNull();
         expect(document.querySelector<HTMLSelectElement>('[data-role-name="Kitchen lead"] select')!.value).toBe('');
         current = withHandles;
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
         expect(document.querySelector<HTMLSelectElement>('[data-role-name="Kitchen lead"] select')!.value).toBe('10');
         expect((helper.element as HTMLSelectElement).value).toBe('');
+        expect(document.querySelector<HTMLButtonElement>('#slotRoleAdminSave')?.disabled).toBe(false);
         document.querySelector<HTMLFormElement>('#slotRoleAdminForm')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await flushPromises();
         expect(writes).toEqual([{assignments: [{role: 'Kitchen lead', assignmentId: '10'}, {role: 'Helper', assignmentId: null}]}]);
@@ -705,7 +835,7 @@ describe('Activity production frontend consumers', () => {
         expect(retained).toBe(title);
         expect(retained.value).toBe('My unsaved slot title');
         expect(retained.disabled).toBe(true);
-        expect(document.querySelector<HTMLButtonElement>('#slotEditorSave')!.disabled).toBe(true);
+        expect(document.querySelector('#slotEditorSave')).toBeNull();
 
         // Losing command metadata and the role selector releases only those
         // fields; the independently readable title draft keeps its actual owner.
@@ -719,7 +849,7 @@ describe('Activity production frontend consumers', () => {
         expect(title.value).toBe('My unsaved slot title');
         expect(title.disabled).toBe(true);
         expect(document.querySelector('#slotEditorRoleInput')).toBeNull();
-        expect(document.querySelector<HTMLButtonElement>('#slotEditorSave')!.disabled).toBe(true);
+        expect(document.querySelector('#slotEditorSave')).toBeNull();
 
         // A fresh comparison still needs deliberate review before that retained
         // draft can be submitted against the restored current field context.
@@ -791,7 +921,7 @@ describe('Activity production frontend consumers', () => {
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
         expect(document.querySelector('#slotEditorTitleInput')).toBe(title.element);
-        expect(document.querySelector<HTMLButtonElement>('#slotEditorSave')!.disabled).toBe(true);
+        expect(document.querySelector('#slotEditorSave')).toBeNull();
         current = structuredClone(view);
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
@@ -803,22 +933,37 @@ describe('Activity production frontend consumers', () => {
         expect(writes).toEqual([expect.objectContaining({title: 'New retained slot', roles: []})]);
     });
 
-    it('uses fresh settings for dated-only metadata, export and automatic archival controls', async () => {
-        let current: ActivityViewContract = {...view, capabilities: {...view.capabilities, manageSettings: true}};
+    it('keeps dated settings, export and archival controls when only Access is withdrawn', async () => {
+        let current: TestActivityActionView = {...view, preparedAccess: true,
+            capabilities: {...view.capabilities, editTitle: false, editDescription: false, manageSettings: true,
+                duplicate: false, remove: false}};
         const settings = {id: planId, title: view.title, headerUrl: null, headerVersion: null, editableFields: ['startDate', 'endDate'],
             settingsToken: '"edit-settings-fixture"', currentEvent: null, access: null,
             archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null, hasAutomaticSchedule: true},
             capabilities: {editHeader: false, linkEvent: false, managePermissions: false, duplicate: false, remove: false,
                 manageArchive: true, archive: true, restore: false, manageAutomation: true, export: true}};
+        let settingsResponse = settings;
+        let holdSettings: Promise<void> | undefined;
+        let settingsHeld = false;
         const {wrapper, context} = await mounted(ActivityPage, async request => {
             const path = new URL(request.url).pathname;
-            if (path.endsWith('/settings')) return json(settings);
+            if (path.endsWith(`/access/activity/${planId}`)) return json({
+                resource: {resourceType: 'activity', resourceId: planId}, pairs: [], policies: [], effective: [],
+            });
+            if (path.endsWith('/settings')) {
+                if (holdSettings) {
+                    settingsHeld = true;
+                    await holdSettings;
+                }
+                return json(settingsResponse);
+            }
             if (path.endsWith('/metadata')) return json({entityType: 'activity', id: planId, values: {startDate: view.startDate, endDate: view.endDate},
                 editableFields: ['startDate', 'endDate'], currentEventId: null, archived: false, inheritedArchived: false});
             return json(current);
         });
         await wrapper.findAll('button').find(button => button.text() === 'Entity settings')!.trigger('click');
         await flushPromises();
+        expect(document.querySelector('#frontend-settings-tab-access')).not.toBeNull();
         const dateGroup = document.querySelector('#activity-metadata-form details');
         expect(dateGroup?.querySelector('summary')?.textContent).toBe('Dates and time');
         expect(dateGroup?.hasAttribute('open')).toBe(true);
@@ -827,11 +972,11 @@ describe('Activity production frontend consumers', () => {
         date.value = '2030-06-02';
         date.dispatchEvent(new Event('input', {bubbles: true}));
 
-        // The private settings/metadata reads retain their own grants and draft
-        // when an ordinary parent refresh omits its separate entry hints.
-        delete current.capabilities;
+        // The same Settings draft survives explicit withdrawal of the independent Access panel.
+        delete current.preparedAccess;
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
+        expect(document.querySelector('#frontend-settings-tab-access')).toBeNull();
         expect(document.querySelector('#activity-metadata-form input')).toBe(date);
         expect(date.value).toBe('2030-06-02');
         expect(date.disabled).toBe(false);
@@ -841,6 +986,110 @@ describe('Activity production frontend consumers', () => {
         const link = document.querySelector<HTMLAnchorElement>('#frontend-settings-actions a[target="_blank"]');
         expect(link?.getAttribute('href')).toBe('/activity/' + planId + '/export/schedule');
         expect(link?.textContent).toBe('Export schedule');
+
+        // When only Access is admitted, the ordinary Settings panel and draft must retire.
+        current = {...current, preparedAccess: true, capabilities: {...current.capabilities,
+                editDates: false, manageSettings: false, exportSchedule: false}};
+        await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
+        await vi.waitFor(() => expect(document.querySelector('#frontend-settings-tab-access')).not.toBeNull());
+        expect(document.querySelector('#activity-metadata-form')).toBeNull();
+        expect(document.querySelector('#frontend-settings-actions')).toBeNull();
+
+        // An export-only regrant cannot temporarily restore the retired date or archive controls.
+        settingsResponse = {...settings, editableFields: [],
+            capabilities: {...settings.capabilities, manageArchive: false, archive: false, manageAutomation: false}};
+        let releaseSettings!: TestValueFactory<void>;
+        holdSettings = new Promise<void>(resolve => { releaseSettings = resolve; });
+        try {
+            current = {...current, capabilities: {...current.capabilities, manageSettings: true, exportSchedule: true}};
+            await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
+            await vi.waitFor(() => expect(settingsHeld).toBe(true));
+            expect(document.querySelector('#frontend-settings-tab-access')).not.toBeNull();
+            expect(document.querySelector('#frontend-settings-tab-general')).toBeNull();
+            expect(document.querySelector('#activity-metadata-form')).toBeNull();
+            expect(document.querySelector('#frontend-settings-actions')).toBeNull();
+        } finally {
+            holdSettings = undefined;
+            releaseSettings();
+        }
+        await vi.waitFor(() => expect(document.querySelector('#frontend-settings-tab-actions')).not.toBeNull());
+        (document.querySelector('#frontend-settings-tab-actions') as HTMLButtonElement).click();
+        await flushPromises();
+        expect(document.querySelector('#activity-metadata-form')).toBeNull();
+        const exportActions = document.querySelector('#frontend-settings-actions')!;
+        expect(exportActions.textContent).not.toContain('Pause automatic archival');
+        expect(exportActions.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe('/activity/' + planId + '/export/schedule');
+
+        current = {...current, capabilities: {...current.capabilities, manageSettings: false, exportSchedule: false}};
+        delete current.preparedAccess;
+        await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
+        await flushPromises();
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('waits for fresh export-only Settings when reopening after both entry grants were withdrawn', async () => {
+        const withoutSettings = {...view, capabilities: {...view.capabilities,
+                editTitle: false, editDescription: false, editDates: false, manageSettings: false,
+                exportSchedule: false, duplicate: false, remove: false}};
+        let current: ActivityViewContract = {...withoutSettings, preparedAccess: true,
+            capabilities: {...withoutSettings.capabilities, editDates: true, manageSettings: true}};
+        const settings: ActivitySettingsContract = {id: planId, title: view.title, headerUrl: null, headerVersion: null,
+            editableFields: ['startDate', 'endDate'], settingsToken: '"edit-retired-settings-fixture"', currentEvent: null, access: null,
+            archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null, hasAutomaticSchedule: true},
+            capabilities: {editHeader: false, linkEvent: false, managePermissions: false, duplicate: false, remove: false,
+                manageArchive: true, archive: true, restore: false, manageAutomation: true, export: false}};
+        const exportOnly: ActivitySettingsContract = {...settings, editableFields: [], settingsToken: '"edit-export-settings-fixture"',
+            capabilities: {...settings.capabilities, manageArchive: false, archive: false, manageAutomation: false, export: true}};
+        let heldSettings: Promise<void> | undefined;
+        let freshSettingsRequested = false;
+        const {wrapper, context} = await mounted(ActivityPage, async request => {
+            const path = new URL(request.url).pathname;
+            if (path.endsWith(`/access/activity/${planId}`)) return json({
+                resource: {resourceType: 'activity', resourceId: planId}, pairs: [], policies: [], effective: [],
+            });
+            if (path.endsWith('/metadata')) return json({entityType: 'activity', id: planId,
+                values: {startDate: view.startDate, endDate: view.endDate}, editableFields: ['startDate', 'endDate']});
+            if (!path.endsWith('/settings')) return json(current);
+            if (!heldSettings) return json(settings);
+
+            // The second drawer has started a real request, whose result stays withheld until the assertions finish.
+            freshSettingsRequested = true;
+            await heldSettings;
+            return json(exportOnly);
+        });
+        await wrapper.findAll('button').find(button => button.text() === 'Entity settings')!.trigger('click');
+        await vi.waitFor(() => {
+            expect(document.querySelector('#activity-metadata-form input')).not.toBeNull();
+            expect(document.querySelector('#frontend-settings-actions')?.textContent).toContain('Pause automatic archival');
+            expect(document.querySelector('#frontend-settings-tab-access')).not.toBeNull();
+        });
+
+        // Both grants disappear on the same ordinary detail read and the first drawer is destroyed.
+        current = withoutSettings;
+        const queryKey = activityKeys.detail(session.context, planId);
+        await context.queryClient.invalidateQueries({queryKey});
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+
+        // Regrant export only, opening a new drawer on the same plan and actor.
+        let releaseSettings!: TestValueFactory<void>;
+        heldSettings = new Promise<void>(resolve => { releaseSettings = resolve; });
+        try {
+            current = {...withoutSettings, capabilities: {...withoutSettings.capabilities, manageSettings: true, exportSchedule: true}};
+            await context.queryClient.invalidateQueries({queryKey});
+            await flushPromises();
+            expect(document.querySelector('[role="dialog"]')).toBeNull();
+            await wrapper.findAll('button').find(button => button.text() === 'Entity settings')!.trigger('click');
+            await vi.waitFor(() => expect(freshSettingsRequested).toBe(true));
+            expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+            expect(document.querySelector('#activity-metadata-form')).toBeNull();
+            expect(document.querySelector('#frontend-settings-actions')).toBeNull();
+        } finally {
+            releaseSettings();
+        }
+        const exportUrl = '/activity/' + planId + '/export/schedule';
+        await vi.waitFor(() => expect(document.querySelector('#frontend-settings-actions a[target="_blank"]')?.getAttribute('href')).toBe(exportUrl));
+        expect(document.querySelector('#activity-metadata-form')).toBeNull();
+        expect(document.querySelector('#frontend-settings-actions')?.textContent).not.toContain('Pause automatic archival');
     });
 
     it('retains confirmed deletion delivery while newly linked recommendation entry is pending and retries without another DELETE', async () => {
@@ -905,7 +1154,7 @@ describe('Activity production frontend consumers', () => {
         expect(document.querySelector('#frontend-settings-actions')).toBeNull();
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'DELETE')).toHaveLength(1);
 
-        finishEntry(json(workspace));
+        finishEntry(json({view: workspace, completeReview: true, disclosure: 'complete'}));
         await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[data-recommendations-refresh]').element.disabled).toBe(false));
         const recovery = root.findAll('[role="status"]').find(notice =>
             notice.text().includes(context.messages.value.t('state.deliveryFailed')))!;
@@ -1001,7 +1250,7 @@ describe('Activity production frontend consumers', () => {
     it('retains a shared-text title draft and blocks partial saving after title authority is lost even when Review is attempted', async () => {
         let current: ActivityViewContract = {...view, textFields: [{id: otherId,
                 title: 'Saved title', text: 'Saved instructions', editToken: '"text-opening"',
-                capabilities: {edit: true, editTitle: true, delete: true}}]};
+                capabilities: {edit: true, editText: true, editTitle: true, delete: true}}]};
         const {wrapper, context, request} = await mounted(ActivityPage, async () => json(current));
         await wrapper.get('.text-field-edit').trigger('click');
         await flushPromises();
@@ -1013,7 +1262,7 @@ describe('Activity production frontend consumers', () => {
         text.dispatchEvent(new Event('input', {bubbles: true}));
         expect(current.textFields).toHaveLength(1);
         current = {...current, textFields: [{...current.textFields![0]!, editToken: '"text-without-title"',
-                capabilities: {edit: true, editTitle: false, delete: false}}]};
+                capabilities: {edit: true, editText: true, editTitle: false, delete: false}}]};
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
         const review = new DOMWrapper(document.body).findAll('button')
@@ -1054,7 +1303,7 @@ describe('Activity production frontend consumers', () => {
 
         // Restored action context still requires explicit review of its newly supplied comparison token.
         current = {...current, capabilities: {...view.capabilities}, orderToken: view.orderToken, canSelfAssign: true,
-            textFields: [{...savedField, editToken: '"text-restored"', capabilities: {edit: true, editTitle: true, delete: true}}]};
+            textFields: [{...savedField, editToken: '"text-restored"', capabilities: {edit: true, editText: true, editTitle: true, delete: true}}]};
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();
         const restoredReview = new DOMWrapper(document.body).findAll('button')
@@ -1372,7 +1621,7 @@ describe('Activity production frontend consumers', () => {
         let token: string | null = null;
         const {wrapper} = await mounted(ActivityPage, async request => {
             if (request.method === 'GET') return json({...view, textFields: [{id: otherId, title: 'Notes', text: 'Original notes',
-                    editToken: '"text-original"', capabilities: {edit: true, editTitle: false, delete: false}}]});
+                    editToken: '"text-original"', capabilities: {edit: true, editText: true, editTitle: false, delete: false}}]});
             token = request.headers.get('If-Match');
             submitted = await request.json();
             return json({changed: true});
@@ -1389,13 +1638,13 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('copies dated slots through shared creation without copying assignments or source identity', async () => {
-        let submitted: ActivityCreateInputContract | undefined;
+        let submitted: NormalizedActivityCreateInputContract | undefined;
         const {wrapper, router} = await mounted(ActivityCreatePage, async request => {
             const path = new URL(request.url).pathname;
             if (path.endsWith('/duplicate')) return json({title: 'Copied duties', description: 'Copied description', eventId: null,
                 startDate: view.startDate, endDate: view.endDate, slots: [{id: slotId, day: slot.day, position: 0, title: slot.title,
                     description: slot.description, startTime: slot.startTime, endTime: slot.endTime, maxAssignees: 2}],
-                defaultPermissions: defaults, selectedEvent: null, formContext: definitions});
+                selectedEvent: null, formContext: definitions});
             if (path.endsWith('/create-entry')) return json({entry: {kind: 'render'}, context: definitions, selectedEvent: null});
             if (path.endsWith('/events')) return json({items: [], nextCursor: null, previousCursor: null});
             const form = await request.formData();

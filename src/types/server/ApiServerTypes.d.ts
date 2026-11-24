@@ -68,6 +68,7 @@ export interface AssignmentInput<Operation extends AssignmentOperation> {
     itemId: string;
     actor: ApiActor;
     body: AssignmentBody<Operation>;
+    originalSession?: ApiSessionAdmissionEvidence;
 }
 
 /**
@@ -118,6 +119,7 @@ export interface AssignmentRouteParameters {
     entityParameter: string;
     itemParameter: string;
     requireProfile: boolean;
+    captureOriginalSession?: true;
 }
 
 /**
@@ -156,39 +158,30 @@ export type ListUnassignOperation = Extract<AssignmentOperation, 'unassignPackin
 
 
 /**
- * Bind each supported resource family to its existing administrator, property, association, lifecycle and Profile-search operation IDs.
- * The deliberate finite adapter matrix keeps Survey's unsupported administration/association/search and Event's separate metadata workflow as never.
+ * Bind each supported resource family to its existing property, association and lifecycle operation IDs.
+ * The finite adapter matrix keeps unsupported associations and Event's separate metadata workflow as never.
  * Bodies and replies still derive from the generated API map; the matrix maps domain hooks without duplicating schemas or creating endpoint/business implementations.
  */
 export interface AdminApiOperations {
     packing: {
-        adminBaseline: 'getPackingAdminBaseline'; addAdmin: 'addPackingAdmin';
-        updateAdmin: 'updatePackingAdmin'; removeAdmin: 'deletePackingAdmin';
-        metadata: 'getPackingMetadata'; updateMetadata: 'updatePackingMetadata'; event: 'changePackingEvent';
-        archive: 'archivePackingList'; restore: 'restorePackingList'; automatic: never; search: 'searchPackingProfiles';
+        metadata: 'getPackingMetadata'; updateMetadata: 'updatePackingMetadata'; event: never;
+        archive: 'archivePackingList'; restore: 'restorePackingList'; automatic: never;
     };
     drivers: {
-        adminBaseline: 'getDriversAdminBaseline'; addAdmin: 'addDriversAdmin';
-        updateAdmin: 'updateDriversAdmin'; removeAdmin: 'deleteDriversAdmin';
-        metadata: 'getDriversMetadata'; updateMetadata: 'updateDriversMetadata'; event: 'changeDriversEvent';
-        archive: 'archiveDriversList'; restore: 'restoreDriversList'; automatic: never; search: 'searchDriversProfiles';
+        metadata: 'getDriversMetadata'; updateMetadata: 'updateDriversMetadata'; event: never;
+        archive: 'archiveDriversList'; restore: 'restoreDriversList'; automatic: never;
     };
     survey: {
-        adminBaseline: never; addAdmin: never; updateAdmin: never; removeAdmin: never;
         metadata: 'getSurveyMetadata'; updateMetadata: 'updateSurveyMetadata'; event: never;
-        archive: 'archiveSurvey'; restore: 'restoreSurvey'; automatic: never; search: never;
+        archive: 'archiveSurvey'; restore: 'restoreSurvey'; automatic: never;
     };
     activity: {
-        adminBaseline: 'getActivityAdminBaseline'; addAdmin: 'addActivityAdmin';
-        updateAdmin: 'updateActivityAdmin'; removeAdmin: 'deleteActivityAdmin';
-        metadata: 'getActivityMetadata'; updateMetadata: 'updateActivityMetadata'; event: 'updateActivityEvent';
-        archive: 'archiveActivityPlan'; restore: 'restoreActivityPlan'; automatic: 'setActivityAutomaticArchival'; search: 'searchActivityProfiles';
+        metadata: 'getActivityMetadata'; updateMetadata: 'updateActivityMetadata'; event: never;
+        archive: 'archiveActivityPlan'; restore: 'restoreActivityPlan'; automatic: 'setActivityAutomaticArchival';
     };
     event: {
-        adminBaseline: 'getEventAdminBaseline'; addAdmin: 'addEventAdmin';
-        updateAdmin: 'updateEventAdmin'; removeAdmin: 'deleteEventAdmin';
         metadata: never; updateMetadata: never; event: never;
-        archive: 'archiveEvent'; restore: 'restoreEvent'; automatic: 'setEventAutomaticArchival'; search: 'searchEventProfiles';
+        archive: 'archiveEvent'; restore: 'restoreEvent'; automatic: 'setEventAutomaticArchival';
     };
 }
 
@@ -304,20 +297,6 @@ export type AdminApiCommand<Operation extends AdminApiOperation> = {
 });
 
 /**
- * Bind a supported non-Survey resource to its existing selected-administrator baseline and add/update/remove commands.
- * The common router registers the established URL family using parameter and exact generated operations from the finite map.
- * Controllers retain Profile eligibility, current permission management, grant comparison, diagnostic order and write/preparation scope.
- */
-export interface EntityAdminApiConfiguration<Type extends Exclude<EntityType, 'survey'>> {
-    entityType: Type;
-    parameter: string;
-    baseline: AdminApiRead<AdminApiOperations[Type]['adminBaseline']>;
-    add: AdminApiCommand<AdminApiOperations[Type]['addAdmin']>;
-    update: AdminApiCommand<AdminApiOperations[Type]['updateAdmin']>;
-    remove: AdminApiCommand<AdminApiOperations[Type]['removeAdmin']>;
-}
-
-/**
  * Bind an existing resource's archive/restore commands and its optional independently supported automatic-archive command.
  * The common router registers only supplied operations; absence preserves unsupported scheduling instead of manufacturing a feature capability.
  * Shared archive rules and controller/DBAL owners retain current authority, locks, private placement separation and response timing.
@@ -341,15 +320,4 @@ export interface EntityPropertyApiConfiguration<Type extends Exclude<EntityType,
     read: AdminApiRead<AdminApiOperations[Type]['metadata']>;
     update: AdminApiCommand<AdminApiOperations[Type]['updateMetadata']>;
     event?: AdminApiCommand<AdminApiOperations[Type]['event']>;
-}
-
-/**
- * Bind one supported non-Survey resource's existing scoped Profile-search read and matched resource parameter.
- * The common router admits current context and generated query before its shared per-IP limiter, then reuses the same captured actor for the feature read.
- * The controller retains resource scope and subject eligibility; this configuration creates no unrestricted account directory or independent search budget.
- */
-export interface UserSearchApiConfiguration<Type extends Exclude<EntityType, 'survey'>> {
-    entityType: Type;
-    parameter: string;
-    search: AdminApiRead<AdminApiOperations[Type]['search']>;
 }

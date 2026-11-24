@@ -30,8 +30,9 @@ Original failures and the full focused ledger remain in [history](history/HISTOR
 installed-data conversion, activation and later-phase acceptance remain outside this UUID functional closeout.
 Preserve the original P2 scope and all unaffected contracts below.
 
-P2 supplies dormant target persistence, identity coordination and one unpublished direct permission migration.
-It does not establish lossless installed-data conversion, live target authority or later-phase acceptance. Current
+P2 supplies normalized persistence, identity coordination and the prepared permission schema. The canonical release
+source uses the normalized model. Its installed conversion and activation retain their own scope in the
+[current plan](IMPLEMENTATION_PLAN.md#p10--lossless-conversion-and-coherent-activation). Current
 cohesion/DRY review applies to all affected source, including pre-existing contracts and implementation duplication;
 old PASS labels cannot substitute for that work. The [adapted handoff](CONCEPT_ADAPTATION_HANDOFF.md),
 [concept](SURVEYOR_PERMISSION_CONCEPT.md) and exact [authorization](AUTHORIZATION.md) govern the current contract.

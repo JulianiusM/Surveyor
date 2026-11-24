@@ -55,6 +55,7 @@ export function createHeaderHandler(read: EntityHeaderPathReader): RequestHandle
 
 /** Deliver the path supplied by the request-specific admission callback through the common confined binary transport. */
 function createHeaderDelivery(read: EntityHeaderRequestPathReader): RequestHandler {
+
     // Keep domain reading inside the normal asynchronous Express rejection boundary before any file delivery.
     return asyncHandler(
 

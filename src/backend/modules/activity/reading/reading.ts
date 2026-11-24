@@ -2,7 +2,8 @@
  * Information-limited projections are staged for the coherent cutover; they do not activate legacy route callers. */
 
 
-import type {ActivityViewContract} from '../../../../types/shared/ApiSchemas';
+import type {ActivitySettingsContract, ActivityViewContract} from '../../../../types/shared/ApiSchemas';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {EntityManager} from 'typeorm';
 import type {ActivityContentPresentation} from '../../../../types/server/ActivityTypes';
 
@@ -14,11 +15,15 @@ import {
     getParticipantRolesForPlan,
 } from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
+import {ApiProblem} from '../../api/errors';
 import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
+import {readPermissionChildSettingsEvent} from '../../event/reading/discovery';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';
-import {permissionReadAllows, preparedAccessSettingsHint, withPermissionResourceRead} from '../../permissions/reading/reading';
+import {permissionDuplicateAvailability, permissionOperationAllowed, permissionReadAllows,
+    preparedAccessSettingsHint, readPermissionSourceContext,
+    withPermissionOperationActorRead, withPermissionResourceRead} from '../../permissions/reading/reading';
 import {summarizeActivityParticipants} from '../participation/participants';
 import {projectActivityAssignees} from '../allocation/autoAssignment';
 import {requireRequirementConfiguration} from '../participation/requirements';
@@ -26,6 +31,68 @@ import {toParticipantKey} from '../../../../common/activity/requirements';
 import {presentActivityView} from './presentation';
 import {prepareActivityReadView} from './viewReading';
 import {maySetPermissionActivitySelfAssignment, permissionActivityBlockedActions, preparePermissionActivitySlotActions} from '../management/actions';
+import {permissionActivityTextActions} from '../management/text';
+import {rootHeaderToken} from '../../entityHeader';
+import {getArchiveSnapshot} from '../../database/services/EntityLifecycleService';
+import {getArchiveStates, projectArchiveActions} from '../../entityArchival';
+import {archiveKey} from '../../archive/policy';
+import {projectEntityHeader} from '../../lib/presentation/entityCards';
+import {withPermissionActivityAction} from '../management/authority';
+import {mayReadActivityRequirementWorkspace} from '../management/requirements';
+
+/** Use finite current action decisions for the plan's existing Settings and schedule controls. */
+function activityActionCapabilities(context: PermissionReadContext, plan: ActivityContentPresentation['source']['plan']) {
+    const title = permissionOperationAllowed(context, 'resource.title.edit');
+    const description = permissionOperationAllowed(context, 'resource.description.edit');
+    const dates = permissionOperationAllowed(context, 'activity.dates.edit');
+    const editHeader = permissionOperationAllowed(context, 'resource.header.edit');
+    const exportSchedule = permissionOperationAllowed(context, 'resource.export');
+    const manageArchive = permissionOperationAllowed(context, 'resource.archive.manage');
+    const {duplicate, duplicateRequiresAccount} = permissionDuplicateAvailability(context);
+    const linkEvent = context.recipient.profileId !== null
+        && permissionReadAllows(context, {capability: 'connections.read', responsibility: 'use'})
+        && permissionReadAllows(context, {capability: 'connections.manage', responsibility: 'use'});
+    const remove = sameUuid(plan.ownerId, context.recipient.profileId);
+    const manageText = permissionOperationAllowed(context, 'activity.sharedText.manage');
+    const roleCreationAdmission = permissionOperationAllowed(context, 'activity.roles.create');
+    const addSlot = permissionOperationAllowed(context, 'items.add');
+    const reorderSlots = permissionOperationAllowed(context, 'activity.slots.order');
+    const editFields: ActivitySettingsContract['editableFields'] = [
+        ...(title ? ['title' as const] : []), ...(description ? ['description' as const] : []),
+        ...(dates ? ['startDate' as const, 'endDate' as const] : []),
+    ];
+    const manageSettings = editFields.length > 0 || editHeader || exportSchedule || manageArchive
+        || duplicate || duplicateRequiresAccount || linkEvent || remove;
+    return {editFields, editHeader, linkEvent, manageArchive, duplicateRequiresAccount,
+        capabilities: {editTitle: title, editDescription: description, editDates: dates, addSlot, reorderSlots,
+            manageSettings, manageText, roleCreationAdmission, exportSchedule, duplicate, remove}};
+}
+
+/** Deliver the native drawer's finite controls, with current Event context owned by its independent association read. */
+export function readPermissionActivitySettings(id: string, admission: ApiSessionAdmissionEvidence): Promise<ActivitySettingsContract> {
+    return withPermissionActivityAction(id, admission, async function readSettings(manager, {plan, read, session}) {
+        const {editFields, editHeader, linkEvent, manageArchive, duplicateRequiresAccount, capabilities} = activityActionCapabilities(read, plan);
+        if (!capabilities.manageSettings) throw new ApiProblem('FORBIDDEN');
+        const {currentEvent, parentReadable} = await readPermissionChildSettingsEvent(manager, plan, read, linkEvent);
+        const reference = {type: 'activity' as const, id: plan.id};
+        const states = await getArchiveStates([reference], await getArchiveSnapshot([reference], manager));
+        const archive = states.get(archiveKey(reference));
+        if (!archive) throw new ApiProblem('NOT_FOUND');
+        const controls = projectArchiveActions(archive, manageArchive);
+        const inherited = parentReadable && Boolean(archive.inheritedFromEventId);
+
+        // Connection comparison can identify the parent without disclosing its archive state or link.
+        return {id: plan.id, title: plan.title, ...projectEntityHeader('activity', plan), editableFields: editFields,
+            settingsToken: rootHeaderToken('activity', plan.id, plan.headerImg, session), currentEvent, access: null,
+            capabilities: {editHeader, linkEvent, managePermissions: preparedAccessSettingsHint(read).preparedAccess === true,
+                duplicate: capabilities.duplicate, ...(duplicateRequiresAccount ? {duplicateRequiresAccount: true as const} : {}),
+                remove: capabilities.remove, manageArchive, archive: controls.canArchive, restore: parentReadable && controls.canRestore,
+                manageAutomation: controls.canManageAutomation, export: capabilities.exportSchedule},
+            archive: {direct: archive.directArchived, inherited,
+                archivedAt: plan.archivedAt?.toISOString() ?? null, autoArchivePaused: archive.autoArchivePaused,
+                hasAutomaticSchedule: archive.hasAutomaticSchedule, eventUrl: inherited ? currentEvent?.url ?? null : null}};
+    });
+}
 
 /** Read shared text on the existing admitted snapshot, without ever fetching denied field metadata. */
 async function activityText(manager: EntityManager, context: PermissionReadContext): Promise<PermissionActivityTextProjection> {
@@ -124,7 +191,7 @@ export async function preparePermissionActivityContent(manager: EntityManager, c
         ...(ownProgress ? {requirementProgress: {assignedShifts: ownProgress.assignedShifts, requiredShifts: ownProgress.requiredShifts,
             remainingShifts: ownProgress.remainingShifts, source: ownProgress.source, assignmentMode: ownProgress.assignmentMode}} : {}),
         ...await activityText(manager, context)};
-    return {content, source: {plan, slots, assignments, summary, attendanceReadable: !event || event.access.attendance}};
+    return {content, source: {plan, slots, assignments, summary, eventAccess: event?.access ?? null}};
 }
 
 /** Read actual Activity schedule content after ordinary Read, with independently protected participant/text output. */
@@ -154,26 +221,64 @@ export function readPermissionActivityView(id: string, session: PermissionResour
  * comparison. Own signup controls are present only when currently admitted, including their native deadline.
  * Other root, text and assignment-coordination controls remain absent until adopted.
  */
-export function readPermissionActivitySlotActionView(id: string, session: SessionLike,
+export function readPermissionActivitySlotActionView(id: string, session: PermissionResourceReadSession,
     requestedStart?: string): Promise<ActivityViewContract> {
     if (requestedStart !== undefined && typeof requestedStart !== 'string') throw new APIError('Invalid Activity calendar window', {}, 400);
     const windowStart = requestedStart;
-    return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session},
+    const resource = {resourceType: 'activity' as const, resourceId: id};
 
     /** Reuse one source cohort and the existing presenter for this finite current slot surface. */
-    async function readSlotActions(manager, context) {
+    async function readSlotActions(manager: EntityManager, context: PermissionReadContext, comparison?: SessionLike) {
         const source = await preparePermissionActivityContent(manager, context);
         const view = await prepareActivityReadView(manager, context, source, windowStart);
-        const actions = preparePermissionActivitySlotActions(context, source, view);
-        const canSelfAssign = await maySetPermissionActivitySelfAssignment(manager, source.source.plan, context, session);
-        const blockedActions = permissionActivityBlockedActions(context, source.source.plan);
-        return {...presentActivityView(view, {...actions, ...(canSelfAssign ? {canSelfAssign} : {}), blockedActions}),
+        const actions = preparePermissionActivitySlotActions(context, source, view, comparison);
+        const actor = comparison ?? ('sessionId' in session ? session.identity : session);
+        const plan = source.source.plan;
+        const canSelfAssign = await maySetPermissionActivitySelfAssignment(manager, plan, context, actor);
+        const blockedActions = permissionActivityBlockedActions(context, plan);
+        const {capabilities: currentActions} = activityActionCapabilities(context, plan);
+        const manageRequirements = mayReadActivityRequirementWorkspace(context, source.source.eventAccess);
+        const manageRecommendations = Boolean(plan.eventId) && permissionOperationAllowed(context, 'assignments.others.manage');
+        const capabilities = {...currentActions, manageRequirements, manageRecommendations,
+            rulesWorkspace: manageRequirements || manageRecommendations};
+        const roles = capabilities.addSlot || capabilities.roleCreationAdmission
+            || [...actions.slots.values()].some(slot => slot.capabilities.editRoles);
+        const allRoles = roles ? (await getAllRoles(plan.id, manager)).map(role =>
+            ({id: String(role.id), title: role.title, description: role.description ?? null})) : undefined;
+        const page = presentActivityView(view, {...actions, canSelfAssign, blockedActions});
+        if (plan.eventId === null) {
+            page.currentEventId = null;
+        } else if (plan.eventId) {
+            try {
+                const event = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: plan.eventId}, context.recipient);
+                page.currentEventId = event.resource.resourceId;
+                page.currentEventUrl = '/event/' + encodeURIComponent(event.resource.resourceId);
+            } catch (error) {
+                if (!(error instanceof APIError) || error.status !== 403) throw error;
+            }
+        }
+        if (page.textFields) {
+            page.textFields = page.textFields.map(field => {
+                const {capabilities, editToken} = permissionActivityTextActions(context, field, actor);
+                return capabilities.edit ? {...field, capabilities, editToken} : field;
+            });
+        }
+        return {...page, capabilities, ...(allRoles ? {allRoles} : {}),
             ...preparedAccessSettingsHint(context)};
-    });
+    }
+    if ('sessionId' in session) {
+        return withPermissionOperationActorRead(session, async (manager, recipient, comparison) => {
+
+            // A Profile-less Everyone editor compares values with its held Session, just as the guarded writer does.
+            const context = await readPermissionSourceContext(manager, resource, recipient);
+            return readSlotActions(manager, context, comparison);
+        });
+    }
+    return withPermissionResourceRead({resource, session}, readSlotActions);
 }
 
 /** Prepare a permission-filtered schedule for the existing export owner; export Use supplies no information grant. */
-export function readPermissionActivityExport(id: string, session: SessionLike): Promise<PermissionActivityContent> {
+export function readPermissionActivityExport(id: string, session: PermissionResourceReadSession): Promise<PermissionActivityContent> {
     return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session}, async (manager, context) => {
 
         // The same content owner supplies page and document inputs, without substituting a filtered calculation roster.

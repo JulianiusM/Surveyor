@@ -3,16 +3,18 @@
 /**
  * Owns Event's independently admitted related-content section for participant cards or organizer child groups.
  * Props supply Event/intent and active lifetime; useEventSection owns the actual related projection
- * and disclosure-aware reads. Local searches/type filters change display only. Shared EntityCard/
- * lifecycle/removal owners retain visual behavior, confirmation, sibling-draft consent and command
- * recovery, while captured parent/type/child identities select the existing generated Event adapters.
+ * and disclosure-aware reads. Local searches/type filters change display only. Shared EntityCard, lifecycle
+ * and removal owners retain presentation, confirmation, sibling-draft consent and command recovery.
+ * Captured parent/type/child identities select the existing generated archival, deletion and reviewed unlink adapters.
  * Packing/Activity/Drivers image operations remain feature-owned and no second roster or membership
  * discovery occurs here. Private personal visibility stays outside Event child cards; server owners
  * retain child eligibility, grants, archival automation, permanent deletion and actual persistence.
  */
 
 
-import type {EventThingsToDoProps, EventThingsToDoDeletingChildTypeId, EventThingsToDoPendingMenuTypeId, FrontendEventCard as Card, FrontendEventChildType as ChildType} from '../../../../types/browser/FrontendEventTypes';
+import type {EventThingsToDoProps, EventThingsToDoDeletingChildTypeId, EventThingsToDoPendingMenuTypeId, EventThingsToDoUnlinkReview,
+    FrontendEventCard as Card, FrontendEventChildType as ChildType} from '../../../../types/browser/FrontendEventTypes';
+import type {PermissionConsequencePresentation} from '../../../../types/browser/FrontendPermissionTypes';
 import type {FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation} from '../../../../types/browser/FrontendUiTypes';
 import {computed, reactive, ref, shallowRef, useId, watch} from 'vue';
 import {RouterLink} from 'vue-router';
@@ -28,17 +30,20 @@ import {useDriversApi} from '../../drivers/api';
 import {useActivityApi} from '../../activity/api';
 import {createEntityLifecycle, useEntityRemoval} from '../../../composables/entity/entityLifecycle';
 import EntityCard from '../../../components/entity/EntityCard.vue';
+import {usePreparedAccessApi} from '../../../components/entity/preparedAccessApi';
 import ActionButton from '../../../components/feedback/ActionButton.vue';
 import AppNavigationDropdown from '../../../components/shell/AppNavigationDropdown.vue';
 import CommandFeedback from '../../../components/feedback/CommandFeedback.vue';
 import LoadingSkeleton from '../../../components/feedback/LoadingSkeleton.vue';
 import StatusNotice from '../../../components/feedback/StatusNotice.vue';
 import AppAccordionButton from '../../../components/navigation/AppAccordionButton.vue';
+import PermissionChangeReview from '../../../components/permissions/PermissionChangeReview.vue';
 
 const props = withDefaults(defineProps<EventThingsToDoProps>(), {active: true});
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
+const connections = usePreparedAccessApi(context);
 const packingApi = usePackingApi(context);
 const driversApi = useDriversApi(context);
 const activityApi = useActivityApi(context);
@@ -52,13 +57,13 @@ const command = useCommand(section.refresh);
 const destination = useConfirmedNavigation();
 const removal = useEntityRemoval(command, destination);
 
-// The single child command blocks the section. A delete spinner belongs only
-// to the selected child, independently of shared lifecycle/dropdown commands.
+// Show pending deletion on its initiating organizer row independently of lifecycle and Unlink controls.
 const deletingChild = ref<EventThingsToDoDeletingChildTypeId | null>(null);
 
 // Card menus dismiss after a gesture, while this same section command keeps
 // running. This selection carries no draft, authority or copied pending state.
 const pendingMenu = shallowRef<EventThingsToDoPendingMenuTypeId | null>(null);
+const unlinkReview = shallowRef<EventThingsToDoUnlinkReview>();
 const available = useActionState({eligible: mayUseThings,
     blocked: () => command.action.disabled.value || !!destination.target.value});
 const refreshAction = useActionState({eligible: () => section.readAction.isAvailable(),
@@ -85,6 +90,23 @@ const groups = [
     },
 ] as const;
 const items = computed(() => section.data.value?.items ?? []);
+const mayUnlink = computed(() => section.data.value?.mayUnlink === true && !section.denied.value);
+
+const currentUnlink = computed(() => {
+    const requested = unlinkReview.value;
+
+    // Retire a review when its actor, Event, visible child, or current Event capability has changed.
+    return requested && mayUnlink.value && props.eventId === requested.target.eventId && context.isCurrent(requested.scope, true)
+        && items.value.some(card => card.type === requested.target.resourceType && card.id === requested.target.resourceId) ? requested : undefined;
+});
+const unlinkPresentation: PermissionConsequencePresentation = {
+    openUrl: target => `/${target.resourceType}/${encodeURIComponent(target.resourceId)}`,
+};
+const unlinkEffective = computed(() => ({allow: messages.value.t('permissions.changeReview.allowed'),
+    unavailable: messages.value.t('permissions.changeReview.unavailable')}));
+const unlinkResponsibilities = computed(() => ({use: messages.value.t('permissions.changeReview.use'),
+    share: messages.value.t('permissions.changeReview.share'), appoint: messages.value.t('permissions.changeReview.appoint'),
+    pass: messages.value.t('permissions.changeReview.pass')}));
 const types = computed(() => [...new Set(items.value.map(card => card.type))]);
 const filtered = computed(() => items.value.filter(card => matches(card, search.value)
     && (selectedType.value === 'all' || card.type === selectedType.value)));
@@ -102,9 +124,8 @@ function readThings(scope: Parameters<typeof api.thingsToDo>[1], signal: AbortSi
 
 /**
  * Report local section action eligibility from active state, delivered related data and absence of read denial.
- * The action owner additionally applies shared command and confirmed-destination blocking.
- * This local predicate grants no server child authority and does not turn an open disclosure
- * or a cached card into permission for deletion or archival.
+ * The action owner also checks the shared command and confirmed destination. The server qualifies each
+ * archival, organizer deletion and Event-side unlink independently of disclosure or retained card data.
  */
 function mayUseThings(): boolean { return props.active !== false && !!section.data.value && !section.denied.value; }
 
@@ -177,6 +198,13 @@ function interaction(card: Card): FrontendEntityCardInteraction {
         ...(card.type === 'packing' ? {readHeader: packingApi.header.bind(packingApi)} : {})};
 }
 
+/** Present only the archival controls supported by Event Things to do, even when a retained card supplies other actions. */
+function lifecycleCard(card: Card): Card {
+    if (!card.capabilities) return card;
+    const {archive, restore} = card.capabilities;
+    return {...card, capabilities: {archive, restore, duplicate: false, remove: false}};
+}
+
 /**
  * Release actor/Event-local menu selection and participant/organizer filter inputs on context replacement.
  * Reset search/type/group queries without changing saved cards or acknowledging command
@@ -185,6 +213,7 @@ function interaction(card: Card): FrontendEntityCardInteraction {
  */
 function retireLocalState(): void {
     pendingMenu.value = null;
+    unlinkReview.value = undefined;
     search.value = '';
     selectedType.value = 'all';
     Object.assign(adminSearch, {packing: '', activity: '', drivers: ''});
@@ -198,6 +227,29 @@ function retireLocalState(): void {
  */
 function childType(card: Card): ChildType | null {
     return card.type === 'packing' || card.type === 'activity' || card.type === 'drivers' ? card.type : null;
+}
+
+/** Review unlinking this already visible card using only the Event side's current connection authority. */
+async function reviewUnlink(card: Card): Promise<void> {
+    const resourceType = childType(card);
+    if (!resourceType || !available.isAvailable() || !mayUnlink.value) return;
+    const target = {eventId: props.eventId, resourceType, resourceId: card.id};
+    const result = await command.run(async scope => {
+        const baseline = await connections.eventUnlink(target, scope);
+        if (!baseline.editToken) throw new Error('Missing Event unlink comparison');
+        const report = await connections.reviewEventUnlink(target, baseline.editToken, scope);
+        return {target, editToken: baseline.editToken, report, scope};
+    }, false, false);
+    if (result && target.eventId === props.eventId && context.isCurrent(result.scope, true)) unlinkReview.value = result;
+}
+
+/** Complete the exact reviewed unlink once. Refresh the same section after confirmation. */
+async function confirmUnlink(): Promise<void> {
+    const result = currentUnlink.value;
+    if (!result || !available.isAvailable()) return;
+    unlinkReview.value = undefined;
+    const {reviewToken, prospectiveGroupIds} = result.report;
+    await command.run(scope => connections.saveEventUnlink(result.target, result.editToken, {reviewToken, prospectiveGroupIds}, scope));
 }
 
 /**
@@ -279,45 +331,35 @@ function createChildLifecycle(card: Card) {
 }
 
 /**
- * Request permanent removal of the supplied supported child through current section action admission.
- * Capture Event/intent/type/child identity and success wording before shared removal owns
- * sibling-draft consent, explicit confirmation and dispatch. Retain only that trigger's
- * pending tag through finally; confirmed navigation/outcome and backend deletion remain
- * shared rather than becoming a local optimistic card removal.
+ * Request permanent removal of the selected organizer child through current section action admission.
+ * Capture the Event and child before the shared removal owner handles sibling-draft consent,
+ * confirmation, pending presentation, and recovery of the confirmed navigation.
  */
 async function deleteChild(card: Card): Promise<void> {
-    if (!available.isAvailable()) return;
+    if (!props.admin || !card.capabilities?.remove || !available.isAvailable()) return;
     const type = childType(card);
     if (!type) return;
     const eventId = props.eventId;
-    const admin = !!props.admin;
     const childId = card.id;
     const success = type === 'packing' ? 'packing.deleted'
         : type === 'activity' ? 'event.organizer.activityDeleted' : 'event.organizer.driversDeleted';
 
-    // Shared removal retains sibling-draft consent, confirmation and delivery;
-    // this tag selects only its current visible initiating child control.
+    // Keep the initiating control selected while the existing removal owner settles the command.
     deletingChild.value = {type, id: childId};
     try {
         await removal.remove({operation: removeChild, confirmation: 'event.organizer.deleteChildConfirm', success});
     } finally { deletingChild.value = null; }
 
-    /**
-     * Dispatch the enclosing removal's captured parent/type/child/intent under shared command-provided scope.
-     * Return the actual generated Event child deletion outcome without recollecting reactive
-     * card identity or replaying the write. Shared removal owns confirmation, outcome and
-     * confirmed destination handling; server containment and authority remain mandatory.
-     */
+    /** Dispatch the captured organizer delete; the server rechecks the exact Event relation and child ownership. */
     function removeChild(scope: FrontendRequestScope) {
-        return api.deleteChild(eventId, type!, childId, scope, admin);
+        return api.deleteChild(eventId, type!, childId, scope);
     }
 }
 
 /**
  * Deliberately reconcile this section's saved related projection when its shared refresh action is available.
  * Use the existing section refresh through command recovery, retaining query failure
- * presentation and uncertainty semantics. This sends no child command, resets no local
- * filter and never retries deletion or lifecycle writes automatically.
+ * presentation, uncertainty semantics and the current local filters without replaying writes.
  */
 async function refresh(): Promise<void> {
     if (!refreshAction.isAvailable()) return;
@@ -350,11 +392,16 @@ async function refresh(): Promise<void> {
         >
             {{ section.failure.value ?? messages.t('state.stale') }}
         </StatusNotice>
+        <template v-if="currentUnlink">
+            <PermissionChangeReview :report="currentUnlink.report" :presentation="unlinkPresentation"
+                :effective-labels="unlinkEffective" :responsibility-labels="unlinkResponsibilities" />
+            <ActionButton :disabled="available.disabled.value" @click="confirmUnlink">{{ messages.t('event.organizer.unlinkChild') }}</ActionButton>
+            <ActionButton :disabled="available.disabled.value" @click="unlinkReview = undefined">{{ messages.t('common.cancel') }}</ActionButton>
+        </template>
 
         <template v-if="section.data.value">
 
-            <!-- Organizer groups keep independent title filters and their existing
-                 owner actions. Other detail links use document navigation. -->
+            <!-- Organizer groups retain their own filters and qualified child actions, including the reviewed Event-side Unlink. -->
             <div v-if="admin" class="row">
                 <div class="accordion accordion-dark">
                     <div v-for="group in groups" :key="group.type" class="accordion-item dashboard-accordion-item">
@@ -414,9 +461,12 @@ async function refresh(): Promise<void> {
                                             <i class="bi me-2" :class="group.itemIcon" aria-hidden="true"></i>{{ card.title }}
                                         </component>
                                         <div
-                                            v-if="card.capabilities?.duplicate || card.capabilities?.remove"
+                                            v-if="card.capabilities?.duplicate || card.capabilities?.remove || mayUnlink"
                                             class="d-inline btn-group ms-2"
                                         >
+                                            <ActionButton v-if="mayUnlink" class="btn-sm" :state="available" @click="reviewUnlink(card)">
+                                                {{ messages.t('event.organizer.unlinkChild') }}
+                                            </ActionButton>
                                             <component
                                                 :is="RouterLink"
                                                 v-if="card.capabilities?.duplicate"
@@ -512,7 +562,7 @@ async function refresh(): Promise<void> {
                             <div v-if="items.length" class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-4">
                                 <div v-for="card in filtered" :key="card.type + ':' + card.id" class="col">
                                     <EntityCard
-                                        :card="card"
+                                        :card="lifecycleCard(card)"
                                         :interaction="interaction(card)"
                                         :personal-visibility="false"
                                         :disabled="available.disabled.value"
@@ -521,6 +571,9 @@ async function refresh(): Promise<void> {
                                         @archive="archive(card, $event)"
                                         @automate="automate(card, $event)"
                                     />
+                                    <ActionButton v-if="mayUnlink" class="mt-2" :state="available" @click="reviewUnlink(card)">
+                                        {{ messages.t('event.organizer.unlinkChild') }}
+                                    </ActionButton>
                                 </div>
                             </div>
                             <StatusNotice v-if="items.length && !filtered.length" kind="info" no-margin class="mt-3">

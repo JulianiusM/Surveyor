@@ -8,69 +8,65 @@
  * archival mutation, selected-actor override, permission evaluator or automatic command retry.
  */
 
-import type {ApiOperationMap, OverviewCardContract, OverviewVisibilityResultContract} from '../../../../types/shared/ApiSchemas';
+import type {ApiOperationMap, OverviewCardContract, OverviewVisibilityInputContract, OverviewVisibilityResultContract} from '../../../../types/shared/ApiSchemas';
 import {Router} from 'express';
 
 import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
-import {requireApiContext} from '../../../modules/api/session';
+import {captureApiSessionAdmission, requireApiContext} from '../../../modules/api/session';
+import {requestLocale} from '../../../modules/lib/transport/http';
 import {
-    prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+    executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
-import {readOverview, setOverviewVisibility} from '../../../controller/userController';
+import {readPreparedOverview, setOverviewVisibility} from '../../../controller/userController';
+import {readPreparedPermissionOwnContributionPage} from '../../../controller/entity/access';
+import {setPermissionOverviewVisibility} from '../../../modules/overview/visibility';
+import {ApiProblem} from '../../../modules/api/errors';
 
 const router = Router();
 
-router.get('/', asyncHandler(
+/** Select this Profile's contribution page through the same normalized owner in the canonical Overview. */
+function bindOverviewContributions(target: Router): void {
+    target.get('/contributions', asyncHandler(async function getOverviewContributions(req, res) {
+        const admission = captureApiSessionAdmission(req);
+        await requireApiContext(req, res, true);
+        validateOperationRequest(req, 'getOverviewContributions');
 
-    /**
-     * Read one generated Overview collection/region query for the actual admitted Profile.
-     * Require current API context with Profile, validate the complete declared parameters and pass the canonical query type
-     * unchanged to readOverview. The controller retains authorized membership, bounded paging, totals and public card/lifecycle
-     * selection; shared response validation delivers its actual result without treating a cached card as command authority.
-     */
-    async function getOverview(req, res) {
-
-        // The current controlled Profile and declared query scope precede the controller's membership/count/card read.
-        const actor = await requireApiContext(req, res, true);
-        validateOperationRequest(req, 'getOverview');
-        const query = req.query as ApiOperationMap['getOverview']['parameters']['query'];
-        sendValidatedJson(req, res, 'getOverview', 200, await readOverview(query, actor));
+        // Apply the requested bounded window before projecting independently qualified Open references.
+        const query = req.query as ApiOperationMap['getOverviewContributions']['parameters']['query'];
+        const page = await readPreparedPermissionOwnContributionPage(admission, query ?? {}, requestLocale(req));
+        sendValidatedJson(req, res, 'getOverviewContributions', 200, page);
     }));
+}
 
-router.put('/:entityType/:entityId/visibility', asyncHandler(
+bindOverviewContributions(router);
 
-    /**
-     * Execute one personal-visibility command for the generated root kind/id and admitted current Profile.
-     * Validate transport input before passing its existing body and response preparer to setOverviewVisibility. The controller
-     * owns current membership/context locks and the private preference write; prepareResult validates/serializes its exact wire
-     * projection before that write can commit. Await completion and send the prepared value only, adding no postcommit projection,
-     * shared archive change, compensation or replay when HTTP delivery fails.
-     */
-    async function setVisibility(req, res) {
+router.get('/', asyncHandler(async function getPermissionOverview(req, res) {
+    const admission = captureApiSessionAdmission(req);
+    await requireApiContext(req, res, true);
+    validateOperationRequest(req, 'getOverview');
+    const query = req.query as ApiOperationMap['getOverview']['parameters']['query'];
+    sendValidatedJson(req, res, 'getOverview', 200, await readPreparedOverview(query, admission));
+}));
 
-        // Admission captures this request's actor before interpreting its command.
-        const actor = await requireApiContext(req, res, true);
-        validateOperationRequest(req, 'setOverviewVisibility');
+/** Qualify personal placement against the same normalized discovery rules as the current card. */
+router.put('/:entityType/:entityId/visibility', asyncHandler(async function setPermissionVisibility(req, res) {
+    const admission = captureApiSessionAdmission(req);
+    const actor = await requireApiContext(req, res, true);
+    validateOperationRequest(req, 'setOverviewVisibility');
+    const reference = {type: req.params.entityType as OverviewCardContract['type'], id: String(req.params.entityId)};
+    const input = req.body as OverviewVisibilityInputContract;
 
-        /**
-         * Prepare the supplied actual visibility result for this request's declared successful operation.
-         * Use prepareValidatedJson while the controller's original locked transaction can still reject/roll back. Capture immutable
-         * reply bytes and request metadata without sending them, rereading identity or adding a second preference transaction;
-         * setVisibility later delivers that same prepared value after the existing controller operation completes.
-         */
-        function prepareResult(result: OverviewVisibilityResultContract) {
+    // Capture the existing preference response while the held source and write can still roll back.
+    const {prepared: reply} = await executePreparedJson(
+        (result: OverviewVisibilityResultContract) => prepareValidatedJson(req, 'setOverviewVisibility', 200, result),
+        async prepare => {
 
-            // Serialize the already selected wire result while failure can still reject the enclosing locked write.
-            return prepareValidatedJson(req, 'setOverviewVisibility', 200, result);
-        }
-
-        // The controller owns current root/member authority and chooses this preparation point before its existing commit.
-        const prepared = await setOverviewVisibility(req.params.entityType as OverviewCardContract['type'],
-            String(req.params.entityId), req.body, actor, prepareResult);
-
-        // Only delivery remains; no later projection, validation or JSON serialization
-        // can turn this committed preference into a reported business rejection.
-        sendPreparedJson(req, res, prepared);
-    }));
+            // Survey remains on its existing membership model.
+            if (reference.type === 'survey') await setOverviewVisibility('survey', reference.id, input, actor, prepare);
+            else await setPermissionOverviewVisibility(reference, input, admission, prepare);
+        });
+    if (!reply) throw new ApiProblem('INTERNAL_ERROR');
+    sendPreparedJson(req, res, reply);
+}));
 
 export default router;

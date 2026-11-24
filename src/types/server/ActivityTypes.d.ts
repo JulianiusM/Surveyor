@@ -39,6 +39,7 @@ import type {
     ActivityWarningContract,
     ActivityWarningDetailContract,
     ActivityWarningPreviewContract,
+    MutationResultContract,
     NormalizedActivityTextPatchContract,
 } from '../shared/ApiSchemas';
 
@@ -47,6 +48,8 @@ export type ActivityCreationFormInput = Pick<ActivityCreateInputContract,
     'title' | 'description' | 'startDate' | 'endDate' | 'slots'>;
 import type {ItemAssignmentCount} from '../shared/UtilityTypes';
 import type {ApiCommandPreparation} from '../shared/ApiTypes';
+import type {Request} from 'express';
+import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 import type {ActivitySlot} from '../../backend/modules/database/entities/activity/ActivitySlot';
 import type {ActivityPlanTextField} from '../../backend/modules/database/entities/activity/ActivityPlanTextField';
 import type {ActivityAssignment} from '../../backend/modules/database/entities/activity/ActivityAssignment';
@@ -61,7 +64,7 @@ import type {
     RequirementOverrideInput
 } from '../shared/ActivityRequirementTypes';
 
-import type {PermissionActivityContent, PermissionReadContext, SessionLike} from './PermissionTypes';
+import type {PermissionActivityContent, PermissionEventInformationSource, PermissionReadContext, SessionLike} from './PermissionTypes';
 import type {ActivityPlan} from '../../backend/modules/database/entities/activity/ActivityPlan';
 import type {ActivityPlanRequirement} from '../../backend/modules/database/entities/activity/ActivityPlanRequirement';
 import type {ActivityPlanRequirementOverride} from '../../backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
@@ -79,10 +82,10 @@ export type ActivityViewContent = Omit<ActivityViewContract, 'capabilities' | 'o
 /**
  * Select the generated slot's command capabilities and edit comparison token as required action inputs.
  * The view presenter accepts these only through its separate same-snapshot action map, not from ordinary slot content.
- * This projection adds no field disclosure, assignment handle or independent command authority.
+ * Optional assignment rows and role placements carry handles from the separately admitted coordination surface.
  */
 export type ActivitySlotViewActions = Required<Pick<ActivitySlotViewContract, 'capabilities' | 'editToken'>>
-    & Partial<Pick<ActivitySlotViewContract, 'blockedActions'>>;
+    & Partial<Pick<ActivitySlotViewContract, 'blockedActions' | 'assignees' | 'roles'>>;
 
 /**
  * Select the generated shared-text row's required capability and edit-token action fields.
@@ -131,10 +134,8 @@ export interface ActivityViewActions {
 }
 
 /**
- * Carry only independently implemented slot editor/removal controls and an optional admitted order comparison.
- * The shared presenter keeps root, self-assignment and shared-text controls absent for this finite prepared
- * context. Slot coordination stays absent until its own workflow is implemented; full live contexts retain
- * their existing complete controls and use the same presenter.
+ * Carry separately admitted slot editing, removal and assignment coordination, with optional ordering and own signup.
+ * Root and shared-text controls are owned by their respective workflows.
  */
 export type ActivitySlotActionContext = Pick<ActivityViewActions, 'slots' | 'blockedActions'>
     & Partial<Pick<ActivityViewActions, 'orderToken' | 'canSelfAssign'>>;
@@ -154,7 +155,7 @@ export interface ActivityContentPresentation {
 /**
  * Retain the loaded plan, complete schedule/assignment rows and canonical participant summary for one held Activity read.
  * The staged wire adapter reuses these facts rather than recalculating workload from a visible roster or reloading under a different snapshot.
- * attendanceReadable records independent Event attendance qualification, with true for standalone plans.
+ * Event access records the independent flags for this saved parent. Standalone plans have no Event access.
  * The consuming adapter checks the supplied manager's active-transaction flag, Activity kind and matching plan/content/resource UUIDs.
  * The caller retains same-source/manager coherence because this prepared source records no manager identity.
  */
@@ -163,7 +164,7 @@ export interface ActivityViewSource {
     slots: readonly ActivitySlot[];
     assignments: Awaited<ReturnType<typeof import('../../backend/modules/database/services/ActivityService').getActivitySlotAssigneeRows>>;
     summary: readonly ActivityParticipantSummary[];
-    attendanceReadable: boolean;
+    eventAccess: PermissionEventInformationSource['access'] | null;
 }
 
 
@@ -256,12 +257,9 @@ export type ActivitySlotPosition = {
     pos: number;
 };
 
-/**
- * Execute one already selected Activity business operation captured by the versioned invariant-receipt adapter.
- * The zero-argument closure carries its route-owned IDs/body/actor and resolves without supplying another response body; rejection propagates to normal error delivery.
- * The adapter prepares its fixed acknowledgement before awaiting this callback and adds no transaction or automatic command replay.
- */
-export type ActivityMutationExecution = () => Promise<void>;
+/** A generated Activity command prepares its fixed transport result on the guarded writer. */
+export type PreparedActivityMutationExecution = (request: Request, admission: ApiSessionAdmissionEvidence,
+    prepare: ApiCommandPreparation<MutationResultContract>) => Promise<MutationResultContract>;
 
 /**
  * Track one identified participant while the pure fair allocator constructs tentative recommendations.
@@ -1119,17 +1117,13 @@ export type RecommendationStatus = ActivityRecommendationStatusContract;
 export type RecommendationOperation = ActivityRecommendationOperationContract;
 
 /**
- * Select the finite existing Activity operations served by the invariant changed:true acknowledgement adapter.
- * This is a deliberate transport binding list spanning the actual defaults/requirements, schedule, administration, header and lifecycle hooks.
- * Each operation still uses generated request/result definitions and the same feature command; membership in this list adds no command grant or transaction guarantee.
+ * Select Activity operations with generated changed:true acknowledgement contracts.
+ * The requirements, schedule, coordination, header and lifecycle owners each retain their own input and response preparation.
+ * Membership in this list supplies no command grant.
  */
-export type ActivitySimpleMutationOperation = 'updateActivityDefaults'
-    | 'updateActivityRequirements'
+export type ActivitySimpleMutationOperation = 'updateActivityRequirements'
     | 'setActivityAutomaticArchival'
     | 'addActivityTextField'
-    | 'addActivityAdmin'
-    | 'updateActivityAdmin'
-    | 'deleteActivityAdmin'
     | 'uploadActivityHeader'
     | 'deleteActivityHeader'
     | 'archiveActivityPlan'

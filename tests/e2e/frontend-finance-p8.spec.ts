@@ -542,7 +542,7 @@ test('preserves organizer form information and completes pool creation, attribut
         await expense.getByRole('button', {name: 'Cancel', exact: true}).click();
         const attributed = (await readFinance(participant.request, event.id, false)).invoices.find(row => row.description === 'P8 attributed organizer expense')!;
         expect(attributed).toMatchObject({organizerRecorded: true, participantName: 'P8 paid-by participant', amount: '13.50', canClose: true});
-        expect((await financeFixtureRequest(other.request, 'GET', attributed.proofUrl!)).status()).toBe(403);
+        expect((await financeFixtureRequest(other.request, 'GET', attributed.proofUrl!)).status()).toBe(404);
         expect((await financeFixtureRequest(participant.request, 'GET', attributed.proofUrl!)).status()).toBe(200);
 
         const pending = (await readFinance(page.request, event.id, true)).invoices.find(row => row.description === 'P8 immutable original receipt')!;

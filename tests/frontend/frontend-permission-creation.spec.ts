@@ -223,8 +223,19 @@ describe('prepared normalized creation composition', () => {
         let destinationLoads = 0;
         let failAdmission = true, invalid = true;
         let creation!: ReturnType<typeof usePermissionCreation<EntityCreationResultContract>>;
+
+        /** Preserve an existing default and selection for a shared pair without a current Packing operation. */
+        function connectedDefinitions(): NormalizedPermissionCreationContextContract {
+            const fixture = definitions();
+            fixture.pairs.push({capability: 'items.remove', responsibility: 'use', label: 'Remove items', help: 'Remove entries', editable: true});
+            fixture.unresolved = [{capability: 'items.remove', responsibility: 'use'}];
+            fixture.optionalPairs.push({capability: 'resource.export', responsibility: 'use'});
+            fixture.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'profile')!
+                .cells.push({capability: 'resource.export', responsibility: 'use', value: 'deny'});
+            return fixture;
+        }
         const Host = defineComponent({setup() {
-            creation = usePermissionCreation<EntityCreationResultContract>({context: definitions(),
+            creation = usePermissionCreation<EntityCreationResultContract>({context: connectedDefinitions(),
                 dirty: () => !!title.value || !!file.value, eligible: () => !!title.value, eventId: () => eventId.value,
                 readEntry: async () => { reads++; if (failAdmission) throw new Error('Admission unavailable'); return {kind: 'render'}; },
                 navigateEntry: async () => false, destination: result => `/packing/${result.id}`,
@@ -248,8 +259,10 @@ describe('prepared normalized creation composition', () => {
         try {
             await flushFrontendPromises();
             await wrapper.findAll('select')[0]!.setValue('profile');
-            await wrapper.find('select[aria-label="Read Local"]').setValue('inherit');
-            await wrapper.find('select[aria-label="Export Local"]').setValue('inherit');
+            await wrapper.get('[data-creation-capability="resource.read"][data-creation-responsibility="use"]').setValue('inherit');
+            expect(wrapper.find('[data-creation-capability="resource.export"]').exists()).toBe(false);
+            expect(wrapper.text()).not.toContain('Export data');
+            await wrapper.get('[data-creation-capability="items.remove"][data-creation-responsibility="use"]').setValue('inherit');
             for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(false);
             await creation.submit();
             expect(reads).toBe(1);
@@ -266,7 +279,7 @@ describe('prepared normalized creation composition', () => {
             // displayed explicit choices or create a synthetic comparison token.
             const oldScope = context.capture();
             context.locale.value = 'de';
-            const localized = definitions();
+            const localized = connectedDefinitions();
             localized.pairs[0]!.label = 'Lesen';
             localized.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'profile')!.cells[0]!.value = 'deny';
             creation.receive(localized, oldScope);
@@ -275,18 +288,20 @@ describe('prepared normalized creation composition', () => {
             expect(creation.state.context.pairs[0]!.label).toBe('Lesen');
             expect(creation.state.audiences.find(row => row.audience === 'profile')!.draft.values[readKey]).toBe('inherit');
             expect(creation.state.audiences.every(row => row.draft.etag === undefined)).toBe(true);
-            expect(creation.state.submission(eventId.value).optionalPairs).toEqual([]);
+            const retainedInheritance = [{capability: 'resource.export', responsibility: 'use'}];
+            expect(creation.state.submission(eventId.value).optionalPairs).toEqual(retainedInheritance);
             eventId.value = null;
             expect(creation.state.submission(eventId.value)).not.toHaveProperty('optionalPairs');
             eventId.value = '22222222-2222-4222-8222-222222222222';
-            expect(creation.state.submission(eventId.value).optionalPairs).toEqual([]);
+            expect(creation.state.submission(eventId.value).optionalPairs).toEqual(retainedInheritance);
 
             await creation.submit();
             expect(writes).toBe(1);
             expect(creation.command.outcome.value?.confirmation).toBe('rejected');
             expect(settings[0]!.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'profile')!.cells)
                 .toEqual(expect.arrayContaining([{capability: 'resource.read', responsibility: 'use', value: 'inherit'},
-                    {capability: 'resource.export', responsibility: 'use', value: 'inherit'}]));
+                    {capability: 'items.remove', responsibility: 'use', value: 'inherit'},
+                    {capability: 'resource.export', responsibility: 'use', value: 'deny'}]));
             expect(settings[0]!.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'everyone')!.cells
                 .some(cell => cell.capability === 'resource.export')).toBe(false);
             expect(settings[0]!.groups).toEqual([]);
@@ -333,7 +348,7 @@ describe('prepared normalized creation composition', () => {
             [I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
         try {
             await flushFrontendPromises();
-            await wrapper.find('select[aria-label="Read Local"]').setValue('deny');
+            await wrapper.get('[data-creation-capability="resource.read"][data-creation-responsibility="use"]').setValue('deny');
             await creation.submit();
             expect(creation.command.uncertain.value).toBe(true);
             expect(creation.blocked.value).toBe(true);

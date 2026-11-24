@@ -15,7 +15,7 @@ import type {Request, RequestHandler, Response, Router} from 'express';
  * remain in the supplied business operations rather than being reconstructed from route parameters.
  */
 
-import {requireApiContext} from '../modules/api/session';
+import {captureApiSessionAdmission, requireApiContext} from '../modules/api/session';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../modules/api/transport';
@@ -57,6 +57,7 @@ function assignmentHandler<Operation extends AssignmentOperation>(parameters: As
 
         // Context/CSRF admission precedes decoding, matching the original feature
         // adapters. A submitted profile identifier never selects the actor.
+        const originalSession = parameters.captureOriginalSession ? captureApiSessionAdmission(req) : undefined;
         const actor = await requireApiContext(req, res, parameters.requireProfile);
         validateOperationRequest(req, command.operation);
         const input: AssignmentInput<Operation> = {
@@ -64,6 +65,7 @@ function assignmentHandler<Operation extends AssignmentOperation>(parameters: As
             itemId: String(req.params[parameters.itemParameter]),
             actor,
             body: req.body,
+            ...(originalSession ? {originalSession} : {}),
         };
 
         // Packing's existing operation returns its result before transport

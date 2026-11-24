@@ -282,7 +282,8 @@ async function reload(): Promise<void> {
  * Use the existing shared serializer/API operation once. Confirmed current actor/plan
  * completion releases dirty/calculation/removal-ID evidence before causal refresh,
  * so a failed following read cannot resend already removed IDs; uncertain delivery
- * retains the draft and never automatically repeats the save.
+ * retains the draft and never automatically repeats the save. Notify the parent
+ * after this read settles so derived refresh cannot cancel the command's causal read.
  */
 async function save(): Promise<void> {
     if (blocked.value || !dirty.value || !draft.value) return;
@@ -292,7 +293,8 @@ async function save(): Promise<void> {
     }
     const input = requirementInput(draft.value);
     const resource = props.planId;
-    await command.run(
+    const visit = context.capture();
+    const saved = await command.run(
 
         /**
          * Persist the enclosing immutable configuration under shared command scope, then release only its current draft evidence.
@@ -313,10 +315,10 @@ async function save(): Promise<void> {
                 // This removal is already committed even if the follow-up read
                 // fails. A later edit must not resend IDs which no longer exist.
                 if (draft.value) draft.value.removedOverrideIds = [];
-                emit('changed');
             }
             return result;
         }, true, false, {success: 'activity.requirements.saved'});
+    if (saved && isActive() && context.isCurrent(visit) && resource === props.planId) emit('changed');
 }
 </script>
 

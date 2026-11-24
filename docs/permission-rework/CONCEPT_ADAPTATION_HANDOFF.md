@@ -13,6 +13,9 @@ next-review: returned-concept-reconciliation-and-approved-foundation-implementat
 
 ## Assignment and release condition
 
+The dated handoff below retains the decisions and constraints from that phase. The
+[current plan](IMPLEMENTATION_PLAN.md) identifies adopted release-source owners and deferred work.
+
 **Required fields, 6 November 2026:** apply the maintainer's explicit required-field instruction to the four
 canonical/compiled fields on each policy row and the personal policy's Profile subject. Empty policies already
 have empty canonical cells and zero-length vectors, written atomically; they require no NULL placeholder state.

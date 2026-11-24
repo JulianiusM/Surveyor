@@ -16,7 +16,6 @@ import {uuidKey} from '../../../common/lib/uuid';
 import {listCapacityState} from '../../../common/lib/listCapacity';
 import {actorPrerequisiteLabel} from '../../../common/localization/permissionLabels';
 import type {DriversApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, DriversInlineField} from '../../../types/browser/FrontendListTypes';
-import type {EntitySettingsOpening} from '../../../types/browser/FrontendEntityTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useDriversApi} from './api';
@@ -24,7 +23,7 @@ import {useFrontend} from '../../app/context';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queries/queryCache';
 import {overviewKeys, driversKeys} from '../../app/queries/queryKeys';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
-import {listProblemKey, useListCommands, useListDetail} from '../../composables/entity/listDetail';
+import {listProblemKey, useListCommands, useListDetail, useListSettingsAdmission} from '../../composables/entity/listDetail';
 import {useListReorder} from '../../composables/entity/listReorder';
 import {useListActions} from '../../composables/entity/listActions';
 import ActionButton from '../../components/feedback/ActionButton.vue';
@@ -48,7 +47,6 @@ const api = useDriversApi(context);
 const {messages} = context;
 const listId = computed(() => uuidKey(String(route.params.listId)));
 const key = computed(() => driversKeys.detail(context.session.value?.context, listId.value));
-const editorOpen = ref<EntitySettingsOpening>(false);
 const editing = ref(0);
 const freshItem = reactive<FrontendListQuickAddValues>({description: '', maxAssignees: 1});
 
@@ -66,6 +64,8 @@ const {list, data, denied, refresh: refreshCurrentList, isActive} = useListDetai
     resourceFamily: () => driversKeys.resource(context.session.value?.context, listId.value),
     read: api.drivers.bind(api), denied: revokeAccess,
 });
+const {open: editorOpen, available: settingsAvailable, access: settingsAccess, ordinary: ordinarySettings} =
+    useListSettingsAdmission({resourceId: listId, detail: data, keys: driversKeys});
 usePageTitle(() => data.value?.title || messages.value.t('drivers.items'));
 const items = computed(() =>
     [...(data.value?.items ?? [])].sort(
@@ -77,7 +77,7 @@ const items = computed(() =>
 // supplies its admitted version, exact detail key and generated image operation.
 const readHeader = api.header.bind(api);
 
-const {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, reviewUnknownCreation, denyInlineEdit} = useListCommands({
+const {command, blocked, readAction, retryAt, refresh, refreshSettingsSaved, retireSettingsAccess, reviewUnknownCreation, denyInlineEdit} = useListCommands({
     active: isActive, denied: () => denied.value, reading: () => list.isFetching.value,
     error: () => list.error.value, refresh: refreshCurrentList,
 }, {
@@ -91,7 +91,7 @@ const {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, rev
 
 const {assign, removeItem, removeAssignment, addItem} = useListActions({
     command, pendingControl,
-    available: () => !!data.value?.capabilities,
+    current: () => data.value,
     assign: (itemId, assigned, scope) => api.assign(listId.value, itemId, assigned, scope),
     removeItem: (itemId, scope) => api.deleteItem(listId.value, itemId, scope),
     removeAssignment: (assignmentId, scope) => api.removeAssignment(listId.value, assignmentId, scope),
@@ -121,10 +121,6 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
         confirmDelete: 'drivers.confirmDeleteItem', deleted: 'drivers.itemDeleted'},
 });
 
-// A still-readable Drivers list can independently withdraw Access while its drawer is open.
-watch(() => data.value?.preparedAccess, allowed => {
-    if (allowed !== true && editorOpen.value === 'prepared-access') editorOpen.value = false;
-}, {flush: 'sync'});
 watch(listId, () => {
 
     // The route guard has accepted leaving this resource. An unknown command belongs to
@@ -222,9 +218,9 @@ const reorder = useListReorder({
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="data?.preparedAccess === true || !!data?.capabilities?.manageSettings"
+            :settings-available="settingsAvailable"
             :settings-disabled="blocked"
-            @settings="editorOpen = data?.preparedAccess === true ? 'prepared-access' : 'legacy'"
+            @settings="editorOpen = settingsAvailable"
         >
             <template #actions><RefreshButton :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
@@ -309,7 +305,7 @@ const reorder = useListReorder({
                                     class="text-center"
                                     :value="item.maxAssignees"
                                     :token="item.editToken"
-                                    :editable="!!item.editToken && !!item.capabilities?.showCapacityEdit"
+                                    :editable="!!item.editToken && !!item.capabilities?.editCapacity"
                                     :write-admission="!!item.capabilities?.editCapacity"
                                     :disabled="blocked"
                                     :unavailable-reason="actorPrerequisiteLabel(item.blockedActions?.editCapacity, messages.t, messages.t('common.actorPrerequisite.itemOwner'))"
@@ -365,14 +361,15 @@ const reorder = useListReorder({
         </div>
     </section>
     <DriversSettings
-        v-if="editorOpen && !denied && (editorOpen === 'legacy' || data?.preparedAccess === true)"
+        v-if="editorOpen && !denied && settingsAvailable"
         :key="listId"
         :list-id="listId"
         :list-title="data?.title"
-        :prepared-access="editorOpen === 'prepared-access'"
+        :prepared-access="settingsAccess"
+        :prepared-settings="ordinarySettings"
         :metadata-available="!!(data?.capabilities?.editTitle || data?.capabilities?.editDescription)"
         @close="editorOpen = false"
-        @saved="refresh"
+        @saved="refreshSettingsSaved"
         @access-lost="settingsAccessLost"
     />
 </template>

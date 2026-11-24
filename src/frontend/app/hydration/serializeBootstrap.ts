@@ -36,19 +36,19 @@ const bootstrapValidators = {
     identityFeedback: validateIdentityFeedback,
     guestEntry: validateGuest,
     packingError: validatePackingError,
-    packingCreateContext: validatePackingCreate,
+    packingCreateContext: validatePermissionCreationContext,
     packingSelectedEvent: validateSelectedEvent,
     packingDuplicate: validatePackingDuplicate,
-    driversCreateContext: validateDriversCreate,
+    driversCreateContext: validatePermissionCreationContext,
     driversSelectedEvent: validateSelectedEvent,
     driversDuplicate: validateDriversDuplicate,
     surveyCreateContext: validateSurveyCreate,
     surveyDuplicate: validateSurveyDuplicate,
-    activityCreateContext: validateActivityCreate,
+    activityCreateContext: validatePermissionCreationContext,
     activitySelectedEvent: validateSelectedEvent,
     activityDuplicate: validateActivityDuplicate,
     eventEntry: validateEventEntry,
-    eventCreateContext: validateEventCreateContext,
+    eventCreateContext: validatePermissionCreationContext,
     eventDuplicate: validateEventDuplicate,
     personalLink: validateString,
     overview: validateOverview,
@@ -225,14 +225,12 @@ async function validateGuest(value: unknown): Promise<boolean> {
 }
 
 /**
- * Lazily validate Packing's initial neutral EntityCreationContext before the root create form reads it.
- * Reuse generated permission/default/context fields rather than deriving authority from URL data.
- * Return the contract result with import failure propagated; actual current standalone submission
- * admission is rechecked by the creation owner before collecting a draft.
+ * Validate the normalized starter supplied by an admitted matching creation document.
+ * All four forms share this generated definition, with submission admission checked separately.
  */
-async function validatePackingCreate(value: unknown): Promise<boolean> {
-    const {validateEntityCreationContext} = await import('../../../../.generated/api/v1/browser/validateEntityCreationContext.mjs');
-    return validateEntityCreationContext(value);
+async function validatePermissionCreationContext(value: unknown): Promise<boolean> {
+    const {validateNormalizedPermissionCreationContext} = await import('../../../../.generated/api/v1/browser/validateNormalizedPermissionCreationContext.mjs');
+    return validateNormalizedPermissionCreationContext(value);
 }
 
 /**
@@ -258,25 +256,14 @@ async function validateSurveyDuplicate(value: unknown): Promise<boolean> {
 }
 
 /**
- * Lazily validate Activity's initial root creation context, including its authored public form constraints.
- * The generated contract supplies actual shape instead of a local settings/schema copy.
- * Public duration/default hints guide native form presentation only; backend creation policy
- * and current submission admission remain authoritative after this structural check.
- */
-async function validateActivityCreate(value: unknown): Promise<boolean> {
-    const {validateActivityCreateContext} = await import('../../../../.generated/api/v1/browser/validateActivityCreateContext.mjs');
-    return validateActivityCreateContext(value);
-}
-
-/**
  * Lazily admit Activity's generated duplicate projection for root values and copied slot creation input.
  * This validator does not accept arbitrary assignments, administrative state or historical entities.
  * The feature owns one-time draft initialization and out-of-range preservation; acceptance here
  * never creates a plan or substitutes copy permission for standalone create admission.
  */
 async function validateActivityDuplicate(value: unknown): Promise<boolean> {
-    const {validateActivityDuplicate} = await import('../../../../.generated/api/v1/browser/validateActivityDuplicate.mjs');
-    return validateActivityDuplicate(value);
+    const {validateNormalizedActivityDuplicate} = await import('../../../../.generated/api/v1/browser/validateNormalizedActivityDuplicate.mjs');
+    return validateNormalizedActivityDuplicate(value);
 }
 
 /**
@@ -298,19 +285,8 @@ async function validateSelectedEvent(value: unknown): Promise<boolean> {
  * independent mounted draft on later background reads.
  */
 async function validatePackingDuplicate(value: unknown): Promise<boolean> {
-    const {validatePackingDuplicate: validatePayload} = await import('../../../../.generated/api/v1/browser/validatePackingDuplicate.mjs');
+    const {validateNormalizedPackingDuplicate: validatePayload} = await import('../../../../.generated/api/v1/browser/validateNormalizedPackingDuplicate.mjs');
     return validatePayload(value);
-}
-
-/**
- * Lazily validate Drivers' initial create context with the generated DriversCreateContext schema.
- * This retains its real context/defaults boundary while sharing neutral form contracts where
- * authored. The predicate selects no driver, ride offer or profile and cannot replace current
- * standalone create admission before an explicit command.
- */
-async function validateDriversCreate(value: unknown): Promise<boolean> {
-    const {validateDriversCreateContext} = await import('../../../../.generated/api/v1/browser/validateDriversCreateContext.mjs');
-    return validateDriversCreateContext(value);
 }
 
 /**
@@ -320,7 +296,7 @@ async function validateDriversCreate(value: unknown): Promise<boolean> {
  * seed alone creates neither a list nor any participant's ride offer.
  */
 async function validateDriversDuplicate(value: unknown): Promise<boolean> {
-    const {validateDriversDuplicate: validatePayload} = await import('../../../../.generated/api/v1/browser/validateDriversDuplicate.mjs');
+    const {validateNormalizedDriversDuplicate: validatePayload} = await import('../../../../.generated/api/v1/browser/validateNormalizedDriversDuplicate.mjs');
     return validatePayload(value);
 }
 
@@ -336,24 +312,13 @@ async function validateEventEntry(value: unknown): Promise<boolean> {
 }
 
 /**
- * Lazily admit Event's generated initial creation definitions/default masks for the standalone form.
- * The contract validates shape; native lexical controls and server business parsing retain
- * their own responsibilities. A true result sends no upload or registration and does not
- * authorize creation without the later current submission-entry check.
- */
-async function validateEventCreateContext(value: unknown): Promise<boolean> {
-    const {validateEventCreateContext: validate} = await import('../../../../.generated/api/v1/browser/validateEventCreateContext.mjs');
-    return validate(value);
-}
-
-/**
  * Lazily validate Event's generated bounded duplicate form context/values.
  * This preserves the actual copied metadata/defaults shape while excluding unrelated attendance
  * or registrations. Feature source matching initializes once, and separate entry/submission
  * owners still enforce actor/current-document and standalone creation admission.
  */
 async function validateEventDuplicate(value: unknown): Promise<boolean> {
-    const {validateEventDuplicate: validate} = await import('../../../../.generated/api/v1/browser/validateEventDuplicate.mjs');
+    const {validateNormalizedEventDuplicate: validate} = await import('../../../../.generated/api/v1/browser/validateNormalizedEventDuplicate.mjs');
     return validate(value);
 }
 

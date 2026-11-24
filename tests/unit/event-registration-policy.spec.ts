@@ -10,7 +10,6 @@
 
 import {describe, expect, it} from 'vitest';
 import {createDeadlineBypassLink, eventCapacityReached} from '../../src/backend/modules/event/participation/registration';
-import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 
 /**
@@ -29,11 +28,12 @@ describe('Event registration input policy', () => {
         ('rejects unsupported Uses %j before allocating a link', async value => {
 
             // Provide only the actor and Event fields needed by the guard before any token allocation.
-            const event = {id: 'de26dfbc-f86b-459f-9ffd-31c8459df652'} as Event;
+            const eventId = 'de26dfbc-f86b-459f-9ffd-31c8459df652';
             const session = {auth: {user: {id: 1}}} as SessionLike;
 
             // Observe the real unsupported-count rejection before its persistence owner can be reached.
-            await expect(createDeadlineBypassLink(event, {maxUses: value}, session)).rejects.toMatchObject({status: 400});
+            const submitted = {maxUses: value} as Parameters<typeof createDeadlineBypassLink>[1];
+            await expect(createDeadlineBypassLink(eventId, submitted, session)).rejects.toMatchObject({status: 400});
         });
 
     /**

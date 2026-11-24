@@ -43,6 +43,7 @@ const editToken = ref('');
 // One opening title grant defines this dialog's field set. Losing it must keep
 // the draft visible and block a partial text save, as the slot editor does.
 const openingTitleAllowed = ref(false);
+const openingTextAllowed = ref(false);
 
 // Removal identifies only its initiating saved-row control. Dialog/inline saves
 // retain their existing command lifetime and never borrow a delete focus claim.
@@ -53,7 +54,9 @@ const maySave = computed(() => props.actionsAvailable
     && (id.value ? !!current.value?.editToken && !!current.value.capabilities?.edit : props.manage));
 const dirty = computed(() => open.value && JSON.stringify([title.value, text.value]) !== baseline.value);
 const conflict = computed(() => !!id.value && !!current.value && current.value.editToken !== editToken.value);
-const permissionLost = computed(() => open.value && !!id.value && openingTitleAllowed.value && !current.value?.capabilities?.editTitle);
+const permissionLost = computed(() => open.value && !!id.value
+    && (openingTitleAllowed.value && !current.value?.capabilities?.editTitle
+        || openingTextAllowed.value && current.value?.capabilities?.editText === false));
 const command = useCommand(props.refresh, false, {dirty: () => dirty.value, unknownMessage: 'draft.leaveUnknown'});
 const blocked = computed(() => props.disabled || !props.actionsAvailable || command.action.disabled.value || permissionLost.value);
 
@@ -80,6 +83,7 @@ function edit(field?: ActivityTextFieldContract): void {
     text.value = field?.text ?? '';
     editToken.value = field?.editToken ?? '';
     openingTitleAllowed.value = field ? !!field.capabilities?.editTitle : props.manage;
+    openingTextAllowed.value = field ? field.capabilities?.editText === true : props.manage;
     baseline.value = JSON.stringify([title.value, text.value]);
     open.value = true;
 }
@@ -102,7 +106,8 @@ async function save(): Promise<void> {
     if (blocked.value || !maySave.value || conflict.value) return;
 
     // Retain the opening field set: grant loss blocks save before a title draft can be omitted.
-    const patch = {text: text.value, ...(id.value && !current.value?.capabilities?.editTitle ? {} : {title: title.value})};
+    const patch = {...(openingTextAllowed.value ? {text: text.value} : {}),
+        ...(openingTitleAllowed.value ? {title: title.value} : {})};
 
     // Existing fields and new fields use distinct generated operations. A lost
     // creation receipt requires explicit collection review, never automatic replay.
@@ -198,7 +203,7 @@ async function reviewUnknown(): Promise<void> {
                 </div>
             </div>
             <div class="card-body pt-2 pb-3">
-                <small v-if="field.editToken && field.capabilities?.edit" class="text-info fst-italic fw-light">{{ messages.t('activity.doubleClickEdit') }}</small>
+                <small v-if="field.editToken && field.capabilities?.editText" class="text-info fst-italic fw-light">{{ messages.t('activity.doubleClickEdit') }}</small>
                 <InlineCell
                     :ref="element => inlineEditors[field.id] = element as InstanceType<typeof InlineCell>"
                     tag="p"
@@ -206,11 +211,12 @@ async function reviewUnknown(): Promise<void> {
                     style="cursor:pointer;white-space:pre-line"
                     :value="field.text"
                     :token="field.editToken"
-                    :editable="!!field.editToken && !!field.capabilities?.edit"
+                    :editable="!!field.editToken && field.capabilities?.editText === true"
                     :disabled="blocked"
                     :label="messages.t('activity.text')"
                     multiline
                     :max-length="textFields.text.maxLength"
+                    :read-only="!!id && !openingTextAllowed"
                     :save="(value, token) => inline(field, value, token)">
                     <template v-if="field.text">{{ field.text }}</template>
                     <em v-else class="text-secondary">{{ messages.t('activity.emptyText') }}</em>

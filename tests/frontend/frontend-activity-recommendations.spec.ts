@@ -6,6 +6,7 @@ import type {
     ActivityRecommendationApplicationContract,
     ActivityRecommendationJobContract,
     ActivityRecommendationReviewContract,
+    ActivityRecommendationsContract,
     ActivityRecommendationWarningContract,
     ActivityViewContract,
     SessionViewContract,
@@ -28,6 +29,7 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {activityKeys} from '../../src/frontend/app/queries/queryKeys';
 import ActivityRecommendations from '../../src/frontend/features/activity/recommendations/ActivityRecommendations.vue';
+import ActivityWarnings from '../../src/frontend/features/activity/schedule/ActivityWarnings.vue';
 import {manualRecommendationRows, recommendationReview} from '../../src/frontend/features/activity/recommendations/recommendationDraft';
 
 beforeAll(() => prepareFrontendInputContracts([
@@ -85,6 +87,11 @@ afterEach(async () => {
 /** Mount actual review, query, command and generated transport owners against the supplied HTTP handler.
  * The reactive parent view can change independently of workspace delivery; return captured requests and
  * router/context for explicit reconciliation. Registered teardown retires document/query owners after unmount. */
+/** Deliver the canonical qualified workspace envelope in browser fixtures. */
+function workspaceResponse(view: ActivityRecommendationsContract): Response {
+    return json({view, completeReview: true, disclosure: 'complete'});
+}
+
 async function mounted(handler: TestValueCallback<Request, Promise<Response>>) {
     const requests: Request[] = [];
     const context = createFrontendContext({session}, true, (input: RequestInfo | URL) => {
@@ -144,7 +151,7 @@ async function stageMove(root: ReturnType<typeof mount>, profile: string, counte
 describe('Activity recommendation review production frontend', () => {
     it('disables whole-plan generation on oversized plans while retaining manual review', async () => {
         const {root, currentView, requests} = await mounted(async request => path(request).endsWith('/warnings')
-            ? json({warnings: []}) : json(workspace()));
+            ? json({warnings: []}) : workspaceResponse(workspace()));
         currentView.value = {...currentView.value, startDate: '1000-01-01', endDate: '9999-12-31',
             window: {startDate: '1000-01-01', endDate: '1000-02-11', previous: null, next: '1000-02-12', oversized: true, maxDurationDays: 366}};
         await flushPromises();
@@ -193,7 +200,7 @@ describe('Activity recommendation review production frontend', () => {
             if (path(request).endsWith('/warnings')) {
                 return json({warnings: warningResponse(await request.json())});
             }
-            return json(saved);
+            return workspaceResponse(saved);
         });
         currentView.value = {...currentView.value, slots: saved.slots.map((slot, index) =>
                 ({...(currentView.value.slots[index] ?? currentView.value.slots[0]!), ...slot}))};
@@ -222,7 +229,7 @@ describe('Activity recommendation review production frontend', () => {
 
     it('shows stored civil days in both locales without replacing a pending recommendation', async () => {
         vi.stubEnv('TZ', 'America/Los_Angeles');
-        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(workspace()));
+        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : workspaceResponse(workspace()));
         const header = root.get('[data-recommendations-schedule] th[data-date="2030-06-01"]');
         expect(header.get('.day').text()).toBe('Sat');
         expect(header.get('.date').text()).toBe('6/1/2030');
@@ -246,7 +253,7 @@ describe('Activity recommendation review production frontend', () => {
             {key: 'profile:' + otherId, profileId: otherId, label: 'Participant', nameIsFallback: false,
                 arrivalDate: null, departureDate: null},
         ];
-        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
+        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : workspaceResponse(saved));
         await root.get(`[data-add-recommendation][data-slot-id="${otherId}"]`).trigger('click');
         await flushPromises();
         const select = document.querySelector<HTMLSelectElement>('#addRecommendationParticipant')!;
@@ -280,7 +287,7 @@ describe('Activity recommendation review production frontend', () => {
 
     it('runs maintenance once on entry and uses pure reads without replacing dirty review', async () => {
         const saved = workspace();
-        const {root, context, requests, currentView} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
+        const {root, context, requests, currentView} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : workspaceResponse(saved));
         await button(root, 'Approve').trigger('click');
         await flushPromises();
         saved.recommendations[0].status = 'REJECTED';
@@ -299,7 +306,7 @@ describe('Activity recommendation review production frontend', () => {
     it('never repeats uncertain generation and reconciles only by deliberate pure read', async () => {
         const {root, requests} = await mounted(async request => {
             if (path(request).endsWith('/auto')) throw new TypeError('Connection lost');
-            return json(workspace());
+            return workspaceResponse(workspace());
         });
         await root.get('[data-recommendations-auto]').trigger('click');
         await flushPromises();
@@ -323,12 +330,12 @@ describe('Activity recommendation review production frontend', () => {
         saved.autoGenerationJob = domainJob('QUEUED');
         let complete = false;
         const {root, context, requests} = await mounted(async request => {
-            if (path(request).endsWith('/entry')) return json(saved);
+            if (path(request).endsWith('/entry')) return workspaceResponse(saved);
             if (path(request).includes('/auto/')) return json({job: domainJob(complete ? 'COMPLETE' : 'RUNNING')});
             if (path(request).endsWith('/warnings')) return json({warnings: []});
             const current = workspace();
             if (complete) current.recommendations[0].id = nextId;
-            return json(current);
+            return workspaceResponse(current);
         });
         if (dirty) {
             await button(root, 'Approve').trigger('click');
@@ -356,7 +363,7 @@ describe('Activity recommendation review production frontend', () => {
             const saved = workspace();
             saved.autoGenerationJob = domainJob('QUEUED');
             const {root, requests} = await mounted(async request => path(request).includes('/auto/')
-                ? json({job: domainJob(status)}) : json(saved));
+                ? json({job: domainJob(status)}) : workspaceResponse(saved));
             await vi.waitFor(() => expect(root.text()).toContain(message));
             expect(root.find('[data-rec-id]').exists()).toBe(true);
             expect(requests.filter(request => path(request).endsWith('/entry'))).toHaveLength(1);
@@ -370,7 +377,7 @@ describe('Activity recommendation review production frontend', () => {
             if (path(request).endsWith('/auto')) return json({job: domainJob('QUEUED'), coalesced: false}, 202);
             if (path(request).includes('/auto/')) return json({job: domainJob(complete ? 'COMPLETE' : 'RUNNING')});
             if (path(request).endsWith('/warnings')) return json({warnings: []});
-            return json(saved);
+            return workspaceResponse(saved);
         });
         await button(root, 'Approve').trigger('click');
         await flushPromises();
@@ -394,7 +401,7 @@ describe('Activity recommendation review production frontend', () => {
             if (path(request).endsWith('/auto')) return json({job: domainJob('QUEUED'), coalesced: false}, 202);
             if (path(request).includes('/auto/')) return json({job: domainJob(complete ? 'COMPLETE' : 'RUNNING')});
             if (path(request).endsWith('/warnings')) return json({warnings: []});
-            return json(saved);
+            return workspaceResponse(saved);
         });
         await root.get('[data-recommendations-auto]').trigger('click');
         await flushPromises();
@@ -415,7 +422,7 @@ describe('Activity recommendation review production frontend', () => {
                 detail: 'Job is unavailable.', requestId: 'missing-domain-job', code: 'NOT_FOUND', messageKey: 'api:errors.NOT_FOUND', params: {}}),
                 {status: 404, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
             if (path(request).endsWith('/auto')) return json({job: domainJob('QUEUED'), coalesced: false}, 202);
-            return json(workspace());
+            return workspaceResponse(workspace());
         });
         await root.get('[data-recommendations-auto]').trigger('click');
         await flushPromises();
@@ -433,7 +440,7 @@ describe('Activity recommendation review production frontend', () => {
             const {root, requests} = await mounted(async request => {
                 if (path(request).endsWith('/auto')) return json({job: domainJob('QUEUED'), coalesced: false}, 202);
                 if (path(request).includes('/auto/')) return json({job: domainJob(status)});
-                return json(workspace());
+                return workspaceResponse(workspace());
             });
             await root.get('[data-recommendations-auto]').trigger('click');
             await flushPromises();
@@ -446,7 +453,7 @@ describe('Activity recommendation review production frontend', () => {
     it('retires a removed manual source without staging a hidden stale selection', async () => {
         const saved = workspace();
         saved.existingAssignments = [{item: saved.slots[0], profile: {id: profileId, name: 'Alex'}, roles: ['default']}];
-        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
+        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : workspaceResponse(saved));
         await root.get(`[data-add-recommendation][data-slot-id="${otherId}"]`).trigger('click');
         await flushPromises();
         const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
@@ -492,21 +499,24 @@ describe('Activity recommendation review production frontend', () => {
             }
             if (path(request).endsWith('/apply')) {
                 applications.push(await request.json());
-                return json({applied: 1, skipped: 0, warnings: []});
+                return json({changed: true, applied: 1, skipped: 0, warnings: [], generationOutcome: 'not-required'});
             }
-            return json(workspace());
+            return workspaceResponse(workspace());
         });
         await button(root, 'Approve').trigger('click');
         await flushPromises();
         await root.get('[data-recommendations-apply]').trigger('click');
         await flushPromises();
+        await vi.waitFor(() => expect(document.querySelector('#assignmentWarningCancel')).not.toBeNull());
         document.querySelector<HTMLButtonElement>('#assignmentWarningCancel')!.click();
         await flushPromises();
+        await vi.waitFor(() => expect(document.querySelector('#assignmentWarningConfirm')).toBeNull());
         expect(applications).toHaveLength(0);
         expect(root.get('[data-recommendation-warnings]').text()).toContain('overlap');
         expect(root.get('[data-rec-id] .badge').text()).toBe('Approved');
         await root.get('[data-recommendations-apply]').trigger('click');
         await flushPromises();
+        await vi.waitFor(() => expect(document.querySelector('#assignmentWarningConfirm')).not.toBeNull());
         document.querySelector<HTMLButtonElement>('#assignmentWarningConfirm')!.click();
         await flushPromises();
         expect(applications).toEqual([{...previews.at(-1), overlapConfirmation: 'reviewed-overlap'}]);
@@ -514,11 +524,49 @@ describe('Activity recommendation review production frontend', () => {
         expect(root.text()).not.toMatch(/\bSaved\b/u);
     });
 
+    it('withholds an open overlap confirmation after a partial workspace refresh and preserves its draft', async () => {
+        await prepareFrontendInputContracts(['applyActivityRecommendations']);
+        const saved = workspace();
+        let complete = true;
+        const {root, context, requests} = await mounted(async request => {
+            if (path(request).endsWith('/warnings')) {
+                const body: ActivityRecommendationReviewContract = await request.json();
+                return json({warnings: [{recommendation: body.recommendations[0],
+                    warnings: [{type: 'overlap', conflicts: [otherId], confirmable: true}]}], overlapConfirmation: 'opened-overlap'});
+            }
+            return complete ? workspaceResponse(saved)
+                : json({view: {...saved, recommendations: []}, completeReview: false, disclosure: 'limited'});
+        });
+        await button(root, 'Approve').trigger('click');
+        await flushPromises();
+        await root.get('[data-recommendations-apply]').trigger('click');
+        await vi.waitFor(() => expect(document.querySelector('#assignmentWarningConfirm')).not.toBeNull());
+
+        // A real successful same-actor read supplies a narrower projection while the prior warning stays open.
+        complete = false;
+        const queryKey = activityKeys.recommendations(session.context, planId);
+        await context.queryClient.invalidateQueries({queryKey, exact: true});
+        await flushPromises();
+        expect(context.queryClient.getQueryData(queryKey)).toMatchObject({completeReview: false});
+        expect(document.querySelector('#assignmentWarningConfirm')).toBeNull();
+        expect(document.querySelector('#assignmentWarningList')?.textContent).toContain('overlap');
+        expect(root.get('[data-rec-id] .badge').text()).toBe('Approved');
+
+        // A retained handler cannot submit the formerly qualified batch after the current read withdraws completeness.
+        root.getComponent(ActivityWarnings).vm.$emit('confirm');
+        await flushPromises();
+        expect(requests.filter(request => path(request).endsWith('/apply'))).toHaveLength(0);
+        document.querySelector<HTMLButtonElement>('#assignmentWarningCancel')!.click();
+        await flushPromises();
+        expect(document.querySelector('#assignmentWarningModal')).toBeNull();
+        expect(root.get('[data-rec-id] .badge').text()).toBe('Approved');
+    });
+
     it('retains applied success and shows failed suggestion refresh without replaying application', async () => {
         const {root, requests} = await mounted(async request => {
             if (path(request).endsWith('/warnings')) return json({warnings: []});
-            if (path(request).endsWith('/apply')) return json({applied: 1, skipped: 0, warnings: [], generationOutcome: 'failed'});
-            return json(workspace());
+            if (path(request).endsWith('/apply')) return json({changed: true, applied: 1, skipped: 0, warnings: [], generationOutcome: 'failed'});
+            return workspaceResponse(workspace());
         });
         await button(root, 'Approve').trigger('click');
         await flushPromises();
@@ -541,7 +589,7 @@ describe('Activity recommendation review production frontend', () => {
                 previews.push(await request.json());
                 return json({warnings: []});
             }
-            return json(saved);
+            return workspaceResponse(saved);
         });
         await stageMove(root, profileId, otherId);
         await stageMove(root, nextId, jobId);
@@ -568,7 +616,7 @@ describe('Activity recommendation review production frontend', () => {
                 previews.push(await request.json());
                 return json({warnings: []});
             }
-            return json(saved);
+            return workspaceResponse(saved);
         });
         const third = root.get(`[data-rec-id="${nextId}"]`);
         const original = root.findAll('[data-rec-id]').map(row => row.text());
@@ -619,7 +667,7 @@ describe('Activity recommendation review production frontend', () => {
     it('keeps separately staged opposite moves independent through their real review controls', async () => {
         const saved = reciprocalWorkspace();
         saved.recommendations = [];
-        const {root} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
+        const {root} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : workspaceResponse(saved));
         await stageMove(root, profileId);
         await stageMove(root, otherId, undefined, otherId, slotId);
         const first = root.get(`[data-rec-id][data-profile-id="${profileId}"]`);
@@ -638,7 +686,7 @@ describe('Activity recommendation review production frontend', () => {
 
     it('rejects a stale chosen saved leg without changing any review status', async () => {
         const saved = reciprocalWorkspace();
-        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
+        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : workspaceResponse(saved));
         await root.get(`[data-rec-id="${nextId}"] button[title="Approve"]`).trigger('click');
         await flushPromises();
         const select = document.querySelector<HTMLSelectElement>('#recommendationPairCounterpart')!;
@@ -665,7 +713,7 @@ describe('Activity recommendation review production frontend', () => {
             if (denied && request.method === 'GET' || denyEntry && path(request).endsWith('/entry')) return new Response(JSON.stringify({type: 'about:blank', title: 'Forbidden', status: 403,
                 detail: 'Access denied.', requestId: 'pair-grant-revoked', code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}}),
                 {status: 403, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
-            return json(saved);
+            return workspaceResponse(saved);
         });
         await root.get(`[data-rec-id="${nextId}"] button[title="Approve"]`).trigger('click');
         await flushPromises();
@@ -689,7 +737,7 @@ describe('Activity recommendation review production frontend', () => {
 
     it.each(['status', 'operation', 'removed'] as const)('retires pending intent when its saved row is %s', async change => {
         const saved = reciprocalWorkspace();
-        const {root, context, requests} = await mounted(async () => json(saved));
+        const {root, context, requests} = await mounted(async () => workspaceResponse(saved));
         await root.get(`[data-rec-id="${nextId}"] button[title="Approve"]`).trigger('click');
         await flushPromises();
         if (change === 'status') saved.recommendations[2]!.status = 'REJECTED';
@@ -715,7 +763,9 @@ describe('Activity recommendation review production frontend', () => {
 
             // Post-switch reads belong to the new actor too. An old response
             // header would correctly trigger another identity-recovery cycle.
-            return new Response(JSON.stringify(path(request).endsWith('/session') ? otherSession : saved), {status: 200,
+            const projection = path(request).endsWith('/session') ? otherSession
+                : {view: saved, completeReview: true, disclosure: 'complete'};
+            return new Response(JSON.stringify(projection), {status: 200,
                 headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': switched ? otherSession.context : session.context}});
         });
         await root.get(`[data-rec-id="${nextId}"] button[title="Approve"]`).trigger('click');

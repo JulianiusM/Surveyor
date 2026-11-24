@@ -21,12 +21,12 @@ import type {FrontendCheckboxChoice, FrontendRequestScope} from '../../../../typ
 import {
     fieldAttributes as registrationFields,
 } from '../../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
+import {validateEventDeadlineReturnToken} from '../../../../../.generated/api/v1/browser/validateEventDeadlineReturnToken.mjs';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {eventDietaryGroups} from '../../../../common/generated/domainChoices';
 import {useActionState, useFrontend} from '../../../app/context';
 import {useCommand} from '../../../composables/commands/command';
-import {useEventApi} from '../api';
 import {useEventRegistrationReview} from './useEventRegistrationReview';
 import {formatEventCivilDate} from '../presentation';
 import FormField from '../../../components/forms/FormField.vue';
@@ -39,7 +39,6 @@ import EventRegistrationReview from './EventRegistrationReview.vue';
 const props = defineProps<EventRegistrationProps>();
 const context = useFrontend();
 const {messages} = context;
-const api = useEventApi(context);
 const route = useRoute();
 const meals: readonly Dietary[] = eventDietaryGroups.meal;
 const dietaryOptions = computed(() => ({meal: checkboxChoices(eventDietaryGroups.meal),
@@ -68,12 +67,10 @@ const command = useCommand(props.refresh, false, {dirty: isDirty, unknownMessage
 const review = useEventRegistrationReview(() => props.event.id, command, () => props.refresh());
 
 // A prepared view can retain the participant's cancellation control after losing ordinary contribution.
-const maySave = computed(() => props.event.participationActions?.saveOwnRegistration ?? !!props.event.capabilities);
+const maySave = computed(() => props.event.participationActions?.saveOwnRegistration === true);
 const saveUnavailable = computed(() => props.event.participationActions?.blockedActions?.saveOwnRegistration === 'profile'
     ? messages.value.t('common.actorPrerequisite.profile') : undefined);
-const mayCancel = computed(() => props.event.participationActions?.cancelOwnRegistration
-    ?? (!!props.event.capabilities && !!props.event.registration));
-const prepared = computed(() => !!props.event.participationActions);
+const mayCancel = computed(() => props.event.participationActions?.cancelOwnRegistration === true);
 const saveAction = useActionState({eligible: () => maySave.value && command.action.isAvailable(),
     pending: () => command.pending.value && pendingControl.value === 'save'});
 
@@ -84,7 +81,7 @@ const cancelAction = useActionState({eligible: () => mayCancel.value && command.
 const blocked = computed(() => command.action.disabled.value);
 watch(() => [props.event.id, props.event.registration], receiveRegistration, {immediate: true});
 watch(() => context.epoch.value, retireActor, {flush: 'sync'});
-watch([snapshot, () => props.event.id, () => props.event.registration?.id, () => route.query.regToken, maySave, mayCancel, prepared],
+watch([snapshot, () => props.event.id, () => props.event.registration?.id, () => route.query.regToken, maySave, mayCancel],
     review.clear, {flush: 'sync'});
 
 /**
@@ -197,8 +194,9 @@ async function save(): Promise<void> {
         return;
     }
 
-    // Capture identity and opt-in token once; reactive route/form changes cannot alter this submitted command.
-    const regToken = typeof route.query.regToken === 'string' ? route.query.regToken : undefined;
+    // Use the same bounded optional URL context as Event entry. The writer still decides whether a link permits late registration.
+    const token = route.query.regToken;
+    const regToken = typeof token === 'string' && validateEventDeadlineReturnToken(token) ? token : undefined;
     const input: EventRegistrationInputContract = {arrivalDate: fields.arrivalDate,
         departureDate: fields.departureDate, dietary: props.event.requireDietaryInfo
             ? fields.dietary.filter(choice => choice !== 'COMMENT' || props.event.allowDietComment) : [],
@@ -206,18 +204,12 @@ async function save(): Promise<void> {
             ...(props.event.allowDietComment ? {dietComment: fields.dietComment} : {})} : {}),
         ...(regToken ? {regToken} : {})};
 
-    if (prepared.value) {
-        const draft = snapshot();
-        await review.open({kind: 'save', input}, () => prepared.value && maySave.value && draft === snapshot());
-        return;
-    }
-    await submitSave(input);
+    const draft = snapshot();
+    await review.open({kind: 'save', input}, () => maySave.value && draft === snapshot());
 }
 
 /** Apply the already captured draft via the current host's generated command after any required human review. */
-async function submitSave(input: EventRegistrationInputContract, reviewed?: EventRegistrationReviewCapture): Promise<void> {
-    const eventId = props.event.id;
-
+async function submitSave(reviewed: EventRegistrationReviewCapture): Promise<void> {
     // Confirmation acknowledges these captured values even if the following GET
     // fails. Only a fresh read can supply a changed registration or current grants.
     const submitted = {...fields, dietary: [...fields.dietary]};
@@ -241,7 +233,7 @@ async function submitSave(input: EventRegistrationInputContract, reviewed?: Even
      * automatic token retry; those lifetimes remain with its enclosing command handling.
      */
     function writeRegistration(scope: FrontendRequestScope) {
-        return reviewed ? review.confirm(reviewed, scope) : api.saveRegistration(eventId, input, scope);
+        return review.confirm(reviewed, scope);
     }
 }
 
@@ -253,17 +245,11 @@ async function submitSave(input: EventRegistrationInputContract, reviewed?: Even
  */
 async function cancel(): Promise<void> {
     if (!cancelAction.isAvailable()) return;
-    if (prepared.value) {
-        await review.open({kind: 'cancel'}, () => prepared.value && mayCancel.value);
-        return;
-    }
-    if (window.confirm(messages.value.t('event.registration.cancelConfirm'))) await submitCancellation();
+    await review.open({kind: 'cancel'}, () => mayCancel.value);
 }
 
-/** Apply a reviewed self-cancellation or the existing legacy confirmation through the same command lifetime. */
-async function submitCancellation(reviewed?: EventRegistrationReviewCapture): Promise<void> {
-    const eventId = props.event.id;
-
+/** Apply a reviewed self-cancellation through the same command lifetime. */
+async function submitCancellation(reviewed: EventRegistrationReviewCapture): Promise<void> {
     // Retain the cancellation initiator until its whole confirmed-save/read
     // lifecycle completes; the sibling Save remains blocked without becoming busy.
     pendingControl.value = 'cancel';
@@ -280,15 +266,15 @@ async function submitCancellation(reviewed?: EventRegistrationReviewCapture): Pr
      * retains finality, follow-up reads and uncertain-delivery recovery.
      */
     function removeRegistration(scope: FrontendRequestScope) {
-        return reviewed ? review.confirm(reviewed, scope) : api.cancelRegistration(eventId, scope);
+        return review.confirm(reviewed, scope);
     }
 }
 
 /** Consume the one current report after its explicit confirming click, retaining the action's own permission. */
 async function confirmReview(): Promise<void> {
     const reviewed = review.take();
-    if (!reviewed || !prepared.value) return;
-    if (reviewed.command.kind === 'save' && saveAction.isAvailable()) await submitSave(reviewed.command.input, reviewed);
+    if (!reviewed) return;
+    if (reviewed.command.kind === 'save' && saveAction.isAvailable()) await submitSave(reviewed);
     if (reviewed.command.kind === 'cancel' && cancelAction.isAvailable()) await submitCancellation(reviewed);
 }
 </script>

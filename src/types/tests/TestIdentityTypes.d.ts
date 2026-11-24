@@ -67,8 +67,8 @@ export interface FrontendProfileWorkflowsDocumentResponse {
  */
 export interface FrontendProfileWorkflowsHttpSubmission {
     fields?: Record<string, string>;
+    json?: unknown;
     origin?: string;
-    format?: 'form' | 'json';
     headers?: Record<string, string>;
 }
 
@@ -93,11 +93,11 @@ export interface FrontendProfileWorkflowsAgent {
     post(target: string, fields: Record<string, string>, requestOrigin?: string): Promise<FrontendProfileWorkflowsDocumentResponse>;
 
     /**
-     * Submit the supplied string fields as JSON with explicit headers and optional request origin.
+     * Submit the supplied JSON body with explicit headers and optional request origin.
      * Use this actor's retained server cookie and return the actual document-response observation.
      * The method does not invent context/CSRF evidence, assert command success or retry uncertain identity delivery.
      */
-    postJson(target: string, fields: Record<string, string>, headers: Record<string, string>, requestOrigin?: string): Promise<FrontendProfileWorkflowsDocumentResponse>;
+    postJson(target: string, body: unknown, headers: Record<string, string>, requestOrigin?: string): Promise<FrontendProfileWorkflowsDocumentResponse>;
 
     /**
      * Send the selected target a JSON PUT using supplied fields and explicit command headers.
@@ -317,7 +317,7 @@ export type TestFrontendIdentityAdministrationStatus = 400 | 403;
 /**
  * Select the validation and injected-server-failure document outcomes covered by Profile workflow scenarios.
  */
-export type TestFrontendProfileWorkflowsStatus = 400 | 500;
+export type TestFrontendProfileWorkflowsStatus = 400 | 412 | 500;
 
 /**
  * Select successful, cooled-down or denied discovery delivery for controlled Profile lookup scenarios.

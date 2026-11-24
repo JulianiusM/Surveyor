@@ -24,11 +24,11 @@ import type {PermissionResourceReference, PermissionHeaderTarget, PermissionStor
 import {createPermissionHeaderHandler} from '../../src/backend/middleware/entityHeaderDownloadHandler';
 import {createPreparedOrdinaryApiRouter} from '../../src/backend/middleware/guestFlowFactory';
 import {createPreparedAccessApiRouter} from '../../src/backend/routes/api/v1/access';
-import {activityFlow} from '../../src/backend/routes/activityFlow';
-import {driversFlow} from '../../src/backend/routes/driversFlow';
+import {createPreparedActivityApiRouter} from '../../src/backend/routes/api/v1/activity';
+import {createPreparedListApiRouter} from '../../src/backend/routes/api/v1/listCommands';
 import {createPreparedEventApiRouter} from '../../src/backend/routes/api/v1/events';
+import overviewRouter from '../../src/backend/routes/api/v1/overview';
 import {createPreparedEventDocumentRouter} from '../../src/backend/routes/event';
-import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {surveyFlow} from '../../src/backend/routes/surveyFlow';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {apiCompatibility} from '../../src/backend/modules/api/deployment';
@@ -36,17 +36,21 @@ import {readFrontendSessionMetadata, rotateFrontendSessionContext} from '../../s
 import {readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
 import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/eventPoolController';
 import {createGuest, createSessionStore} from '../../src/backend/modules/database/services/UserService';
-import type {EventCreatedRegistrationLinkContract, EventParticipantsContract, EventRegistrationDateBaselineContract, EventThingsToDoContract, FinanceViewContract,
+import type {DriversListViewContract, EventCreatedRegistrationLinkContract, EventParticipantsContract, EventRegistrationDateBaselineContract, EventThingsToDoContract, FinanceViewContract,
     EventRegistrationReviewCommandContract, NormalizedPermissionAccessEditorContract, NormalizedPermissionChangeReviewContract,
-    NormalizedPermissionOwnContributionsContract, PreparedEventRegistrationLinksContract} from '../../src/types/shared/ApiSchemas';
+    NormalizedPermissionOwnContributionsContract, OverviewRegionContract, PackingListViewContract, PreparedEventRegistrationLinksContract} from '../../src/types/shared/ApiSchemas';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import {sendStoredApiBinary} from '../../src/backend/modules/api/transport';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
+import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
+import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
+import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
+import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {getPreparedRootHeader, getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
@@ -141,11 +145,12 @@ async function deliveryServer(profiles: readonly Profile[]) {
 
     // Bind prepared reads to the owned listener. Production action admission and binary delivery remain shared.
     app.use('/api/v1', createPreparedAccessApiRouter());
+    app.use('/api/v1/overview', overviewRouter);
     app.use('/events', createPreparedEventApiRouter());
     app.use('/event', createPreparedEventDocumentRouter());
-    app.use('/activity-plans', createPreparedOrdinaryApiRouter(activityFlow));
-    app.use('/packing-lists', createPreparedOrdinaryApiRouter(packingFlow));
-    app.use('/drivers-lists', createPreparedOrdinaryApiRouter(driversFlow));
+    app.use('/activity-plans', createPreparedActivityApiRouter());
+    app.use('/packing-lists', createPreparedListApiRouter('packing'));
+    app.use('/drivers-lists', createPreparedListApiRouter('drivers'));
     app.use('/surveys', createPreparedOrdinaryApiRouter(surveyFlow));
     app.get('/packing/:headerId/header', createPermissionHeaderHandler('packing'));
     app.get('/contributions', asyncHandler(
@@ -264,6 +269,64 @@ async function expectDenied(response: Response, status: number, secret: string):
  * Surrounding hooks own the temporary directories and schema; each case closes its listener and no production route is activated.
  */
 describe('staged normalized actual binary delivery', () => {
+    /** Compare controlled guest, full-account and participant projections through the production Overview route. */
+    it('explains the full-account prerequisite on granted Administrable Overview cards', withIntegrationDatabaseFixture(async function overviewDuplicatePrerequisite() {
+        const owner = await persistIntegrationProfile();
+        const account = await persistIntegrationProfile();
+        const guest = await createGuest('Overview Duplicate viewer');
+        const guestProfile = {...guest.profile, guest: await AppDataSource.getRepository(Guest).findOneByOrFail({id: guest.id})};
+        const granted = await resource(owner, 'packing');
+        const denied = await resource(owner, 'packing');
+        const duplicate: PermissionStoredDecision = {capability: 'resource.duplicate', responsibility: 'use', value: 'allow'};
+        const guestTarget = {kind: 'personal', profileId: guestProfile.id} as const;
+        await write(granted, guestTarget, [reading, duplicate]);
+        await write(denied, guestTarget, [reading, {...duplicate, value: 'deny'}]);
+        await write(granted, {kind: 'personal', profileId: account.id}, [reading, duplicate]);
+
+        // The same granted root also qualifies in the Guest's separate participation collection.
+        const list = {id: granted.resourceId};
+        const item = await AppDataSource.getRepository(PackingItem).save({
+            id: randomUUID(), entity: list, title: 'Taken item', profile: {id: owner.id},
+        });
+        await AppDataSource.getRepository(PackingAssignment).save({
+            entity: list, item: {id: item.id}, profile: {id: guestProfile.id},
+        });
+
+        const server = await deliveryServer([guestProfile, account]);
+        try {
+
+            /** Read one collection under a real stored Session and require the route's private response. */
+            async function readOverview(profile: Profile, collection: OverviewRegionContract['collection']): Promise<OverviewRegionContract> {
+                const {cookie, context} = await server.seedSession(profile);
+                const response = await fetch(`${server.origin}/api/v1/overview?collection=${collection}&region=main&type=packing`, {
+                    headers: {cookie, 'X-Surveyor-Context': context, 'X-Surveyor-Api-Compatibility': apiCompatibility},
+                });
+                expect(response.status).toBe(200);
+                expect(response.headers.get('x-surveyor-context')).toBe(context);
+                expect(response.headers.get('cache-control')).toBe('private, no-store');
+                return response.json();
+            }
+
+            const guestManagement = await readOverview(guestProfile, 'owner');
+            const guestCards = new Map(guestManagement.items.map(card => [card.id, card]));
+            expect(guestCards.get(granted.resourceId)?.capabilities).toEqual({
+                archive: false, restore: false, duplicate: false, remove: false, duplicateRequiresAccount: true,
+            });
+            expect(guestCards.get(denied.resourceId)).toBeDefined();
+            expect(guestCards.get(denied.resourceId)?.capabilities).toBeUndefined();
+
+            const accountManagement = await readOverview(account, 'owner');
+            expect(accountManagement.items.find(card => card.id === granted.resourceId)?.capabilities).toEqual({
+                archive: false, restore: false, duplicate: true, remove: false,
+            });
+            const participant = await readOverview(guestProfile, 'participant');
+            expect(participant.items.map(card => card.id)).toEqual([granted.resourceId]);
+            expect(participant.items[0]?.capabilities).toBeUndefined();
+        } finally {
+            await server.close();
+        }
+    }));
+
     /** Rotate the real stored Session after transport admits the same Profile and starts its ordinary read snapshot. */
     it('rejects a rotated stored Session before prepared ordinary HTTP reads reach Profile or resource sources', withIntegrationDatabaseFixture(async function staleOrdinarySession() {
         const owner = await persistIntegrationProfile();
@@ -344,8 +407,8 @@ describe('staged normalized actual binary delivery', () => {
         } finally { await server.close(); }
     }));
 
-    /** Every other entity uses the same protected entry, detail and image route as Event. */
-    it('applies the common Everyone Read to Activity, Drivers, Packing and Survey HTTP', withIntegrationDatabaseFixture(async function everyoneEntities() {
+    /** Check identity navigation and independent data admission through the prepared shared host routes. */
+    it('offers guest entry only to anonymous readers of private Activity, Drivers, Packing and Survey fixtures', withIntegrationDatabaseFixture(async function everyoneEntities() {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
         const roots = [['activity', 'activity-plans'], ['drivers', 'drivers-lists'], ['packing', 'packing-lists'],
@@ -362,10 +425,16 @@ describe('staged normalized actual binary delivery', () => {
                 const detail = `${server.origin}/${route}/${entity.resourceId}`;
                 await getRootRepository(AppDataSource.manager, type).update(entity.resourceId, {headerImg: stored});
                 await write(entity, {kind: 'audience', audience: 'profile'}, [reading]);
+                const anonymousEntry = await fetch(`${detail}/entry?view=detail`);
+                expect(anonymousEntry.status).toBe(200);
+                expect(anonymousEntry.headers.get('set-cookie')).toBeNull();
+                expect(await anonymousEntry.json()).toEqual({
+                    entry: {kind: 'redirect', url: `/${type}/${entity.resourceId}/guest`, notice: null}, guest: null,
+                });
+                const signedInEntry = await fetch(`${detail}/entry?view=detail`, {headers: profileless});
+                expect(signedInEntry.status).toBe(200);
+                expect(await signedInEntry.json()).toMatchObject({entry: {kind: 'denied', status: 403}, guest: null});
                 for (const headers of [{}, profileless]) {
-                    const entry = await fetch(`${detail}/entry?view=detail`, {headers});
-                    expect(entry.status).toBe(200);
-                    expect(await entry.json()).toMatchObject({entry: {kind: 'denied', status: 403}, guest: null});
                     await expectDenied(await fetch(detail, {headers}), 403, 'Private delivery fixture');
                     await expectDenied(await fetch(`${detail}/header`, {headers}), 403, 'Private delivery fixture');
                 }
@@ -423,8 +492,196 @@ describe('staged normalized actual binary delivery', () => {
         }
     }));
 
-    /** Mount the actual prepared Event handlers behind the configured Session store without changing live routing. */
-    it('honors explicit Event Everyone at entry and direct detail without a Profile', withIntegrationDatabaseFixture(async function everyoneEvent() {
+    /** Exercise qualified generic link delivery and a reviewed claim through the real Session transport. */
+    /** Use the same captured comparison identity for a Profile-less page, narrow read and guarded writer. */
+    it('uses the original Profile-less Session for prepared Activity page edit comparisons', withIntegrationDatabaseFixture(async function activityComparison() {
+        const owner = await persistIntegrationProfile();
+        const account = await persistIntegrationProfile();
+        const plan = await resource(owner, 'activity');
+        await write(plan, {kind: 'audience', audience: 'everyone'}, [reading,
+            {capability: 'items.title.edit', responsibility: 'use', value: 'allow'}]);
+        const slots = AppDataSource.getRepository(ActivitySlot);
+        const slot = await slots.save({id: randomUUID(), entity: {id: plan.resourceId}, title: 'Current slot', day: '2027-06-01', maxAssignees: 1});
+        const server = await deliveryServer([owner, account]);
+        try {
+            const session = await server.seedSession(account, true);
+            const headers = {cookie: session.cookie, 'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken,
+                'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'};
+            const endpoint = `${server.origin}/activity-plans/${plan.resourceId}`;
+            const page = await fetch(endpoint, {headers});
+            expect(page.status).toBe(200);
+            const {slots: [visible]} = await page.json();
+            expect(visible).toMatchObject({id: slot.id, capabilities: {editTitle: true}});
+            const slotUrl = `${endpoint}/slots/${slot.id}`;
+            const baseline = await fetch(`${slotUrl}/edit-baseline`, {headers});
+            expect(baseline.status).toBe(200);
+            expect(baseline.headers.get('ETag')).toBe(visible.editToken);
+
+            // The corresponding held write accepts that page token without requiring a selected Profile.
+            const saved = await fetch(slotUrl, {method: 'PATCH', headers: {...headers, 'If-Match': visible.editToken},
+                body: JSON.stringify({title: 'Updated slot'})});
+            expect(saved.status).toBe(200);
+            expect((await slots.findOneByOrFail({id: slot.id})).title).toBe('Updated slot');
+        } finally {
+            await server.close();
+        }
+    }));
+
+    /** Prepare schedule edits and own signup on their real Activity routes using the current held Session. */
+    it('uses guarded Activity HTTP schedule edits and own signup without legacy enrollment', withIntegrationDatabaseFixture(async function activityOperations() {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const event = await resource(owner, 'event');
+        const plan = await resource(owner, 'activity', event.resourceId);
+        const subject = {kind: 'personal', profileId: actor.id} as const;
+        await write(plan, subject, [reading, {capability: 'items.add', responsibility: 'use', value: 'allow'},
+            {capability: 'items.title.edit', responsibility: 'use', value: 'allow'},
+            {capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'allow'}]);
+
+        const server = await deliveryServer([owner, actor]);
+        try {
+            const session = await server.seedSession(actor);
+            const headers = {cookie: session.cookie, 'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken,
+                'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'};
+            const endpoint = `${server.origin}/activity-plans/${plan.resourceId}`;
+            const input = {day: '2027-06-01', title: 'First shift', description: '', startTime: null, endTime: null, maxAssignees: 2, roles: []};
+            const added = await fetch(`${endpoint}/slots`, {method: 'POST', headers, body: JSON.stringify(input)});
+            expect(added.status).toBe(200);
+
+            // The stored slot and displayed controls use the actual actor's dedicated normalized grants without a legacy View bit.
+            const slots = AppDataSource.getRepository(ActivitySlot);
+            const slot = await slots.findOneByOrFail({entity: {id: plan.resourceId}});
+            const slotUrl = `${endpoint}/slots/${slot.id}`;
+            expect(slot.profileId).toEqual(actor.id);
+            const page = await fetch(endpoint, {headers});
+            expect(page.status).toBe(200);
+            expect(await page.json()).toMatchObject({canSelfAssign: true, slots: [{id: slot.id, capabilities: {editTitle: true, editCapacity: false}}]});
+            const baseline = await fetch(`${slotUrl}/edit-baseline`, {headers});
+            expect(baseline.status).toBe(200);
+            const compare = {...headers, 'If-Match': baseline.headers.get('ETag')!};
+
+            // Refuse the complete mixed draft, then accept the title alone and reject use of its old comparison.
+            const mixed = await fetch(slotUrl, {method: 'PATCH', headers: compare, body: JSON.stringify({title: 'Forbidden mix', maxAssignees: 5})});
+            expect(mixed.status).toBe(403);
+            expect((await slots.findOneByOrFail({id: slot.id})).title).toBe('First shift');
+            const title = await fetch(slotUrl, {method: 'PATCH', headers: compare, body: JSON.stringify({title: 'Current shift'})});
+            expect(title.status).toBe(200);
+            const stale = await fetch(slotUrl, {method: 'PATCH', headers: compare, body: JSON.stringify({title: 'Stale shift'})});
+            expect(stale.status).toBe(412);
+
+            // No Event registration or legacy permission granted the signup. The same current Use governs Leave after revocation.
+            const own = `${slotUrl}/self-assignment`;
+            const take = await fetch(own, {method: 'PUT', headers, body: JSON.stringify({assigned: true})});
+            expect(take.status).toBe(200);
+            const assignments = AppDataSource.getRepository(ActivityAssignment);
+            const ownAssignment = {item: {id: slot.id}, profile: {id: actor.id}};
+            expect(await assignments.countBy(ownAssignment)).toBe(1);
+            await write(plan, subject, [{capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'deny'}]);
+            const leave = await fetch(own, {method: 'PUT', headers, body: JSON.stringify({assigned: false})});
+            expect(leave.status).toBe(403);
+            expect(await assignments.countBy(ownAssignment)).toBe(1);
+        } finally {
+            await server.close();
+        }
+    }));
+
+    /** Exercise real list writes and verify that the ordinary view's token also works for an account without a Profile. */
+    it('binds prepared Packing and Drivers commands and preserves Profile-less comparison scope', withIntegrationDatabaseFixture(async function listOperations() {
+        const owner = await persistIntegrationProfile();
+        const editor = await persistIntegrationProfile();
+        const server = await deliveryServer([owner, editor]);
+        try {
+            const ownerSession = await server.seedSession(owner);
+            const profileless = await server.seedSession(editor, true);
+            const ownerHeaders = {cookie: ownerSession.cookie, 'X-Surveyor-Context': ownerSession.context,
+                'X-CSRF-Token': ownerSession.csrfToken, 'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'};
+            const editorHeaders = {cookie: profileless.cookie, 'X-Surveyor-Context': profileless.context,
+                'X-CSRF-Token': profileless.csrfToken, 'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'};
+            for (const type of ['packing', 'drivers'] as const) {
+                const list = await resource(owner, type);
+                await write(list, {kind: 'audience', audience: 'everyone'},
+                    [reading, {capability: 'items.description.edit', responsibility: 'use', value: 'allow'}]);
+                const endpoint = `${server.origin}/${type}-lists/${list.resourceId}`;
+                const input = {title: 'New row', description: 'Initial description', maxAssignees: 2,
+                    ...(type === 'packing' ? {requiredByAll: false} : {})};
+                const created = await fetch(`${endpoint}/items`, {method: 'POST', headers: ownerHeaders, body: JSON.stringify(input)});
+                expect(created.status).toBe(201);
+                const {id} = await created.json();
+
+                // An Everyone reader may edit this field without selection of an account Profile.
+                const page = await fetch(endpoint, {headers: editorHeaders});
+                expect(page.status).toBe(200);
+                const view: PackingListViewContract | DriversListViewContract = await page.json();
+                const row = view.items.find(item => item.id === id);
+                expect(row?.capabilities?.editDescription).toBe(true);
+                const itemUrl = `${endpoint}/items/${id}`;
+                const baseline = await fetch(`${itemUrl}/edit-baseline`, {headers: editorHeaders});
+                expect(baseline.status).toBe(200);
+                expect(baseline.headers.get('ETag')).toBe(row?.editToken);
+
+                // The write must accept the page's own current token, then reject it after the field changes.
+                const headers = {...editorHeaders, 'If-Match': row!.editToken!};
+                const saved = await fetch(itemUrl, {method: 'PATCH', headers, body: JSON.stringify({description: 'Saved description'})});
+                expect(saved.status).toBe(200);
+                expect(await saved.json()).toMatchObject({changed: true});
+                const stale = await fetch(itemUrl, {method: 'PATCH', headers, body: JSON.stringify({description: 'Stale description'})});
+                expect(stale.status).toBe(412);
+            }
+        } finally {
+            await server.close();
+        }
+    }));
+
+    it('claims a generic permission link through its guarded HTTP operations', withIntegrationDatabaseFixture(async function claimLink() {
+        const owner = await persistIntegrationProfile();
+        const receiver = await persistIntegrationProfile();
+        const activity = await resource(owner, 'activity');
+        const server = await deliveryServer([owner, receiver]);
+        const offers = server.origin + '/api/v1/access/activity/' + activity.resourceId + '/links';
+        const claim = server.origin + '/api/v1/permission-links/claim';
+
+        /** Supply the real fixture's original Session and command evidence without putting a bearer in the URL. */
+        async function headers(profile: Profile) {
+            const session = await server.seedSession(profile);
+            return {cookie: session.cookie, 'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken,
+                'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'};
+        }
+
+        try {
+            const issuerHeaders = await headers(owner);
+            const receiverHeaders = await headers(receiver);
+            const created = await fetch(offers, {method: 'POST', headers: issuerHeaders,
+                body: JSON.stringify({pairs: [{capability: 'resource.read', responsibility: 'use'}]})});
+            expect(created.status).toBe(200);
+            const offer = await created.json();
+            expect(offer).not.toHaveProperty('token');
+
+            const copyHeaders = new Headers(issuerHeaders);
+            copyHeaders.delete('Content-Type');
+            const copy = await fetch(offers + '/' + offer.id + '/copy', {method: 'POST', headers: copyHeaders});
+            expect(copy.status).toBe(200);
+            expect(copy.headers.get('cache-control')).toBe('private, no-store');
+            const {token} = await copy.json();
+
+            const preview = await fetch(claim, {method: 'POST', headers: receiverHeaders, body: JSON.stringify({token})});
+            expect(preview.status).toBe(200);
+            const review = await preview.json();
+            expect(review.receivingProfile.id).toBe(receiver.id);
+            expect(review.selectedSettings).toContainEqual({capability: 'resource.read', responsibility: 'use', value: 'inherit'});
+            const confirmed = await fetch(claim, {method: 'PATCH', headers: receiverHeaders,
+                body: JSON.stringify({token, reviewToken: review.reviewToken})});
+            expect(confirmed.status).toBe(200);
+            expect(await confirmed.json()).toMatchObject({applied: [{capability: 'resource.read', responsibility: 'use'}]});
+            const page = await fetch(offers, {headers: issuerHeaders});
+            expect(page.status).toBe(200);
+            expect((await page.json()).links).toContainEqual(expect.objectContaining({id: offer.id, remainingUses: 0}));
+        } finally {
+            await server.close();
+        }
+    }));
+
+    /** Exercise actual Event page admission, guest handoff and independent data delivery. */
+    it('offers private Event entry with or without an unknown deadline token and honors public Read', withIntegrationDatabaseFixture(async function everyoneEvent() {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
         const event = await resource(owner, 'event');
@@ -440,10 +697,43 @@ describe('staged normalized actual binary delivery', () => {
             const selected = await server.seedSession(viewer);
             const account: HeadersInit = {cookie: unselected.cookie, 'X-Surveyor-Context': unselected.context};
             const identified: HeadersInit = {cookie: selected.cookie, 'X-Surveyor-Context': selected.context};
+
+            // A structurally valid but unknown token belongs only to the return URL. It cannot affect admission.
+            const invalidToken = 'unknown+token?x=case';
+            const guestPath = `/event/${event.resourceId}/guest`;
+            for (const regToken of [undefined, invalidToken]) {
+                const query = new URLSearchParams({view: 'detail', ...(regToken ? {regToken} : {})});
+                const expectedUrl = regToken ? `${guestPath}?${new URLSearchParams({regToken})}` : guestPath;
+                const typed = await fetch(`${detail}/entry?${query}`);
+                expect(typed.status).toBe(200);
+                expect(typed.headers.get('cache-control')).toBe('private, no-store');
+                expect(typed.headers.get('set-cookie')).toBeNull();
+                expect(await typed.json()).toEqual({entry: {kind: 'redirect', url: expectedUrl, notice: null}, guest: null});
+
+                // The document follows the same protected-entry decision and carries the configured locale.
+                const documentQuery = new URLSearchParams({locale: 'en', ...(regToken ? {regToken} : {})});
+                const document = await fetch(`${server.origin}/event/${event.resourceId}?${documentQuery}`, {redirect: 'manual'});
+                expect(document.status).toBe(302);
+                expect(document.headers.get('cache-control')).toBe('private, no-store');
+                expect(document.headers.get('referrer-policy')).toBe(regToken ? 'no-referrer' : null);
+                expect(document.headers.get('set-cookie')).toBeNull();
+                const location = new URL(document.headers.get('location')!, server.origin);
+                expect(location.pathname).toBe(guestPath);
+                expect(location.searchParams.get('regToken')).toBe(regToken ?? null);
+                expect(location.searchParams.get('locale')).toBe('en');
+            }
+            const privateAdmin = await fetch(`${detail}/entry?view=admin`);
+            expect(privateAdmin.status).toBe(200);
+            expect(await privateAdmin.json()).toEqual({
+                entry: {kind: 'redirect', url: guestPath, notice: null}, guest: null,
+            });
+            const accountEntry = await fetch(`${detail}/entry?${new URLSearchParams({view: 'detail', regToken: invalidToken})}`, {headers: account});
+            expect(accountEntry.status).toBe(200);
+            expect(await accountEntry.json()).toMatchObject({entry: {kind: 'denied', status: 403}, guest: null});
+            const missing = await fetch(`${server.origin}/events/${randomUUID()}/entry?view=detail`);
+            expect(missing.status).toBe(200);
+            expect(await missing.json()).toEqual({entry: {kind: 'denied', status: 404, messageKey: 'event.notFound'}, guest: null});
             for (const headers of [{}, account]) {
-                const entry = await fetch(`${detail}/entry?view=detail`, {headers});
-                expect(entry.status).toBe(200);
-                expect(await entry.json()).toMatchObject({entry: {kind: 'denied', status: 403}, guest: null});
                 const denied = await fetch(detail, {headers});
                 expect(await denied.clone().json()).toMatchObject({code: 'FORBIDDEN'});
                 await expectDenied(denied, 403, 'Private delivery fixture');
@@ -466,6 +756,9 @@ describe('staged normalized actual binary delivery', () => {
             const admin = await fetch(`${detail}?view=admin`);
             expect(await admin.clone().json()).toMatchObject({code: 'FORBIDDEN'});
             await expectDenied(admin, 403, 'Private delivery fixture');
+            const publicAdminEntry = await fetch(`${detail}/entry?view=admin`);
+            expect(publicAdminEntry.status).toBe(200);
+            expect(await publicAdminEntry.json()).toMatchObject({entry: {kind: 'denied', status: 403}, guest: null});
 
             // Never retry an identified Profile as Everyone merely because its exact Read is denied.
             await write(event, {kind: 'personal', profileId: viewer.id}, [{...reading, value: 'deny'}]);
@@ -541,6 +834,13 @@ describe('staged normalized actual binary delivery', () => {
                 arrivalDate: '2027-06-02', departureDate: '2027-06-03'});
             expect(roster).not.toHaveProperty('hiddenParticipantCount');
 
+            // The current coordinator may inspect only a selected, independently visible registration.
+            const contributions = `${endpoint}/registrations/${row!.id}/contributions`;
+            const inspected = await fetch(contributions, {headers});
+            expect(inspected.status).toBe(200);
+            expect(await inspected.json()).toMatchObject({scope: 'event-participant', coverage: 'limited'});
+            await expectDenied(await fetch(contributions, {headers: otherHeaders}), 403, participant.name);
+
             // Attendance coordination alone never opens organizer Finance. Adding Configure admits the same actor without a legacy grant.
             const financeUrl = `${endpoint}/finance/organizer`;
             const commandHeaders = {...headers, 'X-CSRF-Token': current.csrfToken, 'X-Surveyor-Api-Compatibility': apiCompatibility,
@@ -595,6 +895,12 @@ describe('staged normalized actual binary delivery', () => {
                 expect(JSON.stringify(data)).not.toContain(hidden.resourceId);
             }
             await expectDenied(await fetch(`${endpoint}/things-to-do?view=admin`, {headers: otherHeaders}), 403, hidden.resourceId);
+            await write(event, readerPolicy, [{capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'}]);
+            const organizerCards = await fetch(`${endpoint}/things-to-do?view=admin`, {headers: otherHeaders});
+            expect(organizerCards.status).toBe(200);
+            const cards: EventThingsToDoContract = await organizerCards.json();
+            expect(cards.items.map(card => card.id)).toEqual([visible.resourceId]);
+            expect(JSON.stringify(cards)).not.toContain(hidden.resourceId);
 
             // The same coordinator needs independent root archival. The prepared routes use the real stored Session and feature writers.
             const archiveHeaders = {...headers, 'X-CSRF-Token': current.csrfToken, 'X-Surveyor-Api-Compatibility': apiCompatibility};
@@ -612,6 +918,110 @@ describe('staged normalized actual binary delivery', () => {
             expect(await restored.json()).toEqual({changed: true});
             const updated = await fetch(endpoint, {headers});
             expect(await updated.json()).toMatchObject({archive: {direct: false, autoArchivePaused: true}});
+            await expectDenied(await fetch(endpoint, {method: 'DELETE', headers: archiveHeaders}), 403, 'Private delivery fixture');
+            expect(await AppDataSource.getRepository(Event).existsBy({id: event.resourceId})).toBe(true);
+        } finally {
+            await server.close();
+        }
+    }));
+
+    /** Qualify hosted controls and commands through the same Event, independent child and current owner evidence. */
+    it('uses shared held lifecycle authority for Event-hosted Activity, Packing and Drivers', withIntegrationDatabaseFixture(async function hostedLifecycle() {
+        const owner = await persistIntegrationProfile();
+        const childOwner = await persistIntegrationProfile();
+        const event = await resource(owner, 'event');
+        const otherEvent = await resource(childOwner, 'event');
+        const kinds = ['activity', 'packing', 'drivers'] as const;
+        const children = await Promise.all(kinds.map(type => resource(childOwner, type, event.resourceId)));
+        await write(event, {kind: 'personal', profileId: childOwner.id}, [reading,
+            {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'},
+            {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+            {capability: 'connections.read', responsibility: 'use', value: 'allow'},
+            {capability: 'connections.manage', responsibility: 'use', value: 'allow'}]);
+        for (const child of children) {
+            await write(child, {kind: 'personal', profileId: owner.id}, child.resourceType === 'packing'
+                ? [reading, {capability: 'resource.duplicate', responsibility: 'use', value: 'allow'}] : [reading]);
+        }
+
+        const server = await deliveryServer([owner, childOwner]);
+        try {
+            const [eventSession, childSession] = await Promise.all([server.seedSession(owner), server.seedSession(childOwner)]);
+
+            /** Use actual Session/CSRF and command compatibility supplied by this fixture's HTTP transport. */
+            function commandHeaders(actor: typeof eventSession) {
+                return {cookie: actor.cookie, 'X-Surveyor-Context': actor.context, 'X-CSRF-Token': actor.csrfToken,
+                    'X-Surveyor-Api-Compatibility': apiCompatibility};
+            }
+
+            const eventHeaders = commandHeaders(eventSession);
+            const childHeaders = commandHeaders(childSession);
+            const endpoint = `${server.origin}/events/${event.resourceId}`;
+            expect((await fetch(`${endpoint}/archive`, {method: 'POST', headers: eventHeaders})).status).toBe(200);
+            const inherited = await fetch(`${endpoint}/things-to-do?view=admin`, {headers: childHeaders});
+            expect(inherited.status).toBe(200);
+            const inheritedCards: EventThingsToDoContract = await inherited.json();
+            expect(inheritedCards.mayUnlink).toBe(true);
+            const childIds = children.map(child => child.resourceId).sort();
+            expect(inheritedCards.items.map(card => card.id).sort()).toEqual(childIds);
+
+            for (const card of inheritedCards.items) {
+                expect(card).toMatchObject({archived: true, inheritedArchived: true});
+                expect(card.capabilities).toEqual({archive: true, restore: false, duplicate: true, remove: true});
+            }
+
+            // The same child owner keeps ordinary archival and unlink while the participant view withholds Duplicate and Delete.
+            const participant = await fetch(`${endpoint}/things-to-do?view=detail`, {headers: childHeaders});
+            expect(participant.status).toBe(200);
+            const participantCards: EventThingsToDoContract = await participant.json();
+            expect(participantCards.mayUnlink).toBe(true);
+            expect(participantCards.items.map(card => card.id).sort()).toEqual(childIds);
+            for (const card of participantCards.items) {
+                expect(card).toMatchObject({archived: true, inheritedArchived: true});
+                expect(card.capabilities).toEqual({archive: true, restore: false, duplicate: false, remove: false});
+            }
+
+            // Organizing the Event supplies neither child authority. The explicit Packing grant can qualify only Duplicate.
+            const delegated = await fetch(`${endpoint}/things-to-do?view=admin`, {headers: eventHeaders});
+            expect(delegated.status).toBe(200);
+            const delegatedCards: EventThingsToDoContract = await delegated.json();
+            expect(delegatedCards.items.map(card => card.id).sort()).toEqual(childIds);
+            for (const card of delegatedCards.items) {
+                expect(card.capabilities).toEqual(card.type === 'packing'
+                    ? {archive: false, restore: false, duplicate: true, remove: false} : undefined);
+            }
+
+            // An owner can archive the child independently while the Event governs its inherited state.
+            const childPath = `${endpoint}/things-to-do/activity/${children[0]!.resourceId}`;
+            await expectDenied(await fetch(`${childPath}/archive`, {method: 'POST', headers: eventHeaders}), 403, 'Private delivery fixture');
+            expect((await fetch(`${childPath}/archive`, {method: 'POST', headers: childHeaders})).status).toBe(200);
+            const inheritedRestore = await fetch(`${childPath}/restore`, {method: 'POST', headers: childHeaders});
+            expect(inheritedRestore.status).toBe(409);
+            expect(await inheritedRestore.json()).toMatchObject({code: 'ARCHIVE_INHERITED'});
+            const automatic = await fetch(`${childPath}/automatic-archive`, {method: 'PUT',
+                headers: {...childHeaders, 'Content-Type': 'application/json'},
+                body: JSON.stringify({paused: true})});
+            expect(automatic.status).toBe(409);
+            expect(await automatic.json()).toMatchObject({code: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
+            expect((await fetch(`${endpoint}/restore`, {method: 'POST', headers: eventHeaders})).status).toBe(200);
+            const direct: EventThingsToDoContract = await (await fetch(`${endpoint}/things-to-do?view=admin`, {headers: childHeaders})).json();
+            const directCard = direct.items.find(card => card.id === children[0]!.resourceId);
+            expect(directCard).toMatchObject({archived: true});
+            expect(directCard?.inheritedArchived).toBeUndefined();
+            expect(directCard?.capabilities).toEqual({archive: false, restore: true, duplicate: true, remove: true});
+            expect((await fetch(`${childPath}/restore`, {method: 'POST', headers: childHeaders})).status).toBe(200);
+
+            // Foreign hosts and Event control cannot replace exact attachment and child ownership checks.
+            for (const [index, child] of children.entries()) {
+                const suffix = `/things-to-do/${kinds[index]}/${child.resourceId}?view=admin`;
+                await expectDenied(await fetch(`${server.origin}/events/${otherEvent.resourceId}${suffix}`,
+                    {method: 'DELETE', headers: childHeaders}), 404, 'Private delivery fixture');
+                await expectDenied(await fetch(`${endpoint}${suffix}`, {method: 'DELETE', headers: eventHeaders}), 403, 'Private delivery fixture');
+                const deleted = await fetch(`${endpoint}${suffix}`, {method: 'DELETE', headers: childHeaders});
+                expect(deleted.status).toBe(200);
+                expect(await deleted.json()).toEqual({changed: true});
+                expect(await getRootRepository(AppDataSource.manager, child.resourceType).existsBy({id: child.resourceId})).toBe(false);
+            }
+            expect(await AppDataSource.getRepository(Event).existsBy({id: event.resourceId})).toBe(true);
         } finally {
             await server.close();
         }
@@ -674,21 +1084,25 @@ describe('staged normalized actual binary delivery', () => {
             expect(await full.json()).toMatchObject({code: 'EVENT_FULL'});
             await write(event, {kind: 'personal', profileId: participant.id},
                 [{capability: 'event.overbooking.allow', responsibility: 'use', value: 'allow'}]);
-            const qualifiedView = await fetch(endpoint, {headers: ownHeaders});
-            expect(qualifiedView.status).toBe(200);
-            expect(await qualifiedView.json()).toMatchObject({isFull: true, registration: null,
-                participationActions: {saveOwnRegistration: true}});
-            const {report, acknowledgement: saveAcknowledgement} = await readReview(save, ownHeaders);
-            expect(report.warnings).toContain('event-overbooking');
-            expect(report.eventCapacity).toEqual({limit: 1, currentDemand: 1, proposedDemand: 2});
-            expect(await repository.count()).toBe(1);
+            const stillFull = await fetch(endpoint, {headers: ownHeaders});
+            expect(stillFull.status).toBe(200);
+            expect(await stillFull.json()).toMatchObject({isFull: true, registration: null,
+                participationActions: {saveOwnRegistration: false}});
+
+            // Open one legitimate place to exercise the same reviewed save, then keep the Event full for existing attendees.
+            await AppDataSource.getRepository(Event).update(event.resourceId, {maxParticipants: 2});
+            const {acknowledgement: saveAcknowledgement} = await readReview(save, ownHeaders);
+            expect(await repository.countBy({event: {id: event.resourceId}})).toBe(1);
             const forged = await fetch(reviewUrl, {method: 'PATCH', headers: ownHeaders,
                 body: JSON.stringify({command: {kind: 'cancel'}, acknowledgement: saveAcknowledgement})});
             expect(forged.status).toBe(412);
             const saved = await fetch(reviewUrl, {method: 'PATCH', headers: ownHeaders,
                 body: JSON.stringify({command: save, acknowledgement: saveAcknowledgement})});
             expect(saved.status).toBe(200);
-            expect(await repository.count()).toBe(2);
+            expect(await repository.countBy({event: {id: event.resourceId}})).toBe(2);
+            const existing = await fetch(endpoint, {headers: ownHeaders});
+            expect(await existing.json()).toMatchObject({isFull: true, registration: {arrivalDate: dates.arrivalDate},
+                participationActions: {saveOwnRegistration: true}});
 
             const cancel = {kind: 'cancel'} as const;
             await AppDataSource.getRepository(Event).update(event.resourceId, {bindingDeadline: '2000-01-01T12:00:00Z'});
@@ -703,14 +1117,14 @@ describe('staged normalized actual binary delivery', () => {
             const cancelledAfterCutoff = await fetch(reviewUrl, {method: 'POST', headers: ownHeaders, body: JSON.stringify(cancel)});
             expect(cancelledAfterCutoff.status).toBe(403);
             expect(await cancelledAfterCutoff.json()).toMatchObject({code: 'EVENT_CANCELLATION_CLOSED'});
-            expect(await repository.count()).toBe(2);
+            expect(await repository.countBy({event: {id: event.resourceId}})).toBe(2);
 
             await AppDataSource.getRepository(Event).update(event.resourceId, {bindingDeadline: null});
             const reopened = await fetch(endpoint, {headers: ownHeaders});
             expect(reopened.status).toBe(200);
             expect(await reopened.json()).not.toHaveProperty('ownCancellationClosed');
             const {acknowledgement: cancelAcknowledgement} = await readReview(cancel, ownHeaders);
-            expect(await repository.count()).toBe(2);
+            expect(await repository.countBy({event: {id: event.resourceId}})).toBe(2);
             expect((await fetch(reviewUrl, {method: 'PATCH', headers: ownHeaders,
                 body: JSON.stringify({command: cancel, acknowledgement: cancelAcknowledgement})})).status).toBe(200);
             expect(await repository.findOneByOrFail({id: other.id})).toMatchObject(dates);
@@ -732,7 +1146,7 @@ describe('staged normalized actual binary delivery', () => {
     }));
 
     /** Exercise the canonical deadline-link paths against actual normalized coordination and stored Session identities. */
-    it('binds prepared Event deadline link management without recipient history or inactive bearers', withIntegrationDatabaseFixture(async function eventDeadlineLinks() {
+    it('binds prepared Event deadline link management without recipient history', withIntegrationDatabaseFixture(async function eventDeadlineLinks() {
         const owner = await persistIntegrationProfile();
         const reader = await persistIntegrationProfile();
         const guest = await createGuest('Prepared link coordinator');
@@ -761,17 +1175,24 @@ describe('staged normalized actual binary delivery', () => {
             expect(await initial.json()).toEqual({projection: 'management', items: []});
 
             const input = {maxUses: 2};
+            const deniedIssue = await fetch(links, {method: 'POST', body: JSON.stringify(input),
+                headers: {...headers(outsider), 'Content-Type': 'application/json'}});
+            expect(deniedIssue.status).toBe(403);
             const limited = await fetch(links, {method: 'POST', body: JSON.stringify(input),
                 headers: {...headers(coordinator), 'Content-Type': 'application/json'}});
-            expect(limited.status).toBe(403);
+            expect(limited.status).toBe(401);
+            expect(await limited.json()).toMatchObject({code: 'EVENT_LINK_ACCOUNT_REQUIRED'});
             const issued = await fetch(links, {method: 'POST', body: JSON.stringify(input),
                 headers: {...headers(issuer), 'Content-Type': 'application/json'}});
             expect(issued.status).toBe(200);
             const created: EventCreatedRegistrationLinkContract = await issued.json();
             const active = await fetch(links, {headers: headers(coordinator)});
             expect(active.status).toBe(200);
-            expect(await active.json()).toEqual({projection: 'management',
-                items: [{...created, expiresAt: null, remainingUses: 2, status: 'active'}]});
+            const activeProjection: PreparedEventRegistrationLinksContract = await active.json();
+            expect(activeProjection).toEqual({projection: 'management',
+                items: [{...created, createdAt: expect.any(String), expiresAt: null, remainingUses: 2, status: 'active'}]});
+            if (activeProjection.projection !== 'management') throw new Error('Expected the management projection');
+            const [activeLink] = activeProjection.items;
 
             const foreign = await fetch(`${otherLinks}/${created.id}`, {method: 'DELETE', headers: headers(issuer)});
             expect(foreign.status).toBe(404);
@@ -786,8 +1207,7 @@ describe('staged normalized actual binary delivery', () => {
             expect(inactive.headers.get('cache-control')).toBe('private, no-store');
             const projection: PreparedEventRegistrationLinksContract = await inactive.json();
             expect(projection).toEqual({projection: 'management',
-                items: [{id: created.id, token: null, expiresAt: null, remainingUses: 2, status: 'revoked'}]});
-            expect(JSON.stringify(projection)).not.toContain(created.token);
+                items: [{...created, createdAt: activeLink.createdAt, expiresAt: null, remainingUses: 2, status: 'revoked'}]});
 
             // Issuance needs a current full account for attribution. The permission recipient can still be Everyone-only.
             await write(event, {kind: 'audience', audience: 'everyone'},
@@ -795,12 +1215,27 @@ describe('staged normalized actual binary delivery', () => {
             const unselected = await server.seedSession(owner, true);
             const openHeaders = {'X-Surveyor-Api-Compatibility': apiCompatibility, Origin: new URL(settings.value.rootUrl).origin,
                 'Content-Type': 'application/json'};
-            expect((await fetch(links, {method: 'POST', headers: openHeaders, body: JSON.stringify(input)})).status).toBe(403);
+            const anonymousIssue = await fetch(links, {method: 'POST', headers: openHeaders, body: JSON.stringify(input)});
+            expect(anonymousIssue.status).toBe(401);
+            expect(await anonymousIssue.json()).toMatchObject({code: 'EVENT_LINK_ACCOUNT_REQUIRED'});
+            expect(anonymousIssue.headers.get('set-cookie')).toBeNull();
             const withoutProfile = await fetch(links, {method: 'POST', body: JSON.stringify(input),
                 headers: {...headers(unselected), 'Content-Type': 'application/json'}});
             expect(withoutProfile.status).toBe(200);
             const newLink: EventCreatedRegistrationLinkContract = await withoutProfile.json();
             expect(newLink.id).not.toBe(created.id);
+
+            const expiresAt = '2000-01-01T00:00:00.000Z';
+            const shortLived = await fetch(links, {method: 'POST', body: JSON.stringify({maxUses: 1, expiresAt}),
+                headers: {...headers(issuer), 'Content-Type': 'application/json'}});
+            expect(shortLived.status).toBe(200);
+            const expired: EventCreatedRegistrationLinkContract = await shortLived.json();
+            const final = await fetch(links, {headers: headers(coordinator)});
+            expect(final.status).toBe(200);
+            const finalProjection: PreparedEventRegistrationLinksContract = await final.json();
+            expect(finalProjection.items).toHaveLength(3);
+            expect(finalProjection.items).toContainEqual({...expired, createdAt: expect.any(String),
+                expiresAt, remainingUses: 1, status: 'expired'});
         } finally {
             await server.close();
         }
@@ -910,11 +1345,23 @@ describe('staged normalized actual binary delivery', () => {
             const current = await server.seedSession(editor);
             const headers = {cookie: current.cookie, 'X-Surveyor-Context': current.context, 'X-CSRF-Token': current.csrfToken,
                 'X-Surveyor-Api-Compatibility': apiCompatibility};
-            const url = `${server.origin}/events/${event.resourceId}/header`;
+            const endpoint = `${server.origin}/events/${event.resourceId}`;
+            const url = `${endpoint}/header`;
+            const detail = await fetch(endpoint, {headers});
+            expect(detail.status).toBe(200);
+            const view = await detail.json();
+            expect(view.preparedSettings).toBe(true);
+            expect(view).not.toHaveProperty('preparedMetadata');
+            const settings = await fetch(`${endpoint}/settings`, {headers});
+            expect(settings.status).toBe(200);
+            const editorSettings = await settings.json();
+            expect(editorSettings).toMatchObject({editableFields: [], access: null,
+                capabilities: {editHeader: true, manageArchive: false, managePermissions: false}});
             const empty = await fetch(`${url}/edit-baseline`, {headers});
             expect(empty.status).toBe(200);
             const baselineBody = await empty.json();
             expect(baselineBody).toEqual({editToken: empty.headers.get('etag')});
+            expect(editorSettings.settingsToken).toBe(baselineBody.editToken);
             const bytes = Buffer.from('Event prepared header upload fixture');
             const image = new FormData();
             image.append('image', new Blob([bytes], {type: 'image/png'}), 'fixture.png');
@@ -1031,7 +1478,8 @@ describe('staged normalized actual binary delivery', () => {
     /**
      * Persist a real invoice proof attributed to one registration and a different recorder, then deny its recipient Event Read.
      * Only that retained-own recipient can receive the exact bytes; recorder, resource owner and anonymous
-     * requests retain their distinct refusals. Replace the saved path with an escape and require private
+     * requests retain their qualified refusals. Compare foreign and missing Event proofs in both Event transports.
+     * Replace the saved path with an escape and require private
      * confinement failure only after valid own-source admission, without leaking bytes or filesystem evidence.
      */
     it('delivers actual retained-own proof bytes after Event Read loss while rejecting recorder/registrant/owner shortcuts and escaped paths', withIntegrationDatabaseFixture(async () => {
@@ -1053,7 +1501,8 @@ describe('staged normalized actual binary delivery', () => {
         const server = await deliveryServer([owner, participant, recorder]);
         try {
             const ownCookie = await server.cookie(participant);
-            const recorderCookie = await server.cookie(recorder);
+            const recorderSession = await server.seedSession(recorder);
+            const recorderCookie = recorderSession.cookie;
             const ownerCookie = await server.cookie(owner);
             // Navigate with only the references actually delivered for the retained invoice.
             const response = await fetch(`${server.origin}/contributions`, {headers: {Cookie: ownCookie}});
@@ -1070,6 +1519,21 @@ describe('staged normalized actual binary delivery', () => {
             const own = await fetch(url, {headers: {Cookie: ownCookie}});
             expect(own.headers.get('content-type')).toContain('application/octet-stream');
             await expectBytes(own, bytes);
+
+            // Event proof navigation returns one private response for a missing invoice and a foreign proof.
+            const eventProofs = `${server.origin}/event/${event.resourceId}/invoice-pools/${pool.id}/invoices`;
+            const eventProofUrl = `${eventProofs}/${invoice.id}/proof`;
+            await expectBytes(await fetch(eventProofUrl, {headers: {Cookie: ownCookie}}), bytes);
+            await expectBytes(await fetch(eventProofUrl, {headers: {Cookie: ownerCookie}}), bytes);
+            await expectDenied(await fetch(eventProofUrl, {headers: {Cookie: recorderCookie}}), 404, bytes.toString());
+            await expectDenied(await fetch(`${eventProofs}/2147483647/proof`, {headers: {Cookie: recorderCookie}}), 404, bytes.toString());
+
+            // The API uses the same proof reader with its original Session header. Exercise an ordinary Read grant without Configure.
+            await write(event, {kind: 'personal', profileId: recorder.id}, [reading]);
+            const apiProofs = `${server.origin}/events/${event.resourceId}/finance/pools/${pool.id}/invoices`;
+            const headers = {cookie: recorderCookie, 'X-Surveyor-Context': recorderSession.context};
+            await expectDenied(await fetch(`${apiProofs}/${invoice.id}/proof`, {headers}), 404, bytes.toString());
+            await expectDenied(await fetch(`${apiProofs}/2147483647/proof`, {headers}), 404, bytes.toString());
 
             // A nonowner gets the same private result for the real reference and for a mismatched pool.
             const missing = `${server.origin}/contributions/pools/${randomUUID()}/invoices/${retained.content.invoice.id}/proof`;

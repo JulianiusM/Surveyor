@@ -26,7 +26,7 @@ import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/c
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {frontendContextKey} from '../../src/frontend/app/context';
-import {ApiFailure} from '../../src/frontend/app/transport/errors';
+import {identityAdministrationKeys} from '../../src/frontend/app/queries/queryKeys';
 import {useDraftProtection} from '../../src/frontend/composables/commands/command';
 import ProfileWorkflowPage from '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
 import {IdentityAdministrationApi} from '../../src/frontend/features/identity/administrationApi';
@@ -37,6 +37,8 @@ beforeAll(() => prepareFrontendInputContracts([
     'getIdentityProfile',
     'getProfileWorkflowEntry',
     'requestProfileMigrationToken',
+    'previewIdentityProfileMigration',
+    'executeIdentityProfileMigration',
 ]));
 
 const profileId = '11111111-1111-4111-8111-111111111111';
@@ -48,7 +50,9 @@ const session: SessionViewContract & TestSessionProof = {
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
-const preview: ProfileMigrationPreviewContract = {kind: 'preview', token,
+const report: NormalizedPermissionChangeReviewContract = {status: 'limited', disclosure: 'limited', accessChanges: [],
+    contributions: [], warnings: ['disclosure-limited'], prospectiveGroupIds: [], reviewToken: '"edit-private-comparison"'};
+const preview: ProfileMigrationPreviewContract = {kind: 'preview', token, consequences: report,
     profile: {id: profileId, name: 'Transferred <profile>', owner: {kind: 'account', name: 'Original owner',
             username: 'original-owner', email: 'owner@example.test'}}};
 const cleanups: (TestVoidCallback)[] = [];
@@ -113,9 +117,9 @@ function json(value: unknown, status = 200, responseContext = session.context): 
 
 /** Supply a controlled validated rejection or unknown server outcome without replacing command classification. */
 function rejection(status: TestFrontendProfileWorkflowsStatus): Response {
+    const code = status === 412 ? 'PRECONDITION_FAILED' : status === 400 ? 'VALIDATION_FAILED' : 'WORKFLOW_OUTCOME_UNKNOWN';
     return new Response(JSON.stringify({type: 'about:blank', title: 'Workflow rejected', status,
-        code: status === 400 ? 'VALIDATION_FAILED' : 'WORKFLOW_OUTCOME_UNKNOWN',
-        messageKey: status === 400 ? 'api:errors.VALIDATION_FAILED' : 'api:errors.WORKFLOW_OUTCOME_UNKNOWN',
+        code, messageKey: `api:errors.${code}`,
         params: {}, detail: 'A workflow result.', requestId: 'workflow-response'}),
         {status, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
 }
@@ -282,69 +286,64 @@ async function expectAuthorityRefresh(host: HTMLElement, request: ReturnType<typ
 
 describe('SPA profile workflows', () => {
     it('requires a fresh qualified transfer review after a definite conflict and never replays uncertain confirmation', async function reconcilesTransferReview() {
-        const path = '/users/profile/migrate/show';
-        const report: NormalizedPermissionChangeReviewContract = {status: 'limited', disclosure: 'limited', accessChanges: [],
-            contributions: [], warnings: ['disclosure-limited'], prospectiveGroupIds: [], reviewToken: 'private-comparison-fixture'};
-        const review = vi.fn().mockResolvedValue(report);
-        const confirm = vi.fn().mockRejectedValueOnce(new ApiFailure(412, null, null, 'Compare again', true))
-            .mockRejectedValueOnce(new ApiFailure(500, null));
-        const request = vi.fn(async function deliverCurrentAuthority(received: Request) {
+        const reviewed: unknown[] = [];
+        const confirmed: unknown[] = [];
+        const currentReport = {...report, reviewToken: '"edit-new-comparison"'};
+        const {host, context, request} = await mounted({kind: 'entry'}, '/users/profile/migrate/show', async function deliverTransfer(input) {
+            const received = input as Request;
             const pathname = new URL(received.url).pathname;
             if (pathname === '/api/v1/session') return json(session);
-            expect(pathname).toBe('/api/v1/profiles/workflow-entry');
-            return json({entry: {kind: 'render'}}, 200, received.headers.get('X-Surveyor-Context') ?? session.context);
+            expect(received.method).toBe('POST');
+            expect(received.headers.get('X-Surveyor-Context')).toBe(session.context);
+            expect(received.headers.get('X-CSRF-Token')).toBe(session.csrfToken);
+            if (pathname === '/api/v1/profiles/migration/preview') {
+                reviewed.push(await received.json());
+                return previewResponse({...preview, consequences: reviewed.length === 1 ? report : currentReport});
+            }
+            expect(pathname).toBe('/api/v1/profiles/migration/execute');
+            confirmed.push(await received.json());
+            return rejection(confirmed.length === 1 ? 412 : 500);
         });
-        vi.stubGlobal('fetch', request);
-        window.history.replaceState({}, '', path);
-        const application = createFrontendApp({session, initialUrl: path, profileWorkflow: {kind: 'entry'}}, true);
-        await application.router.isReady();
-        application.context.hydrated.value = true;
-        const wrapper = mount(ProfileWorkflowPage, {attachTo: document.body, props: {transferReview: {review, confirm,
-            presentation: {capabilityLabel: pair => pair.capability, openUrl: () => '/'},
-            effectiveLabels: {allow: 'Allowed', unavailable: 'Unavailable'},
-            responsibilityLabels: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'},
-        }}, global: {plugins: [application.router, [VueQueryPlugin, {queryClient: application.context.queryClient}],
-                [I18NextVue, {i18next: application.context.i18next}]], provide: {[frontendContextKey as symbol]: application.context}}});
-        cleanups.push(function disposeTransfer() { wrapper.unmount(); application.context.start()(); });
-        const host = document.body;
-        await flushPromises();
 
-        // The prepared visit uses only the receiver-qualified report. The input and comparison remain local.
+        // The exact token admits the Profile and prior-owner preview. Only the separately qualified report enters the review.
         await enterPreview(host);
-        expect(review).toHaveBeenCalledOnce();
-        expect(host.querySelector('[data-permission-consequence-review]')?.textContent)
-            .toContain(application.context.messages.value.t('permissions.changeReview.pointInTime'));
-        expect(host.textContent).not.toContain('Original owner');
+        expect(reviewed).toEqual([{token}]);
+        expect(confirmed).toHaveLength(0);
+        const review = host.querySelector('[data-permission-consequence-review]')!;
+        expect(review.textContent).toContain(context.messages.value.t('permissions.changeReview.pointInTime'));
+        expect(review.textContent).not.toContain('Original owner');
+        expect(host.textContent).toContain('Original owner');
+        expect(host.textContent).toContain('owner@example.test');
         expect(host.textContent).not.toContain(report.reviewToken);
         expect(JSON.stringify(window.history.state)).not.toContain(report.reviewToken);
         expect(window.location.href).not.toContain(token);
-        expectPrivateCache(application.context);
+        expectPrivateCache(context);
 
         submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
         await flushPromises();
-        expect(confirm).toHaveBeenCalledExactlyOnceWith(token, {reviewToken: report.reviewToken, prospectiveGroupIds: []}, expect.anything());
+        expect(confirmed).toEqual([{token, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
         expect(host.querySelector('[data-permission-consequence-review]')).toBeNull();
         expect(host.querySelector<HTMLInputElement>('#token')?.value).toBe(token);
-        expect(review).toHaveBeenCalledOnce();
+        expect(reviewed).toHaveLength(1);
 
         // A deliberate read reopens confirmation. After uncertain delivery, authority recovery stays a read.
         submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
         await flushPromises();
-        expect(review).toHaveBeenCalledTimes(2);
-        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(reviewed).toEqual([{token}, {token}]);
+        expect(confirmed).toHaveLength(1);
         submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
         await flushPromises();
-        expect(confirm).toHaveBeenCalledTimes(2);
+        expect(confirmed[1]).toEqual({token, acknowledgement: {reviewToken: currentReport.reviewToken, prospectiveGroupIds: []}});
+        expect(confirmed).toHaveLength(2);
         await expectAuthorityRefresh(host, request);
         expect(host.querySelector<HTMLInputElement>('#token')?.value).toBe(token);
         submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
         await flushPromises();
-        expect(review).toHaveBeenCalledTimes(2);
-        expect(confirm).toHaveBeenCalledTimes(2);
+        expect(reviewed).toHaveLength(2);
+        expect(confirmed).toHaveLength(2);
     });
 
     it('recovers a failed workflow authority read through the visible common retry without releasing its draft', async function recoversWorkflowRead() {
-        vi.useFakeTimers();
         let unavailable = true;
         let finishRecovery!: TestVoidCallback;
         const recovered = new Promise<void>(resolve => { finishRecovery = resolve; });
@@ -360,16 +359,27 @@ describe('SPA profile workflows', () => {
                 await recovered;
                 return json({entry: {kind: 'render'}});
             });
+        vi.useFakeTimers();
+        request.mockClear();
         const field = host.querySelector<HTMLInputElement>('main input[name="name"]')!;
         field.value = 'Unsubmitted confirmation input';
         field.dispatchEvent(new Event('input', {bubbles: true}));
         const refresh = host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!;
+        expect(refresh.disabled).toBe(false);
         refresh.click();
         await flushPromises();
+        await vi.waitFor(() => expect(request.mock.calls.slice(0, 2).map(([input]) => new URL((input as Request).url).pathname))
+            .toEqual(['/api/v1/session', '/api/v1/profiles/workflow-entry']));
 
-        // Advance the production two-retry schedule without changing its policy
-        // or this test's budget, then use the actual shared notification action.
-        await vi.advanceTimersByTimeAsync(4000);
+        // Each production retry delay starts only after its preceding failure is registered.
+        // Keep the actual Query and transport policies by advancing each scheduled retry separately.
+        const workflowKey = identityAdministrationKeys.workflow(session.context, 'deactivate');
+        const query = context.queryClient.getQueryCache().find({queryKey: workflowKey, exact: false});
+        await vi.waitFor(() => expect(query?.state.fetchFailureCount).toBe(1));
+        await vi.advanceTimersByTimeAsync(1000);
+        await vi.waitFor(() => expect(query?.state.fetchFailureCount).toBe(2));
+        await vi.advanceTimersByTimeAsync(2000);
+        await vi.waitFor(() => expect(query?.state).toMatchObject({status: 'error', fetchStatus: 'idle', fetchFailureCount: 3}));
         await flushPromises();
         const failure = host.querySelector<HTMLElement>('main .status-notice.alert-danger')!;
         expect(text(failure)).toContain(context.messages.value.t('state.loadFailed'));
@@ -671,7 +681,9 @@ describe('SPA profile workflows', () => {
             if (new URL(received.url).pathname === '/api/v1/session') return json(session);
             if (new URL(received.url).pathname === '/api/v1/profiles/migration/execute') {
                 expect(received.method).toBe('POST');
-                executedToken = (await received.json()).token;
+                const body = await received.json();
+                executedToken = body.token;
+                expect(body.acknowledgement).toEqual({reviewToken: report.reviewToken, prospectiveGroupIds: []});
                 expect(received.headers.get('X-Surveyor-Context')).toBe(session.context);
                 expect(received.headers.get('X-CSRF-Token')).toBe(session.csrfToken);
                 return rejection(400);

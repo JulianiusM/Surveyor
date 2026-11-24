@@ -13,7 +13,7 @@
 
 
 
-import type {ActivityCreateInputContract, ActivityDuplicateContract} from '../../../types/shared/ApiSchemas';
+import type {NormalizedActivityCreateInputContract, NormalizedActivityDuplicateContract} from '../../../types/shared/ApiSchemas';
 import {computed, ref, watch} from 'vue';
 
 import type {ActivitySlotDraft} from '../../../types/browser/FrontendActivityTypes';
@@ -73,7 +73,7 @@ function synchronizeDates(): void {
  * grants or history; the shared form owns root metadata/defaults/image and controls when this
  * one-time initialization may replace a draft.
  */
-function initialize(copy?: ActivityDuplicateContract): void {
+function initialize(copy?: NormalizedActivityDuplicateContract): void {
     if (copy?.formContext.maxDurationDays) maxDurationDays.value = copy.formContext.maxDurationDays;
     startDate.value = copy?.startDate ?? '';
     endDate.value = copy?.endDate ?? '';
@@ -125,7 +125,7 @@ function removeSlot(id: string): void {
     slots.value = slots.value.filter(slot => slot.id !== id);
 }
 
-const source: FrontendListCreationSource<ActivityDuplicateContract> = {
+const source: FrontendListCreationSource<NormalizedActivityDuplicateContract> = {
     creationKey: activityKeys.creation, duplicateKey: activityKeys.duplicate, eventPicker: api.eventPicker,
     initialContext: context.bootstrap.activityCreateContext, initialSelectedEvent: context.bootstrap.activitySelectedEvent,
     initialDuplicate: context.bootstrap.activityDuplicate,
@@ -175,7 +175,7 @@ const source: FrontendListCreationSource<ActivityDuplicateContract> = {
         // the current date interval. Normalization happens at this one boundary.
         const positions = new Map<string, number>();
         const admittedSlots = slots.value.filter(slot => slot.day >= startDate.value && slot.day <= endDate.value);
-        const input: ActivityCreateInputContract = {...values, description: values.description ?? '',
+        const input: NormalizedActivityCreateInputContract = {...values, description: values.description ?? '',
             startDate: startDate.value, endDate: endDate.value, slots: admittedSlots.map(slot => {
                 const position = positions.get(slot.day) ?? 0;
                 positions.set(slot.day, position + 1);

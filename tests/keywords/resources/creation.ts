@@ -4,7 +4,7 @@
  * The loading assertion waits for actual document success and frontend hydration. This owner loads no ORM fixture connection and supplies no retired document POST or synthetic successful bootstrap.
  */
 
-import type {EntityCreationContextContract} from '../../../src/types/shared/ApiSchemas';
+import type {NormalizedPermissionCreationContextContract} from '../../../src/types/shared/ApiSchemas';
 import type {TestIdentifierRow} from '../../../src/types/tests/TestTypes';
 import type {CreatedResource, E2ECreateCase, E2ECreateForm} from '../../../src/types/tests/TestDomainTypes';
 import {expect, type APIRequestContext, type Page} from '@playwright/test';
@@ -40,28 +40,11 @@ export async function createResourceViaForm(request: APIRequestContext, testCase
             headers: await commandHeadersForE2E(request),
         });
         expect(contextResponse.status(), await contextResponse.text()).toBe(200);
-        const context = await contextResponse.json() as EntityCreationContextContract;
+        const context = await contextResponse.json() as NormalizedPermissionCreationContextContract;
+        expect(context.resourceType).toBe(family);
 
-        // Omitted audiences retain the admitted context defaults; only explicit historical checkbox fields replace a mask.
-        const defaults = {...context.defaults};
-        for (const audience of Object.keys(defaults) as Array<keyof typeof defaults>) {
-            const keys = Object.keys(form).filter(key => key.startsWith(`defaultPerms[${audience}][`));
-            if (keys.length) defaults[audience] = keys.reduce(
-
-                /**
-                 * Resolve this explicit historical checkbox key through the actual admitted permission catalogue.
-                 * Combine its known bit with the accumulated audience mask, rejecting unknown fixture vocabulary before creation.
-                 * Context defaults remain intact for audiences with no submitted override; this callback supplies no permission evaluator.
-                 */
-                (mask, key) => {
-
-                    // Actual context entries own bit allocation; a miss must never silently become an empty grant.
-                    const permission = context.permissions.find(candidate => candidate.key === form[key]);
-                    if (!permission) throw new Error(`Unknown fixture permission: ${String(form[key])}`);
-                    return mask | permission.bit;
-                }, 0);
-        }
-        fields.defaultPermissions = defaults;
+        // The actual creation owner fills omitted cells from its starter, including in sparse fixture overrides.
+        fields.permissions = testCase.permissions ?? {policies: context.policies, groups: []};
         if (family !== 'event') fields.eventId = form.eventId || form.event_id || url.searchParams.get('eventId') || null;
         if (family === 'packing') fields.items = JSON.parse(String(form.items));
         if (family === 'activity') {

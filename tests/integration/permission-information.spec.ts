@@ -803,14 +803,14 @@ describe('permission-scoped source information', () => {
 
         // Allow anonymous entry independently from the later contact grant and its contextual participant identity.
         const withoutProfile = {context: null, auth: {user: viewer.user!}};
-        expect((await readPermissionPageEntry(event, ordinaryPermissionSession(withoutProfile))).entry).toMatchObject({kind: 'denied', status: 403});
+        expect((await readPermissionPageEntry(event, withoutProfile)).entry).toMatchObject({kind: 'denied', status: 403});
         await write(event, {kind: 'audience', audience: 'everyone'}, [reading]);
         const anonymousPage = await readPermissionEventContent(event.resourceId, {});
         expect(anonymousPage).toMatchObject({isFull: true, registration: null});
         expect(Object.hasOwn(anonymousPage, 'registrationCount')).toBe(false);
-        for (const actor of [{context: null}, withoutProfile]) {
+        for (const actor of [{}, withoutProfile]) {
             const reader = ordinaryPermissionSession(actor);
-            expect(await readPermissionPageEntry(event, reader)).toEqual({entry: {kind: 'render'}, guest: null});
+            expect(await readPermissionPageEntry(event, actor)).toEqual({entry: {kind: 'render'}, guest: null});
             const prepared = await readPermissionEventView(event.resourceId, reader);
             expect(contractValidator('EventView')(prepared)).toBe(true);
             expect(prepared).toMatchObject({id: event.resourceId, registration: null, hasInvoicePools: false,
@@ -1148,8 +1148,12 @@ describe('permission-scoped source information', () => {
         expect(privateContacts.invoices[0]!.amount).toBe('12.34');
         expect(JSON.stringify(privateContacts)).not.toContain(viewer.user!.email);
 
-        // The real finance assembly uses the same audience, accounting and roster
-        // owners as the live controller, without requiring ordinary Event entry.
+        // Ordinary participant Finance has its own Event entry prerequisites, independently of saved invoice access.
+        await expect(readPermissionEventFinance(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
+        await write(event, target, [reading]);
+        await write(event, {kind: 'personal', profileId: outsider.id}, [reading]);
+
+        // Admitted Finance reuses the accounting and roster owners while withholding private contacts.
         const finance = await readPermissionEventFinance(event.resourceId, session(viewer));
         expect(contractValidator('FinanceView')(finance)).toBe(true);
         expect(finance.invoices).toHaveLength(1);

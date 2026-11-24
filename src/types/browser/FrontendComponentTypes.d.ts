@@ -9,7 +9,7 @@
 import type {
     EntityCardContract,
     EventCreateEntryContract,
-    EventCreateInputContract,
+    NormalizedEventDuplicateContract,
     GuestEntryContract,
     GuestRegistrationInputContract,
     IdentityResultContract,
@@ -31,8 +31,12 @@ export type ActionButtonProps = {
     state?: FrontendActionState;
     pending?: boolean;
     disabled?: boolean;
+
     /** Localized reason for a granted action whose actual actor prerequisite is missing. */
     unavailableReason?: string;
+
+    /** Optional ordinary tooltip, superseded by a current prerequisite explanation. */
+    title?: string;
     showSpinner?: boolean;
     unstyled?: boolean;
     variant?: string;
@@ -555,7 +559,7 @@ export interface FrontendCreationAdmissionNoticesProps {
  * Extend the generated Event creation entry with optional selected copy values and source identity for initial form composition.
  * The local editor initializes once from admitted data; background reads cannot overwrite its entered fields or confirm creation.
  */
-export type EventCreation = EventCreateEntryContract & {values?: EventCreateInputContract; sourceId?: string | null};
+export type EventCreation = EventCreateEntryContract & {values?: NormalizedEventDuplicateContract['values']; sourceId?: string | null};
 
 /**
  * Adapt a generated copyable Packing row into a keyed lexical creation draft.
@@ -626,7 +630,7 @@ export interface FrontendGuestEntryProps {
  */
 export type FrontendEditorEmits = {
     close: [];
-    saved: [];
+    saved: [cause?: 'access'];
     accessLost: [];
 };
 

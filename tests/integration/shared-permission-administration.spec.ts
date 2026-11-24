@@ -2,8 +2,8 @@
 /**
  * Exercises existing feature administration over real legacy grants, persisted domain roots and reviewed comparison
  * tokens. UUID aliases identify the same stored target; absent and zero grants remain different evidence. These
- * direct controller calls retain method-specific public admission and required receipt transactions without
- * activating the prepared normalized permission engine or exercising HTTP transport.
+ * direct controller calls retain method-specific public admission and required receipt transactions. The parent
+ * alias case exercises the canonical reviewed association through its controller without sending HTTP.
  */
 import type {PermissionDefaultsPatchContract} from '../../src/types/shared/ApiSchemas';
 import type {SharedPermissionAdministrationPermissionFeature as PermissionFeature} from '../../src/types/tests/TestPermissionTypes';
@@ -13,6 +13,8 @@ import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as packing from '../../src/backend/controller/packingController';
+import {reviewPreparedPermissionAssociation, savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import * as drivers from '../../src/backend/controller/driversController';
 import * as events from '../../src/backend/controller/eventController';
 import * as activity from '../../src/backend/controller/activityController';
@@ -29,7 +31,7 @@ import {buildPermBundle, evaluateEntities, entityPermissionKey} from '../../src/
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
-    persistIntegrationProfile,
+    persistIntegrationPermissionSession, persistIntegrationProfile,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -201,25 +203,26 @@ describe('shared permission administration through actual feature controllers', 
     }));
 
     /**
-     * Submit an aliased unchanged parent with stale comparison fields and inspect the one actual parent locking
-     * query plus unchanged saved row.
+     * Submit an aliased unchanged parent with a stale comparison and inspect the lock attempts and unchanged saved row.
      */
     it('locks one logical parent once and treats an aliased existing Event selection as an unchanged choice', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'UUID parent coordination');
         const [id] = await createPackingListWithItem(owner.id);
         await AppDataSource.getRepository(PackingList).update(id, {event: {id: eventId}});
         const before = await AppDataSource.getRepository(PackingList).findOneByOrFail({id});
+        const resource = {resourceType: 'packing', resourceId: id.toUpperCase()} as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const draft = {eventId: eventId.toUpperCase(), expectedEventId: randomUUID()};
+        const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, admission, draft);
         const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
         try {
 
-            // Unchanged parent choices retain their existing no-op before stale
-            // expected-parent/token checks; the real DBAL still holds its locks.
-            const result = await packing.changePackingEvent(id.toUpperCase(),
-                {eventId: eventId.toUpperCase(), expectedEventId: randomUUID()}, actor(owner));
-            expect(result.changed).toBe(false);
+            // The current and proposed aliases share one lock. The distinct reviewed ID receives its own lock attempt.
+            const result = await savePreparedPermissionAssociation(resource, admission, draft, {reviewToken, prospectiveGroupIds});
+            expect(result).toEqual({changed: false, eventId});
             expect(await AppDataSource.getRepository(PackingList).findOneByOrFail({id})).toEqual(before);
             const parentLocks = queries.mock.calls.filter(([query]) => query.includes('`events`') && query.includes('FOR UPDATE'));
-            expect(parentLocks).toHaveLength(1);
+            expect(parentLocks.map(([, parameters]) => parameters)).toEqual([eventId, draft.expectedEventId].sort().map(parent => [parent]));
         } finally {
             queries.mockRestore();
         }

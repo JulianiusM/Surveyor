@@ -4,9 +4,9 @@ documentation-metadata
 audience: survey participants; survey organizers
 owner: survey feature maintainers
 status: current
-last-verified: 2026-10-25
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Restored native English Week of month and Day in month labels and options under the maintainer's wording correction; existing user journeys and heading anchors retained. The matching English Survey figure was regenerated from its catalog-bound owner and individually inspected at full and reduced sizes.
+verification-scope: current Survey participation and standalone sharing relative to shared Access; recurring-pattern guide and figure retained
 source-anchors: src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; docs/user-guide/en/assets/survey-recurring-pattern.png; docs/features/help/HELP_VISUALS.md; tests/unit/help-documentation.spec.ts; src/backend/controller/surveyController.ts; src/backend/modules/database/entities/surveys/Survey.ts; src/backend/modules/database/entities/surveys/SurveyCombination.ts; src/backend/modules/database/entities/surveys/SurveyResponse.ts; src/backend/modules/database/services/SurveyService.ts; tests/integration/survey-workflows.spec.ts; tests/e2e/core-workflows.spec.ts; docs/decisions/DEC-001-SURVEY-COMBINATION-AUTHORIZATION.md; docs/decisions/DEC-005-SURVEY-CREATION-PERMISSIONS.md; src/backend/controller/helpController.ts; src/frontend/features/surveys/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/
 next-review: survey-visible-UI-or-behavior-change
 -->
@@ -180,7 +180,7 @@ The new survey opens on its voting page. The owner can vote in the same way as e
 
 ## Understand survey access before sharing
 
-Surveys deliberately use a simple, survey-specific participation model. They do **not** use the **Group Permissions** matrix available for events, activity plans, packing lists, and drivers lists.
+Surveys have their own participation rules. The shared **Access** editor applies to events, activity plans, packing lists, and drivers lists.
 
 The survey link is the invitation boundary:
 
@@ -189,7 +189,7 @@ The survey link is the invitation boundary:
 - every admitted participant can vote, see all submitted answers, and add combinations;
 - only the owner receives the owner lifecycle controls described below.
 
-There are no audience presets, individual permission assignments, co-administrator assignments, or read-only participant roles for surveys. Treat the link as group information and send it only to people who should participate and see the named results.
+Survey links are for the group you want to invite. Share the link only with people who should participate and see the named results.
 
 ## Share a survey
 
@@ -210,7 +210,7 @@ A survey can still help choose or discuss an event date: put the relevant month 
 
 ## Manage a survey
 
-Open **Entity settings** in the survey header to find the actions available to the active profile. Survey title and description changes and archival remain owner-only. Surveys stay standalone and do not gain event or **Group Permissions** controls.
+Open **Entity settings** in the survey header to find the actions available to the active profile. The owner can change the title or description and archive the survey. Surveys use standalone sharing and participation.
 
 ### Header image
 

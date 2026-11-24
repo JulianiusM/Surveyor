@@ -101,7 +101,8 @@ export function presentEntityCard(card: Omit<Entity, 'ownerId' | 'eventId' | 'he
         ...(appearance.inheritedArchived !== undefined ? {inheritedArchived: appearance.inheritedArchived} : {}),
         ...(appearance.automation ? {automation: {paused: appearance.automation.paused, canManage: appearance.automation.canManage}} : {}),
         ...(actions ? {capabilities: {archive: actions.capabilities.archive, restore: actions.capabilities.restore,
-            duplicate: actions.capabilities.duplicate, remove: actions.capabilities.remove}} : {}),
+            duplicate: actions.capabilities.duplicate, remove: actions.capabilities.remove,
+            ...(actions.capabilities.duplicateRequiresAccount === true ? {duplicateRequiresAccount: true as const} : {})}} : {}),
         children: card.overview ? {total: card.overview.total, matching: card.overview.matching} : null};
 }
 

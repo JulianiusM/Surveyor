@@ -167,40 +167,19 @@ function observeContractOrCatalog(_event, filename) {
     if (filename && /\.(?:ya?ml|json)$/.test(filename.toString())) schedule();
 }
 
-/**
- * React only to permissions.ts changes within the watched native-library parent directory.
- * Watching the parent survives atomic editor replacement; other library events remain outside generated-input
- * ownership and keep the development server's ordinary source-restart behavior.
- */
-function observePermissionRegistry(_event, filename) {
-    if (filename && filename.toString() === 'permissions.ts') schedule();
-}
-
-/**
- * Schedule locale regeneration when the invoice catalog parent's en.ts entry changes.
- * The parent watch survives atomic saves and ignores unrelated filenames; selected invoice messages then flow
- * through the same serialized API/catalog batch as common locale changes.
- */
-function observeInvoiceCatalog(_event, filename) {
-    if (filename && filename.toString() === 'en.ts') schedule();
-}
-
-/**
- * Schedule regeneration when the watched common-library entry is exactly utf8.ts.
- * The API compiler embeds this runtime-neutral password measurement in standalone validators, so its source
- * change must rebuild generated input contracts before Express receives the readiness marker.
- */
-function observeUtf8Measurement(_event, filename) {
-    if (filename && filename.toString() === 'utf8.ts') schedule();
-}
-
 const watchers = [];
 for (const directory of ['contracts/api/v1', 'src/common/locales']) {
     watchers.push(watch(path.join(root, directory), {recursive: true}, observeContractOrCatalog));
 }
-watchers.push(watch(path.join(root, 'src/backend/modules/lib'), observePermissionRegistry));
-watchers.push(watch(path.join(root, 'src/backend/modules/invoice/locales'), observeInvoiceCatalog));
-watchers.push(watch(path.join(root, 'src/common/lib'), observeUtf8Measurement));
+
+// Watch each exact authored generator input through its parent so atomic saves keep working.
+for (const relative of ['src/backend/modules/lib/permissions.ts', 'src/backend/modules/permissions/catalogue/capabilities.ts',
+    'src/backend/modules/invoice/locales/en.ts', 'src/common/lib/utf8.ts']) {
+    const file = path.basename(relative);
+    watchers.push(watch(path.join(root, path.dirname(relative)), function observeAuthoredFile(_event, filename) {
+        if (filename?.toString() === file) schedule();
+    }));
+}
 
 /**
  * Retire observation after SIGINT/SIGTERM by marking shutdown, clearing the timer and closing every watch.

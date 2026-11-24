@@ -41,7 +41,7 @@
     "personalBody": ["Saved only in this browser.", "Not synced to other devices.", "Does not change assignments."],
     "personalFoot": ["Clearing browser data may erase it."],
     "sharedHeading": "Shared assignments",
-    "sharedBody": ["Who brings the item is shared.", "Names and counts update for", "people who can open the list."],
+    "sharedBody": ["The count shows total assignments.", "You can see your own assignment.", "Seeing other names requires", "permission to view participants."],
     "sharedFoot": ["Checking {{packed}} does not take an item."],
     "foot": "{{everyone}} / All rows do not create individual assignments."
   }

@@ -5,9 +5,9 @@ documentation-metadata
 audience: all documentation readers
 owner: documentation maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: active and historical backlog routing and permanent rehearsal deferral; existing guide content retained without new deployment or exhaustive verification claim
+verification-scope: current permission documentation routing, active and historical backlog routing, and permanent rehearsal deferral
 source-anchors: package.json; README.md; AGENTS.md; .github/copilot-instructions.md; .github/copilot/; docs/policies/documentation-check.json; docs/backlog/documentation-remediation.yml; docs/backlog/documentation-remediation-history.yml; docs/ARCHITECTURE.md; docs/DEVELOPMENT.md; docs/TESTING_GUIDE.md; docs/CONFIGURATION.md; docs/DATABASE.md; docs/OPERATIONS.md; docs/UPGRADING.md; docs/user-guide/; src/backend/server.ts; src/backend/app.ts; src/backend/modules/settings.ts; vitest.config.mts; playwright.config.ts; .github/workflows/ci.yml; .github/workflows/release.yml; docs/features/help/HELP_VISUALS.md; scripts/check-help-documentation.mjs; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts
 next-review: documentation-inventory-or-status-change
 -->
@@ -25,10 +25,10 @@ The canonical in-app help source is [`docs/user-guide/`](user-guide/). The appli
 
 | Guide | Current review state |
 |---|---|
-| [User guide home](user-guide/en/README.md) | D01-D03 and D05-D13 feature guidance is current, including basic and advanced activity plans; D14 help navigation and visuals are delivered, with optional rendered-content reports |
-| [Getting started](user-guide/en/GETTING_STARTED.md) | Current: D01 identity, guest recovery, profiles, migration, and account lifecycle verified |
-| [Your overview](user-guide/en/DASHBOARD.md) | Current: D02 navigation, profile-scoped collections, search/filtering, cards, and owner actions verified |
-| [Permissions and sharing](user-guide/en/PERMISSIONS.md) | Current: D03 cumulative grants, audiences, recipes, labels, presets, item fallback, and survey exclusion verified |
+| [User guide home](user-guide/en/README.md) | Help navigation, feature guidance, and shared Access entry points |
+| [Getting started](user-guide/en/GETTING_STARTED.md) | Sign-in, guest registration and recovery, Profiles, and account lifecycle |
+| [Your overview](user-guide/en/DASHBOARD.md) | Ordinary cards, separate Access-only entries, search, filters, and management actions |
+| [Permissions and sharing](user-guide/en/PERMISSIONS.md) | Shared Access, Audience, Group and Personal settings, review and recovery, and Survey's separate rules |
 | [Events](user-guide/en/EVENTS.md) | Current: D05 creation, registration, deadlines, dietary data, administration, related resources, export, permissions, and privacy; D06 links the dedicated cost workflow |
 | [Invoice pools and payments](user-guide/en/INVOICE_POOLS.md) | Current: D06 participant and organizer workflows, state transitions, assignments, takeovers, surcharges, invoice review, shares, settlement, proof privacy, and retention |
 | [Activity plans](user-guide/en/ACTIVITY_PLANS.md) | Current: D07 basic creation and participation plus D08 requirements, live coverage, recommendation generation, review, manual staging, application, and limitations |
@@ -46,7 +46,7 @@ The canonical in-app help source is [`docs/user-guide/`](user-guide/). The appli
 | [Development guide](DEVELOPMENT.md) | Clean-clone setup, generated files, current code patterns, change recipes, and troubleshooting | Current: D12 |
 | [Testing guide](TESTING_GUIDE.md) | Vitest/Playwright layer contracts, database safeguards, environments, commands, and CI | Current: D12/D14; content reports are separate from application tests |
 | [Activity requirement algorithm](features/activity/ACTIVITY_REQUIREMENTS_ALGORITHM.md) | Detailed requirement and coverage algorithm | Current: D08 canonical requirement, coverage, allocation, job, review-state, application, and limitation reference |
-| [Permission system reference](PERMISSIONS_REFERENCE.md) | Generated bit/preset/default tables and maintainer authorization semantics | Current: D03 |
+| [Permission system reference](PERMISSIONS_REFERENCE.md) | Effective access, protected information, shared Access, and legacy conversion values | Current release-source authority and predecessor reference |
 | [Frontend framework decision](decisions/DEC-006-FRONTEND-FRAMEWORK.md) | Selected frontend stack, rendering ownership and approved technology choices | Current decision; component, data and contribution guidance stays in Architecture and Development |
 
 ## Operators and site reliability engineers
@@ -64,7 +64,6 @@ separate deployment inputs, while the database and both upload directories form 
 Authored API contracts live in `contracts/api/v1/`; generated browser/server consumers use those definitions.
 The [Architecture](ARCHITECTURE.md) and [Development](DEVELOPMENT.md) guides explain their boundaries and contribution
 workflow. This internal application contract does not establish an externally supported public API.
-The permission reference documents the shared permission owner and its generated tables.
 
 ## AI coding agents
 

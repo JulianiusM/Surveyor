@@ -11,6 +11,9 @@ source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/
 next-review: new-authority-evidence-or-authorized-catalogue-repair
 -->
 
+For current source adoption and phase status, use the [implementation plan](IMPLEMENTATION_PLAN.md) and
+[authorization record](AUTHORIZATION.md). The checkpoint below records the instructions as they applied at the time.
+
 ## Current clean-agent checkpoint — 2026-11-14
 
 The maintainer explicitly resumed the repository-wide repair after stopping it for excessive runtime and token
@@ -34,9 +37,9 @@ The active static catalogue has 46 definitions. The 50-key classification below 
 audit coverage, including the four removed proposals; it is not the current selectable inventory.
 
 The pure D1 initializer now supplies 70 optional shared pairs plus two independent mandatory connection Use inputs,
-from the explicit current 18-common-ID snapshot across four responsibilities. Local starters/presets/bulk helpers
-retain exact authority and explicitly unselected semantic-only cells. P0 source facts remain the current integration
-baseline. Actual checks and full review are recorded in [P1_STATUS.md](P1_STATUS.md).
+from the then-current 18-common-ID snapshot across four responsibilities. Local starters/presets/bulk helpers
+retain exact authority and explicitly unselected semantic-only cells. P0 source facts supplied the integration
+baseline for this checkpoint. Actual checks and full review are recorded in [P1_STATUS.md](P1_STATUS.md).
 No P2+ evaluator, operational adoption, schema/migration or notice processing is implemented. The stop findings and
 historical mechanical evidence below remain preserved at their original audit scope.
 

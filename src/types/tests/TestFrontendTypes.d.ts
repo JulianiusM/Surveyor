@@ -105,7 +105,7 @@ export type FrontendRefreshNavigationOptions = Awaited<ReturnType<FrontendEventP
 /**
  * Freeze visible settings-surface labels explicitly covered by Drivers browser journeys.
  */
-export type FrontendDriversE2EKeywordsSettingsSurface = 'General' | 'General with image controls' | 'Linked event' | 'Access' | 'Administrators' | 'Actions';
+export type FrontendDriversE2EKeywordsSettingsSurface = 'General' | 'General with image controls' | 'Linked event' | 'Access' | 'Personal permissions' | 'Actions';
 
 /**
  * Infer visible presentation observations from the real browser keyword's return contract.
@@ -374,6 +374,7 @@ export type FrontendDocumentFeedbackGatesPhaseArrived = {
 export type BrowserPresentationSelection = {
     selectors: string[] | null;
     generatedToken: boolean;
+    omitSurfaceTextSelector?: string;
 };
 
 /**

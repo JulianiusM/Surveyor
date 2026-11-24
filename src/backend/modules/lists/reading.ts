@@ -1,14 +1,16 @@
 /**
- * Prepares source-owned Packing and Drivers content for the dormant normalized permission read path.
+ * Prepares source-owned Packing and Drivers content for the canonical permission read path.
  * Shared resource admission supplies the same held manager and recipient context before these readers
  * load actual rows. Preserve complete capacity/count evidence while projecting only independently
  * permitted participant identities, including Packing Everyone and Drivers counterpart exceptions.
  * Generated list views reuse the shared presenter without manufacturing action context or exposing
- * private parent state. Live legacy page/API readers keep their existing owners until the separately
- * authorized coherent cutover; these functions neither activate that path nor mutate list membership.
+ * private parent state. Ordinary page and API callers share these owners for content and action
+ * projection. List writes are handled by the separate guarded commands.
  */
 
-import type {ListType, ListPermissionPresentation, ListViewFor, ListViewWithActions} from '../../../types/server/ListTypes';
+import type {ListType, ListPermissionPresentation, ListRoot, ListViewAppearance, ListViewFor, ListViewWithActions} from '../../../types/server/ListTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
+import type {DriversItemEditBaselineContract, ListOrderBaselineContract, PackingItemEditBaselineContract} from '../../../types/shared/ApiSchemas';
 import type {EntityManager} from 'typeorm';
 
 import type {PermissionListContent, PermissionListItemContent, PermissionLocalParticipant, PermissionParticipantSource,
@@ -16,15 +18,19 @@ import type {PermissionListContent, PermissionListItemContent, PermissionLocalPa
 
 import type {Profile} from '../database/entities/user/Profile';
 import {APIError} from '../lib/errors';
+import {ApiProblem} from '../api/errors';
+import {comparisonToken} from '../api/transport';
 import {countListItems} from '../lib/util';
 import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {projectEntityHeader} from '../lib/presentation/entityCards';
 import * as packing from '../database/services/PackingService';
 import * as drivers from '../database/services/DriverService';
-import {permissionReadAllows, preparedAccessSettingsHint, withPermissionResourceRead} from '../permissions/reading/reading';
+import {readPermissionChildReadableEvent} from '../event/reading/discovery';
+import {permissionOperationAllowed, permissionReadAllows, preparedAccessSettingsHint, readPermissionSourceContext,
+    withPermissionOperationActorRead, withPermissionResourceRead} from '../permissions/reading/reading';
 import {projectPermissionDescription, projectPermissionParticipants} from '../permissions/delivery/information';
 import {presentListView} from './presentation';
-import {preparePermissionListActions} from './management/actions';
+import {listOrderComparison, permissionListItemCapabilities, permissionListItemEditValues, preparePermissionListActions} from './management/actions';
 
 /**
  * Project the supplied loaded Profile into one source-verified local list relationship.
@@ -129,8 +135,8 @@ export async function preparePermissionDriversContent(manager: EntityManager, co
 /**
  * Prepare protected ordinary content for the supplied Packing or Drivers identity and recipient session.
  * Reject another runtime type before entering the shared normalized Read/snapshot owner, then read that
- * actual feature's rows and return content without appearance. This dormant adapter starts no command
- * and grants no independent participant visibility; current live routes do not adopt it before cutover.
+ * actual feature's rows and return content without appearance. Participant visibility is qualified
+ * separately on the same source snapshot.
  */
 export function readPermissionListContent(type: ListType, id: string,
     session: SessionLike): Promise<PermissionListContent> {
@@ -175,13 +181,11 @@ export function readPermissionListView<Type extends ListType>(type: Type, id: st
 
 /**
  * Prepare the generated list command surface using the same admitted content and saved source snapshot.
- * Unlike the ordinary content entry, this explicit prepared workflow supplies finite current action
- * controls, permitted comparison values and only visible authorized removal handles to the existing
- * presenter. Active routes retain their current owner until coherent cutover; these controls are not
- * later write authority, and this read changes no membership, item, policy or Session state.
+ * Supply current action controls, permitted comparisons and visible authorized removal handles to the existing presenter.
+ * Include linked Event appearance only after the same viewer independently passes Event Read on this snapshot.
  */
 export function readPermissionListActionView<Type extends ListType>(type: Type, id: string,
-    session: SessionLike): Promise<ListViewWithActions<Type>>;
+    session: PermissionResourceReadSession): Promise<ListViewWithActions<Type>>;
 
 /**
  * Dispatch one finite list family to its concrete source and same-snapshot action presenter.
@@ -189,23 +193,76 @@ export function readPermissionListActionView<Type extends ListType>(type: Type, 
  * supplies an action grant, raw source bundle or permission-mode selector to this staged entry.
  */
 export function readPermissionListActionView(type: ListType, id: string,
-    session: SessionLike): Promise<ListViewWithActions<ListType>> {
+    session: PermissionResourceReadSession): Promise<ListViewWithActions<ListType>> {
     if (type !== 'packing' && type !== 'drivers') throw new TypeError('Unsupported list content source');
-    return withPermissionResourceRead({resource: {resourceType: type, resourceId: id}, session},
+    const resource = {resourceType: type, resourceId: id};
 
-        /**
-         * Build content and finite command presentation from the admitted source cohort on this manager.
-         * The finite branch retains each feature's concrete row types; no second source load or legacy
-         * permission lookup contributes authority to the normalized action context.
-         */
-        async (manager, context) => {
-            if (type === 'packing') {
-                const source = await preparePermissionPackingContent(manager, context);
-                return {...presentListView<'packing'>(source.content, source.appearance,
-                    preparePermissionListActions('packing', context, source)), ...preparedAccessSettingsHint(context)};
-            }
-            const source = await preparePermissionDriversContent(manager, context);
-            return {...presentListView<'drivers'>(source.content, source.appearance,
-                preparePermissionListActions('drivers', context, source)), ...preparedAccessSettingsHint(context)};
+    /** Project both the ordinary content and action comparisons from this one admitted source. */
+    async function present(manager: EntityManager, context: PermissionReadContext, comparison?: SessionLike) {
+        if (type === 'packing') {
+            const source = await preparePermissionPackingContent(manager, context);
+            const appearance = await readListActionAppearance(manager, source.root, context, source.appearance);
+            return {...presentListView<'packing'>(source.content, appearance,
+                preparePermissionListActions('packing', context, source, comparison)), ...preparedAccessSettingsHint(context)};
+        }
+
+        // The two projections retain their concrete saved row types and a shared comparison owner.
+        const source = await preparePermissionDriversContent(manager, context);
+        const appearance = await readListActionAppearance(manager, source.root, context, source.appearance);
+        return {...presentListView<'drivers'>(source.content, appearance,
+            preparePermissionListActions('drivers', context, source, comparison)), ...preparedAccessSettingsHint(context)};
+    }
+    if ('sessionId' in session) {
+        return withPermissionOperationActorRead(session, async (manager, recipient, comparison) => {
+
+            // A Profile-less actor still uses Everyone. Use the original Session's comparison identity for its eventual commands.
+            const context = await readPermissionSourceContext(manager, resource, recipient);
+            return present(manager, context, comparison);
         });
+    }
+    return withPermissionResourceRead({resource, session}, present);
+}
+
+/** Apply the same child appearance rule in both action-bearing list hosts. */
+async function readListActionAppearance(manager: EntityManager, root: ListRoot, context: PermissionReadContext,
+    appearance: ListViewAppearance): Promise<ListViewAppearance> {
+    const event = await readPermissionChildReadableEvent(manager, root, context);
+    return {...appearance, currentEventId: event?.id ?? null,
+        currentEventUrl: event ? `/event/${encodeURIComponent(event.id)}` : null, inheritedArchived: !!event?.archivedAt};
+}
+
+/** Read the exact item's editable values under the original Session and current list action authority. */
+export function readPermissionListItemEditBaseline(type: ListType, id: string, itemId: string,
+    admission: ApiSessionAdmissionEvidence): Promise<PackingItemEditBaselineContract | DriversItemEditBaselineContract> {
+    return withPermissionOperationActorRead(admission, async (manager, recipient, session) => {
+        const read = await readPermissionSourceContext(manager, {resourceType: type, resourceId: id}, recipient);
+
+        // Resolve one physical row after ordinary admission and refuse a row from a different list.
+        const key = uuidKey(itemId);
+        const item = type === 'packing' ? await packing.getPackingItemById(key, manager) : await drivers.getDriversSnapshotItem(manager, key);
+        if (!item || !sameUuid(item.id, key) || !sameUuid(item.entityId, read.resource.resourceId)) throw new ApiProblem('NOT_FOUND');
+
+        // Use the same field authorizer and hash inputs that the held sparse writer checks.
+        const values = permissionListItemEditValues(type, item, permissionListItemCapabilities(type, read, item));
+        const editableFields = Object.keys(values) as PackingItemEditBaselineContract['editableFields'];
+        if (!editableFields.length) throw new ApiProblem('FORBIDDEN');
+        return {id: item.id, values, editableFields,
+            editToken: comparisonToken(`${type}-item`, `${read.resource.resourceId}:${item.id}`, session, values)};
+    });
+}
+
+/** Read only the complete ordered IDs and positions under the same authority used by the reorder command. */
+export function readPermissionListOrderBaseline(type: ListType, id: string,
+    admission: ApiSessionAdmissionEvidence): Promise<ListOrderBaselineContract> {
+    return withPermissionOperationActorRead(admission, async (manager, recipient, session) => {
+        const read = await readPermissionSourceContext(manager, {resourceType: type, resourceId: id}, recipient);
+        if (!permissionOperationAllowed(read, type === 'packing' ? 'packing.items.order' : 'drivers.items.order')) {
+            throw new ApiProblem('FORBIDDEN');
+        }
+
+        // Include the same current cohort as the writer without loading participants or editable row fields into the reply.
+        const rootId = read.resource.resourceId;
+        const items = await (type === 'packing' ? packing.getPackingSnapshotItems : drivers.getDriversSnapshotItems)(manager, rootId);
+        return {items: items.map(item => ({id: item.id, position: item.pos})), orderToken: listOrderComparison(type, rootId, items, session)};
+    });
 }

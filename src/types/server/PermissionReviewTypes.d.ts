@@ -192,7 +192,7 @@ export interface PermissionReviewViewer {
 
 /** Local review adds qualified Access disclosure to the current viewer where the command owns that basis. */
 export interface PermissionReviewLocalDisclosure {
-    readonly context: Pick<PermissionAdministrationContext, 'resource' | 'authority' | 'access'>;
+    readonly context: Pick<PermissionAdministrationContext, 'resource' | 'authority' | 'access' | 'write'>;
     readonly groupsVisible: boolean;
 }
 

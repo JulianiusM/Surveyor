@@ -6,7 +6,7 @@
 
 import type {EntityManager} from 'typeorm';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
-import type {ProfileCleanupPreparation, ProfileMigrationReview} from '../../../../types/server/IdentityTypes';
+import type {ProfileCleanupPreparation, ProfileMigrationReview, ProfileTransferReviewPresentation} from '../../../../types/server/IdentityTypes';
 import type {NormalizedPermissionChangeReviewContract, NormalizedPermissionReviewAcknowledgementContract} from '../../../../types/shared/ApiSchemas';
 import {uuidKey} from '../../../../common/lib/uuid';
 import {contractValidator} from '../../api/contracts';
@@ -40,8 +40,20 @@ async function prepareTransferReview(manager: EntityManager, migration: ProfileM
  * Return proposed consequences and their opaque confirmation without changing Profile control.
  */
 export function reviewPermissionProfileTransfer(token: string, admission: ApiSessionAdmissionEvidence,
-    locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
-    return reviewProfileMigration(token, admission, (manager, migration) => prepareTransferReview(manager, migration, token, locale));
+    locale?: string): Promise<NormalizedPermissionChangeReviewContract>;
+
+/** Compose the completed report with the identity owner's separate presentation on the same held read. */
+export function reviewPermissionProfileTransfer<Result>(token: string, admission: ApiSessionAdmissionEvidence, locale: string | undefined,
+    present: ProfileTransferReviewPresentation<NormalizedPermissionChangeReviewContract, Result>): Promise<Result>;
+
+/** Use the same current read and permission review regardless of whether identity presentation is requested. */
+export function reviewPermissionProfileTransfer<Result>(token: string, admission: ApiSessionAdmissionEvidence, locale?: string,
+    present?: ProfileTransferReviewPresentation<NormalizedPermissionChangeReviewContract, Result>):
+    Promise<NormalizedPermissionChangeReviewContract | Result> {
+    return reviewProfileMigration(token, admission, async function presentReview(manager, migration, profile, previousOwner) {
+        const report = await prepareTransferReview(manager, migration, token, locale);
+        return present ? present(profile, previousOwner, report) : report;
+    });
 }
 
 /**

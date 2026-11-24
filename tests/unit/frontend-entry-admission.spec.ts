@@ -15,6 +15,7 @@ import type {Request} from 'express';
 import type {EntityType} from '../../src/types/shared/UtilityTypes';
 import type {EntityBase} from '../../src/types/server/UserTypes';
 import type {GuestFlow} from '../../src/types/server/GuestFlowTypes';
+import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
 import {describe, expect, it} from 'vitest';
 import {
     getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession,
@@ -28,7 +29,8 @@ import {
 import {
     preprocessCreate as preprocessActivityCreation, readActivityCreateContext,
 } from '../../src/backend/controller/activityController';
-import {eventFormContext, requireEventCreation} from '../../src/backend/controller/eventController';
+import {requireEventCreation} from '../../src/backend/controller/eventController';
+import {readPreparedCreationContext} from '../../src/backend/controller/entity/creation';
 import {createGuestFlow} from '../../src/backend/middleware/guestFlowFactory';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {driversFlow} from '../../src/backend/routes/driversFlow';
@@ -205,12 +207,13 @@ describe('shared server-owned page admission', () => {
      * contexts.
      */
     it('adopts common creation admission in every feature while retaining event-context and Survey differences', async () => {
+        const admission: ApiSessionAdmissionEvidence = {sessionId: 'anonymous-creation', identity: {}, recognized: false, cookiePresent: false};
         const entries = [
-            packingFlow.readCreateEntry({}, '/packing/source/duplicate', 'private-event'),
-            driversFlow.readCreateEntry({}, '/drivers/source/duplicate', 'private-event'),
+            packingFlow.readCreateEntry({}, '/packing/source/duplicate', 'private-event', admission),
+            driversFlow.readCreateEntry({}, '/drivers/source/duplicate', 'private-event', admission),
             surveyFlow.readCreateEntry({}, '/survey/source/duplicate'),
-            activityFlow.readCreateEntry({}, '/activity/source/duplicate', 'private-event'),
-            eventFlow.readCreateEntry({}, '/event/source/duplicate'),
+            activityFlow.readCreateEntry({}, '/activity/source/duplicate', 'private-event', admission),
+            eventFlow.readCreateEntry({}, '/event/source/duplicate', undefined, admission),
         ];
         const results = await Promise.all(entries);
         for (const [index, type] of resourceTypes.entries()) {
@@ -225,17 +228,19 @@ describe('shared server-owned page admission', () => {
         expect(results[4]).not.toHaveProperty('selectedEvent');
 
         // Account/Profile combinations then exercise admitted context shapes without creating a resource.
-        const account = {auth: {user: new User()}, profile: new Profile()};
-        const ordinaryPacking = await packingFlow.readCreateEntry({}, '/packing/source/duplicate');
+        const account = {auth: {user: new User()}, profile: Object.assign(new Profile(), {id: resourceId})};
+        const ordinaryPacking = await packingFlow.readCreateEntry({}, '/packing/source/duplicate', undefined, admission);
         expect(Object.hasOwn(ordinaryPacking, 'selectedEvent')).toBe(false);
-        expect(contractValidator('EntityCreationEntry')(ordinaryPacking)).toBe(true);
-        expect(contractValidator('EntityCreationEntry')(results[0])).toBe(true);
+        expect(contractValidator('NormalizedPermissionCreationEntry')(ordinaryPacking)).toBe(true);
+        expect(contractValidator('NormalizedPermissionCreationEntry')(results[0])).toBe(true);
         expect(getAccountPageEntry({auth: {guest: new Guest()}, profile: new Profile()}, '/users/login', '/activity/source/duplicate').kind)
             .toBe('redirect');
-        expect((await packingFlow.readCreateEntry(account)).entry).toEqual({kind: 'render'});
-        expect((await packingFlow.readCreateEntry({auth: {user: new User()}})).context).toBeNull();
+        expect(readPreparedCreationContext('packing', account).resourceType).toBe('packing');
+        const withoutProfile = {auth: {user: new User()}};
+        expect((await packingFlow.readCreateEntry(withoutProfile, undefined, undefined,
+            {...admission, identity: withoutProfile, recognized: true})).context).toBeNull();
         expect(await surveyFlow.readCreateEntry(account)).toEqual({entry: {kind: 'render'}, context: {}});
-        expect(await eventFlow.readCreateEntry(account)).toEqual({entry: {kind: 'render'}, context: eventFormContext()});
+        expect(readPreparedCreationContext('event', account).resourceType).toBe('event');
     });
 
     /**

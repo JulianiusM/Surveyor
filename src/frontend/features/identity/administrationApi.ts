@@ -11,6 +11,7 @@
 import type {
     ApiOperationMap,
     MutationResultContract,
+    NormalizedPermissionReviewAcknowledgementContract,
     PageEntryOutcomeContract,
     ProfileManagementContract,
     ProfileMigrationPreviewOutcomeContract,
@@ -83,13 +84,14 @@ export class IdentityAdministrationApi {
     }
 
     /**
-     * Submit the exact bearer token once to the existing Profile migration execution endpoint under scope.
+     * Submit the bearer token and its displayed review acknowledgement once to the existing execution endpoint.
      * Use shared workflow decoding to retain the server's actual completion, ownership-cleanup and delivery outcomes.
      * The adapter performs no local transfer or rollback and does not retry an uncertain command response.
      */
-    async transfer(token: string, scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract> {
+    async transfer(token: string, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract> {
         return this.transport.workflow('executeIdentityProfileMigration', await this.transport.client.POST('/profiles/migration/execute', {
-            params: {header: this.transport.headers(scope)}, body: {token}, cache: 'no-store',
+            params: {header: this.transport.headers(scope)}, body: {token, acknowledgement}, cache: 'no-store',
         }), scope);
     }
 

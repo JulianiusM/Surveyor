@@ -1,22 +1,14 @@
 /**
- * Owns normalized permission capability meanings, permanent pair allocations and explicit host-operation metadata.
- * The immutable catalogue separates policy-valid common/host identities from the finite operations
- * actually traced at each host. Permanent IDs retain retired allocations for decoding, while a
- * generic builder can validate append-only amendments against supplied historical evidence.
- * Compilers, prepared readers, editors and generated labels consume these facts; the active legacy
- * permission engine remains responsible for runtime grants until a separately authorized cutover.
+ * Composes authored permission capabilities and responsibilities with their permanent pair allocations.
+ * Policy validity and current feature operations are separate. Retired IDs remain allocated for decoding,
+ * and the catalogue builder checks append-only amendments against supplied historical evidence.
  */
 
 import type {
-    PermissionCapabilityDefinition,
-    PermissionAuthoredCapabilityDefinition,
-    PermissionAuthoredOperationDefinition,
     PermissionCapabilityId,
-    PermissionContext,
     PermissionManagementResponsibility,
     PermissionOperationDefinition,
     PermissionPair,
-    PermissionAuthoredReadRequirement,
     PermissionResourceType,
     PermissionResponsibility,
     PermissionCatalogue,
@@ -26,216 +18,15 @@ import type {
     PermissionCataloguePair,
     PermissionCatalogueResponsibility,
     PermissionPairLedger,
-    PermissionPairLedgerValue,
     PermissionStoredPair
 } from '../../../../types/server/PermissionTypes';
 
 import {ENTITIES, isEntityType} from '../../../../common/lib/entityIdentity';
-import {PERMISSION_RESPONSIBILITIES, PERMISSION_RESPONSIBILITY_DEFINITIONS} from './values';
 import {isPermissionIdentifier, permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
+import {getPermissionCapability, PERMISSION_CAPABILITIES} from './capabilities';
+import {PERMISSION_RESPONSIBILITIES, PERMISSION_RESPONSIBILITY_DEFINITIONS} from './values';
 
-// These declarations describe the dormant target model. The active evaluator under legacy/
-// still owns mask-based runtime authorization until a separately authorized cutover.
-
-// These finite bindings describe only operations actually traced at the present hosts.
-// They neither define resource identity nor limit the common policy model to these hosts.
-const adoptedRootOperations: readonly PermissionResourceType[] = ['packing', 'drivers', 'activity', 'event'];
-const adoptedItemOperations: readonly PermissionResourceType[] = ['packing', 'drivers', 'activity'];
-const ordinary: readonly PermissionContext[] = ['ordinary'];
-const information: readonly PermissionContext[] = ['ordinary', 'sourceInspection', 'retainedOwn'];
-const ordinaryRead = [{context: 'ordinary', capabilities: ['resource.read']}] as const satisfies readonly PermissionAuthoredReadRequirement<string>[];
-const descriptionRead = [{context: 'ordinary', capabilities: ['resource.read', 'description.read']}] as const satisfies readonly PermissionAuthoredReadRequirement<string>[];
-const sharedTextRead = [{context: 'ordinary', capabilities: ['resource.read', 'activity.sharedText.read']}] as const satisfies readonly PermissionAuthoredReadRequirement<string>[];
-
-/**
- * Bind the supplied finite hosts to authored contexts, prerequisite reads and optional projection/relationship metadata.
- * Return one plain operation record per resourceTypes entry, preserving input order and shared
- * authored collections for later freezing. This describes traced business operations only; it
- * neither limits common policy validity nor evaluates any actor or current resource state.
- */
-function defineOperations<Read extends string = never>(
-    resourceTypes: readonly PermissionResourceType[],
-    contexts: readonly PermissionContext[],
-    requiredReads: readonly PermissionAuthoredReadRequirement<Read>[],
-    details: Pick<PermissionOperationDefinition, 'informationProjection' | 'requiredActor' | 'requiredRelationship'> = {},
-): readonly PermissionAuthoredOperationDefinition<Read>[] {
-
-    // Bind the authored business metadata to these hosts without using it to qualify policy settings.
-    return resourceTypes.map(resourceType => ({resourceType, contexts, requiredReads, ...details}));
-}
-
-/**
- * Publish one host-operation definition with detached frozen prerequisite and context collections.
- * The supplied operation's nested required-read capability arrays are copied before freezing,
- * preventing a shared authored array from mutating published metadata. Returns a new frozen
- * record without adding applicability, authorization or runtime source evidence.
- */
-function freezeOperation<Read extends string>(operation: PermissionAuthoredOperationDefinition<Read>): PermissionAuthoredOperationDefinition<Read> {
-
-    // Copy every nested Read list before freezing the host's published metadata.
-    const requiredReads = operation.requiredReads.map(requirement => Object.freeze({...requirement,
-        capabilities: Object.freeze([...requirement.capabilities]),
-    }));
-
-    // Contexts and prerequisite collections cannot be changed through the shared definition.
-    return Object.freeze({...operation,
-        contexts: Object.freeze([...operation.contexts]),
-        requiredReads: Object.freeze(requiredReads),
-    });
-}
-
-/**
- * Publish the supplied capability's semantic metadata with immutable host-operation bindings.
- * Each operation passes through the detached nested-freezing owner before the array and outer
- * definition are frozen. The returned object retains the authored meaning/kind/owner rather
- * than deriving policy validity or current grants from its operation list.
- */
-function defineCapability<Kind extends PermissionCapabilityDefinition['kind'], Read extends string = never>(
-    definition: PermissionAuthoredCapabilityDefinition<Kind, Read>,
-): PermissionAuthoredCapabilityDefinition<Kind, Read> {
-    return Object.freeze({...definition, operations: Object.freeze(definition.operations.map(freezeOperation))});
-}
-
-/** One finite catalogue: module records and database rows never add keys to it. */
-export const PERMISSION_CAPABILITIES = Object.freeze({
-    'resource.read': defineCapability({owner: 'common', kind: 'admission',
-        label: 'Read resource', help: 'Open this resource as the actual viewer; protected information and actions have separate checks.',
-        operations: defineOperations(adoptedRootOperations, ordinary, [])}),
-    'description.read': defineCapability({owner: 'common', kind: 'information',
-        label: 'Read general description', help: 'Read the full general description inside an independently permitted context; this does not open the resource.',
-        operations: defineOperations(adoptedRootOperations, information, ordinaryRead, {informationProjection: 'description'})}),
-    'participants.read': defineCapability({owner: 'common', kind: 'information',
-        label: 'Read participants', help: 'Read local participant relationships; Event attendance, contacts and dietary information remain separate.',
-        operations: defineOperations(adoptedRootOperations, ['ordinary', 'sourceInspection'], ordinaryRead, {informationProjection: 'participants'})}),
-    'self.contribute': defineCapability({owner: 'common', kind: 'action',
-        label: 'Contribute for oneself', help: 'Use the supported self-contribution action at this host with current permission, eligibility and business validation.',
-        operations: defineOperations(['packing', 'drivers', 'event'], ordinary, ordinaryRead, {requiredActor: 'profile'})}),
-    'items.add': defineCapability({owner: 'common', kind: 'action',
-        label: 'Add items', help: 'Create a complete valid entry; later-field edit rights are separate and Packing needed-by-everyone has its own check.',
-        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead, {requiredActor: 'profile'})}),
-    'items.title.edit': defineCapability({owner: 'common', kind: 'action',
-        label: 'Edit item titles', help: 'Edit stored item titles without changing participant Profile names or other fields.',
-        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
-    'items.description.edit': defineCapability({owner: 'common', kind: 'action',
-        label: 'Edit item descriptions', help: 'Edit existing entry descriptions independently of the resource general description.',
-        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
-    'items.remove': defineCapability({owner: 'common', kind: 'action',
-        label: 'Remove items', help: 'Remove a whole entry with its existing dependent-record effects; this does not authorize deleting the resource.',
-        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
-    'items.own.manage': defineCapability({owner: 'common', kind: 'action',
-        label: 'Manage own items', help: 'Author and remove actually owned entries through finite host alternatives; collection-wide actions and assignment coordination remain separate.',
-        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead, {requiredActor: 'profile', requiredRelationship: 'itemOwner'})}),
-    'assignments.others.manage': defineCapability({owner: 'common', kind: 'action',
-        label: 'Manage other people\'s assignments', help: 'Coordinate existing assignments or Event participation through the supported operation. Protected information and transfer authority remain separate.',
-        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
-    'resource.title.edit': defineCapability({owner: 'common', kind: 'action',
-        label: 'Edit resource title', help: 'Edit the containing resource title, independently of item titles.',
-        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
-    'resource.description.edit': defineCapability({owner: 'common', kind: 'action',
-        label: 'Edit general description', help: 'Edit the full readable general description; this does not authorize other metadata.',
-        operations: defineOperations(adoptedRootOperations, ordinary, descriptionRead)}),
-    'resource.header.edit': defineCapability({owner: 'common', kind: 'action',
-        label: 'Maintain header image', help: 'Upload, replace or remove the header through the existing guarded file operation.',
-        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
-    'resource.archive.manage': defineCapability({owner: 'common', kind: 'action',
-        label: 'Manage archival', help: 'Archive, restore and manage supported independent scheduling; this does not delete records or override parent archival.',
-        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
-    'resource.duplicate': defineCapability({owner: 'common', kind: 'action',
-        label: 'Duplicate resource', help: 'Duplicate only readable supported source content through normal full-account destination creation and destination defaults.',
-        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead, {requiredActor: 'fullAccount'})}),
-    'resource.export': defineCapability({owner: 'common', kind: 'action',
-        label: 'Export data', help: 'Export supported current data; each protected output still needs its own Read and the host defines the available format.',
-        operations: defineOperations(['activity', 'event'], ordinary, ordinaryRead)}),
-    'connections.read': defineCapability({owner: 'common', kind: 'information',
-        label: 'Read Event connections', help: 'Inspect the approved actual title, type, relationship and owner display only; this grants no ordinary content access.',
-        operations: defineOperations(adoptedRootOperations, ['connection'], [], {informationProjection: 'connections'})}),
-    'connections.manage': defineCapability({owner: 'common', kind: 'action',
-        label: 'Manage Event connections', help: 'Use independently authorized attach, replace or unlink operations; required consent and the real association remain source-owned.',
-        operations: defineOperations(adoptedRootOperations, ['connection'], [{context: 'connection', capabilities: ['connections.read']}] as const)}),
-    'packing.items.order': defineCapability({owner: 'packing', kind: 'action',
-        label: 'Arrange Packing items', help: 'Reorder the Packing collection; owning its entries does not grant ordering.',
-        operations: defineOperations(['packing'], ordinary, ordinaryRead)}),
-    'packing.items.capacity': defineCapability({owner: 'packing', kind: 'action',
-        label: 'Change Packing item capacity', help: 'Change saved capacity without silently removing assignments.',
-        operations: defineOperations(['packing'], ordinary, ordinaryRead)}),
-    'packing.requiredByAll.edit': defineCapability({owner: 'packing', kind: 'action',
-        label: 'Set needed-by-everyone', help: 'Set or clear needed-by-everyone, including initial true values; item creation and ownership do not bypass this authority.',
-        operations: defineOperations(['packing'], ordinary, ordinaryRead)}),
-    'drivers.items.order': defineCapability({owner: 'drivers', kind: 'action',
-        label: 'Arrange rides', help: 'Reorder offers independently of their ownership and capacities.',
-        operations: defineOperations(['drivers'], ordinary, ordinaryRead)}),
-    'drivers.items.capacity': defineCapability({owner: 'drivers', kind: 'action',
-        label: 'Change ride capacity', help: 'Change saved passenger capacity without removing passengers; provider ownership occupies no passenger place.',
-        operations: defineOperations(['drivers'], ordinary, ordinaryRead)}),
-    'drivers.assignments.ownOffers.manage': defineCapability({owner: 'drivers', kind: 'action',
-        label: 'Manage passengers on own offers', help: 'Remove an existing passenger from an actually owned offer; do not add or transfer another passenger.',
-        operations: defineOperations(['drivers'], ordinary, ordinaryRead, {requiredActor: 'profile', requiredRelationship: 'offerOwner'})}),
-    'activity.slots.order': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Arrange slots', help: 'Use existing Activity collection ordering with its chronology and saved-position rules.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'activity.slots.capacity': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Change slot capacity', help: 'Change saved slot capacity without removing assignments or recalculating recommendations automatically.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'activity.slots.times.edit': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Edit slot times', help: 'Edit an existing slot\'s start and end times, independently of whole-plan dates.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'activity.slots.roles.configure': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Configure offered slot roles', help: 'Add or remove existing plan roles offered by a slot; creating plan roles and assigning people are separate.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'activity.roles.create': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Create plan roles', help: 'Create supported plan-role definitions; this does not configure slots or assign people.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'activity.sharedText.manage': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Manage shared-text fields', help: 'Create fields, edit their titles and remove whole fields; existing-content editing is separate.',
-        operations: defineOperations(['activity'], ordinary, sharedTextRead)}),
-    'activity.sharedText.edit': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Edit shared-text contents', help: 'Edit existing readable field contents while preserving unsubmitted titles and values.',
-        operations: defineOperations(['activity'], ordinary, sharedTextRead)}),
-    'activity.sharedText.read': defineCapability({owner: 'activity', kind: 'information',
-        label: 'Read shared-text fields', help: 'Read current field titles and full contents together; denial also hides protected counts, hints and prefill.',
-        operations: defineOperations(['activity'], information, ordinaryRead, {informationProjection: 'activitySharedText'})}),
-    'activity.assignments.own.manage': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Manage own assignments', help: 'Take or leave a slot through the existing guarded operation; permission is independent of Event registration and the old external-assignee switch.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead, {requiredActor: 'profile'})}),
-    'activity.assignments.ownSlots.manage': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Manage assignments on own slots', help: 'Remove current assignees or change roles among existing same-slot assignees within configured quotas; do not add people or create roles.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead, {requiredActor: 'profile', requiredRelationship: 'slotOwner'})}),
-    'activity.requirements.manage': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Manage participation requirements', help: 'Use existing requirement and workload operations; this alone grants no recommendation workspace or raw private inputs.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'activity.dates.edit': defineCapability({owner: 'activity', kind: 'action',
-        label: 'Change plan dates', help: 'Change the valid whole-plan date range without excluding, moving or deleting saved slots.',
-        operations: defineOperations(['activity'], ordinary, ordinaryRead)}),
-    'event.attendance.read': defineCapability({owner: 'event', kind: 'information',
-        label: 'Read attendance information', help: 'Read saved arrival/departure and existing date totals in an independently permitted Event or Activity context.',
-        operations: defineOperations(['event'], ['ordinary', 'sourceInspection'], ordinaryRead, {informationProjection: 'eventAttendance'})}),
-    'event.contacts.read': defineCapability({owner: 'event', kind: 'information',
-        label: 'Read contact information', help: 'Read existing account or guest email and contextual names in the current permitted Event context.',
-        operations: defineOperations(['event'], ['ordinary', 'sourceInspection'], ordinaryRead, {informationProjection: 'eventContacts'})}),
-    'event.dietary.read': defineCapability({owner: 'event', kind: 'information',
-        label: 'Read dietary information', help: 'Read saved choices, allergy/comments and existing dietary totals and summaries within a permitted context.',
-        operations: defineOperations(['event'], ['ordinary', 'sourceInspection'], ordinaryRead, {informationProjection: 'eventDietary'})}),
-    'event.attachments.read': defineCapability({owner: 'event', kind: 'information',
-        label: 'Show Event attachment cards', help: 'Show an ordinary child card only with Event Read and that child\'s own Read; coordinator connection inspection is separate.',
-        operations: defineOperations(['event'], ordinary, ordinaryRead)}),
-    'event.configure': defineCapability({owner: 'event', kind: 'action',
-        label: 'Configure Event', help: 'Change Event timing, location, attendance and capacity rules, admission, and dietary collection through normal settings.',
-        operations: defineOperations(['event'], ordinary, ordinaryRead)}),
-    'event.overbooking.allow': defineCapability({owner: 'event', kind: 'action',
-        label: 'Allow Event overbooking', help: 'Confirm an otherwise authorized allocation or protection change beyond the applicable capacity rules.',
-        operations: defineOperations(['event'], ordinary, ordinaryRead)}),
-    'event.messages.send': defineCapability({owner: 'event', kind: 'action',
-        label: 'Send Event messages', help: 'Send one deliberate common message to eligible current Event participants and explicitly included valid holders.',
-        operations: defineOperations(['event'], ordinary, ordinaryRead, {requiredActor: 'profile'})}),
-    'event.participation.endCollectively': defineCapability({owner: 'event', kind: 'action',
-        label: 'End participation collectively', help: 'Confirm a whole dated Event call-off, a complete return to ordinary responses, or replacement of ordinary replies with formal participation.',
-        operations: defineOperations(['event'], ordinary, ordinaryRead)}),
-});
-
-/** Preserve an obsolete provisional allocation without admitting it as an active capability. */
-function retiredPair(id: number): PermissionPairLedgerValue {
-    return Object.freeze({id, retired: true});
-}
+export {getPermissionCapability, isPermissionVisibleInEditor, PERMISSION_CAPABILITIES, PERMISSION_CAPABILITY_WORDING} from './capabilities';
 
 /** Permanent pair positions, authored independently for each capability. Append new IDs; never recycle or renumber.
  * A role defined in values.ts becomes valid only for capabilities that explicitly declare its pair here. */
@@ -279,12 +70,6 @@ export const PERMISSION_PAIR_IDS = Object.freeze({
     'event.attendance.read': Object.freeze({use: 144, share: 145, appoint: 146, pass: 147}),
     'event.contacts.read': Object.freeze({use: 148, share: 149, appoint: 150, pass: 151}),
     'event.dietary.read': Object.freeze({use: 152, share: 153, appoint: 154, pass: 155}),
-    'event.location.edit': Object.freeze({use: retiredPair(156), share: retiredPair(157), appoint: retiredPair(158), pass: retiredPair(159)}),
-    'event.dates.edit': Object.freeze({use: retiredPair(160), share: retiredPair(161), appoint: retiredPair(162), pass: retiredPair(163)}),
-    'event.capacity.edit': Object.freeze({use: retiredPair(164), share: retiredPair(165), appoint: retiredPair(166), pass: retiredPair(167)}),
-    'event.registration.use': Object.freeze({use: retiredPair(168), share: retiredPair(169), appoint: retiredPair(170), pass: retiredPair(171)}),
-    'event.registration.manage': Object.freeze({use: retiredPair(172), share: retiredPair(173), appoint: retiredPair(174), pass: retiredPair(175)}),
-    'event.admin.access': Object.freeze({use: retiredPair(176), share: retiredPair(177), appoint: retiredPair(178), pass: retiredPair(179)}),
     'event.attachments.read': Object.freeze({use: 180, share: 181, appoint: 182, pass: 183}),
     'event.configure': Object.freeze({use: 184, share: 185, appoint: 186, pass: 187}),
     'event.overbooking.allow': Object.freeze({use: 188, share: 189, appoint: 190, pass: 191}),
@@ -496,12 +281,6 @@ export const PERMISSION_CATALOGUE = createPermissionCatalogue({
 const applicablePolicyPairs = new Map(Object.values(ENTITIES).map(host => [host,
     Object.freeze(PERMISSION_CATALOGUE.pairsFor(host).map(({capability, responsibility}) => Object.freeze({capability, responsibility}))),
 ] as const));
-const eventOperationPairs = Object.freeze(getPermissionPairs('event').filter(pair => getPermissionOperation('event', pair.capability) !== null));
-
-/** Event owns its finite business declarations without narrowing shared policy validity. */
-export function getEventPermissionOperationPairs(): readonly PermissionPair[] {
-    return eventOperationPairs;
-}
 
 /**
  * Return one declared resource type's immutable applicable normalized pairs in permanent-ID order.
@@ -545,19 +324,6 @@ export function isPermissionPairApplicable(resourceType: PermissionResourceType,
  */
 export function getPermissionCapabilities(resourceType: PermissionResourceType): readonly PermissionCapabilityId[] {
     return PERMISSION_CATALOGUE.capabilitiesFor(resourceType);
-}
-
-/**
- * Return the immutable semantic/operation definition for one exact declared capability identity.
- * Own-key membership rejects unknown strings and prototype names with RangeError before lookup.
- * The definition carries authored meaning rather than current policy/source facts; callers must
- * separately decide applicability, operation admission and effective rights.
- */
-export function getPermissionCapability(capability: PermissionCapabilityId): PermissionCapabilityDefinition {
-
-    // Object.hasOwn excludes prototype names supplied through untyped callers.
-    if (!Object.hasOwn(PERMISSION_CAPABILITIES, capability)) throw new RangeError('Unknown permission capability');
-    return PERMISSION_CAPABILITIES[capability];
 }
 
 /**

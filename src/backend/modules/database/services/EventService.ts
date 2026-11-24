@@ -681,23 +681,15 @@ export async function lockDeadlineBypassLink(manager: EntityManager, eventId: st
     return deadlineBypassQuery(eventId, manager).andWhere({id: canonicalUuid(linkId)}).setLock('pessimistic_write').getOne();
 }
 
-/**
- * Spend one use after the feature checks the locked row. Prepared callers pass null
- * to preserve existing last-use fields and change only the count on this transaction.
- */
+/** Spend one use and retain the native last-use attribution on the held registration transaction. */
 export async function consumeDeadlineBypassToken(
     linkId: string,
-    recipientId: string | null,
+    profileId: string,
     manager: EntityManager,
 ): Promise<void> {
-
-    // Explicitly retain the tracking timestamp so the ORM cannot record this prepared use there instead.
-    const useEvidence = recipientId === null
-        ? {track: {updatedAt: () => 'updated_at'}}
-        : {profile: {id: canonicalUuid(recipientId)}, usedAt: () => 'CURRENT_TIMESTAMP'};
     await manager.getRepository(EventRegBypassLink).createQueryBuilder()
         .update(EventRegBypassLink)
-        .set({usedCount: () => 'used_count + 1', ...useEvidence})
+        .set({usedCount: () => 'used_count + 1', profile: {id: canonicalUuid(profileId)}, usedAt: () => 'CURRENT_TIMESTAMP'})
         .where({id: Equal(canonicalUuid(linkId))})
         .execute();
 }

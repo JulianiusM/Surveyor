@@ -6,8 +6,8 @@
  * Real concurrent registration and token-use contenders challenge the existing transaction owners;
  * generated response preparation is supplied as a controlled failing completion callback to test rollback.
  * An owned attendance-insert trigger identifies failure after token consumption, with saved rollback and
- * a successful registration control afterward. Explicit fixture grants/defaults remain real legacy authority. These direct calls
- * start no HTTP/session middleware or browser and do not activate the staged normalized permission readers.
+ * a successful registration control afterward. Legacy comparison cases keep real masks and defaults. Current attendance
+ * commands use stored Sessions and explicit normalized grants without starting the HTTP application or a browser.
  */
 
 import type {EventCreateInputContract, EventMetadataContract} from '../../src/types/shared/ApiSchemas';
@@ -16,6 +16,7 @@ import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as eventApi from '../../src/backend/controller/eventController';
 import {eventFlow} from '../../src/backend/routes/eventFlow';
+import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
 import {archiveEntity, getArchiveStates, setAutomaticArchival} from '../../src/backend/modules/entityArchival';
 import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {getOverviewRegion, setPersonalVisibility} from '../../src/backend/controller/userController';
@@ -68,6 +69,23 @@ let editor: Profile;
  */
 function sessionFor(profile: Profile): SessionLike {
     return {profile, auth: {user: profile.user!}};
+}
+
+/** Supply the current attendance contributor grants and persist the signer used by the real command. */
+async function admitAttendanceContributor(id: string, profile: Profile) {
+    const resource = {resourceType: 'event', resourceId: id} as const;
+    await adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
+        writePermissionDecisions(manager, resource, {kind: 'personal', profileId: profile.id}, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+        ]));
+    return captureApiSessionAdmission(await persistIntegrationPermissionSession(profile));
+}
+
+/** Preview the real command and confirm the exact acknowledgement from its current report. */
+async function confirmAttendance(id: string, admission: ReturnType<typeof captureApiSessionAdmission>, command: EventRegistrationReviewCommand) {
+    const {reviewToken, prospectiveGroupIds} = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+    return eventApi.savePreparedEventRegistrationChange(id, admission, command, {reviewToken, prospectiveGroupIds});
 }
 
 /**
@@ -208,7 +226,8 @@ describe('versioned Event projections and native operation adoption', () => {
 
         // A real saved attendee makes exclusion observable. An empty source
         // cannot detect accidental copying or destructive movement of attendance.
-        await eventApi.saveEventRegistration(result.id, {arrivalDate: values.startDate, departureDate: values.endDate,
+        const savedOriginal = (await eventService.getEventById(result.id))!;
+        await registerAttendance(savedOriginal, {arrivalDate: values.startDate, departureDate: values.endDate,
             dietary: ['MEAT']}, sessionFor(participant));
         const sourceAttendance = await eventService.getRegistrationsForEvent(result.id);
         expect(sourceAttendance).toHaveLength(1);
@@ -231,11 +250,11 @@ describe('versioned Event projections and native operation adoption', () => {
 
         // Exercise the real native prefilled-create normalization too: hostile
         // lifecycle fields must never copy the original's archival/private state.
-        const savedOriginal = (await eventService.getEventById(result.id))!;
-        const nativeInput = {title: 'Native duplicate lifecycle', startDate: savedOriginal.startDate,
-            endDate: savedOriginal.endDate};
+        const archivedOriginal = (await eventService.getEventById(result.id))!;
+        const nativeInput = {title: 'Native duplicate lifecycle', startDate: archivedOriginal.startDate,
+            endDate: archivedOriginal.endDate};
         const normalized = eventApi.preprocessCreate({...nativeInput,
-            archivedAt: savedOriginal.archivedAt, autoArchivePaused: savedOriginal.autoArchivePaused});
+            archivedAt: archivedOriginal.archivedAt, autoArchivePaused: archivedOriginal.autoArchivePaused});
         const nativeId = await eventApi.createEntity(owner.id, {...nativeInput, ...normalized});
         const nativeReference = {type: 'event' as const, id: nativeId};
         expect((await getArchiveStates([nativeReference])).get(archiveKey(nativeReference)))
@@ -416,8 +435,17 @@ describe('versioned Event projections and native operation adoption', () => {
         const roster = await eventApi.readEventParticipants(id, sessionFor(editor));
         expect(contractValidator('EventParticipants')(roster)).toBe(true);
         expect(roster.participants).toHaveLength(1);
-        await expect(eventApi.removeEventRegistration(id, roster.participants[0].id, sessionFor(editor)))
-            .rejects.toMatchObject({status: 403});
+        // Reproduce roster-only admission in the canonical permissions before challenging reviewed removal.
+        const event = {resourceType: 'event', resourceId: id} as const;
+        await adminService.withLockedPermissionWrite(event, [editor.id], manager =>
+            writePermissionDecisions(manager, event, {kind: 'personal', profileId: editor.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+            ]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        await expect(confirmAttendance(id, admission, {kind: 'remove', registrationId: roster.participants[0]!.id}))
+            .rejects.toMatchObject({code: 'FORBIDDEN'});
+        expect(await eventService.getRegistrationFor(participant.id, id)).not.toBeNull();
         expect((await eventFlow.readResourceEntry(id, 'detail', sessionFor(editor))).entry.kind).toBe('render');
     }));
 
@@ -494,17 +522,20 @@ describe('versioned Event projections and native operation adoption', () => {
      */
     it('updates existing attendance at capacity without duplicate registrations and replaces dietary choices', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Full Event update', 1);
-        await eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-01', departureDate: '2027-06-03',
-            dietary: ['MEAT', 'MEAT']}, sessionFor(participant));
+        const attendee = await admitAttendanceContributor(id, participant);
+        const contender = await admitAttendanceContributor(id, other);
+        await confirmAttendance(id, attendee, {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03',
+            dietary: ['MEAT', 'MEAT']}});
+        expect((await eventService.getRegistrationFor(participant.id, id))?.dietaryChoices).toMatchObject([{choice: 'MEAT'}]);
 
         // Update the existing participant at full capacity and replace its dietary set rather than creating another registration.
-        await eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-02', departureDate: '2027-06-03',
-            dietary: ['VEGAN', 'ALLERGIES'], allergyNotes: 'Peanuts'}, sessionFor(participant));
+        await confirmAttendance(id, attendee, {kind: 'save', input: {arrivalDate: '2027-06-02', departureDate: '2027-06-03',
+            dietary: ['VEGAN', 'ALLERGIES'], allergyNotes: 'Peanuts'}});
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(1);
         expect((await eventService.getRegistrationFor(participant.id, id))?.dietaryChoices)
             .toMatchObject([{choice: 'VEGAN'}, {choice: 'ALLERGIES', additionalInfo: 'Peanuts'}]);
-        await expect(eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}, sessionFor(other)))
-            .rejects.toMatchObject({status: 403});
+        await expect(confirmAttendance(id, contender, {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}}))
+            .rejects.toMatchObject({status: 403, cause: 'EVENT_FULL'});
     }));
 
     /**
@@ -515,11 +546,18 @@ describe('versioned Event projections and native operation adoption', () => {
     it('serializes two new registrations for the final place and preserves the winner’s updates', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('One remaining Event place', 1);
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03'};
+        const command = {kind: 'save', input: body} as const;
+        const participantAdmission = await admitAttendanceContributor(id, participant);
+        const otherAdmission = await admitAttendanceContributor(id, other);
+        const participantReview = await eventApi.reviewPreparedEventRegistrationChange(id, participantAdmission, command);
+        const otherReview = await eventApi.reviewPreparedEventRegistrationChange(id, otherAdmission, command);
 
-        // Race both real new registrants for the final place and require the exact full-capacity cause for the loser.
+        // Race two previously valid confirmations for the final place, requiring the exact full-capacity cause for the loser.
         const results = await Promise.allSettled([
-            eventApi.saveEventRegistration(id, body, sessionFor(participant)),
-            eventApi.saveEventRegistration(id, body, sessionFor(other)),
+            eventApi.savePreparedEventRegistrationChange(id, participantAdmission, command,
+                {reviewToken: participantReview.reviewToken, prospectiveGroupIds: participantReview.prospectiveGroupIds}),
+            eventApi.savePreparedEventRegistrationChange(id, otherAdmission, command,
+                {reviewToken: otherReview.reviewToken, prospectiveGroupIds: otherReview.prospectiveGroupIds}),
         ]);
         expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
         expect(results.filter(result => result.status === 'rejected')).toEqual([
@@ -529,8 +567,9 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(rows).toHaveLength(1);
 
         // Recover the winning Profile from actual persistence, then require its existing-row update to preserve one attendance identity.
-        const winner = rows[0].profileId === participant.id ? participant : other;
-        await eventApi.saveEventRegistration(id, {...body, departureDate: '2027-06-02'}, sessionFor(winner));
+        const winner = rows[0]!.profileId === participant.id ? participant : other;
+        const winnerAdmission = winner === participant ? participantAdmission : otherAdmission;
+        await confirmAttendance(id, winnerAdmission, {kind: 'save', input: {...body, departureDate: '2027-06-02'}});
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(1);
         expect(await eventService.getRegistrationFor(winner.id, id)).toMatchObject({departureDate: '2027-06-02'});
     }));
@@ -561,50 +600,55 @@ describe('versioned Event projections and native operation adoption', () => {
     it('accepts absent or blank unchanged dietary notes after the deadline without allowing real dietary edits', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Dietary note equivalence');
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: ['MEAT'] as const};
-        await eventApi.saveEventRegistration(id, {...body, dietary: [...body.dietary]}, sessionFor(participant));
+        const attendee = await admitAttendanceContributor(id, participant);
+        await confirmAttendance(id, attendee, {kind: 'save', input: {...body, dietary: [...body.dietary]}});
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z',
             allowRegDateUpdatesAfterDeadline: true, allowRegDietUpdateAfterDeadline: false});
 
         // Treat unused omitted/empty/whitespace notes as equivalent while preserving independent closed-dietary and open-date policies.
         for (const notes of [{}, {allergyNotes: '', dietComment: ''}, {allergyNotes: '  ', dietComment: '  '}]) {
-            await eventApi.saveEventRegistration(id, {...body, dietary: [...body.dietary], ...notes,
-                departureDate: '2027-06-02'}, sessionFor(participant));
+            await confirmAttendance(id, attendee, {kind: 'save', input: {...body, dietary: [...body.dietary], ...notes,
+                departureDate: '2027-06-02'}});
         }
         expect(await eventService.getRegistrationFor(participant.id, id)).toMatchObject({departureDate: '2027-06-02',
             dietaryChoices: [{choice: 'MEAT', additionalInfo: null}]});
-        await expect(eventApi.saveEventRegistration(id, {...body, dietary: ['MEAT', 'COMMENT'], dietComment: 'A real change'},
-            sessionFor(participant))).rejects.toMatchObject({status: 403, cause: 'EVENT_DIET_UPDATES_CLOSED'});
+        await expect(confirmAttendance(id, attendee, {kind: 'save', input: {...body, dietary: ['MEAT', 'COMMENT'], dietComment: 'A real change'}}))
+            .rejects.toMatchObject({status: 403, cause: 'EVENT_DIET_UPDATES_CLOSED'});
     }));
 
     /**
-     * Compare native and versioned own cancellation before attendance and after repeated successful removal.
+     * Compare native and reviewed own cancellation before attendance and after repeated successful removal.
      * After closing cancellation, both an actual registrant and an absent attendee must receive the same
      * policy refusal before deletion. Existing attendance remains, and missing Profile authentication retains its separate failure.
      */
     it('preserves native own-profile cancellation no-ops and checks the deadline before deleting attendance', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Cancellation parity');
         const event = (await eventService.getEventById(id))!;
+        const attendee = await admitAttendanceContributor(id, participant);
+        const absent = await admitAttendanceContributor(id, other);
+        const command = {kind: 'cancel'} as const;
 
         // An admitted profile without attendance is a successful native no-op,
         // including a second cancellation after another tab removed its row.
         await expect(cancelRegistration(event, sessionFor(participant))).resolves.toBe('Registration cancelled');
-        await expect(eventApi.cancelEventRegistration(id, sessionFor(participant))).resolves.toEqual({changed: true});
+        await expect(confirmAttendance(id, attendee, command)).resolves.toEqual({changed: true});
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
-        await expect(eventApi.cancelEventRegistration(id, sessionFor(participant))).resolves.toEqual({changed: true});
-        await expect(eventApi.cancelEventRegistration(id, sessionFor(participant))).resolves.toEqual({changed: true});
+        await expect(confirmAttendance(id, attendee, command)).resolves.toEqual({changed: true});
+        await expect(confirmAttendance(id, attendee, command)).resolves.toEqual({changed: true});
         expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
 
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z', allowRegCancelationAfterDeadline: false});
         const closed = (await eventService.getEventById(id))!;
-        for (const profile of [participant, other]) {
+        for (const [profile, admission] of [[participant, attendee], [other, absent]] as const) {
             await expect(cancelRegistration(closed, sessionFor(profile)))
                 .rejects.toMatchObject({status: 403, cause: 'EVENT_CANCELLATION_CLOSED'});
-            await expect(eventApi.cancelEventRegistration(id, sessionFor(profile)))
+            await expect(confirmAttendance(id, admission, command))
                 .rejects.toMatchObject({status: 403, cause: 'EVENT_CANCELLATION_CLOSED'});
         }
         expect(await eventService.getRegistrationFor(participant.id, id)).not.toBeNull();
-        await expect(eventApi.cancelEventRegistration(id, {})).rejects.toMatchObject({status: 401});
+        const anonymous = captureApiSessionAdmission({sessionID: randomUUID(), session: {}, headers: {}} as Request);
+        await expect(confirmAttendance(id, anonymous, command)).rejects.toMatchObject({status: 401});
     }));
 
     /**
@@ -667,10 +711,12 @@ describe('versioned Event projections and native operation adoption', () => {
     it('carries a bypass token through entry reads without consumption and spends it only on submission', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Token continuity');
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
-        const link = await eventApi.addEventRegistrationLink(id, {maxUses: 1}, sessionFor(owner));
+        const organizer = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const attendee = await admitAttendanceContributor(id, participant);
+        const link = await createPermissionEventDeadlineLink(id, {maxUses: 1}, organizer);
 
-        // Carry the token through real entry projections and observe its saved unused state before any registration submission.
-        expect((await eventFlow.readResourceEntry(id, 'detail', {}, link.token)).entry)
+        // The canonical ordinary entry feeds the copied token into the same explicit guest projection used by the router.
+        expect((await readPermissionPageEntry({resourceType: 'event', resourceId: id}, {}, undefined, link.token)).entry)
             .toMatchObject({kind: 'redirect', url: `/event/${id}/guest?regToken=${link.token}`});
         expect((await eventFlow.readResourceEntry(id, 'guest', {}, link.token)).guest).toEqual({id, title: 'Token continuity'});
         expect(await canBypassDeadlineWithToken(id, link.token)).toEqual({ok: true, linkId: link.id});
@@ -679,9 +725,10 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(storedLink.maxUses).toBe(1);
 
         // Spend the token only through the actual admitted registration command, then inspect validity and management exhaustion.
-        await eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token}, sessionFor(participant));
+        await confirmAttendance(id, attendee, {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token}});
         expect(await canBypassDeadlineWithToken(id, link.token)).toEqual({ok: false});
-        expect((await eventApi.readEventRegistrationLinks(id, sessionFor(owner))).items[0]).toMatchObject({status: 'consumed', used: true});
+        expect((await readPermissionEventDeadlineLinks(id, organizer)).items[0])
+            .toMatchObject({status: 'consumed', token: link.token, remainingUses: 0});
     }));
 
     /**
@@ -692,20 +739,34 @@ describe('versioned Event projections and native operation adoption', () => {
     it('honors requested link uses and admits only one contender for its final use', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Two-use Event link');
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
-        const link = await eventApi.addEventRegistrationLink(id, {maxUses: 2}, sessionFor(owner));
-        const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token};
-        await eventApi.saveEventRegistration(id, body, sessionFor(participant));
+        const organizer = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const link = await createPermissionEventDeadlineLink(id, {maxUses: 2}, organizer);
+        const initial = await admitAttendanceContributor(id, participant);
+        const first = await admitAttendanceContributor(id, other);
+        const second = await admitAttendanceContributor(id, editor);
+        const command = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token}} as const;
+        await confirmAttendance(id, initial, command);
         expect((await eventService.listDeadlineBypassLinks(id))[0]).toMatchObject({maxUses: 2, usedCount: 1});
         expect(await canBypassDeadlineWithToken(id, link.token)).toMatchObject({ok: true});
 
-        // Race two saved Profiles for the final token use and inspect both settled outcomes plus actual attendance and use counts.
+        // Race two valid reviews for the final token use. Confirmation must check the budget after the competing write.
+        const firstReview = await eventApi.reviewPreparedEventRegistrationChange(id, first, command);
+        const secondReview = await eventApi.reviewPreparedEventRegistrationChange(id, second, command);
         const results = await Promise.allSettled([
-            eventApi.saveEventRegistration(id, body, sessionFor(other)),
-            eventApi.saveEventRegistration(id, body, sessionFor(editor)),
+            eventApi.savePreparedEventRegistrationChange(id, first, command,
+                {reviewToken: firstReview.reviewToken, prospectiveGroupIds: firstReview.prospectiveGroupIds}),
+            eventApi.savePreparedEventRegistrationChange(id, second, command,
+                {reviewToken: secondReview.reviewToken, prospectiveGroupIds: secondReview.prospectiveGroupIds}),
         ]);
         expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-        expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+        expect(results.filter(result => result.status === 'rejected')).toEqual([
+            expect.objectContaining({reason: expect.objectContaining({status: 403, cause: 'EVENT_DEADLINE_PASSED'})}),
+        ]);
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(2);
+        const winner = results[0]?.status === 'fulfilled' ? other : editor;
+        const loser = winner === other ? editor : other;
+        expect(await eventService.getRegistrationFor(winner.id, id)).not.toBeNull();
+        expect(await eventService.getRegistrationFor(loser.id, id)).toBeNull();
         expect((await eventService.listDeadlineBypassLinks(id))[0]).toMatchObject({maxUses: 2, usedCount: 2});
         expect(await canBypassDeadlineWithToken(id, link.token)).toEqual({ok: false});
     }));
@@ -718,28 +779,30 @@ describe('versioned Event projections and native operation adoption', () => {
      */
     it('preserves default single-use issuance, expiry and revocation and rolls back consumption on a failed attendance write', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Event link boundaries');
-        const ordinary = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
-        const expired = await eventApi.addEventRegistrationLink(id, {maxUses: 2, expiresAt: '2000-01-01T00:00:00Z'}, sessionFor(owner));
-        const revoked = await eventApi.addEventRegistrationLink(id, {maxUses: 2}, sessionFor(owner));
-        await eventApi.revokeEventRegistrationLink(id, revoked.id, sessionFor(owner));
+        const organizer = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const attendee = await admitAttendanceContributor(id, participant);
+        const ordinary = await createPermissionEventDeadlineLink(id, {}, organizer);
+        const expired = await createPermissionEventDeadlineLink(id, {maxUses: 2, expiresAt: '2000-01-01T00:00:00Z'}, organizer);
+        const revoked = await createPermissionEventDeadlineLink(id, {maxUses: 2}, organizer);
+        await revokePermissionEventDeadlineLink(id, revoked.id, organizer);
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
 
         // Require actual expiry and revocation to refuse against the closed Event deadline before the separate write-failure probe.
         for (const link of [expired, revoked]) {
-            await expect(eventApi.saveEventRegistration(id,
-                {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token}, sessionFor(participant)))
+            await expect(confirmAttendance(id, attendee,
+                {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token}}))
                 .rejects.toMatchObject({status: 403, cause: 'EVENT_DEADLINE_PASSED'});
         }
-        const event = (await eventService.getEventById(id))!;
 
         // A valid Profile allows consumption to complete before the real attendance INSERT reaches this case-owned failure.
         const trigger = `reject_event_attendance_${randomUUID().replaceAll('-', '')}`;
         const failure = 'Controlled attendance write failure';
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03'};
+        const command = {kind: 'save', input: {...body, regToken: ordinary.token}} as const;
         try {
             await AppDataSource.query(`CREATE TRIGGER ${trigger} BEFORE INSERT ON event_registrations FOR EACH ROW
                 BEGIN IF NEW.event_id = '${id}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '${failure}'; END IF; END`);
-            await expect(registerAttendance(event, body, sessionFor(participant), ordinary.token)).rejects.toMatchObject({
+            await expect(confirmAttendance(id, attendee, command)).rejects.toMatchObject({
                 name: 'QueryFailedError', query: expect.stringMatching(/^INSERT INTO `event_registrations`/u),
                 driverError: {sqlState: '45000', sqlMessage: failure},
             });
@@ -751,7 +814,7 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(0);
 
         // Removing only the failure source must allow the unchanged token and Profile to complete the same real operation.
-        await registerAttendance(event, body, sessionFor(participant), ordinary.token);
+        await confirmAttendance(id, attendee, command);
         expect((await eventService.listDeadlineBypassLinks(id)).find(link => link.id === ordinary.id))
             .toMatchObject({usedCount: 1, profileId: participant.id});
         expect(await eventService.getRegistrationFor(participant.id, id)).toMatchObject(body);
@@ -940,6 +1003,7 @@ describe('versioned Event projections and native operation adoption', () => {
         const resource = {resourceType: 'event', resourceId: id} as const;
         const issuer = {kind: 'personal', profileId: editor.id} as const;
         const recipient = {kind: 'personal', profileId: other.id} as const;
+        const secondRecipient = {kind: 'personal', profileId: participant.id} as const;
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
         await adminService.updatePerms('event', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
         await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_VIEW | PERM.MANAGE_REGISTRATIONS);
@@ -962,6 +1026,7 @@ describe('versioned Event projections and native operation adoption', () => {
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token};
         const command = {kind: 'save', input: body} satisfies EventRegistrationReviewCommand;
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const secondAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
         await adminService.withLockedPermissionWrite(resource, [other.id], manager => writePermissionDecisions(manager, resource, recipient,
             [{capability: 'self.contribute', responsibility: 'use', value: 'allow'}]));
         await expect(eventApi.reviewPreparedEventRegistrationChange(id, admission, command)).rejects.toMatchObject({code: 'FORBIDDEN'});
@@ -974,29 +1039,32 @@ describe('versioned Event projections and native operation adoption', () => {
         await adminService.updateAdminPerms('event', id, editor.id, 0);
         await expect(createPermissionEventDeadlineLink(id, {maxUses: 2}, issuerAdmission)).rejects.toMatchObject({code: 'FORBIDDEN'});
         await expect(eventApi.addEventRegistrationLink(id, {}, sessionFor(editor))).rejects.toMatchObject({code: 'FORBIDDEN'});
-        await expect(eventApi.saveEventRegistration(id, body, sessionFor(participant))).rejects.toMatchObject({code: 'FORBIDDEN'});
-        // Seed a distinct prior update time so a same-second save cannot conceal a last-use timestamp.
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+            writePermissionDecisions(manager, resource, secondRecipient, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
+        await expect(confirmAttendance(id, secondAdmission, command)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        // Seed a distinct prior update time so a same-second save cannot conceal the existing tracking update.
         await AppDataSource.query('UPDATE event_reg_links SET updated_at = ? WHERE id = ?', ['2000-01-01 00:00:00', link.id]);
         const unused = await eventService.getDeadlineBypassToken(id, link.token);
         expect(unused).toMatchObject({usedCount: 0, maxUses: 2, usedAt: null, track: {updatedAt: expect.any(Date)}});
 
-        // The already-reviewed use changes only its count. The following live use retains its existing fields.
+        // The prepared permission check does not change native use accounting or last-recipient attribution.
         await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
             {reviewToken: review.reviewToken, prospectiveGroupIds: []})).resolves.toEqual({changed: true});
         const preparedUse = await eventService.getDeadlineBypassToken(id, link.token);
-        expect(preparedUse).toMatchObject({usedCount: 1, usedAt: null, track: {updatedAt: unused!.track.updatedAt}});
-        expect(preparedUse?.profileId ?? null).toBeNull();
-        await adminService.updateAdminPerms('event', id, participant.id, PERM.ACCESS_VIEW | PERM.ACCESS_REGISTRATION);
-        await expect(eventApi.saveEventRegistration(id, body, sessionFor(participant))).resolves.toEqual({changed: true});
+        expect(preparedUse).toMatchObject({usedCount: 1, profileId: other.id, usedAt: expect.any(Date)});
+        expect(preparedUse!.track.updatedAt.getTime()).toBeGreaterThan(unused!.track.updatedAt.getTime());
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+            writePermissionDecisions(manager, resource, secondRecipient, [{capability: 'self.contribute', responsibility: 'use', value: 'allow'}]));
+        await expect(confirmAttendance(id, secondAdmission, command)).resolves.toEqual({changed: true});
         expect(await eventService.getRegistrationFor(other.id, id)).not.toBeNull();
         expect(await eventService.getRegistrationFor(participant.id, id)).not.toBeNull();
         expect(await eventService.getDeadlineBypassToken(id, link.token)).toMatchObject({usedCount: 2, maxUses: 2,
             profileId: participant.id, usedAt: expect.any(Date)});
     }));
 
-    /** A new allocation beyond the accepted limit requires its own Use and an exact reviewed demand. */
-    it('requires Overbooking and fresh confirmation for an actual excess allocation', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Reviewed overbooking', 1);
+    /** Recheck native capacity on confirmation even if the actor holds both setup grants. */
+    it('refuses a new registration at capacity even with Overbooking and a previously valid review', withIntegrationDatabaseFixture(async () => {
+        const id = await createEvent('Reviewed capacity', 2);
         const resource = {resourceType: 'event', resourceId: id} as const;
         await eventService.register(id, '2027-06-01', '2027-06-03', owner.id);
         const target = {kind: 'personal', profileId: participant.id} as const;
@@ -1004,25 +1072,18 @@ describe('versioned Event projections and native operation adoption', () => {
             {capability: 'resource.read', responsibility: 'use', value: 'allow'},
             {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
             {capability: 'event.configure', responsibility: 'use', value: 'allow'},
+            {capability: 'event.overbooking.allow', responsibility: 'use', value: 'allow'},
         ]));
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
         const command = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}} satisfies EventRegistrationReviewCommand;
+        const preview = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
+        await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
         await expect(eventApi.reviewPreparedEventRegistrationChange(id, admission, command))
             .rejects.toMatchObject({cause: 'EVENT_FULL', status: 403});
-        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
-            writePermissionDecisions(manager, resource, target, [{capability: 'event.overbooking.allow', responsibility: 'use', value: 'allow'}]));
-        const preview = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
-        expect(preview.warnings).toContain('event-overbooking');
-        expect(preview.eventCapacity).toEqual({limit: 1, currentDemand: 1, proposedDemand: 2});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
+            {reviewToken: preview.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({cause: 'EVENT_FULL', status: 403});
         expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
-        await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
-        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
-            {reviewToken: preview.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
-        const updated = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
-        expect(updated.eventCapacity).toEqual({limit: 1, currentDemand: 2, proposedDemand: 3});
-        await expect(eventApi.savePreparedEventRegistrationChange(id, admission, command,
-            {reviewToken: updated.reviewToken, prospectiveGroupIds: []})).resolves.toEqual({changed: true});
-        expect(await eventService.countAcceptedEventProfiles(id, AppDataSource.manager)).toBe(3);
+        expect(await eventService.getEventRegistrationCount(id, AppDataSource.manager)).toBe(2);
     }));
 
     /** An organizer needs actual Attendance Read for exact accepted dates, including edits of their own row. */
@@ -1084,13 +1145,14 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: []});
         const link = await createPermissionEventDeadlineLink(id, input, admission);
         const foreignLink = await eventService.createDeadlineBypassLink(foreign, owner.user!.id);
+        const createdAt = (await eventService.getDeadlineBypassToken(id, link.token))!.track.createdAt.toISOString();
         await AppDataSource.transaction(manager => eventService.consumeDeadlineBypassToken(link.id, participant.id, manager));
-        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{...link, expiresAt: null, remainingUses: 1,
+        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{...link, createdAt, expiresAt: null, remainingUses: 1,
             status: 'active'}]});
         await expect(revokePermissionEventDeadlineLink(id, foreignLink.id, admission)).rejects.toMatchObject({code: 'NOT_FOUND'});
         await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: true});
         await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: false});
-        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{id: link.id, token: null, expiresAt: null,
+        expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{...link, createdAt, expiresAt: null,
             remainingUses: 1, status: 'revoked'}]});
         expect(await eventService.getDeadlineBypassToken(foreign, foreignLink.token)).toMatchObject({id: foreignLink.id, usedCount: 0});
     }));
@@ -1168,11 +1230,14 @@ describe('versioned Event projections and native operation adoption', () => {
         const foreignId = await createEvent('Other Event');
         await eventService.register(foreignId, '2027-06-01', '2027-06-03', participant.id);
         const registration = (await eventService.getRegistrationFor(participant.id, foreignId))!;
+        const organizer = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
 
         // Keep the saved foreign registration under its actual parent while challenging organizer edit and removal through another Event.
-        await expect(eventApi.editEventRegistration(id, String(registration.id),
-            {arrivalDate: '2027-06-02', departureDate: '2027-06-03'}, sessionFor(owner))).rejects.toMatchObject({status: 404});
-        await expect(eventApi.removeEventRegistration(id, String(registration.id), sessionFor(owner))).rejects.toMatchObject({status: 404});
+        await expect(readPermissionEventRegistrationDates(id, registration.id, organizer)).rejects.toMatchObject({status: 404});
+        await expect(savePermissionEventRegistrationDates(id, registration.id,
+            {arrivalDate: '2027-06-02', departureDate: '2027-06-03'}, undefined, organizer)).rejects.toMatchObject({status: 404});
+        await expect(confirmAttendance(id, organizer, {kind: 'remove', registrationId: String(registration.id)}))
+            .rejects.toMatchObject({status: 404});
         expect((await eventService.getRegistrationFor(participant.id, foreignId))?.arrivalDate).toBe('2027-06-01');
     }));
 

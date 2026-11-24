@@ -19,6 +19,9 @@ Surveyor does not run database migrations at startup and does not define a zero-
 Perform upgrades in a maintenance window with one application process stopped while the database and persistent files
 are captured and the schema is changed.
 
+Apply only the migrations registered by the matching release. The prepared permission conversion and deferred
+startup migration have separate scope in the [permission plan](permission-rework/IMPLEMENTATION_PLAN.md#p10--lossless-conversion-and-coherent-activation).
+
 ## Release units
 
 A deployable version consists of three matching parts:

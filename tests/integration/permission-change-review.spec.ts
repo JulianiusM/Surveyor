@@ -690,6 +690,39 @@ describe('prepared permission change assessment', () => {
             .rejects.toMatchObject({status: 412});
         expect((await readPermissionPolicyEdit(resource, target, session)).cells).toContainEqual(reading);
         expect((await reviewPermissionAdministrationSave(input)).accessChanges[0]?.pairs[0]?.proposed.value).toBe('unavailable');
+
+        // Access still qualifies this already listed Profile's exact named policy values when
+        // ordinary Read, its routing identifier and its owner referral are unavailable.
+        const description = {capability: 'description.read', responsibility: 'use', value: 'allow'} as const;
+        await grant(resource, subject!, [description]);
+        await grant(resource, viewer!, [{...reading, value: 'deny'}, description, {...description, responsibility: 'share'}]);
+        const groupDescription = await readPermissionPolicyEdit(resource, groupTarget, ownerSession);
+        await savePermissionAdministration({resource, session: ownerSession, groups: [],
+            policies: [{target: groupTarget, changes: [description], editToken: groupDescription.editToken}]});
+        const latest = await readPermissionPolicyEdit(resource, target, session);
+        const named = await reviewPermissionAdministrationSave({...input, policies: [{target,
+            changes: [{...description, value: 'inherit'}], editToken: latest.editToken}]});
+        expect(named.accessChanges).toMatchObject([{context: {mayOpen: false, ownerName: null}, subjectName: subject!.name,
+            pairs: [{pair: {capability: 'description.read', responsibility: 'use'},
+                before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}]}]);
+        expect(named.accessChanges[0]?.context).not.toHaveProperty('resource');
+        expect(named.contributions).toEqual([]);
+        expect(JSON.stringify(named)).not.toContain(groupId!);
+
+        // The same explicit before/after applies on the first edit of an admitted account candidate.
+        const newPerson = await persistIntegrationProfile({name: 'First Personal entry'});
+        const firstTarget = {kind: 'personal', profileId: newPerson.id} as const;
+        const firstBaseline = await readPermissionPolicyEdit(resource, firstTarget, session);
+        expect(firstBaseline.exists).toBe(false);
+        const firstInput = {...input, policies: [{target: firstTarget, entry: 'add' as const,
+            changes: [description], editToken: firstBaseline.editToken}]};
+        const first = await reviewPermissionAdministrationSave(firstInput);
+        expect(first.accessChanges).toMatchObject([{context: {mayOpen: false, ownerName: null}, subjectName: newPerson.name,
+            pairs: [{pair: {capability: 'description.read', responsibility: 'use'},
+                before: {value: 'unavailable', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}]}]);
+        expect(first.accessChanges[0]?.context).not.toHaveProperty('resource');
+        await saveReviewedPermissionAdministration(firstInput, {reviewToken: first.reviewToken, prospectiveGroupIds: []});
+        expect((await readPermissionPolicyEdit(resource, firstTarget, session)).cells).toContainEqual(description);
     }));
 
     /** A bounded direct or independently changed Group row shows the outcome after the complete draft is saved. */

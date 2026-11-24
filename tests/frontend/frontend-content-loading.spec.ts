@@ -16,10 +16,10 @@ import type {FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoad
 
 import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import type {FrontendLoadingSkeleton} from '../../src/types/browser/FrontendUiTypes';
-import type {PreparedOverviewContributionHost} from '../../src/types/browser/FrontendOverviewTypes';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {defineComponent} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -30,6 +30,8 @@ import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
 import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {frontendRoutes} from '../../src/frontend/routes';
+
+beforeAll(() => prepareFrontendInputContracts(['getOverviewContributions']));
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const cardId = '33333333-3333-4333-8333-333333333333';
@@ -96,14 +98,14 @@ function region(collection: Region['collection'], items: Region['items'] = [], h
  * registering asynchronous teardown before the initial query flush.
  */
 async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
-    bootstrap: Partial<FrontendBootstrap> = {}, overviewProps?: PreparedOverviewContributionHost) {
+    bootstrap: Partial<FrontendBootstrap> = {}) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session, ...bootstrap}, true, request);
     context.hydrated.value = true;
     context.visible.value = true;
     const router = createRouter({history: createMemoryHistory(), routes: [
             {path: '/help', component: HelpPage},
-            {path: '/users/dashboard', component: OverviewPage, props: overviewProps},
+            {path: '/users/dashboard', component: OverviewPage},
         ]});
     await router.push(path);
     await router.isReady();
@@ -138,7 +140,7 @@ function mountedSkeleton(props: FrontendLoadingSkeleton & FrontendContentLoading
 }
 
 describe('help and overview progressive content', () => {
-    /** Observe the actual optional Overview host, including stale delivery after retirement. */
+    /** Observe the on-demand Overview request and stale delivery after retirement. */
     it('loads own contributions only on opening and retires a pending Event filter on Profile change', async () => {
         const pending = deferred<NormalizedPermissionOwnContributionPageContract>();
         const record: NormalizedPermissionOwnContributionPageContract['records'][number] = {
@@ -157,14 +159,18 @@ describe('help and overview progressive content', () => {
                 actorContext = replacement.context;
                 return json(replacement, 200, actorContext);
             }
+            if (url.pathname === '/api/v1/overview/contributions') {
+                const captured = request.headers.get('X-Surveyor-Context') ?? actorContext;
+                return json(await read(Object.fromEntries(url.searchParams)), 200, captured);
+            }
             return json(region(url.searchParams.get('collection') === 'owner' ? 'owner' : 'participant'), 200, actorContext);
-        }, {}, {ownContributions: {read, openUrl: () => '/should-not-open', proofUrl: () => '/private-proof'}});
+        });
         const toggle = wrapper.get('[data-permission-own-toggle]');
         expect(read).not.toHaveBeenCalled();
         await toggle.trigger('click');
         await flushPromises();
         expect(wrapper.get('[data-permission-own-contributions]').text()).toContain('Bring a badge');
-        expect(wrapper.find('a[href="/should-not-open"]').exists()).toBe(false);
+        expect(wrapper.get('[data-permission-own-contributions]').find('a').exists()).toBe(false);
         await wrapper.get('[data-permission-contribution-next]').trigger('click');
         await flushPromises();
         expect(read.mock.calls[1]![0]).toMatchObject({cursor: 'later'});

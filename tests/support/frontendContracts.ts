@@ -8,7 +8,17 @@
  */
 
 import type {ApiOperationId} from '../../src/types/shared/ApiTypes';
+import type {NormalizedPermissionAudienceContract, NormalizedPermissionCreationContextContract} from '../../src/types/shared/ApiSchemas';
 import {loadInputValidator, operationInputs} from '../../.generated/api/v1/policy.mjs';
+
+/** Supply a small generated starter for tests of actual creation controls and multipart collection. */
+export function permissionCreationFixture(resourceType: NormalizedPermissionCreationContextContract['resourceType'],
+    audience: NormalizedPermissionAudienceContract = 'participant'): NormalizedPermissionCreationContextContract {
+    const pair = {capability: 'resource.read', responsibility: 'use' as const};
+    return {resourceType, completeness: 'complete',
+        policies: [{target: {kind: 'audience', audience}, cells: [{...pair, value: 'inherit'}]}],
+        pairs: [{...pair, label: 'Read', help: '', editable: true}], unresolved: [], optionalPairs: [], mandatoryPairs: []};
+}
 
 /**
  * Load the real generated parameter, header and body validators for the supplied operation IDs before behavior cases

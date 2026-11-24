@@ -8,7 +8,7 @@
  */
 
 import type {EntityManager} from 'typeorm';
-import type {ApiActor, ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {PageEntryOutcomeContract} from '../../../../types/shared/ApiSchemas';
 import type {
     CapturedPermissionReader,
@@ -23,7 +23,8 @@ import type {
     SessionLike,
     PermissionPair,
     PermissionRecipient,
-    PermissionResourceReference
+    PermissionResourceReference,
+    PreparedPermissionMask,
 } from '../../../../types/server/PermissionTypes';
 import type {PermissionCapabilityId} from '../../../../types/server/PermissionTypes';
 
@@ -56,9 +57,9 @@ const ordinaryRead: PermissionPair = Object.freeze({capability: 'resource.read',
  * selected Profile has no Profile, Guest, Full-account, group or participation grants. Identified
  * requests keep their actual Profile and its applicable decisions through snapshot admission.
  */
-export function ordinaryPermissionSession(actor: ApiActor): SessionLike;
-export function ordinaryPermissionSession(actor: ApiActor, admission: ApiSessionAdmissionEvidence): PermissionResourceReadSession;
-export function ordinaryPermissionSession(actor: ApiActor, admission?: ApiSessionAdmissionEvidence): PermissionResourceReadSession {
+export function ordinaryPermissionSession(actor: SessionLike): SessionLike;
+export function ordinaryPermissionSession(actor: SessionLike, admission: ApiSessionAdmissionEvidence): PermissionResourceReadSession;
+export function ordinaryPermissionSession(actor: SessionLike, admission?: ApiSessionAdmissionEvidence): PermissionResourceReadSession {
     return actor.profile ? admission ?? actor : {};
 }
 
@@ -118,18 +119,25 @@ export function preparedAccessSettingsHint(context: PermissionReadContext) {
 
 /**
  * Check the exact ordinary Use and additional Reads declared for this host operation.
+ * An admitted point read and a complete mask from the same held snapshot supply equivalent pair evidence.
  * A grant can exist even when a concrete command needs an actor or saved relationship.
  */
-export function permissionOperationGranted(context: PermissionReadContext, capability: PermissionCapabilityId): boolean {
+export function permissionOperationGranted(context: PermissionReadContext | PreparedPermissionMask,
+    capability: PermissionCapabilityId): boolean {
     const operation = getPermissionOperation(context.resource.resourceType, capability);
-    return !!operation?.contexts.includes('ordinary') && permissionReadAllows(context, {capability, responsibility: 'use'})
-        && operation.requiredReads.filter(requirement => requirement.context === 'ordinary')
-            .every(requirement => requirement.capabilities.every(read =>
-                permissionReadAllows(context, {capability: read, responsibility: 'use'})));
+    if (!operation?.contexts.includes('ordinary')) return false;
+
+    /** Read the exact Use from the supplied point projection or the complete batch mask. */
+    function allowsUse(required: PermissionCapabilityId): boolean {
+        const pair = {capability: required, responsibility: 'use'} as const;
+        return 'allowedPairs' in context ? permissionReadAllows(context, pair) : preparedPermissionsAllow(context, [pair]);
+    }
+    return allowsUse(capability) && operation.requiredReads.filter(requirement => requirement.context === 'ordinary')
+        .every(requirement => requirement.capabilities.every(allowsUse));
 }
 
 /** Classify what the already granted command needs, using the caller's saved ownership comparison. */
-export function permissionOperationBlockedReason(context: PermissionReadContext, capability: PermissionCapabilityId,
+export function permissionOperationBlockedReason(context: Pick<PermissionReadContext, 'resource' | 'recipient'>, capability: PermissionCapabilityId,
     owned = false): PermissionOperationBlock | undefined {
     const operation = getPermissionOperation(context.resource.resourceType, capability);
     if (operation?.requiredActor === 'fullAccount' && context.recipient.accountKind !== 'fullAccount') return 'fullAccount';
@@ -140,6 +148,19 @@ export function permissionOperationBlockedReason(context: PermissionReadContext,
 /** Authorize an ordinary command only after both its grant and its declared prerequisites are satisfied. */
 export function permissionOperationAllowed(context: PermissionReadContext, capability: PermissionCapabilityId, owned = false): boolean {
     return permissionOperationGranted(context, capability) && !permissionOperationBlockedReason(context, capability, owned);
+}
+
+/**
+ * Present Duplicate for an admitted normalized Settings or Overview read. Offer the account explanation
+ * only after the exact Duplicate Use and its declared Reads qualify. The later creation request retains
+ * its own account admission, and a denied source grant never becomes a prerequisite hint.
+ */
+export function permissionDuplicateAvailability(context: PermissionReadContext | PreparedPermissionMask) {
+    if (!permissionOperationGranted(context, 'resource.duplicate')) return {duplicate: false};
+
+    // Only the declared full-account prerequisite has a Duplicate action explanation.
+    const blocker = permissionOperationBlockedReason(context, 'resource.duplicate');
+    return {duplicate: blocker === undefined, ...(blocker === 'fullAccount' ? {duplicateRequiresAccount: true as const} : {})};
 }
 
 /**
@@ -376,13 +397,18 @@ export function withPermissionEventAttachmentRead<Result>(eventRequest: Permissi
      * an additional card prerequisite; no child content is read before these checks complete.
      */
     async function readAttachment(manager, eventContext) {
-        if (!permissionReadAllows(eventContext, {capability: 'event.attachments.read', responsibility: 'use'})) {
-            throw new APIError('Event attachment cards not allowed', {}, 403);
-        }
+        requirePermissionEventAttachmentCards(eventContext);
         await requireEventAttachment(manager, eventContext.resource, resource);
 
         // Registration is source evidence, never another card prerequisite. The child's own Read is still mandatory.
         const childContext = await readPermissionSourceContext(manager, resource, eventContext.recipient);
         return action(manager, childContext);
     }).catch(resourceReadFailure);
+}
+
+/** Require the Event's card information pair before ordinary attachment discovery or a scoped child action. */
+export function requirePermissionEventAttachmentCards(context: PermissionReadContext): void {
+    if (!permissionReadAllows(context, {capability: 'event.attachments.read', responsibility: 'use'})) {
+        throw new APIError('Event attachment cards not allowed', {}, 403);
+    }
 }

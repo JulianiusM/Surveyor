@@ -4,16 +4,17 @@
  * receipt preparation, image ownership and stored detail addresses; this composition adds no business policy.
  */
 
-import {
-    searchEntityEvents, readEventLinkSelection, getEntityViewAdmission,
-} from '../modules/event/linkage';
+import {getEntityViewAdmission} from '../modules/event/linkage';
+import {readPermissionEventPickerOptions} from '../modules/event/reading/discovery';
+import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
+import {createPreparedDrivers, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 
 import * as controller from '../controller/driversController';
 
 import * as service from '../modules/database/services/DriverService';
 import type {DriversList} from '../modules/database/entities/drivers/DriversList';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
-import {readPermissionListView} from '../modules/lists/reading';
+import {readPermissionListActionView} from '../modules/lists/reading';
 
 /** Drivers retains its read snapshot and receipt preparation while sharing actual routes. */
 export const driversFlow = createGuestFlow<'drivers', DriversList>({
@@ -33,19 +34,15 @@ export const driversFlow = createGuestFlow<'drivers', DriversList>({
     profiles: {detail: true, duplicate: false, header: true},
 
     /** Bind the shared list projection to the requested Drivers resource. */
-    ordinaryDetail(id, reader) { return readPermissionListView('drivers', id, reader); },
-    formContext: controller.driversFormContext,
-    readCreateContext: controller.readDriversCreateContext,
+    ordinaryDetail(id, reader) { return readPermissionListActionView('drivers', id, reader); },
+    readCreateContext: actor => readPreparedCreationContext('drivers', actor),
+    readPreparedCreateEntry: (admission, returnTo, eventId) => readPreparedCreationEntry('drivers', admission, returnTo, eventId),
     requireCreation: controller.requireDriversCreation,
-    selectEvent: readEventLinkSelection,
-    searchEvents: searchEntityEvents,
+    searchEvents: (query, _actor, admission) => readPermissionEventPickerOptions(query, admission),
 
-    /** Forward the prepared receipt callback into root/default creation; the factory retains upload ownership after success. */
-    create(input, file, actor, lifecycle) {
-        return controller.createDriversList(input, file, actor, lifecycle.prepare);
-    },
-    creation: {imageOwnership: 'success', receipt: 'controller', location: true},
-    duplicate: controller.readDriversDuplicate,
+    create: (input, file, _actor, {prepare}, admission) => createPreparedDrivers(input, file, admission, prepare),
+    creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: true},
+    duplicate: (id, actor, eventId, admission) => readPreparedDuplicate('drivers', id, ordinaryPermissionSession(actor, admission), eventId),
     detail: controller.readDriversList,
     header: controller.readDriversHeaderPath,
 

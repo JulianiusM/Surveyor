@@ -4,9 +4,9 @@ documentation-metadata
 audience: novice users; guests; registered users
 owner: identity feature maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: guest confirmation source anchor reconciled to the existing frontend/catalog owner; prior approved name, credential, recovery and completion guidance retained
+verification-scope: current anonymous Event, Activity, Packing and Drivers entry; existing account and recovery guidance retained
 source-anchors: tests/unit/email-rendering.spec.ts; src/backend/controller/userController.ts; src/backend/modules/identity/; contracts/api/v1/auth.yaml; src/backend/middleware/identityAdmission.ts; src/backend/middleware/permissionMiddleware.ts; src/backend/modules/database/services/UserService.ts; src/backend/modules/database/entities/user/; src/backend/modules/oidc.ts; src/backend/modules/settings.ts; src/backend/modules/email.ts; tests/integration/authentication-workflows.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/identity/; src/frontend/components/feedback/CommandFeedback.vue; src/common/locales/; src/frontend/
 next-review: identity-or-authentication-visible-behavior-change
 -->
@@ -40,6 +40,8 @@ A Surveyor installation can offer one or both full-account sign-in methods:
 | Organization sign-in | **Login using _provider name_**, or an automatic redirect to that provider | Sign in at the provider; Surveyor creates or connects a full account. |
 
 You can also join an invitation as a **guest**. A guest sets no password and has one guest profile. The guest receives a private access link and can use **Your overview** to return to items connected to that profile.
+
+While signed out, you can directly open an Event, Activity plan, Packing list, or Drivers list that allows everyone to read. If the page requires sign-in, choose **Login** or the guest option when offered. After sign-in, the page checks access for the current viewer.
 
 The screens depend on how this Surveyor installation is configured. Selecting **Login** or **Register** may show local account fields, an organization sign-in button, both, or an immediate redirect to the organization’s sign-in page.
 
@@ -225,9 +227,11 @@ The token grants control of the profile and is valid for 24 hours. Generating an
 3. Open the user menu and select **Your profiles**.
 4. Select **Migrate profile to account**.
 5. Paste the token and select **Show migration profile**.
-6. Verify the displayed profile and current owner.
+6. Verify the displayed profile and current owner, and read the access consequences shown for your account.
 7. Select **Permanently migrate profile**.
 8. On **Your profiles**, select **Switch to profile** when you want to use the migrated identity.
+
+If Surveyor reports that the saved values changed, select **Show migration profile** again. Review the current consequences and confirm the transfer.
 
 Migration removes the profile from its previous owner. Surveyor closes a previous guest account after its profile is moved. It also closes a previous full account when the migrated profile was its final profile. When an email address is available, Surveyor sends a migration notice and an account-closure notice when applicable.
 

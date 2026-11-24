@@ -13,8 +13,9 @@ next-review: source-or-authorized-scope-change
 
 ## Current status
 
-P0 supplies source inventories at its recorded baseline. Keep them aligned as authorized later phases adopt actual
-callers. Inventory completeness does not establish installed-data distributions, target activation or blanket
+P0 supplies source inventories at its recorded baseline. Use the caller inventory's
+[current adoption section](CALLER_INVENTORY.md#current-release-source-adoption) for later source binding. Inventory
+completeness does not establish installed-data distributions, target activation or blanket
 conformance. Current repair acceptance remains subject to the maintainer's required independent reviews.
 
 | Owner | Responsibility |

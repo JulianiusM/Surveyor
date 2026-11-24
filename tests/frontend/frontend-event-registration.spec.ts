@@ -6,7 +6,8 @@
 
 import type {TestValueFactory, TestValueConsumer} from '../../src/types/tests/TestTypes';
 import type {FrontendEventRegistrationWritesMethodBody} from '../../src/types/tests/TestFrontendTypes';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import type {NormalizedPermissionChangeReviewContract} from '../../src/types/shared/ApiSchemas';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import EventRegistration from '../../src/frontend/features/event/registration/EventRegistration.vue';
 import {useEventApi} from '../../src/frontend/features/event/api';
@@ -16,7 +17,13 @@ import {
 } from '../keywords/frontendUiKeywords';
 
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
-beforeEach(() => {vi.stubGlobal('confirm', vi.fn(() => true));});
+const reviewPath = `/api/v1/events/${frontendEventId}/registration/review`;
+const registrationReview: NormalizedPermissionChangeReviewContract = {
+    reviewToken: '"edit-cmV2aWV3"', prospectiveGroupIds: [], status: 'review', disclosure: 'limited',
+    accessChanges: [], contributions: [], warnings: [],
+};
+const confirmation = {reviewToken: registrationReview.reviewToken, prospectiveGroupIds: registrationReview.prospectiveGroupIds};
+
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks();
@@ -31,9 +38,25 @@ async function enterDates(wrapper: Awaited<ReturnType<typeof mountFrontendEvent>
     await wrapper.get('[name="departureDate"]').setValue(departure);
 }
 
+/** Deliver the current participation action projection independently from the fixture's legacy hints. */
+function registrationView(overrides: Parameters<typeof createFrontendEventView>[0] = {}) {
+    const event = createFrontendEventView(overrides);
+    return {...event, participationActions: {organizer: false, editAcceptedDates: false, removeRegistration: false,
+            saveOwnRegistration: true, cancelOwnRegistration: !!event.registration, ...overrides.participationActions}};
+}
+
+/** Confirm the actual returned attendance review using the mounted shared dialog action. */
+async function confirmRegistrationReview(): Promise<void> {
+    await flushPromises();
+    const confirm = document.querySelector<HTMLButtonElement>('[data-event-registration-confirm]');
+    expect(confirm).not.toBeNull();
+    confirm!.click();
+    await flushPromises();
+}
+
 describe('Event participant registration', () => {
     it('shares sticky localized validation feedback while preserving and correcting the registration draft', async () => {
-        const event = createFrontendEventView({requireDietaryInfo: true});
+        const event = registrationView({requireDietaryInfo: true});
         const mounted = await mountFrontendEvent(EventRegistration, async () => json({changed: true}),
             {event, refresh: async () => {}});
         cleanups.push(mounted.dispose);
@@ -73,10 +96,11 @@ describe('Event participant registration', () => {
     });
 
     it.each(['save', 'cancel'] as const)('marks only registration %s pending while the shared command blocks both controls', async kind => {
-        const event = createFrontendEventView({requireDietaryInfo: false, registration: {id: '17', arrivalDate: '2027-06-01',
+        const event = registrationView({requireDietaryInfo: false, registration: {id: '17', arrivalDate: '2027-06-01',
                 departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: ''}});
         let settle!: TestValueConsumer<Response>;
-        const mounted = await mountFrontendEvent(EventRegistration, async () => new Promise<Response>(resolve => { settle = resolve; }),
+        const mounted = await mountFrontendEvent(EventRegistration, async request => request.method === 'POST'
+            ? json(registrationReview) : new Promise<Response>(resolve => { settle = resolve; }),
             {event, refresh: async () => {}});
         cleanups.push(mounted.dispose);
         const save = button(mounted.wrapper, 'Update');
@@ -85,7 +109,7 @@ describe('Event participant registration', () => {
         const sibling = kind === 'save' ? cancel : save;
         if (kind === 'save') await mounted.wrapper.get('form').trigger('submit');
         else await cancel.trigger('click');
-        await flushPromises();
+        await confirmRegistrationReview();
         try {
             expect(initiator.attributes('disabled')).toBeDefined();
             expect(sibling.attributes('disabled')).toBeDefined();
@@ -101,7 +125,7 @@ describe('Event participant registration', () => {
 
     it('retranslates saved attendance without replacing the independent date draft', async () => {
         vi.stubEnv('TZ', 'America/Los_Angeles');
-        const event = createFrontendEventView({registration: {id: '17', arrivalDate: '2027-06-01',
+        const event = registrationView({registration: {id: '17', arrivalDate: '2027-06-01',
                 departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: ''}});
         const mounted = await mountFrontendEvent(EventRegistration, async () => json({changed: true}),
             {event, refresh: async () => {}});
@@ -121,13 +145,14 @@ describe('Event participant registration', () => {
         expect(mounted.request).not.toHaveBeenCalled();
     });
 
-    it('creates and updates once per deliberate save and submits the route token only with the command', async () => {
-        const event = createFrontendEventView({requireDietaryInfo: false});
+    it('creates and updates once per reviewed save and includes the route token only in the command body', async () => {
+        const event = registrationView({requireDietaryInfo: false});
         const writes: FrontendEventRegistrationWritesMethodBody[] = [];
         const refresh = vi.fn(async () => {});
         const mounted = await mountFrontendEvent(EventRegistration, async request => {
+            expect(new URL(request.url).pathname).toBe(reviewPath);
             writes.push({method: request.method, body: await request.json()});
-            return json({changed: true});
+            return json(request.method === 'POST' ? registrationReview : {changed: true});
         }, {event, refresh}, `/event/${frontendEventId}?regToken=private%2Btoken`);
         cleanups.push(mounted.dispose);
         expect(mounted.request).not.toHaveBeenCalled();
@@ -135,25 +160,56 @@ describe('Event participant registration', () => {
         // This component fixture supplies its parent's updated projection directly;
         // the complete EventPage fixture owns the actual following-query witness.
         refresh.mockImplementation(async () => {
-            await mounted.wrapper.setProps({event: {...event, registrationCount: 1,
+            await mounted.wrapper.setProps({event: registrationView({...event, participationActions: {
+                    ...event.participationActions, cancelOwnRegistration: true}, registrationCount: 1,
                     registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
-                        dietary: [], allergyNotes: '', dietComment: ''}}});
+                        dietary: [], allergyNotes: '', dietComment: ''}})});
         });
         await enterDates(mounted.wrapper);
         await mounted.wrapper.get('form').trigger('submit');
         await flushPromises();
-        expect(writes).toEqual([{method: 'PUT', body: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: [], regToken: 'private+token'}}]);
+        const initialCommand = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: [], regToken: 'private+token'}};
+        expect(writes).toEqual([{method: 'POST', body: initialCommand}]);
+        expect(refresh).not.toHaveBeenCalled();
+        await confirmRegistrationReview();
+        expect(writes[1]).toEqual({method: 'PATCH', body: {command: initialCommand, acknowledgement: confirmation}});
         expect(refresh).toHaveBeenCalledOnce();
         await mounted.wrapper.get('[name="departureDate"]').setValue('2027-06-02');
         await mounted.wrapper.get('form').trigger('submit');
-        await flushPromises();
-        expect(writes).toHaveLength(2);
-        expect(writes[1]).toEqual({method: 'PUT', body: {arrivalDate: '2027-06-01', departureDate: '2027-06-02', dietary: [], regToken: 'private+token'}});
+        await confirmRegistrationReview();
+        const updatedCommand = {...initialCommand, input: {...initialCommand.input, departureDate: '2027-06-02'}};
+        expect(writes.slice(2)).toEqual([{method: 'POST', body: updatedCommand},
+            {method: 'PATCH', body: {command: updatedCommand, acknowledgement: confirmation}}]);
         expect(mounted.request.mock.calls.every(([request]) => !(request as Request).url.includes('private'))).toBe(true);
     });
 
+    it('opens and confirms ordinary registration when the URL deadline context exceeds its bound', async () => {
+        const event = registrationView({bindingDeadline: null, requireDietaryInfo: false});
+        const command = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: []}};
+        const writes: FrontendEventRegistrationWritesMethodBody[] = [];
+        const refresh = vi.fn(async () => {});
+        const mounted = await mountFrontendEvent(EventRegistration, async request => {
+            expect(new URL(request.url).pathname).toBe(reviewPath);
+            writes.push({method: request.method, body: await request.json()});
+            return json(request.method === 'POST' ? registrationReview : {changed: true});
+        }, {event, refresh}, `/event/${frontendEventId}?regToken=${'x'.repeat(257)}`);
+        cleanups.push(mounted.dispose);
+        expect(mounted.request).not.toHaveBeenCalled();
+
+        await enterDates(mounted.wrapper);
+        await mounted.wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(writes).toEqual([{method: 'POST', body: command}]);
+        expect(refresh).not.toHaveBeenCalled();
+
+        await confirmRegistrationReview();
+        expect(writes).toEqual([{method: 'POST', body: command},
+            {method: 'PATCH', body: {command, acknowledgement: confirmation}}]);
+        expect(refresh).toHaveBeenCalledOnce();
+    });
+
     it.each([false])('keeps all deadline variants server-controlled and cancellation independent of write grants (%s)', async allowed => {
-        const event = createFrontendEventView({requireDietaryInfo: false, bindingDeadline: '2000-01-01T00:00:00Z',
+        const event = registrationView({requireDietaryInfo: false, bindingDeadline: '2000-01-01T00:00:00Z',
             allowRegDateUpdatesAfterDeadline: allowed, allowRegDietUpdateAfterDeadline: allowed,
             allowRegCancelationAfterDeadline: allowed,
             registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: ''}});
@@ -161,43 +217,54 @@ describe('Event participant registration', () => {
         cleanups.push(mounted.dispose);
         expect(mounted.wrapper.get('[name="arrivalDate"]').attributes('disabled')).toBeUndefined();
         expect(button(mounted.wrapper, 'Update').attributes('disabled')).toBeUndefined();
-        await mounted.wrapper.setProps({event: {...event, capabilities: {...event.capabilities, register: false}}});
-        expect(button(mounted.wrapper, 'Update').attributes('disabled')).toBeUndefined();
+        await mounted.wrapper.setProps({event: {...event, participationActions: {...event.participationActions, saveOwnRegistration: false}}});
+        expect(mounted.wrapper.find('#registrationForm').exists()).toBe(false);
         expect(button(mounted.wrapper, 'Cancel registration').attributes('disabled')).toBeUndefined();
         expect(mounted.request).not.toHaveBeenCalled();
     });
 
     it.each((['confirmed', 'rejected', 'unknown'] as const).filter(outcome => outcome !== 'rejected'))('dispatches deliberate cancellation once and preserves the %s outcome', async outcome => {
-        const event = createFrontendEventView({requireDietaryInfo: false, registrationCount: 1,
+        const event = registrationView({requireDietaryInfo: false, registrationCount: 1,
             registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
                 dietary: [], allergyNotes: '', dietComment: ''}});
         let current = event;
         const refresh = vi.fn(async () => {});
         const mounted = await mountFrontendEvent(EventRegistration, async request => {
             if (request.method === 'GET') return json(current);
-            expect(request.method).toBe('DELETE');
-            expect(new URL(request.url).pathname).toBe(`/api/v1/events/${frontendEventId}/registration`);
-            expect(await request.text()).toBe('');
+            expect(new URL(request.url).pathname).toBe(reviewPath);
+            const command = {kind: 'cancel'};
+            if (request.method === 'POST') {
+                expect(await request.json()).toEqual(command);
+                return json(registrationReview);
+            }
+            expect(request.method).toBe('PATCH');
+            expect(await request.json()).toEqual({command, acknowledgement: confirmation});
             if (outcome === 'unknown') throw new Error('Cancellation response lost after dispatch');
-            current = {...event, registration: null, registrationCount: 0};
+            current = {...event, registration: null, registrationCount: 0,
+                participationActions: {...event.participationActions, cancelOwnRegistration: false}};
             return json({changed: true});
         }, {event, refresh});
         cleanups.push(mounted.dispose);
 
         /** Perform a real generated Event GET and publish its result as the parent prop; a read can
-         * reconcile the controlled cancellation outcome without replaying the DELETE. */
+         * reconcile the controlled cancellation outcome without replaying the confirmation. */
         refresh.mockImplementation(async () => {
             const admitted = await useEventApi(mounted.context).event(event.id, mounted.context.capture());
             await mounted.wrapper.setProps({event: admitted});
         });
         await mounted.wrapper.get('[name="departureDate"]').setValue('2027-06-02');
-        vi.mocked(window.confirm).mockReturnValueOnce(false);
-        await button(mounted.wrapper, 'Cancel registration').trigger('click');
-        expect(mounted.request).not.toHaveBeenCalled();
-        expect(mounted.wrapper.get<HTMLInputElement>('[name="departureDate"]').element.value).toBe('2027-06-02');
         await button(mounted.wrapper, 'Cancel registration').trigger('click');
         await flushPromises();
-        expect(mounted.request.mock.calls.filter(([request]) => (request as Request).method === 'DELETE')).toHaveLength(1);
+        const dismiss = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+            .find(control => control.textContent?.trim() === 'Cancel');
+        expect(dismiss).toBeDefined();
+        dismiss!.click();
+        await flushPromises();
+        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['POST']);
+        expect(mounted.wrapper.get<HTMLInputElement>('[name="departureDate"]').element.value).toBe('2027-06-02');
+        await button(mounted.wrapper, 'Cancel registration').trigger('click');
+        await confirmRegistrationReview();
+        expect(mounted.request.mock.calls.filter(([request]) => (request as Request).method === 'PATCH')).toHaveLength(1);
         if (outcome === 'confirmed') {
             expect(refresh).toHaveBeenCalledOnce();
             expect(mounted.wrapper.find('#cancelRegistrationBtn').exists()).toBe(false);
@@ -213,14 +280,14 @@ describe('Event participant registration', () => {
         await button(mounted.wrapper, 'Cancel registration').trigger('click');
         await button(mounted.wrapper, 'Refresh').trigger('click');
         await flushPromises();
-        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['DELETE', 'GET']);
+        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['POST', 'POST', 'PATCH', 'GET']);
         expect(mounted.wrapper.props('event').registration?.id).toBe('17');
         expect(mounted.wrapper.get<HTMLInputElement>('[name="departureDate"]').element.value).toBe('2027-06-02');
         expect(button(mounted.wrapper, 'Cancel registration').attributes('disabled')).toBeUndefined();
     });
 
-    it('keeps the native usable form when registration permission is absent and retains a rejected attempt', async () => {
-        const event = createFrontendEventView();
+    it('retains a rejected draft until the current participation action is withdrawn', async () => {
+        const event = registrationView();
         event.capabilities.register = false;
         const refresh = vi.fn(async () => {});
         const mounted = await mountFrontendEvent(EventRegistration, async () => {
@@ -239,10 +306,13 @@ describe('Event participant registration', () => {
         expect(refresh).not.toHaveBeenCalled();
         expect(mounted.wrapper.get<HTMLInputElement>('[name="arrivalDate"]').element.value).toBe('2027-06-01');
         expect(mounted.wrapper.get<HTMLInputElement>('#diet-vegan').element.checked).toBe(true);
+        await mounted.wrapper.setProps({event: {...event, participationActions: {...event.participationActions, saveOwnRegistration: false}}});
+        expect(mounted.wrapper.find('#registrationForm').exists()).toBe(false);
+        expect(mounted.request).toHaveBeenCalledOnce();
     });
 
     it('retains rejected input and matches native allergy-required checkbox behavior', async () => {
-        const event = createFrontendEventView();
+        const event = registrationView();
         const mounted = await mountFrontendEvent(EventRegistration, async () => {
             const session = createFrontendEventSession();
             return new Response(JSON.stringify({type: 'about:blank', title: 'Invalid', status: 400, detail: 'Review the request.',
@@ -266,13 +336,13 @@ describe('Event participant registration', () => {
     });
 
     it('submits only rendered dietary choices after comments are disabled without clearing visible date edits', async () => {
-        const event = createFrontendEventView({allowDietComment: true,
+        const event = registrationView({allowDietComment: true,
             registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
                 dietary: ['MEAT', 'COMMENT'], allergyNotes: '', dietComment: 'Saved comment'}});
         const writes: unknown[] = [];
         const mounted = await mountFrontendEvent(EventRegistration, async request => {
             writes.push(await request.json());
-            return json({changed: true});
+            return json(request.method === 'POST' ? registrationReview : {changed: true});
         }, {event, refresh: async () => {}});
         cleanups.push(mounted.dispose);
         await mounted.wrapper.get('[name="arrivalDate"]').setValue('2027-06-02');
@@ -283,14 +353,15 @@ describe('Event participant registration', () => {
         expect(mounted.wrapper.get<HTMLInputElement>('[name="arrivalDate"]').element.value).toBe('2027-06-02');
         await mounted.wrapper.get('form').trigger('submit');
         await flushPromises();
-        expect(writes).toEqual([{arrivalDate: '2027-06-02', departureDate: '2027-06-03', dietary: ['MEAT'], allergyNotes: ''}]);
+        expect(writes).toEqual([{kind: 'save', input: {arrivalDate: '2027-06-02', departureDate: '2027-06-03', dietary: ['MEAT'], allergyNotes: ''}}]);
     });
 
     it('recovers an unknown registration with a fresh read without replaying its write or clearing the draft', async () => {
-        const event = createFrontendEventView({requireDietaryInfo: false});
+        const event = registrationView({requireDietaryInfo: false});
         const refresh = vi.fn(async () => {});
         const mounted = await mountFrontendEvent(EventRegistration, async request => {
-            if (request.method === 'PUT') throw new Error('Lost response after dispatch');
+            if (request.method === 'POST') return json(registrationReview);
+            if (request.method === 'PATCH') throw new Error('Lost response after dispatch');
             return json(event);
         }, {event, refresh});
         cleanups.push(mounted.dispose);
@@ -307,27 +378,27 @@ describe('Event participant registration', () => {
         await enterDates(mounted.wrapper);
         const arrival = mounted.wrapper.get<HTMLInputElement>('[name="arrivalDate"]');
         await mounted.wrapper.get('form').trigger('submit');
-        await flushPromises();
+        await confirmRegistrationReview();
         expect(button(mounted.wrapper, 'Save registration').attributes('disabled')).toBeDefined();
-        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['PUT']);
+        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['POST', 'PATCH']);
         await button(mounted.wrapper, 'Refresh').trigger('click');
         await flushPromises();
         expect(eventErrors).not.toHaveBeenCalled();
         expect(refresh).toHaveBeenCalledOnce();
-        expect(mounted.request).toHaveBeenCalledOnce();
+        expect(mounted.request).toHaveBeenCalledTimes(2);
         expect(mounted.wrapper.get('[name="arrivalDate"]').element).toBe(arrival.element);
         expect(arrival.element.value).toBe('2027-06-01');
         expect(button(mounted.wrapper, 'Save registration').attributes('disabled')).toBeDefined();
         expect(mounted.wrapper.text()).toContain(mounted.context.messages.value.t('state.unknownOutcome'));
         await button(mounted.wrapper, 'Refresh').trigger('click');
         await flushPromises();
-        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['PUT', 'GET']);
+        expect(mounted.request.mock.calls.map(([request]) => (request as Request).method)).toEqual(['POST', 'PATCH', 'GET']);
         expect(mounted.wrapper.get<HTMLInputElement>('[name="arrivalDate"]').element.value).toBe('2027-06-01');
         expect(button(mounted.wrapper, 'Save registration').attributes('disabled')).toBeUndefined();
     });
 
     it('releases participant fields when the resource or admitted actor changes', async () => {
-        const event = createFrontendEventView({requireDietaryInfo: false});
+        const event = registrationView({requireDietaryInfo: false});
         const mounted = await mountFrontendEvent(EventRegistration, async () => json({changed: true}), {event, refresh: async () => {}});
         cleanups.push(mounted.dispose);
         await enterDates(mounted.wrapper);

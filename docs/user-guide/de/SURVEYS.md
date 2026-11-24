@@ -4,9 +4,9 @@ documentation-metadata
 audience: Umfrageteilnehmer; Umfrageorganisatoren
 owner: survey feature maintainers
 status: current
-last-verified: 2026-10-24
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: German weekday-occurrence terminology reconciled with the recurring monthly selection and current catalog labels; existing user journeys, native business reference and declared anchors retained. Diagram regeneration and visual review are recorded separately in the frontend review receipt.
+verification-scope: current German Survey participation and standalone sharing relative to shared Access; recurring-pattern guide and figure retained
 heading-anchors: 1:surveys; 2:choose-your-task; 2:understand-the-recurring-monthly-model; 2:vote-in-a-survey; 3:1-open-the-survey-link; 3:2-check-the-active-profile; 3:3-choose-one-answer-for-every-combination; 3:4-select-submit; 2:change-an-answer; 2:return-as-a-guest; 2:read-the-results; 3:your-response; 3:all-answers; 3:result-visibility-and-privacy; 2:add-another-combination; 2:create-a-survey; 3:1-open-the-creation-form; 3:2-enter-the-survey-details; 3:3-add-at-least-one-combination; 3:4-select-create-survey; 2:understand-survey-access-before-sharing; 2:share-a-survey; 2:surveys-and-events; 2:manage-a-survey; 3:header-image; 3:title-and-description; 3:duplicate-a-survey; 3:delete-a-survey; 2:practical-examples; 3:primary-use-choose-a-recurring-monthly-meeting-pattern; 3:secondary-use-choose-a-day-within-one-stated-month; 3:compare-regular-volunteer-days; 2:capabilities-and-limits; 2:archive-or-restore-a-survey; 2:troubleshooting; 3:the-survey-cannot-be-created; 3:the-survey-is-missing-from-your-overview; 3:a-guest-cannot-return; 3:a-new-combination-shows-no-for-earlier-voters; 3:the-add-action-reports-an-error; 3:permission-or-event-controls-cannot-be-found; 3:entity-settings-or-an-expected-action-is-missing; 2:related-guides
 source-anchors: src/backend/controller/surveyController.ts; docs/user-guide/de/assets/survey-recurring-pattern.png; scripts/generate-help-visuals.mjs; src/frontend/features/surveys/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/; src/backend/controller/helpController.ts
 next-review: survey-visible-UI-or-behavior-change
@@ -181,7 +181,7 @@ Die neue Umfrage öffnet ihre Abstimmungsseite. Der Eigentümer kann wie jeder a
 
 ## Vor dem Teilen den Umfragezugang verstehen
 
-Umfragen nutzen absichtlich ein einfaches eigenes Teilnahmemodell. Sie verwenden **nicht** die **Gruppenberechtigungen** von Veranstaltungen, Aktivitätenplänen, Pack- und Fahrtenlisten.
+Umfragen haben eigene Teilnahmeregeln. Die gemeinsamen **Zugriff**-Einstellungen gelten für Veranstaltungen, Aktivitätenpläne, Pack- und Fahrtenlisten.
 
 Der Umfragelink bildet die Einladungsgrenze:
 
@@ -190,7 +190,7 @@ Der Umfragelink bildet die Einladungsgrenze:
 - jeder zugelassene Teilnehmer kann abstimmen, alle Antworten sehen und Kombinationen hinzufügen;
 - nur der Eigentümer erhält die unten beschriebenen Lebenszyklusaktionen.
 
-Es gibt für Umfragen keine Zielgruppenvoreinstellungen, Einzelberechtigungen, Mitadministratoren oder reinen Leserollen. Behandle den Link als Gruppeninformation und sende ihn nur an Personen, die teilnehmen und namentliche Ergebnisse sehen sollen.
+Der Umfragelink ist für die eingeladene Gruppe bestimmt. Sende ihn nur an Personen, die teilnehmen und namentliche Ergebnisse sehen sollen.
 
 ## Eine Umfrage teilen
 

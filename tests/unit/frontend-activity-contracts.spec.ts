@@ -10,7 +10,7 @@
  */
 
 
-import type {ActivityCreateInputContract, ActivityRequirementsContract} from '../../src/types/shared/ApiSchemas';
+import type {ActivityRequirementsContract, NormalizedActivityCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import {workspace, reciprocalWorkspace} from '../factories/frontendActivityFactory';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
 import type {ActivityRecommendationDraftRow} from '../../src/types/browser/FrontendActivityTypes';
@@ -331,9 +331,9 @@ describe('Activity creation generated field diagnostics', () => {
 
         // Each fresh valid scene isolates one invalid root field or the second day's first slot, retaining exact generated diagnostic addressing.
         for (const field of ['title', 'description', 'slot-title', 'slot-description', 'slot-capacity'] as const) {
-            const input: ActivityCreateInputContract = {
+            const input: NormalizedActivityCreateInputContract = {
                 title: 'Weekend duties', description: '', startDate: '2030-06-01', endDate: '2030-06-02', eventId: null,
-                defaultPermissions: {participant: 1, guest: 0, authenticated: 0, public: 0},
+                permissions: {policies: [], groups: []},
                 slots: [{id: slotId, day: '2030-06-01', position: 0, title: 'Breakfast', description: '', startTime: null, endTime: null, maxAssignees: 1},
                     {id: otherId, day: '2030-06-02', position: 0, title: 'Lunch', description: '', startTime: null, endTime: null, maxAssignees: 1}],
             };

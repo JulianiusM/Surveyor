@@ -185,13 +185,13 @@ export function createTranslator(requestedLocale?: string | null, translation?: 
     }
 
     /**
-     * Interpolate a checked key and scalar replacements through this context's bound translation function.
+     * Interpolate a checked key and scalar replacements in this context's selected language.
      * An optional count alone selects plural grammar; replacement values remain nested under replace
      * and cannot override library options. The returned string is text for the caller's established
      * rendering boundary, with no HTML escaping or node parsing performed here.
      */
     function interpolate(key: MessageKey, values: Record<string, string | number | boolean>, count?: number): string {
-        return fixed(key, {replace: values, ...(count === undefined ? {} : {count})});
+        return fixed(key, {lng: locale, replace: values, ...(count === undefined ? {} : {count})});
     }
 
     /**

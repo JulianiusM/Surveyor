@@ -4,9 +4,9 @@ documentation-metadata
 audience: neue Nutzer; Gäste; registrierte Nutzer
 owner: identity feature maintainers
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved shared name bounds, temporary identity-request waits and provider-account deletion completion reconciled with current German forms and messages; prior password/recovery guidance retained
+verification-scope: current German anonymous entry guidance; existing account and recovery instructions retained
 source-anchors: src/backend/controller/userController.ts; src/backend/modules/identity/; contracts/api/v1/auth.yaml; src/backend/middleware/identityAdmission.ts; src/common/locales/de.json; src/frontend/features/identity/IdentityPage.vue; src/frontend/features/overview/OverviewPage.vue; src/frontend/features/identity/; src/frontend/components/feedback/CommandFeedback.vue; src/common/locales/; src/frontend/; src/backend/controller/helpController.ts
 heading-anchors: 1:getting-started-with-surveyor; 2:find-your-task; 2:choose-how-to-enter-surveyor; 2:create-and-activate-a-local-account; 3:activation-link-problems; 2:sign-in-with-an-organization-account; 2:log-in-to-a-local-account; 3:reset-a-local-password; 2:join-an-invitation-as-a-guest; 3:when-the-email-already-has-guest-accounts; 3:what-a-guest-account-can-do; 2:recover-guest-access-by-email; 2:understand-accounts-and-profiles; 2:edit-the-active-profile; 2:create-or-switch-profiles-on-a-full-account; 3:create-another-profile; 3:switch-profiles; 2:move-a-profile-to-another-full-account; 3:obtain-the-token-from-the-profile-being-moved; 3:complete-the-migration-in-the-receiving-account; 2:deactivate-a-profile-or-delete-an-account; 3:deactivate-one-profile-on-a-full-account; 3:delete-a-full-or-guest-account; 2:troubleshooting; 3:i-do-not-see-local-registration-or-password-fields; 3:local-login-says-the-account-is-not-activated; 3:i-requested-a-password-reset-but-received-no-email; 3:i-requested-guest-access-but-received-no-email; 3:my-overview-does-not-show-the-item-i-expected; 3:a-migration-token-is-rejected; 2:next-steps
 next-review: identity-or-authentication-visible-behavior-change
@@ -41,6 +41,8 @@ Eine Surveyor-Installation kann eine oder beide Anmeldemethoden für vollständi
 | Organisationsanmeldung | **Mit _Anbietername_ anmelden** oder automatische Weiterleitung zum Anbieter | Beim Anbieter anmelden; Surveyor erstellt oder verknüpft ein vollständiges Konto. |
 
 Du kannst einer Einladung auch als **Gast** folgen. Gäste setzen kein Passwort und besitzen ein Gastprofil. Sie erhalten einen privaten Zugangslink und können über **Deine Übersicht** zu den Einträgen dieses Profils zurückkehren.
+
+Ohne Anmeldung kannst du eine Veranstaltung, einen Aktivitätenplan, eine Packliste oder eine Fahrtenliste mit Lesezugriff für alle direkt öffnen. Ist eine Anmeldung erforderlich, wähle **Anmelden** oder den Gastzugang, falls er angeboten wird. Nach der Anmeldung prüft die Seite deinen aktuellen Zugriff.
 
 Die angezeigten Seiten hängen von der Konfiguration dieser Installation ab. **Anmelden** oder **Registrieren** kann lokale Kontofelder, eine Schaltfläche zur Organisationsanmeldung, beides oder sofort die Anmeldeseite der Organisation öffnen.
 
@@ -229,9 +231,11 @@ Das Token gewährt Kontrolle über das Profil und gilt 24 Stunden. Ein neu erzeu
 3. Öffne im Benutzermenü **Deine Profile**.
 4. Wähle **Profil zum Konto übertragen**.
 5. Füge das Token ein und wähle **Zu übertragendes Profil anzeigen**.
-6. Prüfe das angezeigte Profil und seinen derzeitigen Eigentümer.
+6. Prüfe das angezeigte Profil, seinen derzeitigen Eigentümer und die für dein Konto sichtbaren Folgen für den Zugriff.
 7. Wähle **Profil dauerhaft übertragen**.
 8. Wähle unter **Deine Profile** **Zu diesem Profil wechseln**, sobald du die übertragene Identität verwenden möchtest.
+
+Wenn Surveyor meldet, dass sich die gespeicherten Werte geändert haben, wähle erneut **Zu übertragendes Profil anzeigen**. Prüfe die aktuellen Folgen und bestätige die Übertragung.
 
 Die Übertragung entfernt das Profil vom bisherigen Eigentümer. Surveyor schließt ein bisheriges Gastkonto nach der Übertragung seines Profils. Auch ein bisheriges vollständiges Konto wird geschlossen, wenn dies sein letztes Profil war. Ist eine E-Mail-Adresse vorhanden, verschickt Surveyor eine Übertragungsbenachrichtigung und gegebenenfalls eine Nachricht zur Kontoschließung.
 

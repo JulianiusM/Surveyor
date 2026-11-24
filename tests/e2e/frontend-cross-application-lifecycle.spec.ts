@@ -13,10 +13,9 @@ import {createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingL
 import {commandHeadersForE2E} from '../keywords/transport/http';
 import {createProfileForE2E, loginForE2E, selectProfileForE2E} from '../keywords/identity/commands';
 import {createResourceViaForm} from '../keywords/resources/creation';
-import {entitySettingsHeadersForE2E, updateEntityDefaultsForE2E} from '../keywords/resources/commands';
+import {saveResourceAssociationForE2E, saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import type {TestCrossApplicationLifecycleRootFamily} from '../../src/types/tests/TestFrontendTypes';
 
 /** Obtain the real server actor rather than infer identity from a rendered label. */
@@ -41,10 +40,12 @@ async function privateActor(request: APIRequestContext): Promise<void> {
 async function privateRoot(request: APIRequestContext, family: TestCrossApplicationLifecycleRootFamily) {
     const input = family === 'packing' ? createE2EPackingList() : createE2EActivityPlan();
     input.title = input.form.title = `P10 private ${family} ${randomUUID().slice(0, 8)}`;
-    const resource = await createResourceViaForm(request, input);
-    await updateEntityDefaultsForE2E(request, family === 'packing' ? 'packing-lists' : 'activity-plans', resource.id,
-        {public: 0, guest: 0, authenticated: 0, participant: 0});
-    return resource;
+    input.permissions = {groups: [], optionalPairs: [], policies: [
+        {target: {kind: 'audience', audience: 'profile'}, cells: [
+            {capability: 'resource.read', responsibility: 'use', value: 'inherit'},
+        ]},
+    ]};
+    return createResourceViaForm(request, input);
 }
 
 /** Cross-family retirement needs both roots in the same actual Profile. */
@@ -67,7 +68,7 @@ async function privatePacking(request: APIRequestContext) {
 
 /** Hold one genuine successful read; cancellation may retire its browser consumer
  * while the backend's already admitted response remains available for delivery. */
-async function holdRead(page: Page, path: string) {
+async function holdRead(page: Page, path: string, method = 'GET') {
     const received = createBrowserReadGate();
     const release = createBrowserReadGate();
     const delivered = createBrowserReadGate();
@@ -75,11 +76,15 @@ async function holdRead(page: Page, path: string) {
     let delivering = false;
     let failed = false;
     let failure: unknown;
-    await page.route(pattern, deliverRead, {times: 1});
+    await page.route(pattern, deliverRead);
 
     /** Fetch one genuine admitted response and hold its unchanged delivery until finish releases the gate.
      * Settle receipt/completion on fetch, status or delivery failure so the caller can surface that failure and drain. */
     async function deliverRead(route: Route): Promise<void> {
+        if (delivering || route.request().method() !== method) {
+            await route.fallback();
+            return;
+        }
         delivering = true;
         try {
             const response = await route.fetch();
@@ -189,12 +194,14 @@ test('expired browser session retires dirty Activity settings and rejects its he
     // Profile discovery is independent of session focus revalidation. Keep the
     // dirty General draft mounted while another settings panel reads privately.
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
-    await dialog.locator('#frontend-access-admins').getByRole('button', {name: 'Add', exact: true}).click();
-    const held = await holdRead(page, `/api/v1/activity-plans/${activity.id}/profiles?q=p10-expiry`);
+    await dialog.getByRole('button', {name: 'Add person', exact: true}).first().click();
+    const accessPath = `/api/v1/access/activity/${activity.id}`;
+    const held = await holdRead(page, accessPath, 'POST');
     try {
-        await dialog.locator('#profile-search').fill('p10-expiry');
+        const search = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === accessPath);
+        await dialog.locator('[data-permission-search]').fill('p10-expiry');
         await held.received;
+        expect((await search).postDataJSON()).toEqual({kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'p10-expiry'});
         const cookies = await page.context().cookies();
         const authentication = cookies.find(cookie => cookie.name === 'connect.sid');
         expect(authentication).toBeDefined();
@@ -217,24 +224,21 @@ test('revoked Packing admission cannot return through history while independent 
     try {
         const resources = await privateResources(owner.request);
         const event = await createResourceViaForm(owner.request, createE2EEvent());
-        expect((await owner.request.put(`/api/v1/packing-lists/${resources.packing.id}/event`, {
-            headers: await entitySettingsHeadersForE2E(owner.request, 'packing-lists', resources.packing.id),
-            data: {eventId: event.id, expectedEventId: null},
-        })).status()).toBe(200);
+        const packing = {resourceType: 'packing', resourceId: resources.packing.id} as const;
+        await saveResourceAssociationForE2E(owner.request, packing, {eventId: event.id, expectedEventId: null, optionalPairs: []});
 
-        // Standalone details intentionally admit every established profile. A
-        // linked child requires Event membership or its explicit ACCESS_VIEW;
-        // this guest relies only on the grant that will be revoked below.
+        // Each reviewed Personal entry supplies Overview membership and the
+        // same guest's independently evaluated Read on that root.
         expect((await page.request.post(`/api/v1/packing-lists/${resources.packing.id}/guest`, {
             headers: await commandHeadersForE2E(page.request),
             data: {username: `P10 admitted guest ${randomUUID().slice(0, 8)}`, email: null},
         })).status()).toBe(200);
         const guest = await session(page.request);
-        for (const resource of [{collection: 'packing-lists', id: resources.packing.id}, {collection: 'activity-plans', id: resources.activity.id}]) {
-            expect((await owner.request.post(`/api/v1/${resource.collection}/${resource.id}/admins`, {
-                headers: await entitySettingsHeadersForE2E(owner.request, resource.collection, resource.id),
-                data: {profileId: guest.activeProfile!.id, mask: PERM.ACCESS_VIEW},
-            })).status()).toBe(200);
+        expect(guest.kind).toBe('guest');
+        const profileId = guest.activeProfile!.id;
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        for (const resource of [packing, {resourceType: 'activity', resourceId: resources.activity.id} as const]) {
+            await saveResourcePoliciesForE2E(owner.request, resource, [{profileId, entry: 'add', changes: [{...read, value: 'allow'}]}]);
         }
 
         await page.goto('/users/dashboard?locale=en', {waitUntil: 'domcontentloaded'});
@@ -279,11 +283,7 @@ test('revoked Packing admission cannot return through history while independent 
                 && new URL(response.url()).pathname === detailPath);
             await refresh.click();
             await requested.promise;
-            const grantPath = `/api/v1/packing-lists/${resources.packing.id}/admins/${guest.activeProfile!.id}`;
-            const baseline = await owner.request.get(grantPath + '/edit-baseline', {headers: await commandHeadersForE2E(owner.request)});
-            expect(baseline.status()).toBe(200);
-            expect((await owner.request.delete(grantPath, {headers: {...await commandHeadersForE2E(owner.request),
-                    'If-Match': (await baseline.json()).editToken}})).status()).toBe(200);
+            await saveResourcePoliciesForE2E(owner.request, packing, [{profileId, entry: 'remove', changes: []}]);
             forward.release();
             expect((await denied).status()).toBe(403);
         } finally {

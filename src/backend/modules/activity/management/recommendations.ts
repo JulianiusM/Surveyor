@@ -297,10 +297,15 @@ export async function applyPermissionActivityRecommendations(planId: string, inp
             presentWarnings: visibility.projectWarnings,
             requireProfileReferences: ids => { assertProfileReferenceScope(manager, ids); },
         });
-        const changed = result.summary.applied > 0 || body !== undefined;
+        const {applied, skipped, warnings: permittedWarnings} = result.summary;
+        const changed = applied > 0 || body !== undefined;
+        const warnings = presentActivityRecommendationWarnings(permittedWarnings);
+        const feedback = {...(!visibility.informationLimited() ? {applied, skipped} : {}),
+            ...(warnings.length ? {warnings} : {})};
         const outcomes: Record<RecommendationGenerationOutcome, NormalizedActivityRecommendationApplyResultContract> = {
-            'not-required': {changed, generationOutcome: 'not-required'}, complete: {changed, generationOutcome: 'complete'},
-            failed: {changed, generationOutcome: 'failed'},
+            'not-required': {changed, generationOutcome: 'not-required', ...feedback},
+            complete: {changed, generationOutcome: 'complete', ...feedback},
+            failed: {changed, generationOutcome: 'failed', ...feedback},
         };
         for (const outcome of Object.values(outcomes)) prepare?.(outcome);
         return {...result, outcomes};

@@ -9,13 +9,14 @@
  */
 
 
-import type {SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {EventRegistrationReviewCommandContract, NormalizedPermissionChangeReviewContract,
+    SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {test} from '@playwright/test';
-import type {APIRequestContext} from '@playwright/test';
+import type {APIRequestContext, APIResponse} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {createE2EEvent, createE2ELogin} from '../factories/e2eCoreFactory';
+import {createE2EEvent, createE2ELogin, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {createResourceViaForm} from './resources/creation';
 import {loginForE2E} from './identity/commands';
 
@@ -33,6 +34,17 @@ export async function frontendEventHeaders(request: APIRequestContext): Promise<
         ...(session.context ? {'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken!} : {})};
 }
 
+/** Exercise the real review and confirmation for attendance prepared by an API fixture. */
+export async function confirmFrontendEventAttendance(request: APIRequestContext, eventId: string,
+    command: EventRegistrationReviewCommandContract): Promise<APIResponse> {
+    const headers = await frontendEventHeaders(request);
+    const path = `/api/v1/events/${eventId}/registration/review`;
+    const review = await request.post(path, {headers, data: command});
+    if (review.status() !== 200) return review;
+    const {reviewToken, prospectiveGroupIds} = await review.json() as NormalizedPermissionChangeReviewContract;
+    return request.patch(path, {headers, data: {command, acknowledgement: {reviewToken, prospectiveGroupIds}}});
+}
+
 /**
  * Sign in through the real application, then create a uniquely named dated Event through the versioned API adapter.
  * Pass historical indexed public/participant permission fields, which replace those audiences' context defaults,
@@ -44,14 +56,12 @@ export async function createFrontendEventFixture(request: APIRequestContext, dea
     await loginForE2E(request, createE2ELogin());
     const input = createE2EEvent();
     input.title = input.form.title = `P2 Event ${randomUUID().slice(0, 8)}`;
+    input.permissions = {groups: [], policies: [
+        initialAudienceAllows('profile', 'resource.read', 'self.contribute', 'connections.read', 'connections.manage', 'event.attachments.read'),
+        initialAudienceAllows('participant', 'participants.read'),
+    ]};
     Object.assign(input.form, {startDate: '2030-06-01', endDate: '2030-06-04',
         bindingDeadline: deadline ? '2000-01-01T00:00' : '',
-        allowRegDateUpdatesAfterDeadline: 'on', allowRegDietUpdateAfterDeadline: 'on', allowRegCancelationAfterDeadline: 'on',
-
-        // The adapter translates these historical indexed checkbox names into explicit public/participant masks.
-        // Other audiences keep the creation context's defaults because this fixture supplies no override for them.
-        'defaultPerms[public][0]': 'ACCESS_REGISTRATION', 'defaultPerms[public][1]': 'ACCESS_VIEW',
-        'defaultPerms[public][2]': 'ACCESS_CREATE', 'defaultPerms[public][3]': 'ACCESS_ITEMS',
-        'defaultPerms[participant][0]': 'ACCESS_PARTICIPANTS'});
+        allowRegDateUpdatesAfterDeadline: 'on', allowRegDietUpdateAfterDeadline: 'on', allowRegCancelationAfterDeadline: 'on'});
     return createResourceViaForm(request, input);
 }

@@ -3,7 +3,7 @@
 /** Mounted generic-link controls use the real command and metadata draft; only the external delivery seam is controlled. */
 import type {NormalizedPermissionLinkPageContract, NormalizedPermissionLinkViewContract,
     NormalizedPermissionLinkCreateContract, NormalizedPermissionLinkPatchContract,
-    NormalizedPermissionLinkClaimConfirmationContract} from '../../src/types/shared/ApiSchemas';
+    NormalizedPermissionLinkClaimConfirmationContract, NormalizedPermissionReviewPairContract} from '../../src/types/shared/ApiSchemas';
 import type {PermissionLinkClaimProps, PermissionLinkClaimSource, PermissionLinksLabels,
     PermissionLinksSource} from '../../src/types/browser/FrontendPermissionLinkTypes';
 import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
@@ -35,7 +35,7 @@ const labels: PermissionLinksLabels = {title: 'Permission links', create: 'Creat
 
 /** Supply one actual token-free manageable fixed offer, independently of current grant-choice labels. */
 function view(token = 'original', remainingUses: number | null = 4): NormalizedPermissionLinkViewContract {
-    return {id: linkId, pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses,
+    return {id: linkId, pairs: [{capability: 'resource.read', responsibility: 'use'}, {capability: 'resource.export', responsibility: 'use'}], remainingUses,
         expiresAt: null, revoked: false, editToken: token};
 }
 
@@ -51,10 +51,11 @@ async function fixture() {
     const creates: NormalizedPermissionLinkCreateContract[] = [];
     const edits: NormalizedPermissionLinkPatchContract[] = [];
     let copies = 0;
-    const source: PermissionLinksSource = {resource: {resourceType: 'survey', resourceId: '22222222-2222-4222-8222-222222222222'},
-        page: page(), pairs: [{capability: 'resource.read', responsibility: 'use', label: 'Read', help: 'Read', editable: true}],
+    const source: PermissionLinksSource = {resource: {resourceType: 'packing', resourceId: '22222222-2222-4222-8222-222222222222'},
+        page: page(), pairs: [{capability: 'resource.read', responsibility: 'use', label: 'Read', help: 'Read', editable: true},
+            {capability: 'resource.export', responsibility: 'use', label: 'Export', help: 'Export data', editable: true}],
         read: async () => page(view('fresh')),
-        create: async input => { creates.push(input); return view('created', input.remainingUses ?? null); },
+        create: async input => { creates.push(input); return {...view('created', input.remainingUses ?? null), pairs: input.pairs}; },
         edit: async (_id, input) => { edits.push(input); return {...view('returned'), expiresAt: input.expiresAt ?? null}; },
         discontinue: async () => ({...view('discontinued'), revoked: true}),
         copy: async () => { copies++; }};
@@ -78,6 +79,10 @@ describe('prepared generic permission-link presentation', () => {
         const receiver = createFrontendEventSession().activeProfile!;
         const granted = {capability: 'resource.read', responsibility: 'use'} as const;
         const protectedDenial = {capability: 'description.read', responsibility: 'use'} as const;
+        const contribution = {capability: 'self.contribute', responsibility: 'use'} as const;
+        const packingId = '22222222-2222-4222-8222-222222222222';
+        const contributionEffect: NormalizedPermissionReviewPairContract = {pair: contribution,
+            before: {value: 'unavailable', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}};
         const confirmations: NormalizedPermissionLinkClaimConfirmationContract[] = [];
         const reviewTokens: string[] = [];
         const source: PermissionLinkClaimSource = {
@@ -87,21 +92,52 @@ describe('prepared generic permission-link presentation', () => {
                 const reviewToken = `"edit-${String(reviewTokens.length).repeat(43)}"`;
                 reviewTokens.push(reviewToken);
                 return {receivingProfile: receiver, reviewToken,
-                    selectedSettings: [{...granted, value: 'inherit'}, {...protectedDenial, value: 'deny'}],
-                    consequences: {status: 'no-affected-contributions', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []}};
+                    selectedSettings: [{...granted, value: 'inherit'}, {...protectedDenial, value: 'deny'}, {...contribution, value: 'inherit'}],
+                    consequences: {status: 'review', disclosure: 'limited', accessChanges: [{
+                        context: {title: 'Retained work', ownerName: null, mayOpen: false}, subjectName: receiver.name,
+                        pairs: [contributionEffect],
+                    }, {
+                        context: {title: 'Equipment', ownerName: null, mayOpen: true, resource: {resourceType: 'packing', resourceId: packingId}},
+                        subjectName: receiver.name, pairs: [contributionEffect],
+                    }], contributions: [], warnings: []}};
             },
 
             /** Lose the first delivery, then acknowledge only the next explicitly submitted confirmation. */
             async confirm(input) {
                 confirmations.push(input);
                 if (confirmations.length === 1) throw new UnconfirmedResponseError();
-                return {applied: [granted], protectedDenials: [protectedDenial]};
+                return {applied: [granted, contribution], protectedDenials: [protectedDenial]};
             },
         };
         const f = await mountFrontendEvent(PermissionLinkClaim, async () => { throw new Error('Unexpected HTTP request'); }, {
-            source, presentation: {capabilityLabel: pair => pair.capability, openUrl: () => '/packing'},
+            source, presentation: {openUrl: resource => `/${resource.resourceType}/${resource.resourceId}`},
             effectiveLabels: {allow: 'Allowed', unavailable: 'Unavailable'}, responsibilityLabels: labels.responsibilities,
         } satisfies PermissionLinkClaimProps);
+
+        /** Compare the same capability across the unscoped offer, a concealed result and an admitted Packing result. */
+        function expectWording(readLabel: string, genericLabel: string, packingLabel: string): void {
+            const {t} = f.context.messages.value;
+            const genericHelp = t('permissions.capability.self.contribute.help');
+            const packingHelp = t('permissions.capabilityOverrides.packing.self.contribute.help');
+
+            // The offer has no resource kind. Only the admitted result may reveal what contributing means there.
+            expect(f.wrapper.get('form > ul').text()).toContain(readLabel);
+            const selected = f.wrapper.get('form > ul > li:last-child');
+            expect(selected.get('span').text()).toBe(`${genericLabel} · Use`);
+            expect(selected.get('small').text()).toBe(genericHelp);
+
+            const results = f.wrapper.get('[data-permission-consequence-review]').findAll('article');
+            expect(results).toHaveLength(2);
+            const [concealed, admitted] = results;
+            expect(concealed!.get('li span').text()).toBe(`${genericLabel} · Use`);
+            expect(concealed!.get('li small').text()).toBe(genericHelp);
+            expect(concealed!.find('a').exists()).toBe(false);
+            expect(admitted!.get('li span').text()).toBe(`${packingLabel} · Use`);
+            expect(admitted!.get('li small').text()).toBe(packingHelp);
+            expect(admitted!.get('a').attributes('href')).toBe(`/packing/${packingId}`);
+            expect(packingHelp).not.toBe(genericHelp);
+        }
+
         try {
 
             // Only the actual preview names the receiving Profile and describes the selected personal denial.
@@ -110,6 +146,7 @@ describe('prepared generic permission-link presentation', () => {
             await flushFrontendPromises();
             expect(f.wrapper.get('form').text()).toContain(receiver.name);
             expect(f.wrapper.get('form').text()).toContain('Ask a coordinator');
+            expectWording('Read resource', 'Contribute for oneself', 'Take or release Packing items');
             await f.wrapper.get('form').trigger('submit');
             await flushFrontendPromises();
             expect(confirmations).toEqual([{reviewToken: reviewTokens[0]}]);
@@ -137,6 +174,7 @@ describe('prepared generic permission-link presentation', () => {
             await review().trigger('click');
             await flushFrontendPromises();
             expect(reviewTokens).toHaveLength(4);
+            expectWording('Eintrag öffnen', 'Selbst teilnehmen', 'Packlisteneinträge übernehmen oder freigeben');
             await f.wrapper.get('form').trigger('submit');
             await flushFrontendPromises();
             expect(confirmations).toEqual([{reviewToken: reviewTokens[0]}, {reviewToken: reviewTokens[3]}]);
@@ -149,6 +187,8 @@ describe('prepared generic permission-link presentation', () => {
         let failRead = true;
         f.source.read = async () => { if (failRead) throw new Error('Unavailable'); return page({...view('authoritative', 9), expiresAt: f.edits[0]!.expiresAt ?? null}); };
         try {
+            expect(f.wrapper.get('[data-link-create]').text()).not.toContain('Export data');
+            expect(f.wrapper.get('[data-link-row]').text()).toContain('Export data');
             await f.wrapper.find('[data-link-row] input[name="expiresAt"]').setValue('2030-06-07T12:34:56.123');
             await f.wrapper.find('[data-link-row] form').trigger('submit');
             await flushFrontendPromises();
@@ -209,7 +249,8 @@ describe('prepared generic permission-link presentation', () => {
 
             // A revoked creation choice can be deliberately cleared, but cannot be submitted using the old hint.
             expect(f.links.pairs.value.find(pair => pair.capability === 'resource.read')?.editable).toBe(false);
-            await expect(f.links.create()).rejects.toBeInstanceOf(Error);
+            expect(f.links.mayCreate.value).toBe(false);
+            await f.links.create();
             expect(f.creates).toHaveLength(1);
             f.links.selection.values[readKey] = false;
             expect(f.links.dirty.value).toBe(false);

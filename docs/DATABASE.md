@@ -111,7 +111,8 @@ DB_USER=<expected account>
 SETTINGS_FILE=/etc/surveyor/settings.csv
 ```
 
-After confirming the redacted target values, show the migrations without applying them:
+After confirming the redacted target values, list migrations without applying pending steps. Listing can create
+TypeORM's tracking table if it is absent:
 
 ```bash
 npm run typeorm -- migration:show migrationDataSource.ts
@@ -185,8 +186,8 @@ The complete maintenance-window and rollback sequence is in [Upgrading Surveyor]
 | Command | Appropriate use | Production rule |
 |---|---|---|
 | `npm run generate` | Rebuild the generated TypeORM index in a source checkout. | Safe and required before schema commands. |
-| `npm run typeorm -- migration:show migrationDataSource.ts` | List applied and pending migrations. | Run before and after every upgrade. |
-| `npm run typeorm:migrate` | Apply pending migrations. | Supported existing-database upgrade command; back up first. |
+| `npm run typeorm -- migration:show migrationDataSource.ts` | List applied and pending migrations. The command can create its tracking table. | Run before and after every upgrade. |
+| `npm run typeorm:migrate` | Apply pending migrations. | Supported existing-database upgrade command. Back up first. |
 | `npm run typeorm:sync` | Create the current schema from entities. | Empty-database bootstrap only. Never use as an upgrade. |
 | `npm run typeorm:drop` | Drop every table known to the datasource. | Destructive; never use on production. |
 | `npm run typeorm:reset-db` | Generate, drop, synchronize, and migrate a disposable database. | Test/development only; never use on production. |
@@ -313,6 +314,10 @@ definitions, reviewed database migrations or the settings-aware database command
 Packing edit comparisons use the current relevant values inside existing locked transactions, without an edit-history
 table or Packing revision column. A value changed away and back can match an earlier comparison. Financial calculation
 revisions and saved settlement history retain their own persistence contracts.
+
+Normalized policies keep explicit decisions and their compiled values in the same policy rows. Access review and Save
+compare current saved authority. A staged edit or its browser presentation supplies no authority on its own. See the
+[permission reference](PERMISSIONS_REFERENCE.md) for the separation of ordinary reads, protected information and permission changes.
 
 Controllers coordinate request admission, feature operations and responses. Feature modules own shared business
 checks and errors against locked evidence inside service-managed transactions. Services own queries, locks,

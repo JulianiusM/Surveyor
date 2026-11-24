@@ -10,10 +10,10 @@
  */
 
 import type {
-    EntityCreationContextContract,
     HelpPageDataContract,
-    PackingCreateInputContract,
-    PackingDuplicateContract,
+    NormalizedPackingCreateInputContract,
+    NormalizedPackingDuplicateContract,
+    NormalizedPermissionCreationContextContract,
     SessionViewContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {OverviewCollection} from '../../src/types/server/UserTypes';
@@ -43,10 +43,12 @@ const help: HelpPageDataContract = {locale: 'en', title: 'Synthetic help',
 const cleanups: (TestVoidCallback)[] = [];
 const account: SessionViewContract & TestSessionProof = {...session, kind: 'account',
     activeProfile: {id: profileId, name: 'Fixture'}, profiles: [{id: profileId, name: 'Fixture'}], logoutUrl: '/users/logout'};
-const creation: EntityCreationContextContract = {
-    defaults: {participant: 0, guest: 0, authenticated: 0, public: 0},
-    permissions: [{key: 'ACCESS_VIEW', bit: 1}, {key: 'ITEM_ADD', bit: 2}], presets: [],
-};
+const startingPairs = ['resource.read', 'items.add'].map(capability => ({capability, responsibility: 'use' as const}));
+const creation: NormalizedPermissionCreationContextContract = {resourceType: 'packing', completeness: 'complete',
+    policies: [{target: {kind: 'audience', audience: 'participant'},
+        cells: startingPairs.map(pair => ({...pair, value: 'inherit'}))}],
+    pairs: startingPairs.map(pair => ({...pair, label: pair.capability, help: '', editable: true})),
+    unresolved: [], optionalPairs: [], mandatoryPairs: []};
 
 afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
@@ -210,7 +212,7 @@ describe('drafts entered before hydration', () => {
     it.each(['create', 'duplicate'] as const)(
         'exposes %s controls only after initialization and keeps their drafts in the actual multipart command',
         async mode => {
-            let submitted: PackingCreateInputContract | undefined;
+            let submitted: NormalizedPackingCreateInputContract | undefined;
 
             // The HTTP callback records its actual multipart value. Keep that
             // asynchronous observation in a holder rather than casting an initial
@@ -234,7 +236,7 @@ describe('drafts entered before hydration', () => {
                 }
                 posts++;
                 const body = await captured.formData();
-                submitted = JSON.parse(String(body.get('data'))) as PackingCreateInputContract;
+                submitted = JSON.parse(String(body.get('data'))) as NormalizedPackingCreateInputContract;
                 capturedUpload.value = body.get('image');
 
                 // A known validated rejection keeps this production form mounted for observation.
@@ -244,10 +246,10 @@ describe('drafts entered before hydration', () => {
                     messageKey: 'api:errors.VALIDATION_FAILED', params: {}}, 400);
             });
             vi.stubGlobal('fetch', request);
-            const duplicate: PackingDuplicateContract = {
+            const duplicate: NormalizedPackingDuplicateContract = {
                 title: 'Copied list', description: 'Copied description', eventId: null,
                 items: [{title: 'Copied tent', description: '', maxAssignees: 2, requiredByAll: true}],
-                defaultPermissions: {...creation.defaults, participant: 3}, formContext: creation, selectedEvent: null,
+                formContext: creation, selectedEvent: null,
             };
             const url = mode === 'create' ? '/packing/create'
                 : `/packing/${profileId}/duplicate`;
@@ -262,7 +264,7 @@ describe('drafts entered before hydration', () => {
             const form = container.querySelector<HTMLFormElement>('main form')!;
             const capacity = form.querySelector<HTMLInputElement>('input[type="number"]')!;
             const everyone = form.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!;
-            const permissions = form.querySelectorAll<HTMLInputElement>('input[id^="create-defaults-participant-"]');
+            const permissions = form.querySelectorAll<HTMLSelectElement>('select[data-creation-capability]');
             const image = form.querySelector<HTMLInputElement>('#create-header')!;
             const title = form.querySelector<HTMLInputElement>('#create-title')!;
             if (mode === 'duplicate') {
@@ -272,7 +274,7 @@ describe('drafts entered before hydration', () => {
                 expect(title.value).toBe('Copied list');
                 expect(capacity.value).toBe('2');
                 expect(everyone.checked).toBe(true);
-                expect(Array.from(permissions, permission => permission.checked)).toEqual([true, true]);
+                expect(Array.from(permissions, permission => permission.value)).toEqual(['inherit', 'inherit']);
                 expect(image.files).toHaveLength(0);
                 expect(posts).toBe(0);
                 expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
@@ -292,7 +294,7 @@ describe('drafts entered before hydration', () => {
             everyone.dispatchEvent(new Event('change', {bubbles: true}));
             await nextTick();
             for (const permission of permissions) {
-                permission.checked = mode === 'create';
+                permission.value = 'allow';
                 permission.dispatchEvent(new Event('change', {bubbles: true}));
                 await nextTick();
             }
@@ -306,7 +308,7 @@ describe('drafts entered before hydration', () => {
             expect(form.querySelector('input[type="number"]')).toBe(capacity);
             expect(capacity.value).toBe('9');
             expect(everyone.checked).toBe(mode === 'create');
-            expect(Array.from(permissions, permission => permission.checked)).toEqual([mode === 'create', mode === 'create']);
+            expect(Array.from(permissions, permission => permission.value)).toEqual(['allow', 'allow']);
             expect(image.files?.[0]?.name).toBe('early.png');
 
             form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
@@ -314,7 +316,8 @@ describe('drafts entered before hydration', () => {
             await flushPromises();
             expect(posts).toBe(1);
             expect(submitted).toMatchObject({title: 'Early list',
-                defaultPermissions: {...creation.defaults, participant: mode === 'create' ? 3 : 0},
+                permissions: {groups: [], policies: [{target: {kind: 'audience', audience: 'participant'},
+                    cells: startingPairs.map(pair => ({...pair, value: 'allow'}))}]},
                 items: [{title: 'Early tent', maxAssignees: 9, requiredByAll: mode === 'create'}]});
             const upload = capturedUpload.value;
             expect(upload).not.toBeNull();

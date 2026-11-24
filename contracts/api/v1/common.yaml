@@ -69,6 +69,10 @@ schemas:
     required: [resourceType, completeness, policies, unresolved, optionalPairs, mandatoryPairs, pairs]
     properties:
       resourceType: {type: string, enum: [packing, drivers, activity, event]}
+      maxDurationDays:
+        description: Server-selected inclusive date limit for the Activity creation and Duplicate forms.
+        type: integer
+        minimum: 1
       completeness: {type: string, enum: [partial, complete]}
       policies:
         type: array
@@ -85,6 +89,20 @@ schemas:
       pairs:
         type: array
         items: {$ref: '#/schemas/NormalizedPermissionEditorPair'}
+  NormalizedPermissionCreationEntry:
+    type: object
+    additionalProperties: false
+    required: [entry, context]
+    properties:
+      entry: {$ref: '#/schemas/PageEntryOutcome'}
+      context:
+        anyOf:
+          - {$ref: '#/schemas/NormalizedPermissionCreationContext'}
+          - {type: 'null'}
+      selectedEvent:
+        anyOf:
+          - {$ref: './events.yaml#/schemas/EventPickerOption'}
+          - {type: 'null'}
   NormalizedPackingCreateInput:
     type: object
     additionalProperties: false
@@ -124,6 +142,10 @@ schemas:
       description: {$ref: '#/schemas/ListDescriptionValue'}
       eventId: {type: 'null'}
       formContext: {$ref: '#/schemas/NormalizedPermissionCreationContext'}
+      selectedEvent:
+        anyOf:
+          - {$ref: './events.yaml#/schemas/EventPickerOption'}
+          - {type: 'null'}
   NormalizedPackingDuplicate:
     type: object
     allOf:
@@ -336,6 +358,9 @@ schemas:
           label: {type: string}
           help: {type: string}
           editable: {type: boolean}
+          optionalInheritance:
+            description: Whether this catalogue pair is selectable for both this child type and Event.
+            type: boolean
     unevaluatedProperties: false
   NormalizedPermissionEffectivePair:
     type: object
@@ -2190,30 +2215,6 @@ schemas:
           $ref: '#/schemas/Uuid'
         uniqueItems: true
 
-  EntityEventChangeInput:
-    type: object
-    additionalProperties: false
-    required:
-      - eventId
-      - expectedEventId
-    properties:
-      eventId:
-        $ref: '#/schemas/NullableUuid'
-      expectedEventId:
-        $ref: '#/schemas/NullableUuid'
-
-  EntityEventChangeResult:
-    type: object
-    additionalProperties: false
-    required:
-      - changed
-      - canView
-    properties:
-      changed:
-        type: boolean
-      canView:
-        type: boolean
-
   EntityAdministratorProfileOption:
     type: object
     additionalProperties: false
@@ -2520,6 +2521,10 @@ schemas:
           archive: {type: boolean}
           restore: {type: boolean}
           duplicate: {type: boolean}
+          duplicateRequiresAccount:
+            description: The current viewer qualifies for Duplicate apart from its full-account prerequisite on this Administrable entities card.
+            type: boolean
+            const: true
           remove: {type: boolean}
       children:
         description: Eligible children in this collection/region; matching applies the selected type and search.
@@ -2646,15 +2651,6 @@ parameters:
     required: true
     schema:
       $ref: "#/schemas/ComparisonToken"
-  EventIfMatch:
-    in: header
-    name: If-Match
-    required: false
-    description: Ignored for an authorized unchanged choice, which returns without
-      comparing or writing. An actual relationship change requires a
-      ComparisonToken and current-value comparison under the existing locks.
-    schema:
-      type: string
   IfNoneMatch:
     in: header
     name: If-None-Match

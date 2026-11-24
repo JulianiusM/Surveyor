@@ -4,111 +4,121 @@ documentation-metadata
 audience: maintainers; security reviewers; advanced documentation contributors
 owner: permission-system maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: current five-feature actor, page, method, field and private-projection semantics reviewed; deliberate public powers and Survey exception retained without grant changes or exhaustive runtime certification
-source-anchors: src/types/server/EntityTypes.d.ts; tests/integration/entity-properties.spec.ts; tests/integration/activity-property-integrity.spec.ts; tests/e2e/frontend-core.spec.ts; src/backend/controller/entity/; src/backend/controller/lists/; src/backend/modules/database/services/UserService.ts; src/backend/modules/lib/permissions.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/defaults.ts; src/backend/modules/permissions/legacy/administrators.ts; src/backend/modules/permissions/legacy/declarations.ts; src/types/server/PermissionTypes.d.ts; src/backend/middleware/permissionMiddleware.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/frontend/components/entity/EntityAccessEditor.vue; src/backend/routes/api/v1/
+verification-scope: mounted release-source admission, normalized resolution, localized permission presentation, Survey, temporary Finance and predecessor conversion reference
+source-anchors: contracts/api/v1/access.yaml; contracts/api/v1/permission-links.yaml; src/backend/modules/permissions/; src/backend/controller/entity/; src/frontend/components/entity/PermissionAccessEditor.vue; src/backend/modules/entityArchival.ts; src/backend/modules/invoice/authority.ts; src/backend/middleware/guestFlowFactory.ts; src/common/localization/permissionLabels.ts; scripts/generate-locales.mjs; docs/permission-rework/AUTHORIZATION.md
 next-review: permission-semantics-or-generated-reference-change
 -->
 
-This is the canonical maintainer reference for Surveyor’s general permission engine. The end-user, novice-first explanation is [Permissions and Sharing](user-guide/en/PERMISSIONS.md).
+This reference describes the current release source for Events, Packing lists, Drivers lists and Activity plans. It covers root permissions and the operation checks on their registrations, items and slots. The [user guide](user-guide/en/PERMISSIONS.md) covers common workflows.
 
-## Scope
-
-The active product contract applies to:
-
-- Events.
-- Activity plans and activity slots.
-- Packing lists and packing items.
-- Drivers lists and driver rows.
-- Event registrations where routes evaluate them as items.
-
-**Surveys are an intentional exception.** Although shared types include `survey` and `surveyItem`, current survey creation, views, routes, and controllers do not participate in the general audience/default/administrator permission UI. Do not infer survey authorization from common middleware metadata or add survey recipes to the general permission guide. See [DEC-005](decisions/DEC-005-SURVEY-CREATION-PERMISSIONS.md) and [DEC-001](decisions/DEC-001-SURVEY-COMBINATION-AUTHORIZATION.md).
+**Surveys** retain their own invitation, participation, results and ownership rules. They have no general Access editor or Event association. Shared guest entry and settings layout leave those rules with the Survey controllers and service. See [Survey creation permissions](decisions/DEC-005-SURVEY-CREATION-PERMISSIONS.md) and [Survey combination authorization](decisions/DEC-001-SURVEY-COMBINATION-AUTHORIZATION.md).
 
 ## Authoritative model
 
-For a non-owner subject, the engine calculates one effective bitmask by applying bitwise OR to every applicable grant:
+The [catalogue](../src/backend/modules/permissions/catalogue/catalogue.ts) declares stable capability identities and applicable responsibility pairs for each resource type. Every policy cell has one value: **Inherit**, **Allow** or **Deny**. Inherit leaves that cell without an explicit local decision. Unresolved effective authority denies. Storage, evaluation and operation admission share the catalogue, while business prerequisites still belong to their feature operations.
 
-```text
-effective = individual
-          | public
-          | (full-account profile ? authenticated : 0)
-          | (active guest-backed or full-account-backed profile ? guest : 0)
-          | (registered for subject.eventId ? participant : 0)
-```
+### Capability wording
 
-If the active profile owns the subject, evaluation returns `ALL_MASK` immediately.
+The common locale generator derives the name and description keys from the normalized catalogue. Each supported
+language supplies both defaults. The catalogue can select a feature override for either field. Settings, creation,
+inheritance, links, and consequence reviews use the same lookup. A review whose resource type is undisclosed uses
+the default wording. The existing API label and help fields use the English fallback. Editors resolve the active
+interface language from the wire identities. The display lookup has no role in evaluating permissions or selecting
+policy cells.
 
-There are no deny bits and no override precedence. A zero individual mask cannot remove an audience grant. A profile-specific grant does not replace public or audience defaults.
+Activity, Packing and Drivers editors show their own capabilities and shared capabilities used by that feature.
+The Event editor keeps its full applicable catalogue, including Overbooking. Finance keeps its current presentation.
+Complete stored choices remain available to reconciliation, existing link offers and consequence reviews.
+
+### Action availability
+
+An unavailable action has no control. An available action with a current unmet prerequisite can appear disabled
+with an explanation, such as a public plan whose assignment action requires an active Profile. An editable control
+can also be temporarily disabled while a write or deliberate draft review is pending. Readable values, commitments
+and retained local drafts have their own presentation.
+
+For Activity, Packing and Drivers, ordinary cards in Overview's **Administrable entities** collection use the
+same Duplicate qualification as Settings. A granted guest gets the full-account explanation. Participation and
+Access-only rows do not receive the prerequisite. Source-copy reads and destination creation retain separate admission.
+
+| Responsibility | Meaning |
+|---|---|
+| Use | Exercise the capability in its admitted context. |
+| Share | Change another subject’s Use of that capability. |
+| Appoint | Change another subject’s Share of that capability. |
+| Pass | Change another subject’s Appoint or Pass of that capability. |
+
+For a delegated cell change, the actor must effectively hold both Use on that capability and the management responsibility declared for the changed cell. The resource owner's protected authority follows the actual owner identity.
 
 ### Audience predicates
 
-| Source | Predicate in `computeMaskFor` |
+| Source | Qualification |
 |---|---|
-| Individual | Active `session.profile.id` has an `EntityAdminAssignment` for the subject type and ID. |
-| Public | Applied whenever a stored public default exists, regardless of account type. |
-| Authenticated | Active profile has `profile.user.id`. |
-| Guest | Active profile has either `profile.user.id` or `profile.guest.id`; this deliberately includes full-account profiles. |
-| Participant | Subject has an `eventId`, active profile exists, and `isRegisteredForEvent(profileId, eventId)` returns true. |
-| Owner | Active profile ID equals `ownerId`; returns `ALL_MASK`. |
+| Everyone | Applies without a controlled Profile. It also applies to identified readers. |
+| Profile | A current controlled Profile, whether full account or guest. |
+| Full account / Guest | The matching kind of the current controlled Profile. |
+| Participant | A current participation fact for the resource, supplied by its feature owner. |
+| Group | Current direct membership in the selected policy Group. |
+| Personal | The exact controlled Profile selected by the policy. |
 
-A full-account event participant with an individual assignment can therefore receive five non-owner sources simultaneously: individual, public, guest, authenticated, and participant.
+Resolution proceeds from Everyone through Profile, the matching account branch, Participant, Group and Personal. A more specific explicit decision wins. At a tied decision position, Deny wins. Actual resource ownership is protected. For a linked child, eligible Event winners occupy their defined position before the matching local position. Optional inheritance needs acceptance of that exact pair, and broad Event winners require current Event participation. A mandatory connection Allow is separate from optional acceptance and survives an ordinary local Deny. A visitor without a controlled Profile receives no Event inheritance. See the [resolution owner](../src/backend/modules/permissions/evaluation/resolution.ts).
 
 ## Session establishment and page admission
 
-Permission evaluation is not the only access layer. Existing feature controller entry operations and
-`getEntityViewAdmission` supply the shared admission rules used by canonical document and versioned consumers:
+An ordinary page requires effective **Read** for the exact root. Event registration supplies a policy fact where applicable. A typed or document entry that has conclusively denied an anonymous visitor ordinary Read offers the shared guest/login journey. A signed-in actor, an unavailable read and a missing resource retain their distinct outcomes. Optional Event deadline-link context can travel with the entry. It leaves the ordinary Read decision and native registration checks independent.
 
-1. For an event-linked resource, a registered participant enters without an additional page-level bit check.
-2. A nonparticipant with an active profile enters only when the effective entity mask contains `ACCESS_VIEW`.
-3. Other nonparticipants receive the event-registration error.
-4. For an unlinked resource, and for feature routes configured without linked-resource enforcement, any active profile enters.
-5. A visitor without an active profile is redirected to the feature’s guest-entry page.
-
-Consequently, audience permissions are capability grants and only a conditional page-admission mechanism. Clearing all masks is not a universal confidentiality boundary for unlinked resources. Action routes and rendered controls must still enforce their specific bits.
+The server checks each action and private field separately from page admission. Registration windows, capacity, own-item identity and other domain rules still apply. Event organizer pages require ordinary Read and Coordination. Temporary organizer Finance uses Event Read and Configure Event through the existing Finance owner and its current action-specific prerequisites. Participant Finance requires ordinary Event Read and the current registration of the controlled Profile. Retained or own-proof access uses its existing separately scoped checks. See the [Finance authority owner](../src/backend/modules/invoice/authority.ts).
 
 ## Persistence
 
+Normalized storage keeps Audience and Personal policies, Groups and direct members, accepted inheritance pairs, and permission links and their fixed pairs. The exact root is identified by resource type and canonical UUID. Persisted decisions encode stable symbolic pairs; compiled Allow/Deny vectors are evaluator representations. The [storage service](../src/backend/modules/database/services/PermissionStorageService.ts) owns persistence. The permission converter remains separate from installed execution. See [Database and Migrations](DATABASE.md) for the operator boundary.
+
 ### Archival authority and personal visibility
 
-Shared lifecycle APIs require an authenticated account or guest session with an active profile. Events, activity plans,
-packing lists, and drivers lists require effective `EDIT_META` to archive, restore, or change supported automatic
-archival policy. The normal cumulative engine applies; `ACCESS_ADMIN`, assignment presence, and `MANAGE_ASSIGNMENTS`
-are not substitutes. Surveys require ownership and do not join the general permission-administration contract.
+Events, Packing lists, Drivers lists and Activity plans require ordinary Read and effective archive-management authority for archive and restore. These commands can use an applicable Everyone grant. A Survey command requires actual ownership through the controlled Profile. Automatic archival has its existing Event and standalone Activity scope. An archived Event governs linked children. Child restore conflicts while the Event remains archived. Parent details are withheld without independent Event Read. Archival preserves applicable ordinary access, policy and files.
 
-An archived event governs linked entities. A child can be independently archived by someone authorized on that child,
-but a child restore conflicts while the parent is archived. Child ownership does not confer parent archival authority.
-Parent links in archival projections are provided only when the caller can view that event. API and card capabilities
-share the same controller/permission projection, with batched grants and registration checks for overview responses.
+A personal visibility preference requires current membership in the caller’s applicable Overview collection, checked again in the write transaction. The caller’s current Profile supplies the preference identity. A preference changes personal placement and grants no access or shared authority. See the [lifecycle owner](../src/backend/modules/entityArchival.ts).
 
-Personal visibility uses current membership in either active-profile overview collection, checked again in the write
-transaction. `ACCESS_VIEW` alone does not authorize a preference. The endpoint takes no client-supplied profile ID and
-cannot change shared state or another profile's placement. Preferences cannot retain access after membership is revoked.
-Authoritative archival does not revoke existing access or create a read-only mode.
+## Entity and item evaluation
 
-### Audience defaults
+Operation bindings in the catalogue combine the corresponding Use pair with the applicable requirements, including ordinary Read where specified. The root, target identity, field or own-item relationship and feature state are checked by the existing operation owner. Private fields, participant lists, downloads and exports each keep their own response qualification. A relational discovery query applies eligibility before limiting results and rechecks candidates on the same authoritative read. Feature visibility, an assignment or a parent relationship by itself grants no unrelated action.
 
-`EntityPermissions` stores one unsigned integer mask for each `(entityType, entityId, audience)` tuple in `entity_permissions`. Valid audiences are `participant`, `guest`, `authenticated`, and `public`.
+## Middleware and rendering contracts
 
-`updatePerms` only changes audiences present in its options. A provided mask of zero clears that audience; an omitted audience remains unchanged. `saveDefaultPermsFromBody` converts posted permission keys into masks before persistence.
+The backend captures the original Session and verifies the current actor for authorized reads and writes. Settings, protected data and command rechecks use fresh evidence. Mutations retain their root locks, authorization rechecks, comparison evidence and response preparation in the existing business/DBAL owners. The browser receives qualified fields and actions. Component visibility and cached client state supply no server authority.
 
-### Profile-specific grants
+## UI contract
 
-`EntityAdminAssignment` stores one unsigned integer mask for each `(entityType, entityId, profile)` tuple in `entity_admin_assignments`.
+### Entity settings
 
-The UI calls these rows **Administrators**, but the row itself is only a profile-specific grant source. It does not imply `ACCESS_ADMIN`, `MANAGE_PERMISSIONS`, or any other capability. A zero-mask row still exists and can make the entity appear in **Administrable entities** because managed-entity discovery can query assignment presence with mask zero.
+The shared Settings dialog composes independently admitted General, Linked event, Access and Actions sections. An exact capability governs each editable field or operation, including title, description, header, archive, duplicate and Event configuration. Deletion keeps its ownership check. Standalone Survey settings keep owner-only properties and lifecycle actions.
 
-The administrator picker uses `controller/entity/access.searchEntityProfiles` and its shared `searchUsers` policy.
-`UserService.queryUserProfiles` retains the `Profile.user` inner join, while the controller owns query admission,
-limits and masked display projection. The current picker selects full-account profiles; guest-only profiles remain
-outside that existing search.
+For the four general hosts, [Access](../contracts/api/v1/access.yaml) owns exact policy GET, read-only POST review and the reviewed PATCH. Audience, eligible Personal targets and Groups use controlled projections, with separate candidate discovery and Group qualification. The browser submits exact targets and opaque edit evidence. After a conflict it reconciles against a fresh authorized read before a new review. Unknown results use reconciliation and do not replay a write. Management-only Overview Access has its own admitted entry independently of ordinary Read. The review owner prepares email for actual committed Personal policy changes through the existing sender.
 
-## Generated permission-bit reference
+The Event picker publishes authorized destinations, including eligible ended or archived Events. Creating or switching an association checks the actual selected Event, the child’s operation and the expected prior association as applicable. Later changes use reviewed consequences and recheck the exact association under parent/child locks. A supported Event-side unlink checks the Event authority and the exact known child relationship. Optional inheritance editing only changes applicable optional pairs. Review, policy change, and link to an Event are distinct operations.
+
+The participant **Things to do** cards omit Duplicate and Delete. The Event administration list keeps its
+qualified Duplicate and Delete actions alongside the existing linked-tool and unlink controls. A tool's own
+**Entity settings** and Overview retain their action checks.
+
+### Creation and permission links
+
+[Creation defaults](../src/backend/modules/permissions/catalogue/defaults.ts) supply a bounded, host-specific starting policy. Mounted Event creation and duplication use the registration starter. The catalogue also defines the casual starter for the separate Event mode. Creation and duplication validate and commit the submitted initial policy with the new resource. The host keeps its own identity, fields, file handling, association admission and duplicate exclusions.
+
+The [permission link API](../contracts/api/v1/permission-links.yaml) maintains exact grantable pairs and budget/expiry decisions. Generic link confirmation is held by the original Session and current actor. A successful eligible claim changes applicable Personal Inherit cells to Allow and leaves explicit Deny untouched. A claim with no policy change does not consume a use. Registration deadline links remain a separate Event operation.
+
+## Legacy mask conversion reference
+
+The following tables describe retained predecessor evidence for conversion and historical comparisons. The current editor and operation bindings use the normalized catalogue above. `entity_permissions` stored one mask per resource/audience and `entity_admin_assignments` one per resource/Profile. The old evaluator ORed applicable masks and returned `ALL_MASK` for the owner. Preserve the difference between a missing grant and a recorded zero. The approved mapping sends predecessor Public and broad Guest to Profile. Everyone starts at Inherit for converted resources. Retain unmapped or item-only evidence for its permitted disposition. See [Conversion Baseline](permission-rework/CONVERSION_BASELINE.md).
+
+### Generated permission-bit reference
 
 The rows below are generated from the order and values in `PERM` in `src/backend/modules/lib/permissions.ts`. Descriptions are maintained interpretations of current route and view usage.
 
 <!-- generated-from: src/backend/modules/lib/permissions.ts#PERM -->
-| Key | UI label | Value | Hex | Category | Current contract |
+| Key | UI label | Value | Hex | Category | Predecessor contract |
 |---|---|---:|---:|---|---|
 | `EDIT_TITLE` | Edit Title | 1 | `0x1` | Editing | Entity title mutation; item-title routes may instead use an item permission with parent fallback. |
 | `EDIT_DESC` | Edit Desc | 2 | `0x2` | Editing | Entity description mutation; child descriptions commonly accept item EDIT_DESC or parent ITEM_EDIT / ITEM_EDIT_DESC. |
@@ -133,17 +143,17 @@ The rows below are generated from the order and values in `PERM` in `src/backend
 | `ACCESS_ITEMS` | Access Items | 524288 | `0x80000` | Access | Visibility of an event’s related-entity lists. |
 <!-- end-generated -->
 
-`ALL_MASK` is `2097151` (`0x1fffff`), the OR of every current bit.
+`ALL_MASK` was `2097151` (`0x1fffff`), the OR of every predecessor bit.
 
-### Important non-equivalences
+#### Important non-equivalences
 
-- `ACCESS_ADMIN` opens the Event administration dashboard; it is not “all admin permissions.”
-- `MANAGE_PERMISSIONS` authorizes audience and individual grant changes; on an event, a delegated permission manager also needs `ACCESS_ADMIN` to reach the dashboard.
-- `MANAGE_ASSIGNMENTS` authorizes administrative assignment operations. Several self-service assignment actions instead require `ACCESS_VIEW` plus feature constraints.
-- `ACCESS_CREATE` is present in the generated UI and defaults, but current top-level creation remains controlled by full-account and feature-specific route prerequisites.
-- Event participant export requires the combined mask `DATA_EXPORT | ACCESS_PARTICIPANTS`.
+- `ACCESS_ADMIN` opened the Event administration dashboard.
+- `MANAGE_PERMISSIONS` authorized audience and individual grant changes. On an Event, a delegated permission manager needed `ACCESS_ADMIN` to reach the dashboard.
+- `MANAGE_ASSIGNMENTS` authorized administrative assignment operations. Several self-service assignments used `ACCESS_VIEW` and feature constraints.
+- `ACCESS_CREATE` appeared in the old UI and defaults. Top-level creation required full-account and feature-specific route admission.
+- Event participant export required the combined mask `DATA_EXPORT | ACCESS_PARTICIPANTS`.
 
-## Generated preset reference
+### Generated preset reference
 
 The rows below are generated from `DEFAULT_PERM` in `src/backend/modules/lib/permissions.ts`.
 
@@ -159,11 +169,11 @@ The rows below are generated from `DEFAULT_PERM` in `src/backend/modules/lib/per
 | `DEFAULT_ENTITY` | Default Entity | 552960 | `0x87000` | `ACCESS_REGISTRATION`, `ACCESS_VIEW`, `ACCESS_CREATE`, `ACCESS_ITEMS` |
 <!-- end-generated -->
 
-The client-side matrix applies a preset by setting every checkbox in that one matrix section to whether its bit is present in the preset mask. Presets therefore **replace** the section’s selection. **All** sets every checkbox; **None** clears every checkbox.
+The predecessor client-side matrix applied a preset by setting every checkbox in that one matrix section to whether its bit is present in the preset mask. Presets therefore **replace** the section’s selection. **All** sets every checkbox; **None** clears every checkbox.
 
-## Initial defaults
+### Initial defaults
 
-`getInitialPerms` supplies creation-form defaults:
+`getInitialPerms` supplied predecessor creation-form defaults:
 
 | Entity type | Initial masks |
 |---|---|
@@ -176,128 +186,14 @@ Other audience keys are absent and therefore render as zero. `DEFAULT_ENTITY` is
 
 Do not apply this table to surveys. Survey creation deliberately does not persist or render the general matrix.
 
-## Entity and item evaluation
-
-`evaluateSubject` handles two subject kinds:
-
-- An entity produces a `PermView` with its effective mask and parent mask zero.
-- An item calculates both the parent entity mask and the item’s own mask. The item may have its own owner, audience rows, and individual rows.
-
-`PermView.has(key)` tests the subject’s own mask only. `PermView.allow(key, parentKey)` returns true when the subject has `key` or the parent has any accepted fallback key. If no parent key is supplied, the same key is used as the default fallback.
-
-`requireItemPermission*` mirrors that contract at the middleware layer through `can(subject, requiredPerm, requiredParentPerm)`.
-
-### Current explicit parent fallbacks
-
-| Child operation | Child bit | Accepted parent bit or bits |
-|---|---|---|
-| Activity, packing, or driver child description | `EDIT_DESC` | `ITEM_EDIT` or `ITEM_EDIT_DESC` |
-| Activity-slot metadata/attributes | `EDIT_META` | `ITEM_EDIT` or `ITEM_EDIT_META` |
-| Packing/driver child attributes | `EDIT_META` | `ITEM_EDIT` |
-| Child deletion | `ITEM_DELETE` | `ITEM_DELETE` |
-| Child assignment administration | `MANAGE_ASSIGNMENTS` | `MANAGE_ASSIGNMENTS` |
-
-Reordering is an entity-level `ITEM_EDIT` check; adding a child is an entity-level `ITEM_ADD` check.
-Creating an Activity role definition is an entity-level `MANAGE_ASSIGNMENTS` check. Fallbacks are route-specific,
-not global inheritance rules.
-
-## Middleware and rendering contracts
-
-- Protected document outputs retain `requirePermission`; versioned adapters capture the admitted actor and invoke the existing controller operation.
-- Controllers evaluate entity/item subjects through the shared permission engine. Explicit parent alternatives remain feature-specific operation policy.
-- A required mask can combine bits. `hasPerm(mask, required)` succeeds only when all bits in the combined required mask are present.
-- Versioned projections derive permitted actions from the shared permission owner; component visibility never authorizes a write.
-
-- `permissions/legacy/declarations.permissionDefinitions` owns the maintained permission/preset definitions;
-  `controller/entity/access.ts` projects them for creation and settings consumers.
-- Authorized controller projections supply current/default masks and profile-specific administrator rows to the versioned adapters.
-- Group and administrator mutation APIs are guarded by `MANAGE_PERMISSIONS`.
-
-Client-side checks improve feedback and visibility but are not the security boundary. Every mutation must retain the matching server-side middleware or controller authorization.
-
-## UI contract
-
-### Entity settings
-
-The root dialog renders only capabilities granted to the active profile, using the same field policy as the API:
-
-| Field or action | Required authority |
-|---|---|
-| Title / description | `EDIT_TITLE` / `EDIT_DESC` |
-| Event or activity dates; event location, deadline, and date/cancellation policy | `EDIT_META` |
-| Event maximum participants | `EDIT_CAPACITY` |
-| Event dietary requirements, comments, and post-deadline diet updates | `MANAGE_REQUIREMENTS` |
-| Header image; archival; child event association | `EDIT_META` |
-| Group permissions / administrators | `MANAGE_PERMISSIONS` |
-| Duplicate | `DATA_DUPLICATE` and the existing full-account prerequisite |
-| Permanent delete | Root ownership |
-
-The dialog on the ordinary view does not require `ACCESS_ADMIN`. A requirements-only event editor therefore receives
-dietary controls without unrelated edit rights or dashboard access. Surveys retain owner-only properties and their
-existing standalone workflow; they do not receive event linking or permission matrices.
-
-Creating or linking an activity, packing list, or drivers list checks effective `MANAGE_ASSIGNMENTS` on the submitted
-event, using that event's own ID for participant-audience evaluation. Later changes also require `EDIT_META` on the
-child evaluated against its persisted old event inside the association transaction. Unlinking needs no destination
-grant. The picker returns only eligible destinations, including ended, deadline-passed, and archived events.
-Following a change, page admission and inherited archival are evaluated again in the new context.
-
-Outside authorized management UI, the detail notice says only **This entity is archived.** Archival explanations and
-automation status belong to the modal; ordinary cards retain the minimal **Archived** badge.
-
-### Group Permissions
-
-The reusable matrix renders the four audiences in this order: Participant, Guest, Authenticated, Public. Each section offers every generated bit, every generated preset, **All**, and **None**. Existing entities save through **Update permissions**; creation forms submit the checked keys with the feature form.
-
-### Administrators
-
-The administrator matrix supports:
-
-- **Add** → **Add administrator**.
-- Search under **User (name or email)**.
-- Optional **Initial preset**.
-- Per-profile presets, **All**, **None**, and individual checkboxes.
-- **Save** and **Remove**.
-
-Adding with no preset or explicit keys stores a zero mask. Removing a row removes only the individual source; effective permissions may remain through audiences or ownership.
-
-## Scenario truth table
-
-The table assumes an unowned subject and masks named `P`, `G`, `A`, `R`, and `I` for Public, Guest, Authenticated, Participant, and Individual.
-
-| Active context | Effective mask |
-|---|---|
-| No profile | `P` |
-| Guest-backed profile, not participant | `I \| P \| G` |
-| Full-account profile, not participant | `I \| P \| G \| A` |
-| Guest-backed event participant | `I \| P \| G \| R` |
-| Full-account event participant | `I \| P \| G \| A \| R` |
-| Owner profile | `ALL_MASK` |
-
-This truth table is a grant calculation, not a promise that each page route admits a session in every row. Apply the safe-zone rules above.
-
 ## Change checklist
 
-When changing a permission bit, predicate, default, preset, route guard, or UI control:
-
-1. Update `PERM` or `DEFAULT_PERM` as the single generated source where appropriate.
-2. Review every server-side `requirePermission*`, `requireItemPermission*`, and direct `can` call.
-3. Review component controls and versioned projections for matching visibility and feedback.
-
-4. Review creation defaults and stored audience migration implications.
-5. Regenerate and compare both tables in this reference and the complete label table in the user guide.
-6. Add scenario tests for overlapping audiences, owner behavior, item fallback, and linked-resource admission.
-7. Update affected feature guides in the same behavior change.
-8. Keep surveys excluded unless an explicit product decision changes DEC-005.
+1. Identify the applicable catalogue pair and the feature operation that exercises it. Review ordinary Read, command and private presentation requirements independently.
+2. Trace creation, discovery, Settings and post-command rechecks through their actual current callers. Preserve native resource and relationship identities and opaque comparison evidence.
+3. Review persisted and compiled representations, inherited qualification and supported predecessor fixtures when changing storage or applicability.
+4. Keep common API contracts and feature-qualified controls aligned with the server decision. Preserve the exact Survey and temporary Finance boundaries.
+5. Use the existing verification rules to select coverage and update the affected canonical guides for actual behavior changes.
 
 ## Validation anchors
 
-The D03 documentation package validates:
-
-- Exact permission keys, values, labels, preset membership, and initial defaults against `src/backend/modules/lib/permissions.ts`.
-- Cumulative source combinations against `computeMaskFor`.
-- Linked and unlinked page admission against the feature controller entry operations and their canonical document/API consumers.
-- Parent fallback examples against the shared permission engine and the relevant feature controller operation.
-- Matrix labels and replace-selection behavior against shared Vue permission controls.
-
-- Survey exclusion against the feature-specific decision records and survey creation/view paths.
+Use [resolution](../src/backend/modules/permissions/evaluation/resolution.ts) for source order and mandatory floors, [creation defaults](../src/backend/modules/permissions/catalogue/defaults.ts) for starters, [Access routes](../src/backend/routes/api/v1/access.ts) for independent admitted settings operations, [guest entry](../src/backend/middleware/guestFlowFactory.ts) for the ordinary Read handoff, and the preserved legacy definitions above for numeric conversion evidence. The release-source dispositions are recorded in [Permission Rework Authorization](permission-rework/AUTHORIZATION.md).

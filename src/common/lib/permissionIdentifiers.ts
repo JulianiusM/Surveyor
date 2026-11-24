@@ -7,6 +7,7 @@
  */
 
 export const PERMISSION_IDENTIFIER_LIMITS = Object.freeze({capability: 96, responsibility: 24});
+export const permissionLinkClaimPath = '/permission-links/claim';
 
 /**
  * Validate an unknown exact identifier against its capability/responsibility logical limit.

@@ -146,6 +146,14 @@ export async function getArchiveStates(references: ArchiveReference[], snapshot?
     return states;
 }
 
+/** Qualify lifecycle controls from their current direct/inherited state and the caller's independent archival authority. */
+export function projectArchiveActions(state: ArchiveState, canManage: boolean): Pick<ArchivePresentation,
+    'canManage' | 'canArchive' | 'canRestore' | 'canManageAutomation'> {
+    return {canManage, canArchive: canManage && !state.directArchived,
+        canRestore: canManage && state.directArchived && !state.inheritedFromEventId,
+        canManageAutomation: canManage && state.hasAutomaticSchedule};
+}
+
 /**
  * Build card and page capabilities from one lifecycle snapshot and batched permissions.
  * The result is keyed by archiveKey(type + id), so callers can join it to heterogeneous
@@ -217,13 +225,7 @@ export async function getArchivePresentations(
         // Keep authority distinct from currently available commands. An inherited archive
         // still allows a child to gain its own archive marker, but only restoring the parent
         // can remove inheritance. Automation controls exist only for independently dated roots.
-        const presentation: ArchivePresentation = {
-            ...state,
-            canManage,
-            canArchive: canManage && !state.directArchived,
-            canRestore: canManage && state.directArchived && !state.inheritedFromEventId,
-            canManageAutomation: canManage && state.hasAutomaticSchedule,
-        };
+        const presentation: ArchivePresentation = {...state, ...projectArchiveActions(state, canManage)};
 
         // Explain the governing event only to a viewer who may open it. Do not expose an
         // actionable parent link merely because the child is visible or independently owned.
@@ -269,13 +271,12 @@ function validateArchiveBody<T>(schema: Joi.ObjectSchema<T>, body: unknown): T {
     return value;
 }
 
-/** Check current authority against the locked relationship, including survey's owner exception. */
+/** Check current authority against the locked root, using only ownership for a Survey. */
 async function requireArchiveManagement(reference: ArchiveReference, root: ArchiveTarget, session: SessionLike, manager: EntityManager): Promise<void> {
     const descriptors: EntityDescriptor[] = [{entityType: reference.type, entityId: root.id, ownerId: root.ownerId,
         eventId: reference.type === 'event' ? root.id : root.eventId}];
-    const permissions = await evaluateEntities(descriptors, session, manager);
     const allowed = reference.type === 'survey' ? isOwner(session, root.ownerId)
-        : permissions.get(entityPermissionKey(reference.type, root.id))?.has('EDIT_META');
+        : (await evaluateEntities(descriptors, session, manager)).get(entityPermissionKey(reference.type, root.id))?.has('EDIT_META');
     if (!allowed) throw new APIError('Not allowed to manage archival', {}, 403);
 }
 
@@ -413,12 +414,16 @@ export async function setAutomaticArchival<Result>(reference: ArchiveReference, 
  * Qualify only the adopted archival operation on its existing Session/actor/Event/root transaction.
  * Capture source and exact original Session evidence before waiting, then reuse the configured-store
  * generation validator in the coordinator's first lock stage. Current applicable authority and ordinary
- * Read precede lifecycle decisions; neither connection access nor a former editor supplies this Use.
+ * Read precede lifecycle decisions. A scoped caller can require the held relationship and its own host admission
+ * on this transaction before evaluating the command, without opening another lifecycle transaction.
  */
 function withArchiveAuthority<Result>(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
-    action: PermissionAuthorityAction<Result>): Promise<Result> {
+    action: PermissionAuthorityAction<Result>, admit?: PermissionAuthorityAction<void>): Promise<Result> {
     const resource = {resourceType: reference.type, resourceId: reference.id};
     return withPermissionOperationAuthority(resource, input, [], async (manager, context) => {
+
+        // Validate the held host relationship before computing the child action's outcome.
+        await admit?.(manager, context);
         if (!permissionOperationAllowed(permissionAuthorityReadContext(context), 'resource.archive.manage')) throw new ApiProblem('FORBIDDEN');
         return action(manager, context);
     });
@@ -431,7 +436,8 @@ function withArchiveAuthority<Result>(reference: PermissionArchiveReference, inp
  * actions are removed, and private parent identity is absent from the generated mutation result.
  */
 export async function archivePermissionEntity(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
-    prepare?: ApiCommandPreparation<MutationResultContract>, now: Date = new Date()): Promise<MutationResultContract> {
+    prepare?: ApiCommandPreparation<MutationResultContract>, now: Date = new Date(),
+    admit?: PermissionAuthorityAction<void>): Promise<MutationResultContract> {
     const at = new Date(now.getTime());
     if (!Number.isFinite(at.getTime())) throw new APIError('Invalid archival time.', {}, 400);
     try {
@@ -443,7 +449,7 @@ export async function archivePermissionEntity(reference: PermissionArchiveRefere
             const result = {changed: outcome.changed};
             prepare?.(result);
             return result;
-        });
+        }, admit);
     } catch (error) {
         throw classifyArchiveCommandError(error, true);
     }
@@ -456,7 +462,7 @@ export async function archivePermissionEntity(reference: PermissionArchiveRefere
  * safe classifier, without turning it into parent Read/connection authority or revealing a parent link.
  */
 export async function restorePermissionEntity(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
-    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    prepare?: ApiCommandPreparation<MutationResultContract>, admit?: PermissionAuthorityAction<void>): Promise<MutationResultContract> {
     try {
         return await withArchiveAuthority(reference, input, async (manager, context) => {
 
@@ -465,7 +471,7 @@ export async function restorePermissionEntity(reference: PermissionArchiveRefere
             const result = {changed: outcome.changed};
             prepare?.(result);
             return result;
-        });
+        }, admit);
     } catch (error) {
         throw classifyArchiveCommandError(error, false);
     }
@@ -478,7 +484,8 @@ export async function restorePermissionEntity(reference: PermissionArchiveRefere
  * and the reply supplies no postcommit legacy permission projection or protected Event context.
  */
 export async function setPermissionAutomaticArchival(reference: PermissionArchiveReference, body: unknown,
-    input: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    input: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<MutationResultContract>,
+    admit?: PermissionAuthorityAction<void>): Promise<MutationResultContract> {
     const paused = validateArchiveBody(Joi.object<ArchiveAutomationPatch>({paused: Joi.boolean().required()}).unknown(false), body).paused;
     try {
         return await withArchiveAuthority(reference, input, async (manager, context) => {
@@ -489,7 +496,7 @@ export async function setPermissionAutomaticArchival(reference: PermissionArchiv
             const result = {changed: outcome.changed};
             prepare?.(result);
             return result;
-        });
+        }, admit);
     } catch (error) {
         throw classifyArchiveCommandError(error, true);
     }

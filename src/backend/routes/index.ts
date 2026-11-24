@@ -9,9 +9,17 @@ import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {renderFrontend} from '../modules/frontendRenderer';
 import {createTranslator, isPlainMessageKey} from '../../common/localization/translator';
 import {ENTITIES} from '../../common/lib/entityIdentity';
+import {permissionLinkClaimPath} from '../../common/lib/permissionIdentifiers';
 import {bootstrap} from '../middleware/frontendDocuments';
 
 const router = Router();
+
+/** Render the claim shell without receiving the browser-only credential fragment. */
+router.get(permissionLinkClaimPath, asyncHandler(async function renderPermissionLinkClaimFrontend(req, res) {
+    const state = await bootstrap(req);
+    res.set('Cache-Control', 'private, no-store').set('Referrer-Policy', 'no-referrer');
+    await renderFrontend(res, req.originalUrl, state);
+}));
 
 /** The public landing page selects one quick-create shortcut per document. */
 router.get('/', asyncHandler(async function renderLandingFrontend(req, res) {

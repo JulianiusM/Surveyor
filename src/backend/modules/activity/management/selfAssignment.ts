@@ -6,7 +6,9 @@
  */
 
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
-import type {AssignmentWarningPreview, PermissionActivityOwnAssignmentAction} from '../../../../types/server/ActivityTypes';
+import type {AssignmentWarningPreview, PermissionActivityOwnAssignmentAction, PermissionActivitySlotContext,
+    PermissionActivityContext} from '../../../../types/server/ActivityTypes';
+import type {EntityManager} from 'typeorm';
 import type {ActivityAssignmentInputContract, MutationResultContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
@@ -19,6 +21,7 @@ import {collectManualAssignmentWarnings, overlapConfirmation} from '../recommend
 import {withPermissionActivityAction} from './authority';
 import {maySetPermissionActivitySelfAssignment} from './actions';
 import {recommendationVisibility} from './recommendations';
+import {permissionOperationAllowed} from '../../permissions/reading/reading';
 
 /** Qualify both directions on the same existing held graph before selecting the actual slot. */
 function withPermissionActivitySelfAssignment<Result>(planId: string, slotId: string,
@@ -44,15 +47,38 @@ export function previewPermissionActivitySelfAssignment(planId: string, slotId: 
     evidence: ApiSessionAdmissionEvidence): Promise<AssignmentWarningPreview> {
     return withPermissionActivitySelfAssignment(planId, slotId, evidence, async function preview(manager, context) {
         const profileId = context.read.recipient.profileId!;
-        const warnings = await collectManualAssignmentWarnings(context.plan, context.slot, profileId, manager);
-        const current = [{recommendation: {itemId: context.slot.id, profileId, manual: true}, warnings}];
-
-        // The comparison covers the actual full warning state. The response follows the same normalized privacy
-        // owner as Activity recommendations without treating this actor as an organizer or a foreign reader.
-        const visibility = await recommendationVisibility(manager, context);
-        const [projected] = await visibility.projectWarnings(current);
-        return {warnings: projected!.warnings, overlapConfirmation: overlapConfirmation(context.plan.id, current)};
+        return previewAdmittedActivityAssignment(manager, context, context.slot, profileId);
     });
+}
+
+/** Admit a deliberately selected existing visible participant through common coordinator authority. */
+export function previewPermissionActivityAssignment(planId: string, slotId: string, profileId: string | undefined,
+    evidence: ApiSessionAdmissionEvidence): Promise<AssignmentWarningPreview> {
+    if (profileId === undefined) return previewPermissionActivitySelfAssignment(planId, slotId, evidence);
+    if (!isUuidIdentity(slotId) || !isUuidIdentity(profileId)) throw new ApiProblem('VALIDATION_FAILED');
+    const slotKey = uuidKey(slotId);
+    const target = uuidKey(profileId);
+    return withPermissionActivityAction(planId, evidence, async function previewOther(manager, context) {
+
+        // Resolve only contained slots after fresh coordination authority before reading any target warning sources.
+        if (!permissionOperationAllowed(context.read, 'assignments.others.manage')) throw new ApiProblem('FORBIDDEN');
+        const slot = await getActivityPlanSlot(manager, context.plan.id, slotKey);
+        if (!slot) throw new ApiProblem('NOT_FOUND');
+        return previewAdmittedActivityAssignment(manager, context, slot, target);
+    });
+}
+
+/** Compare canonical warning evidence while delivering only fields the current actor can see. */
+async function previewAdmittedActivityAssignment(manager: EntityManager, context: PermissionActivityContext,
+    slot: PermissionActivitySlotContext['slot'], profileId: string): Promise<AssignmentWarningPreview> {
+    const visibility = await recommendationVisibility(manager, context);
+    if (!visibility.mayDisplay(profileId, slot.id)) throw new ApiProblem('FORBIDDEN');
+
+    // The digest covers the full warning state, while the response follows the normalized source privacy checks.
+    const warnings = await collectManualAssignmentWarnings(context.plan, slot, profileId, manager);
+    const current = [{recommendation: {itemId: slot.id, profileId, manual: true}, warnings}];
+    const [projected] = await visibility.projectWarnings(current);
+    return {warnings: projected!.warnings, overlapConfirmation: overlapConfirmation(context.plan.id, current)};
 }
 
 /**

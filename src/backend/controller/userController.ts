@@ -78,7 +78,6 @@ import {
 import {
     deactivateProfile as identityDeactivateProfile,
     updateProfile,
-    getProfileToMigrate,
     issueMigrationToken,
     migrateProfile,
     isDeactivationOwnershipRejection,
@@ -112,6 +111,8 @@ import {buildGuestLink} from '../modules/lib/util';
 import {uuidKey} from '../../common/lib/uuid';
 import {projectEntityCard} from '../modules/lib/presentation/entityCards';
 import {presentOverviewRegion} from '../modules/overview/presentation';
+import {readPermissionOverviewViews} from '../modules/permissions/delivery/discovery';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import * as oidc from '../modules/oidc';
 import settings from '../modules/settings';
 
@@ -504,8 +505,8 @@ export async function getOverviewRegion(session: SessionLike, query: unknown): P
     return makeOverviewRegionView(state, target, read);
 }
 
-/** Project the mixed overview independently of each feature command API. */
-export async function readOverview(query: ApiOperationMap['getOverview']['parameters']['query'], session: SessionLike) {
+/** Convert one generated region request into the existing validated navigation shape. */
+function overviewRequestNavigation(query: ApiOperationMap['getOverview']['parameters']['query']): Record<string, string> {
     const prefix = `${query.collection}_${query.region}_`;
 
     // Badges and cards must use the same authorized roots. An absent filter includes all
@@ -513,7 +514,12 @@ export async function readOverview(query: ApiOperationMap['getOverview']['parame
     const navigation: Record<string, string> = {collection: query.collection, region: query.region, [`${prefix}type`]: query.type ?? 'all'};
     for (const key of ['q', 'page', 'childPage'] as const) if (query[key] !== undefined) navigation[`${prefix}${key}`] = query[key];
     if (query.eventId) navigation[`${prefix}event`] = query.eventId;
-    const {state, target, byRegion} = await readOverviewNavigation(session, navigation);
+    return navigation;
+}
+
+/** Project the mixed overview independently of each feature command API. */
+export async function readOverview(query: ApiOperationMap['getOverview']['parameters']['query'], session: SessionLike) {
+    const {state, target, byRegion} = await readOverviewNavigation(session, overviewRequestNavigation(query));
     const read = byRegion.get(target)!;
     const region = makeOverviewRegionView(state, target, read);
 
@@ -526,6 +532,16 @@ export async function readOverview(query: ApiOperationMap['getOverview']['parame
     }
     return presentOverviewRegion(read, {parent: region.parent ? projectCard(region.parent) : null,
         items: region.items.map(projectCard)});
+}
+
+/** Load the canonical region and its separate manager-only page on the original Session snapshot. */
+export async function readPreparedOverview(query: ApiOperationMap['getOverview']['parameters']['query'], admission: ApiSessionAdmissionEvidence) {
+    const {state, target} = normalizeOverviewNavigation(overviewRequestNavigation(query));
+    const {open, ...region} = state[target];
+    const [view] = await readPermissionOverviewViews({session: admission, queries: [region],
+        accessPage: query.accessPage === undefined ? undefined : Number(query.accessPage)});
+    if (!view) throw new APIError('Overview source unavailable', {}, 503);
+    return view;
 }
 
 /**
@@ -1150,36 +1166,21 @@ export async function getIdentityProfiles(session: SessionLike): Promise<Profile
 }
 
 /**
- * Project the shared capability preview for an admitted full account.
- * Invalid capability presentation is distinct from loss of the viewing session;
- * this read never consumes the token or changes ownership/previous-owner cleanup.
+ * Present the actual token-admitted identity alongside the receiver-qualified consequences from the same read.
+ * Only the identity projection receives the held former owner. Resource review uses its separate receiver scope.
  */
-export async function getProfileMigrationPreview(session: SessionLike, token: string): Promise<ProfileMigrationPreviewOutcomeContract> {
-
-    // Keep account admission with the business owner. The transport separately
-    // authenticates the captured session/context and validates the submitted shape.
-    if (!hasAccountProfile(session)) throw new ApiProblem(session.auth?.guest ? 'FORBIDDEN' : 'AUTH_REQUIRED');
-    let profile: Profile;
-    try {
-        profile = await getProfileToMigrate(token);
-    } catch (error) {
-
-        // The shared read's known invalid-token result owns a full 401 message,
-        // not authentication loss. Preserve that presentation without clearing an
-        // otherwise valid account or interpreting arbitrary exception prose.
-        if (!(error instanceof ExpectedError) || error.status !== 401) throw error;
-        return {kind: 'denied', status: 401, messageKey: 'profile.invalidMigrationToken'};
-    }
+function presentProfileMigration(profile: Profile, previousOwner: User | Guest | null,
+    consequences: NormalizedPermissionChangeReviewContract): ProfileMigrationPreviewContract {
 
     // Token holders see exactly the existing preview fields. Never expose
     // ORM account credentials, private guest links or unrelated relationships.
     let owner: ProfileMigrationPreviewContract['profile']['owner'] = null;
-    if (profile.user) {
-        owner = {kind: 'account', name: profile.user.name, username: profile.user.username, email: profile.user.email};
-    } else if (profile.guest) {
-        owner = {kind: 'guest', username: profile.guest.username, email: profile.guest.email ?? null};
+    if (previousOwner instanceof User) {
+        owner = {kind: 'account', name: previousOwner.name, username: previousOwner.username, email: previousOwner.email};
+    } else if (previousOwner) {
+        owner = {kind: 'guest', username: previousOwner.username, email: previousOwner.email ?? null};
     }
-    return {kind: 'preview', token: profile.migrationToken!, profile: {id: profile.id, name: profile.name, owner}};
+    return {kind: 'preview', token: profile.migrationToken!, profile: {id: profile.id, name: profile.name, owner}, consequences};
 }
 
 /** Share document and mounted-navigation admission without returning private fields. */
@@ -1259,13 +1260,20 @@ const profileWorkflowNoticeKeys = {
         'guest-deleted': 'profile.deactivationCompletedGuestDeleted'},
 } as const satisfies Record<ProfileWorkflowNoticeKind, Record<ProfileOwnerCleanup, MessageKey>>;
 
-/** Read the prepared transfer's admitted consequences for the receiving Profile on its current stored Session. */
-export function reviewPreparedIdentityProfileMigration(req: Request, token: string, locale?: string): Promise<NormalizedPermissionChangeReviewContract> {
+/** Read the token's identity and admitted consequences on the receiver's current held Session without consuming it. */
+export async function reviewPreparedIdentityProfileMigration(req: Request, token: string, locale?: string): Promise<ProfileMigrationPreviewOutcomeContract> {
     requireProfileWorkflow(req.apiActor!, true);
-    return reviewPermissionProfileTransfer(token, captureApiSessionAdmission(req), locale);
+    try {
+        return await reviewPermissionProfileTransfer(token, captureApiSessionAdmission(req), locale, presentProfileMigration);
+    } catch (error) {
+
+        // The invalid capability has its own presentation and does not clear the receiver's otherwise valid account.
+        if (!(error instanceof ExpectedError) || error.cause !== 'TOKEN_INVALID') throw error;
+        return {kind: 'denied', status: 401, messageKey: 'profile.invalidMigrationToken'};
+    }
 }
 
-/** Confirm the receiver-visible review via the original transfer writer, with no change to legacy route admission. */
+/** Confirm the receiver-visible review via the original transfer writer and its existing receipt preparation. */
 export function executePreparedIdentityProfileMigration<Result>(req: Request, token: string,
     acknowledgement: NormalizedPermissionReviewAcknowledgementContract, prepareResult: ProfileWorkflowPreparation<Result>,
     locale?: string): Promise<Result> {

@@ -14,10 +14,13 @@
 
 
 
-import type {FinancePoolContract} from '../../../types/shared/ApiSchemas';
+import type {FinancePoolContract, NormalizedPermissionReviewInvoiceRemedyContract} from '../../../types/shared/ApiSchemas';
 import type {FinanceSectionProps, FinanceSectionBreakdownRefresh, FinanceSectionEditorPoolIdKind, FinanceSectionReviewInvoiceAction, FinanceInvoice as Invoice, FinanceShare as Share} from '../../../types/browser/FrontendFinanceReviewTypes';
+import type {PermissionFinanceReviewSaved} from '../../../types/browser/FrontendPermissionTypes';
+import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 
 import {computed, ref, useId, watch} from 'vue';
+import {sameUuid} from '../../../common/lib/uuid';
 import {useActionState, useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queries/queryKeys';
 import {evictQueryFamilies} from '../../app/queries/queryCache';
@@ -68,6 +71,7 @@ const invoiceHistories = new Map<string, HTMLDetailsElement>();
 const selectedShareId = ref<string | null>(null);
 const breakdown = ref<FinanceSectionBreakdownRefresh | null>(null);
 const retraction = ref<Invoice | null>(null);
+let remedySaved: PermissionFinanceReviewSaved | undefined;
 const creating = ref(false);
 const editor = ref<FinanceSectionEditorPoolIdKind | null>(null);
 const review = ref<FinanceSectionReviewInvoiceAction | null>(null);
@@ -141,6 +145,7 @@ function retireDeniedFinance(failure: Error | null): void {
  */
 function retireLocalState(): void {
     selectedShareId.value = null; retraction.value = null; openPools.value = new Set();
+    remedySaved = undefined;
     invoiceHistories.clear();
     submissionOpen.value = false;
     creating.value = false; editor.value = null; review.value = null;
@@ -158,7 +163,10 @@ function retireMissingSelection(): void {
     // A retraction review deliberately keeps its captured values/revision until
     // its source loses eligibility, rather than adopting a newer reviewed draft.
     if (selectedShareId.value && !selection.value) selectedShareId.value = null;
-    if (retraction.value && !section.data.value?.invoices.some(invoice => invoice.id === retraction.value?.id && invoice.canRetract)) retraction.value = null;
+    if (retraction.value && !section.data.value?.invoices.some(invoice => invoice.id === retraction.value?.id && invoice.canRetract)) {
+        retraction.value = null;
+        remedySaved = undefined;
+    }
 }
 
 /**
@@ -299,7 +307,9 @@ function closeSettlement(): void {settlement.value = null; settlementPending.val
  * and server comparison remain mandatory before persistence.
  */
 function beginRetraction(invoice: Invoice): void {
-    if (available.isAvailable() && !props.admin && invoice.canRetract) retraction.value = {...invoice};
+    if (!available.isAvailable() || props.admin || !invoice.canRetract) return;
+    remedySaved = undefined;
+    retraction.value = {...invoice};
 }
 
 /**
@@ -344,7 +354,11 @@ function editCoverage(poolId: string, payerId: string): void {
  * needs recovery. This local close neither repeats retraction nor treats unknown
  * delivery as nonpersistence or changes another invoice's state.
  */
-function closeRetraction(): void { if (!command.pending.value && !command.recovering.value) retraction.value = null; }
+function closeRetraction(): void {
+    if (command.pending.value || command.recovering.value) return;
+    remedySaved = undefined;
+    retraction.value = null;
+}
 
 /**
  * Retract the captured participant invoice only with current section admission and participant audience.
@@ -355,11 +369,15 @@ function closeRetraction(): void { if (!command.pending.value && !command.recove
 async function retract(): Promise<void> {
     const invoice = retraction.value;
     if (!invoice || !available.isAvailable() || props.admin) return;
+    const onSaved = remedySaved;
 
     // Preserve the review's identity/revision until the operation settles.
     const result = await command.run(scope => api.retract(props.eventId, invoice.poolId, invoice.id, invoice.revision, scope),
         true, false, {success: 'finance.invoiceRetracted'});
-    if (result) retraction.value = null;
+    if (result) {
+        closeRetraction();
+        onSaved?.();
+    }
 }
 
 /**
@@ -373,8 +391,47 @@ function closeInvoice(invoice: Invoice): void {
 
     // Opening or canceling the gate does not dispatch. The shared review owner
     // selects api.close and retains its own pending/unknown recovery lifetime.
+    remedySaved = undefined;
     review.value = {invoice, action: 'close'};
 }
+
+/** Resolve an exact remedy from the mounted participant's current native Finance projection. */
+function financeRemedyInvoice(option: NormalizedPermissionReviewInvoiceRemedyContract): Invoice | undefined {
+    if (props.admin || !section.current.value || option.resource.resourceType !== 'event'
+        || !sameUuid(option.resource.resourceId, props.eventId)) return;
+    const finance = section.data.value;
+    if (!finance?.pools.some(pool => sameUuid(pool.id, option.poolId))) return;
+    const invoice = finance.invoices.find(row => row.id === option.invoiceId && sameUuid(row.poolId, option.poolId));
+    return (option.operation === 'invoice-retract' ? invoice?.canRetract : invoice?.canClose) ? invoice : undefined;
+}
+
+function canOpenFinanceReview(option: NormalizedPermissionReviewInvoiceRemedyContract): boolean {
+    return financeRemedyInvoice(option) !== undefined;
+}
+
+/** Hand off only to the existing confirmation for this exact eligible row, without submitting it. */
+function openFinanceReview(option: NormalizedPermissionReviewInvoiceRemedyContract, scope: FrontendRequestScope, onSaved: PermissionFinanceReviewSaved): void {
+    if (!context.isCurrent(scope, true) || !available.isAvailable() || retraction.value || review.value) return;
+    const invoice = financeRemedyInvoice(option);
+    if (!invoice) return;
+    if (option.operation === 'invoice-retract') beginRetraction(invoice);
+    else closeInvoice(invoice);
+    remedySaved = onSaved;
+}
+
+/** Refresh the initiating Access review after native Close confirms, even if the Finance read failed. */
+function invoiceReviewConfirmed(): void {
+    const onSaved = remedySaved;
+    remedySaved = undefined;
+    onSaved?.();
+}
+
+function retireInvoiceReview(): void {
+    remedySaved = undefined;
+    review.value = null;
+}
+
+defineExpose({canOpenFinanceReview, openFinanceReview});
 
 /**
  * Refresh saved Finance delivery for the supplied deliberate initiating surface when the shared read action permits.
@@ -755,8 +812,8 @@ function revealHistory(): void { submissionOpen.value = true; }
             :pool="section.data.value!.pools.find(pool => pool.id === review!.invoice.poolId)!"
             :participant="!admin"
             open :active="available.available.value && (review.action !== 'revise' && review.action !== 'reject' || !organizerProfileUnavailable)"
-            :refresh="section.refresh" @close="review = null"
-            @saved="command.setNotice"
+            :refresh="section.refresh" @close="retireInvoiceReview"
+            @confirmed="invoiceReviewConfirmed" @saved="command.setNotice"
         />
         <FinanceBreakdown
             v-if="selection && section.data.value"

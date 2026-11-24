@@ -13,7 +13,7 @@
 
 
 import type {
-    PackingDuplicateContract,
+    NormalizedPackingDuplicateContract,
     PackingDuplicateItemContract,
     PackingNewItemContract,
 } from '../../../types/shared/ApiSchemas';
@@ -65,7 +65,7 @@ function collectedItems(): PackingNewItemContract[] {
     return items;
 }
 
-const source: FrontendListCreationSource<PackingDuplicateContract> = {
+const source: FrontendListCreationSource<NormalizedPackingDuplicateContract> = {
     creationKey: packingKeys.creation, duplicateKey: packingKeys.duplicate, eventPicker: api.eventPicker,
     initialContext: context.bootstrap.packingCreateContext, initialSelectedEvent: context.bootstrap.packingSelectedEvent,
     initialDuplicate: context.bootstrap.packingDuplicate, initialError: context.bootstrap.packingError,

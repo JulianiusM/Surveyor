@@ -11,12 +11,14 @@ import type {
     DriversItemViewContract,
     DriversListViewContract,
     DriversMetadataContract,
-    EntityCreationContextContract,
-    EntityCreationEntryContract,
     EntityCreationResultContract,
     EventPickerOptionContract,
     ListAssigneeContract,
     ListAssignmentResultContract,
+    NormalizedDriversCreateInputContract,
+    NormalizedDriversDuplicateContract,
+    NormalizedPermissionCreationContextContract,
+    NormalizedPermissionCreationEntryContract,
     PackingItemViewContract,
     PackingListViewContract,
     PackingMetadataContract,
@@ -128,12 +130,8 @@ export type FrontendListActionItem = Pick<PackingItemViewContract | DriversItemV
 export interface FrontendListActionSource {
     command: Pick<ReturnType<typeof useCommand>, 'action' | 'run'>;
 
-    /**
-     * Optionally withhold list-action presentation under the feature's current context.
-     * The shared action owner's existing command must also be available; an omitted getter adds no extra restriction.
-     * This predicate performs no request and cannot replace operation-specific permission or server validation.
-     */
-    available?(): boolean;
+    /** Read this visit's currently admitted list and exact action evidence without issuing a request. */
+    current(): Pick<PackingListViewContract | DriversListViewContract, 'capabilities' | 'blockedActions' | 'items'> | null | undefined;
     pendingControl: Ref<FrontendListPendingControl | null>;
 
     /**
@@ -260,20 +258,35 @@ export interface FrontendListSettingsRetirementSource {
     refresh(): Promise<unknown>;
 }
 
+/** Current list detail hints and the feature's ordinary Settings and metadata key owners. */
+export interface FrontendListSettingsAdmissionSource {
+    resourceId: ComputedRef<string>;
+    detail: ComputedRef<FrontendListSettingsDetail | null | undefined>;
+    keys: {
+        settings(context: FrontendRequestScope['context'] | undefined, id: string): readonly unknown[];
+        metadata(context: FrontendRequestScope['context'] | undefined, id: string): readonly unknown[];
+    };
+}
+
+/** Use only generated identity and independent Settings/Access hints from an admitted list projection. */
+export interface FrontendListSettingsDetail extends Pick<PackingListViewContract, 'id' | 'preparedAccess'> {
+    capabilities?: Pick<NonNullable<PackingListViewContract['capabilities']>, 'manageSettings'>;
+}
+
 /**
  * Use the generated common root creation fields at the explicit list-form collector boundary.
  * The form owns these entered root values while Packing/Activity collections stay in feature drafts. API field changes therefore
  * reach creation consumers through the shared contract rather than a second browser-owned request shape.
  */
-export type FrontendListCreationValues = import('../shared/ApiSchemas').ListCreationInputContract;
+export type FrontendListCreationValues = NormalizedDriversCreateInputContract;
 
 /**
  * Select only the generated root fields that the common Duplicate form can initialize.
  * Assignments, rides and authors are excluded by this existing copy protocol; features may extend it with their own copyable rows.
  * Copy visibility supplies source values and form definitions, while submission still rechecks standalone creation admission.
  */
-export type FrontendListCreationCopy = Pick<import('../shared/ApiSchemas').ListDuplicateFieldsContract,
-    'title' | 'description' | 'defaultPermissions' | 'formContext' | 'selectedEvent'>;
+export type FrontendListCreationCopy = Pick<NormalizedDriversDuplicateContract,
+    'title' | 'description' | 'formContext' | 'selectedEvent'>;
 
 /**
  * Adapt a list feature to the shared ordinary Create and Duplicate form without constructing endpoints there.
@@ -296,7 +309,7 @@ export interface FrontendListCreationSource<TCopy extends FrontendListCreationCo
      */
     duplicateKey(context: string | null | undefined, id: string | null, eventId?: string): readonly unknown[];
     eventPicker: FrontendEventPickerSource;
-    initialContext?: EntityCreationContextContract;
+    initialContext?: NormalizedPermissionCreationContextContract;
     initialSelectedEvent?: EventPickerOptionContract | null;
     initialDuplicate?: TCopy;
     initialError?: FrontendPlainMessageKey;
@@ -306,7 +319,7 @@ export interface FrontendListCreationSource<TCopy extends FrontendListCreationCo
      * Return the generated page-entry/context envelope so shared admission can handle render, login or denial consistently.
      * This operation creates nothing and does not infer Event linkage from the caller-supplied URL context.
      */
-    createEntry(scope: FrontendRequestScope, signal?: AbortSignal, returnTo?: string, eventId?: string): Promise<EntityCreationEntryContract>;
+    createEntry(scope: FrontendRequestScope, signal?: AbortSignal, returnTo?: string, eventId?: string): Promise<NormalizedPermissionCreationEntryContract>;
 
     /**
      * Read the admitted copy projection for source id using scope, optional cancellation and contextual eventId.
@@ -401,10 +414,10 @@ export type PackingApiAssignment = ListAssignmentResultContract;
 export type PackingApiItem = PackingItemViewContract;
 
 /**
- * Identify the Drivers Settings dialog's current list and optional admitted display title.
+ * Identify the shared Packing and Drivers dialog's current list and optional admitted display title.
  * metadataAvailable describes the parent's independently admitted metadata projection; it is not a replacement permission decision.
  */
-export type DriversSettingsProps = {listId: string; listTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean};
+export type ListSettingsProps = {listId: string; listTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean; preparedSettings?: boolean};
 
 /**
  * Select Packing's generated title value for its local Quick Add draft.

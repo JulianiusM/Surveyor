@@ -9,6 +9,7 @@ import type {PermissionCapabilityId} from '../../types/server/PermissionTypes';
 import type {
     PermissionConversionBitMap, PermissionConversionCell, PermissionConversionCells, PermissionConversionHost,
 } from '../../types/server/MigrationTypes';
+import {encodePermissionWords, storePermissionCanonical} from '../modules/database/utils/permissionPolicyEncoding';
 
 const LEGACY_PERMISSION_BITS = Object.freeze({
     editTitle: 1,
@@ -41,6 +42,77 @@ const eventConfigureSources = [
     {bit: BigInt(LEGACY_PERMISSION_BITS.editCapacity), name: 'EDIT_CAPACITY'},
     {bit: BigInt(LEGACY_PERMISSION_BITS.manageRequirements), name: 'MANAGE_REQUIREMENTS'},
 ] as const;
+const eventCoordination: PermissionCapabilityId = 'assignments.others.manage';
+
+// Historical allocations used by this migration. Future catalogue revisions must not change its stored result.
+const conversionUsePositions: Readonly<Partial<Record<PermissionCapabilityId, number>>> = {
+    'resource.read': 0,
+    'description.read': 4,
+    'participants.read': 8,
+    'self.contribute': 12,
+    'items.add': 16,
+    'items.title.edit': 20,
+    'items.description.edit': 24,
+    'items.remove': 28,
+    'items.own.manage': 32,
+    [eventCoordination]: 36,
+    'resource.title.edit': 40,
+    'resource.description.edit': 44,
+    'resource.header.edit': 48,
+    'resource.archive.manage': 52,
+    'resource.duplicate': 56,
+    'resource.export': 60,
+    'connections.read': 64,
+    'connections.manage': 68,
+    'packing.items.order': 72,
+    'packing.items.capacity': 76,
+    'packing.requiredByAll.edit': 80,
+    'drivers.items.order': 84,
+    'drivers.items.capacity': 88,
+    'drivers.assignments.ownOffers.manage': 92,
+    'activity.slots.order': 96,
+    'activity.slots.capacity': 100,
+    'activity.slots.times.edit': 104,
+    'activity.slots.roles.configure': 108,
+    'activity.roles.create': 112,
+    'activity.sharedText.manage': 116,
+    'activity.sharedText.edit': 120,
+    'activity.sharedText.read': 124,
+    'activity.assignments.own.manage': 128,
+    'activity.assignments.ownSlots.manage': 132,
+    'activity.requirements.manage': 136,
+    'activity.dates.edit': 140,
+    'event.attendance.read': 144,
+    'event.contacts.read': 148,
+    'event.dietary.read': 152,
+    'event.attachments.read': 180,
+    'event.configure': 184,
+};
+const conversionResponsibilityOffsets = {use: 0, share: 1, appoint: 2, pass: 3} as const;
+
+/** Resolve one selected historical pair without reading or activating the current runtime catalogue. */
+function conversionPairIndex(cell: PermissionConversionCell): number {
+    const position = conversionUsePositions[cell.capability];
+    if (position === undefined) throw new Error('Unallocated legacy conversion pair');
+    return position + conversionResponsibilityOffsets[cell.responsibility];
+}
+
+/**
+ * Encode the converter's deduplicated positive cells in the original permanent order.
+ * Keep the frozen layout and pair positions while sharing the format's physical codecs.
+ */
+export function encodeLegacyConversionCells(cells: Iterable<PermissionConversionCell>) {
+    const indexed = Array.from(cells, cell => ({cell, index: conversionPairIndex(cell)})).sort((a, b) => a.index - b.index);
+    const words = Array<number>(6).fill(0);
+
+    // Legacy grants map to Allows only. A zero source never becomes an explicit Deny.
+    for (const {index} of indexed) {
+        const word = Math.floor(index / 32);
+        words[word] = (words[word]! | 1 << (index % 32)) >>> 0;
+    }
+    const canonical = JSON.stringify(storePermissionCanonical({version: 1, cells: indexed.map(({cell}) => cell)}));
+    return {canonical, layout: 'surveyor-policy-words/le32/1', allow: encodePermissionWords(words), deny: Buffer.alloc(0)};
+}
 
 const sharedRoot: PermissionConversionBitMap = {
     [LEGACY_PERMISSION_BITS.editTitle]: ['resource.title.edit'],
@@ -133,7 +205,7 @@ function mapEventSourceUses(mask: bigint, use: Set<PermissionCapabilityId>): str
     else if (missing.length < eventConfigureSources.length) {
         unresolved.push(`partial Event Configure source missing ${missing.map(source => source.name).join('/')}`);
     }
-    if ((mask & BigInt(LEGACY_PERMISSION_BITS.manageRegistrations)) !== 0n) use.add('assignments.others.manage');
+    if ((mask & BigInt(LEGACY_PERMISSION_BITS.manageRegistrations)) !== 0n) use.add(eventCoordination);
     if ((mask & BigInt(LEGACY_PERMISSION_BITS.register)) !== 0n) use.add('self.contribute');
 
     // Connections retain their independent finite map. The old Finance command scope needs comparison with the chosen gate.
@@ -182,8 +254,11 @@ export function mapPermissionConversionMask(host: PermissionConversionHost, rawM
  * Required positive connection Uses are derived from the relationship at runtime instead.
  */
 export function isExistingPermissionAssociationCell(cell: PermissionConversionCell): boolean {
-    if (cell.responsibility === 'use' && (cell.capability === 'connections.read' || cell.capability === 'connections.manage')) {
-        return false;
+    if (cell.responsibility === 'use') {
+        if (cell.capability === 'connections.read' || cell.capability === 'connections.manage') return false;
+
+        // Event Coordination shares this Use pair. The legacy delegation map stays limited to its earlier cells.
+        if (cell.capability === eventCoordination) return true;
     }
     return existingProfileUse.event.includes(cell.capability)
         || Object.values(legacyUse.event).some(capabilities => capabilities.includes(cell.capability));

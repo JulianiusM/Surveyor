@@ -10,6 +10,7 @@ import type {
     FinancePoolContract,
     FinanceShareContract,
     FinanceViewContract,
+    NormalizedPermissionReviewInvoiceRemedyContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {TestValueFactory, TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {TestFrontendFinanceMode, TestFrontendFinanceLocaleDelivery} from '../../src/types/tests/TestInvoiceTypes';
@@ -819,9 +820,9 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(mounted.request).not.toHaveBeenCalled();
     });
 
-    it('captures reviewed retraction revision and preserves confirmed lifecycle outcome through failed refresh', async () => {
+    it('uses the exact current Finance remedy confirmation and preserves its result through failed refresh', async () => {
         let readCount = 0;
-        const {wrapper, request} = await mountFinance(async req => {
+        const {wrapper, context, request} = await mountFinance(async req => {
             if (req.method === 'POST') {
                 expect(new URL(req.url).pathname).toBe(`/api/v1/events/${eventId}/finance/pools/${poolId}/invoices/12/retract`);
                 expect(await req.json()).toEqual({confirmed: true, expectedRevision: 7});
@@ -836,10 +837,33 @@ describe('P7 finance saved reads and participant invoices', () => {
         await button(wrapper, 'Submit an invoice & history').trigger('click');
         await button(wrapper, 'Retract').trigger('click'); await flushPromises();
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Invoice #12 · 10.00');
+        const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(item => item.textContent?.trim() === 'Cancel');
+        expect(cancel).toBeDefined();
+        cancel!.click(); await flushPromises();
+
+        const finance = wrapper.getComponent(FinanceSection).vm;
+        const remedy: NormalizedPermissionReviewInvoiceRemedyContract = {operation: 'invoice-retract',
+            resource: {resourceType: 'event', resourceId: eventId}, poolId, invoiceId: invoice.id};
+        const onSaved = vi.fn();
+        const reads = request.mock.calls.length;
+        for (const other of [{...remedy, poolId: eventId}, {...remedy, invoiceId: '13'},
+            {...remedy, resource: {...remedy.resource, resourceId: poolId}}]) {
+            expect(finance.canOpenFinanceReview(other)).toBe(false);
+            finance.openFinanceReview(other, context.capture(), onSaved);
+        }
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        expect(finance.canOpenFinanceReview(remedy)).toBe(true);
+        finance.openFinanceReview(remedy, context.capture(), onSaved);
+        await flushPromises();
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Invoice #12 · 10.00');
+        expect(request.mock.calls).toHaveLength(reads);
+        expect(onSaved).not.toHaveBeenCalled();
+
         const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(item => item.textContent?.trim() === 'Confirm retraction');
         expect(confirm).toBeDefined(); confirm!.click(); await flushPromises();
         await vi.waitFor(() => expect(document.body.textContent).toContain('Your change was saved, but the refreshed data could not be loaded.'), {timeout: 10000});
         expect(request.mock.calls.filter(([req]) => (req as Request).method === 'POST')).toHaveLength(1);
+        expect(onSaved).toHaveBeenCalledOnce();
         expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 

@@ -4,7 +4,7 @@
 # Both runtimes generate the same contract; capacity, ownership and write authorization remain server decisions.
 schemas:
   DriversCreateEntry:
-    $ref: ./common.yaml#/schemas/EntityCreationEntry
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
   DriversResourceEntry:
     $ref: ./common.yaml#/schemas/EntityResourceEntry
   DriversAssignee:
@@ -329,14 +329,6 @@ schemas:
     $ref: ./common.yaml#/schemas/ListOrderBaseline
   DriversItemOrder:
     $ref: ./common.yaml#/schemas/ListItemOrderInput
-  DriversEventChange:
-    $ref: ./common.yaml#/schemas/EntityEventChangeInput
-  DriversEventChanged:
-    $ref: ./common.yaml#/schemas/EntityEventChangeResult
-  DriversProfileOption:
-    $ref: ./common.yaml#/schemas/EntityAdministratorProfileOption
-  DriversProfileOptions:
-    $ref: ./common.yaml#/schemas/EntityAdministratorProfileOptions
   DriversAdmin:
     $ref: ./common.yaml#/schemas/EntityAdministrator
   DriversAdminInput:
@@ -362,7 +354,7 @@ schemas:
       - data
     properties:
       data:
-        $ref: "#/schemas/DriversCreateInput"
+        $ref: "./common.yaml#/schemas/NormalizedDriversCreateInput"
       image:
         type: string
         format: binary
@@ -743,7 +735,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "./drivers.yaml#/schemas/DriversCreateContext"
+                $ref: "./common.yaml#/schemas/NormalizedPermissionCreationContext"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /drivers-lists:
@@ -856,7 +848,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "./drivers.yaml#/schemas/DriversDuplicate"
+                $ref: "./common.yaml#/schemas/NormalizedDriversDuplicate"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /drivers-lists/{listId}/settings:
@@ -1058,218 +1050,6 @@ paths:
             application/json:
               schema:
                 $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /drivers-lists/{listId}/event:
-    put:
-      operationId: changeDriversEvent
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: settings
-      summary: change Drivers Event
-      description: Current authorization is always required. An already selected event returns unchanged without writing, even with an absent or
-        stale comparison; an actual relationship change requires the reviewed If-Match and expectedEventId.
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/EventIfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/EntityEventChangeResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./drivers.yaml#/schemas/DriversEventChange"
-  /drivers-lists/{listId}/default-permissions:
-    get:
-      operationId: getDriversDefaultsBaseline
-      x-surveyor-command:
-        retryPolicy: read
-        precondition: none
-      summary: Read only granted audience masks for a reviewed defaults update
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: Current independently authorized field baseline
-          headers:
-            ETag:
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: "./drivers.yaml#/schemas/DriversDefaultsBaseline"
-        "304":
-          description: Authorized baseline unchanged; no response body
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-    put:
-      operationId: updateDriversDefaults
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: settings
-      summary: update Drivers Defaults
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./common.yaml#/schemas/PermissionDefaultsPatch"
-  /drivers-lists/{listId}/admins:
-    post:
-      operationId: addDriversAdmin
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: settings
-      summary: add Drivers Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./drivers.yaml#/schemas/DriversAdminInput"
-  /drivers-lists/{listId}/admins/{profileId}/edit-baseline:
-    get:
-      operationId: getDriversAdminBaseline
-      x-surveyor-command:
-        retryPolicy: read
-        precondition: none
-      summary: Read only one granted administrator mask or new-grant marker
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/ProfileId"
-        - $ref: "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: Current independently authorized field baseline
-          headers:
-            ETag:
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: "./drivers.yaml#/schemas/DriversAdminBaseline"
-        "304":
-          description: Authorized baseline unchanged; no response body
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /drivers-lists/{listId}/admins/{profileId}:
-    patch:
-      operationId: updateDriversAdmin
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: settings
-      summary: update Drivers Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/ProfileId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "./drivers.yaml#/schemas/DriversAdminPatch"
-    delete:
-      operationId: deleteDriversAdmin
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: settings
-      summary: delete Drivers Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/ProfileId"
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./common.yaml#/schemas/MutationResult"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /drivers-lists/{listId}/profiles:
-    get:
-      operationId: searchDriversProfiles
-      x-surveyor-command:
-        retryPolicy: read
-        precondition: none
-      summary: search Drivers Profiles
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - $ref: "./common.yaml#/parameters/ListId"
-        - $ref: "./common.yaml#/parameters/SearchQuery"
-      responses:
-        "200":
-          description: Authorized operation result
-          content:
-            application/json:
-              schema:
-                $ref: "./drivers.yaml#/schemas/DriversProfileOptions"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /drivers-lists/{listId}/header/edit-baseline:

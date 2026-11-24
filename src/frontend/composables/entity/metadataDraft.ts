@@ -189,9 +189,9 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
 
     /**
      * Merge current remote values field by field for independent controls while preserving overlapping originals/token.
-     * Untouched editable fields adopt current values; equal local/remote outcomes reconcile without
-     * a Mine/Current choice. Lost editability or distinct remote edits offer review. Only after all
-     * fields reconcile does the method accept the new projection/token and restore the sparse draft.
+     * Untouched fields adopt current values, including after losing editability. Local edits that
+     * lost editability or differ from a remote edit require review. Once all edits reconcile, accept
+     * the new projection/token and restore the sparse draft.
      * It performs no submit, permission calculation or uncertainty acknowledgement.
      */
     receiveIndependent(data: TMetadata, etag: TToken): void {
@@ -202,17 +202,14 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
 
         let overlap = false;
         for (const field of this.baseline.editableFields) {
-            if (!data.editableFields.includes(field)) {
-                overlap = true;
-                continue;
-            }
-
             const original = this.baseline.values[field];
             const mine = this.values[field];
             const current = data.values[field];
             if (this.sameValue(field, mine, original)) {
                 this.values[field] = current;
                 this.baseline.values[field] = current;
+            } else if (!data.editableFields.includes(field)) {
+                overlap = true;
             } else if (this.sameValue(field, mine, current)) {
                 this.baseline.values[field] = current;
             } else if (!this.sameValue(field, original, current)) {

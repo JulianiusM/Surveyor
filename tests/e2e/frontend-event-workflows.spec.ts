@@ -1,7 +1,7 @@
 /**
  * Exercises mounted Event settings, registration, organizer controls and uncertain-delivery recovery against real APIs.
  * Independent metadata commands create stale baselines and deadline changes; current saved projections distinguish
- * browser drafts from acknowledged writes, lexical fields, date instants and retained legacy access masks.
+ * browser drafts from acknowledged writes, lexical fields, date instants and retained Access policies.
  * The lost-delivery case forwards the real command before aborting only its response, then requires read recovery.
  * Explicit browser/API contexts and route gates keep their existing case-owned teardown; fixture/database lifecycle
  * remains with the configured E2E preparation and cleanup owners.
@@ -10,8 +10,9 @@
 import type {
     EventCreatedRegistrationLinkContract,
     EventParticipantsContract,
-    EventSettingsContract,
+    EventRegistrationDateBaselineContract,
     EventViewContract,
+    NormalizedPermissionAccessEditorContract,
     ProfileManagementContract,
 } from '../../src/types/shared/ApiSchemas';
 import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
@@ -20,17 +21,16 @@ import type {APIRequestContext, Locator, Page} from '@playwright/test';
 import {expect, test} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/presentation/layout';
-import {updateEntityDefaultsForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
+import {saveResourcePoliciesForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
 
 /** Seed attendance through the integrated API, independently of the Vue control
  * being exercised. Each test owns a separately created Event. */
 async function registerParticipant(request: APIRequestContext, id: string, allergyNotes = 'Peanuts'): Promise<void> {
-    const response = await request.put(`/api/v1/events/${id}/registration`, {headers: await frontendEventHeaders(request), data: {
+    const response = await confirmFrontendEventAttendance(request, id, {kind: 'save', input: {
             arrivalDate: '2030-06-01', departureDate: '2030-06-04',
             dietary: ['VEGAN', 'ALLERGIES', 'COMMENT'], allergyNotes, dietComment: 'No tomatoes',
         }});
@@ -232,6 +232,7 @@ test('creates, copies and revokes a link through the organizer controls', async 
     page.once('dialog', confirmation => confirmation.accept());
     await links.getByRole('button', {name: 'Revoke', exact: true}).click();
     await expect(links.locator('tbody .badge')).toHaveText('Revoked');
+    await expect(links.locator('tbody code')).toHaveText(token);
     await expect(links.getByRole('button', {name: 'Copy', exact: true})).toBeDisabled();
 });
 
@@ -275,37 +276,41 @@ test('refreshes open notes from the admitted roster and removes a participant th
     await expect(notes).not.toContainText('Peanuts');
     await notes.getByRole('button', {name: 'Close', exact: true}).click();
 
-    page.once('dialog', confirmation => confirmation.accept());
     await roster.getByRole('button', {name: 'Delete', exact: true}).click();
+    await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
+    await page.locator('[data-event-registration-confirm]').click();
     await expect(roster).toContainText('No participants');
     expect((await eventView(page.request, event.id)).registrationCount).toBe(0);
 });
 
-/** Save a Public audience mask and a named Profile administrator through the current legacy access editor. */
-test('saves group and named permissions through the shared Event access editor', async ({page}) => {
+/** Confirm an audience cell and a separate first Personal entry through the mounted shared Access editor. */
+test('saves audience and named permissions through the shared Event access editor', async ({page}) => {
     const event = await createFrontendEventFixture(page.request);
     await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     const dialog = await openSettings(page);
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    const defaults = dialog.locator('#frontend-access-defaults');
-    await defaults.locator('select').first().selectOption('public');
-    await defaults.locator('input[id$="-ACCESS_PARTICIPANTS"]').check();
-    await defaults.getByRole('button', {name: 'Update permissions', exact: true}).click();
+    const policies = dialog.getByRole('combobox', {name: 'Access', exact: true});
+    const participants = dialog.getByRole('combobox', {name: 'Read participants — Local setting', exact: true});
+    const review = dialog.locator('[data-permission-review-request]');
+    const save = dialog.locator('[data-permission-review-confirm]');
 
-    /**
-     * Read current saved defaults until the Public participant-access bit confirms the mounted editor's
-     * command.
-     */
+    async function readPolicies(): Promise<NormalizedPermissionAccessEditorContract['policies']> {
+        const response = await page.request.get(`/api/v1/access/event/${event.id}`, {headers: await frontendEventHeaders(page.request)});
+        expect(response.status()).toBe(200);
+        return ((await response.json()) as NormalizedPermissionAccessEditorContract).policies;
+    }
+
+    await policies.selectOption({label: 'People with a profile'});
+    await participants.selectOption('allow');
+    await review.click();
+    await save.click();
     await expect.poll(async () => {
-        const response = await page.request.get(`/api/v1/events/${event.id}/settings`, {headers: await frontendEventHeaders(page.request)});
-        const data = await response.json() as EventSettingsContract;
-        return !!(data.access!.defaults.public & PERM.ACCESS_PARTICIPANTS);
-    }).toBe(true);
+        const entries = await readPolicies();
+        return entries.find(({baseline}) => baseline.target.kind === 'audience' && baseline.target.audience === 'profile')?.baseline.cells;
+    }).toContainEqual({capability: 'participants.read', responsibility: 'use', value: 'allow'});
 
-    // Create the target through the actual profile command. Search by its unique
-    // name, then choose the returned username: discovery retains that admitted
-    // result set when a datalist value is selected, including multi-profile users.
+    // Create the target through the actual Profile command, then choose its exact result from the qualified search.
     const profileName = `P2 delegate ${randomUUID().slice(0, 8)}`;
     expect((await page.request.post('/api/v1/profiles', {
         headers: await frontendEventHeaders(page.request), data: {name: profileName},
@@ -314,26 +319,20 @@ test('saves group and named permissions through the shared Event access editor',
     expect(profileResponse.status()).toBe(200);
     const ownProfiles = await profileResponse.json() as ProfileManagementContract;
     const profileId = ownProfiles.profiles.find(profile => profile.name === profileName)!.id;
-    await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
-    await dialog.getByRole('button', {name: 'Add', exact: true}).click();
-    await dialog.locator('#profile-search').fill(profileName);
-    const option = dialog.locator('datalist option');
-    await expect(option).toHaveCount(1);
-    const username = (await option.getAttribute('value'))!;
-    expect(await option.getAttribute('label')).toContain(profileName);
-    await dialog.locator('#profile-search').fill(username);
-    await dialog.locator('#initial-preset').selectOption('DEFAULT_ENTITY');
-    const add = dialog.locator('form:has(#profile-search)');
-    await add.getByRole('button', {name: 'Add', exact: true}).click();
-    const administrator = dialog.locator('[data-entity-section="administrator"]').filter({hasText: profileName});
-    await expect(administrator).toBeVisible();
-    const saved = await page.request.get(`/api/v1/events/${event.id}/settings`, {
-        headers: await frontendEventHeaders(page.request),
-    });
-    expect(saved.status()).toBe(200);
-    const settings = await saved.json() as EventSettingsContract;
-    expect(settings.access!.admins.find(admin => admin.profileId === profileId))
-        .toMatchObject({profileId, mask: DEFAULT_PERM.DEFAULT_ENTITY});
+    await dialog.getByRole('button', {name: 'Add person', exact: true}).first().click();
+    await dialog.locator('[data-permission-search]').fill(profileName);
+    const candidate = dialog.locator('[data-permission-candidate]');
+    await expect(candidate.locator('option').filter({hasText: profileName})).toHaveCount(1);
+    await candidate.selectOption(profileId);
+    await dialog.getByRole('button', {name: 'Add person', exact: true}).last().click();
+    await expect(policies.locator('option:checked')).toHaveText(profileName);
+    await dialog.getByRole('combobox', {name: 'Edit resource title — Local setting', exact: true}).selectOption('allow');
+    await review.click();
+    await save.click();
+    await expect.poll(async () => {
+        const entries = await readPolicies();
+        return entries.find(({baseline}) => baseline.target.kind === 'personal' && baseline.target.profileId === profileId)?.baseline.cells;
+    }).toContainEqual({capability: 'resource.title.edit', responsibility: 'use', value: 'allow'});
 });
 
 /**
@@ -356,7 +355,7 @@ test('uploads, displays and removes an image, then archives, restores, schedules
     }
     await expect(dialog.locator('input[type="file"]')).toBeVisible();
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    await expect(dialog.locator('.perm-matrix input[type="checkbox"]').first()).toBeVisible();
+    await expect(dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true})).toBeVisible();
     for (const width of [1280, 390]) {
         await page.setViewportSize({width, height: 900});
         await expectUsableFrontendLayout(dialog);
@@ -435,8 +434,8 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
     await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.locator('#departureDate').fill('2030-06-03');
-    const rejected = page.waitForResponse(response => response.request().method() === 'PUT'
-        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
+    const rejected = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration/review`);
     await page.getByRole('button', {name: 'Update', exact: true}).click();
     expect((await rejected).status()).toBe(403);
     await expect(page.locator('#departureDate')).toHaveValue('2030-06-03');
@@ -448,9 +447,10 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
     await page.reload({waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.locator('#allergyNotes').fill('Lactose');
-    const dietaryUpdate = page.waitForResponse(response => response.request().method() === 'PUT'
-        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
+    const dietaryUpdate = page.waitForResponse(response => response.request().method() === 'PATCH'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration/review`);
     await page.getByRole('button', {name: 'Update', exact: true}).click();
+    await page.locator('[data-event-registration-confirm]').click();
     expect((await dietaryUpdate).status()).toBe(200);
     expect((await eventView(page.request, event.id)).registration).toMatchObject({allergyNotes: 'Lactose', departureDate: '2030-06-04'});
 
@@ -459,24 +459,25 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
     await page.reload({waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.locator('#allergyNotes').fill('Rejected dietary change');
-    const dietaryRejection = page.waitForResponse(response => response.request().method() === 'PUT'
-        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
+    const dietaryRejection = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration/review`);
     await page.getByRole('button', {name: 'Update', exact: true}).click();
     expect((await dietaryRejection).status()).toBe(403);
     await expect(page.locator('#allergyNotes')).toHaveValue('Rejected dietary change');
     expect((await eventView(page.request, event.id)).registration?.allergyNotes).toBe('Lactose');
     await page.locator('#allergyNotes').fill('Lactose');
     await page.locator('#departureDate').fill('2030-06-03');
-    const updated = page.waitForResponse(response => response.request().method() === 'PUT'
-        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
+    const updated = page.waitForResponse(response => response.request().method() === 'PATCH'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration/review`);
     await page.getByRole('button', {name: 'Update', exact: true}).click();
+    await page.locator('[data-event-registration-confirm]').click();
     expect((await updated).status()).toBe(200);
 
     // A distinct guest observes capacity without inheriting owner privileges.
     const guestContext = await browser.newContext();
     try {
         const guest = await guestContext.newPage();
-        await guest.goto(new URL(`/event/${event.id}?locale=en`, page.url()).href, {waitUntil: 'domcontentloaded'});
+        await guest.goto(new URL(`/event/${event.id}/guest?locale=en`, page.url()).href, {waitUntil: 'domcontentloaded'});
         await waitForFrontendHydration(guest);
         await guest.locator('#guest-name').fill(`P2 full guest ${randomUUID().slice(0, 8)}`);
 
@@ -493,17 +494,17 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
     } finally {
         await guestContext.close();
     }
-    const cancelled = page.waitForResponse(response => response.request().method() === 'DELETE'
-        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
-    page.once('dialog', confirmation => confirmation.accept());
+    const cancelled = page.waitForResponse(response => response.request().method() === 'PATCH'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration/review`);
     await page.getByRole('button', {name: 'Cancel registration', exact: true}).click();
+    await page.locator('[data-event-registration-confirm]').click();
     expect((await cancelled).status()).toBe(200);
     await expect(page.getByText('Register for this event', {exact: true})).toBeVisible();
     expect((await eventView(page.request, event.id)).registration).toBeNull();
 });
 
 /**
- * Hold/lose one real registration response and recover its saved result with a GET while asserting one PUT
+ * Hold/lose one real registration response and recover its saved result with a GET while asserting one reviewed PATCH
  * attempt.
  */
 test('keeps a pending registration draft and reconciles uncertain delivery without replaying its committed write', async ({page}) => {
@@ -520,8 +521,8 @@ test('keeps a pending registration draft and reconciles uncertain delivery witho
     // The real built route/session/controller/database completes the command.
     // Only delivery of its produced response is lost; no application response or
     // persistence fixture is substituted to manufacture a successful workflow.
-    await page.route(`**/api/v1/events/${event.id}/registration`, async function loseCommandDelivery(route) {
-        if (route.request().method() !== 'PUT') return route.continue();
+    await page.route(`**/api/v1/events/${event.id}/registration/review`, async function loseCommandDelivery(route) {
+        if (route.request().method() !== 'PATCH') return route.continue();
         writes++;
         const response = await route.fetch();
         expect(response.status()).toBe(200);
@@ -530,6 +531,7 @@ test('keeps a pending registration draft and reconciles uncertain delivery witho
     });
     try {
         await page.getByRole('button', {name: 'Save registration', exact: true}).click();
+        await page.locator('[data-event-registration-confirm]').click();
         await expect(page.locator('#arrivalDate')).toBeDisabled();
         await expect(page.getByRole('button', {name: 'Save registration', exact: true})).toBeDisabled();
         await expect(page.locator('#departureDate')).toHaveValue('2030-06-04');
@@ -554,11 +556,11 @@ test('keeps a pending registration draft and reconciles uncertain delivery witho
         expect((await eventView(page.request, event.id)).registrationCount).toBe(1);
     } finally {
         releaseDelivery();
-        await page.unroute(`**/api/v1/events/${event.id}/registration`);
+        await page.unroute(`**/api/v1/events/${event.id}/registration/review`);
     }
 });
 
-/** Grant/revoke anonymous legacy method access while separately checking Origin and Profile-required operations. */
+/** Grant and revoke anonymous source admissions while separately checking Origin and Profile prerequisites. */
 test('honors anonymous method grants without changing profile-required operations or origin protection', async ({request, playwright, baseURL}) => {
     const event = await createFrontendEventFixture(request);
     await registerParticipant(request, event.id);
@@ -574,28 +576,43 @@ test('honors anonymous method grants without changing profile-required operation
         const proof = await frontendEventHeaders(anonymous);
         const root = `/api/v1/events/${event.id}`;
         const dates = {arrivalDate: '2030-06-02', departureDate: '2030-06-04'};
+        const datePath = `${root}/registrations/${registrationId}/dates`;
+        const removal = {kind: 'remove', registrationId} as const;
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const capabilities = ['resource.read', 'participants.read', 'event.attendance.read', 'assignments.others.manage'] as const;
         for (const path of ['/participants', '/links']) expect((await anonymous.get(root + path, {headers: proof})).status()).toBe(403);
-        expect((await anonymous.patch(`${root}/registrations/${registrationId}`, {headers: proof, data: dates})).status()).toBe(403);
-        expect((await anonymous.delete(`${root}/registrations/${registrationId}`, {headers: proof})).status()).toBe(403);
+        expect((await anonymous.get(datePath, {headers: proof})).status()).toBe(403);
+        expect((await anonymous.post(`${root}/registration/review`, {headers: proof, data: removal})).status()).toBe(403);
         expect((await anonymous.delete(`${root}/links/${link.id}`, {headers: proof})).status()).toBe(403);
 
-        await updateEntityDefaultsForE2E(request, 'events', event.id, {public: PERM.ACCESS_PARTICIPANTS | PERM.MANAGE_REGISTRATIONS});
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone,
+            changes: capabilities.map(capability => ({capability, responsibility: 'use', value: 'allow'}))}]);
         for (const path of ['/participants', '/links']) {
             const response = await anonymous.get(root + path, {headers: proof});
             expect(response.status()).toBe(200);
             expect(response.headers()['set-cookie']).toBeUndefined();
         }
-        expect((await anonymous.patch(`${root}/registrations/${registrationId}`, {
-            headers: {...proof, Origin: 'https://unrelated.invalid'}, data: dates,
+        const opened = await anonymous.get(datePath, {headers: proof});
+        expect(opened.status()).toBe(200);
+        const baseline: EventRegistrationDateBaselineContract = await opened.json();
+        expect(opened.headers().etag).toBe(baseline.editToken);
+        const compared = {...proof, 'If-Match': baseline.editToken};
+        expect((await anonymous.patch(datePath, {
+            headers: {...compared, Origin: 'https://unrelated.invalid'}, data: dates,
         })).status()).toBe(403);
-        expect((await anonymous.patch(`${root}/registrations/${registrationId}`, {headers: proof, data: dates})).status()).toBe(200);
+        expect((await anonymous.patch(datePath, {headers: compared, data: dates})).status()).toBe(200);
         expect((await eventView(request, event.id)).registration?.arrivalDate).toBe('2030-06-02');
         expect((await anonymous.delete(`${root}/links/${link.id}`, {headers: proof})).status()).toBe(200);
-        expect((await anonymous.delete(`${root}/registrations/${registrationId}`, {headers: proof})).status()).toBe(200);
+        expect((await confirmFrontendEventAttendance(anonymous, event.id, removal)).status()).toBe(200);
         expect((await eventView(request, event.id)).registrationCount).toBe(0);
-        expect((await anonymous.get(root, {headers: proof})).status()).toBe(401);
-        expect((await anonymous.post(`${root}/links`, {headers: proof, data: {maxUses: 1}})).status()).toBe(401);
-        await updateEntityDefaultsForE2E(request, 'events', event.id, {public: 0});
+        expect((await anonymous.get(root, {headers: proof})).status()).toBe(200);
+        const missingIssuer = await anonymous.post(`${root}/links`, {headers: proof, data: {maxUses: 1}});
+        expect(missingIssuer.status()).toBe(401);
+        expect(await missingIssuer.json()).toMatchObject({code: 'EVENT_LINK_ACCOUNT_REQUIRED'});
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone,
+            changes: capabilities.map(capability => ({capability, responsibility: 'use', value: 'inherit'}))}]);
+        expect((await anonymous.get(root, {headers: proof})).status()).toBe(403);
         expect((await anonymous.get(root + '/participants', {headers: proof})).status()).toBe(403);
         expect((await anonymous.get(root + '/links', {headers: proof})).status()).toBe(403);
         expect((await anonymous.storageState()).cookies).toEqual([]);

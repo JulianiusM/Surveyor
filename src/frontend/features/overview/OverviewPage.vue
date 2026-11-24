@@ -24,16 +24,23 @@ import {useFrontend} from '../../app/context';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {isOrdinaryNavigation, navigatePageEntry} from '../../composables/navigation/pageEntry';
 import {overviewKeys} from '../../app/queries/queryKeys';
-import {overviewQueryParameters} from './api';
+import {overviewQueryParameters, useOverviewApi} from './api';
 import {frontendOverviewPath, frontendOverviewPageEntry} from '../../../common/lib/frontendIdentity';
 import OverviewRegion from './OverviewRegion.vue';
 import AppAccordionButton from '../../components/navigation/AppAccordionButton.vue';
 import RefreshButton from '../../components/feedback/RefreshButton.vue';
 import PreparedContributionPanel from '../../components/permissions/PreparedContributionPanel.vue';
-import type {PreparedOverviewContributionHost} from '../../../types/browser/FrontendOverviewTypes';
+import type {FrontendOverviewRegionProps} from '../../../types/browser/FrontendOverviewTypes';
+import type {PreparedAccessResource, PreparedOwnContributionOperations} from '../../../types/browser/FrontendPermissionTypes';
+import AppDialog from '../../components/navigation/AppDialog.vue';
+import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
+import StatusNotice from '../../components/feedback/StatusNotice.vue';
+import PermissionAccessEditor from '../../components/entity/PermissionAccessEditor.vue';
+import {usePreparedAccessSettings} from '../../components/entity/usePreparedAccessSettings';
+import {useCommand} from '../../composables/commands/command';
+import {isReadDenial} from '../../app/transport/transport';
 
 const context = useFrontend();
-defineProps<PreparedOverviewContributionHost>();
 const {messages} = context;
 const route = useRoute();
 const router = useRouter();
@@ -62,6 +69,35 @@ const hidden = ref<Record<string, boolean>>({});
 const open = ref<Record<string, boolean>>({participant: true, owner: true});
 const contributionsOpen = ref(false);
 watch(context.epoch, () => { contributionsOpen.value = false; }, {flush: 'sync'});
+const overviewApi = useOverviewApi(context);
+const ownContributionSource: PreparedOwnContributionOperations = {
+    read: (query, scope, signal) => overviewApi.contributions(query, scope, signal),
+    openUrl: resource => router.resolve(`/${resource.resourceType}/${encodeURIComponent(resource.resourceId)}`).href,
+    proofUrl: ({poolId, invoiceId}) =>
+        `/users/dashboard/contributions/pools/${encodeURIComponent(poolId)}/invoices/${encodeURIComponent(invoiceId)}/proof`,
+};
+const ownContributions = computed(() => context.session.value?.activeProfile ? ownContributionSource : undefined);
+const selectedAccess = ref<PreparedAccessResource>();
+const accessEditor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
+const access = usePreparedAccessSettings(() => selectedAccess.value);
+const accessCommand = useCommand(() => access.readAfterCommand(context.capture(), accessEditor),
+    false, {dirty: () => !!accessEditor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
+
+/** Open the common Access editor independently of the resource's ordinary content. */
+const openAccess: NonNullable<FrontendOverviewRegionProps['openPreparedAccess']> = (resource) => {
+    if (resource.resourceType === 'survey' || selectedAccess.value && !accessCommand.mayLeave()) return;
+    selectedAccess.value = {...resource, resourceType: resource.resourceType};
+};
+
+/** Close only after the existing command owner releases its draft and pending outcome guards. */
+function closeAccess(): void {
+    if (accessCommand.mayLeave()) selectedAccess.value = undefined;
+}
+
+watch(context.epoch, () => { selectedAccess.value = undefined; }, {flush: 'sync'});
+watch(access.query.error, failure => {
+    if (isReadDenial(failure)) selectedAccess.value = undefined;
+});
 
 // Retain only admission receipts. Numeric membership remains owned by QueryClient,
 // so denial/eviction cannot leave a second server snapshot alive in the parent.
@@ -281,6 +317,7 @@ function hiddenHref(collection: string): string {
                                 region="main"
                                 :active="open[collection]"
                                 :collapse-id="'overview-' + collection"
+                                :open-prepared-access="openAccess"
                                 @counts="(source, scope) => updateCounts(collection, 'main', source, scope)"
                             >
                                 <template #header="{refreshAction, refresh}">
@@ -363,5 +400,15 @@ function hiddenHref(collection: string): string {
                 </section>
             </template>
         </div>
+        <AppDialog v-if="selectedAccess" :open="true" :title="messages.t('packing.access')"
+            :pending="accessCommand.pending.value || accessCommand.recovering.value" @close="closeAccess">
+            <StatusNotice v-if="access.query.error.value" kind="warning" :read-error="access.query.error.value">
+                {{ messages.t('state.loadFailed') }}
+            </StatusNotice>
+            <LoadingSkeleton v-else-if="!access.editor.value" variant="form" :rows="3" />
+            <PermissionAccessEditor v-if="access.editor.value" ref="accessEditor"
+                :key="selectedAccess.resourceType + ':' + selectedAccess.resourceId" v-bind="access.editor.value"
+                :command="accessCommand" :blocked="!!access.query.error.value" />
+        </AppDialog>
     </section>
 </template>

@@ -8,6 +8,7 @@ import type {PermissionChangeReviewProps} from '../../../types/browser/FrontendP
 import {computed} from 'vue';
 import {permissionAudiences} from '../../../common/generated/domainChoices';
 import {useFrontend} from '../../app/context';
+import PermissionCapabilityText from './PermissionCapabilityText.vue';
 import PermissionContributionDetails from './PermissionContributionDetails.vue';
 
 const props = defineProps<PermissionChangeReviewProps>();
@@ -35,7 +36,6 @@ const warningLabels = {
     'remaining-contributions': 'permissions.changeReview.remaining',
     'no-current-controller': 'permissions.changeReview.noController',
     'registration-removal-finance': 'permissions.changeReview.registrationRemovalFinance',
-    'event-overbooking': 'permissions.changeReview.eventOverbooking',
 } as const;
 </script>
 
@@ -52,10 +52,11 @@ const warningLabels = {
                 <h5>{{ audienceLabels.audiences[audience] }}</h5>
                 <ul class="mb-0">
                     <li v-for="change in changes" :key="`${change.pair.capability}:${change.pair.responsibility}`">
-                        {{ presentation.capabilityLabel(change.pair) }} · {{ responsibilityLabels[change.pair.responsibility] }}.
-                        {{ messages.t('permissions.changeReview.audienceValue', {
+                        <PermissionCapabilityText :capability="change.pair.capability" :resource-type="audienceResourceType"
+                            :responsibility-label="responsibilityLabels[change.pair.responsibility]" />
+                        <div>{{ messages.t('permissions.changeReview.audienceValue', {
                             before: audienceLabels.values[change.before], proposed: audienceLabels.values[change.proposed],
-                        }) }}
+                        }) }}</div>
                     </li>
                 </ul>
             </section>
@@ -66,9 +67,6 @@ const warningLabels = {
         <ul v-if="report.warnings.length" class="text-warning">
             <li v-for="warning in report.warnings" :key="warning">{{ messages.t(warningLabels[warning]) }}</li>
         </ul>
-        <p v-if="report.eventCapacity">{{ messages.t('permissions.changeReview.eventCapacity', {
-            current: report.eventCapacity.currentDemand, proposed: report.eventCapacity.proposedDemand, limit: report.eventCapacity.limit,
-        }) }}</p>
 
         <!-- Both lists carry the same viewer-qualified context and effective pairs. Only retained records have source content. -->
         <article v-for="(entry, index) in [...report.accessChanges, ...report.contributions]" :key="index" class="mb-3">
@@ -79,7 +77,9 @@ const warningLabels = {
             <p>{{ entry.subjectName }}</p>
             <ul v-if="entry.pairs.length">
                 <li v-for="change in entry.pairs" :key="`${change.pair.capability}:${change.pair.responsibility}`">
-                    {{ presentation.capabilityLabel(change.pair) }} · {{ responsibilityLabels[change.pair.responsibility] }}
+                    <PermissionCapabilityText :capability="change.pair.capability"
+                        :resource-type="entry.context.mayOpen ? entry.context.resource?.resourceType : undefined"
+                        :responsibility-label="responsibilityLabels[change.pair.responsibility]" />
                     <div>{{ messages.t('permissions.changeReview.current') }} {{ effectiveLabels[change.before.value] }}
                         <small v-if="change.before.protectedOwner">{{ messages.t('permissions.changeReview.protectedOwner') }}</small>
                     </div>

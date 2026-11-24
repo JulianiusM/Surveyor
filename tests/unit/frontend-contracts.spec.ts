@@ -55,7 +55,7 @@ beforeAll(() => prepareFrontendInputContracts([
     'setLocale',
     'getHelpPage',
     'updatePackingMetadata',
-    'changePackingEvent',
+    'reviewResourceAssociation',
     'uploadPackingHeader',
     'submitEventInvoice',
     'updateDriversMetadata',
@@ -128,6 +128,8 @@ describe('generated v1 contract boundaries', () => {
         };
         const token = 'private-migration-token-1234567890';
         const preview: ProfileMigrationPreviewContract = {kind: 'preview', token,
+            consequences: {status: 'limited', disclosure: 'limited', accessChanges: [], contributions: [],
+                warnings: ['disclosure-limited'], prospectiveGroupIds: [], reviewToken: '"edit-unit-comparison"'},
             profile: {id: listId, name: 'Transferred <profile>', owner: {kind: 'account', name: 'Original owner',
                 username: 'original-owner', email: 'owner@example.test'}}};
         await expect(decodeBootstrap({session, profileWorkflow: {kind: 'entry'}})).resolves.toMatchObject({profileWorkflow: {kind: 'entry'}});
@@ -304,8 +306,8 @@ describe('generated v1 contract boundaries', () => {
         expect(requests).toBe(0);
     });
 
-    /** Compare required edit/context header bounds with the distinct optional relationship-command wire policy. */
-    it('validates authored policy-header bounds while preserving optional relationship-change headers', async () => {
+    /** Exercise actual transport validation for required metadata headers and optional association evidence. */
+    it('validates metadata and context headers and optional Packing association review evidence', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
         const dispatch = transport.client.request as TestUncheckedApiDispatch;
@@ -319,13 +321,19 @@ describe('generated v1 contract boundaries', () => {
         }
         expect(requests).toBe(0);
 
-        // Requiredness and bounds come from the operation, so a conditional
-        // relationship no-op still reaches its established server decision.
-        for (const token of [undefined, '', 'x'.repeat(4097)]) {
-            await expect(dispatch('put', '/packing-lists/{listId}/event', {body: {eventId: null, expectedEventId: null},
-                params: {path: {listId}, header: token === undefined ? {} : {'If-Match': token}}})).rejects.toThrow('Dispatched');
+        // A no-op may omit comparison evidence. Supplied evidence uses the emitted field-token format.
+        const associationPath = '/access/{resourceType}/{resourceId}/association' as const;
+        const associationParams = {path: {resourceType: 'packing' as const, resourceId: listId}};
+        const unchanged = {eventId: null, expectedEventId: null};
+        for (const editToken of ['', 'W/"edit-YQ"', `"edit-${'a'.repeat(4090)}"`]) {
+            await expect(transport.client.POST(associationPath, {params: associationParams,
+                body: {...unchanged, editToken}})).rejects.toBeInstanceOf(InvalidInputError);
         }
-        expect(requests).toBe(3);
+        expect(requests).toBe(0);
+        for (const body of [unchanged, {...unchanged, eventId: itemId, editToken: '"edit-YQ"'}]) {
+            await expect(transport.client.POST(associationPath, {params: associationParams, body})).rejects.toThrow('Dispatched');
+        }
+        expect(requests).toBe(2);
     });
 
     /**
@@ -477,8 +485,7 @@ describe('generated v1 contract boundaries', () => {
         }
 
         // Creation inputs share the scalar limits but retain row-aware diagnostics and their own valid handoffs.
-        const defaults = {public: 0, guest: 0, authenticated: 0, participant: 0};
-        const creation = {title: 'Weekend equipment', description: '', eventId: null, defaultPermissions: defaults};
+        const creation = {title: 'Weekend equipment', description: '', eventId: null, permissions: {policies: [], groups: []}};
         const driversFailure = await drivers.createDrivers({...creation, description: 'x'.repeat(65536)}, null, scope).catch(error => error);
         expect(driversFailure).toBeInstanceOf(InvalidInputError);
         expect(driversFailure.diagnostic).toMatchObject({field: {label: 'packing.description'}, rule: 'maxLength', limit: 65535});
@@ -546,7 +553,7 @@ describe('generated v1 contract boundaries', () => {
      */
     it('retains generated multipart validation after decoding actual upload metadata', () => {
         const data = {title: 'Camp', startDate: '2027-06-01', endDate: '2027-06-03',
-            defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
+            permissions: {policies: [], groups: []}};
         const file = {originalname: 'camp.png'} as Express.Multer.File;
         const req = {params: {}, query: {}, body: {data: JSON.stringify(data)},
 
@@ -874,8 +881,8 @@ describe('generated v1 contract boundaries', () => {
      * bounds.
      */
     it('keeps reused nested multipart inputs strict while accepting nested additive response fields', () => {
-        const defaults = {public: 0, guest: 0, authenticated: 0, participant: 0};
-        const data = {title: 'Packing', description: null, eventId: null, defaultPermissions: defaults,
+        const permissions = {policies: [], groups: []};
+        const data = {title: 'Packing', description: null, eventId: null, permissions,
             items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}]};
         expect(browser.validatePackingCreateForm({data, image: 'tent.png'})).toBe(true);
         const longText = 'x'.repeat(20000);
@@ -883,12 +890,13 @@ describe('generated v1 contract boundaries', () => {
         expect(server.validatePackingItemPatch({description: longText})).toBe(true);
         expect(server.validateBasicEntityMetadataPatch({description: longText})).toBe(false);
         expect(browser.validatePackingCreateForm({data: {...data, ownerId: listId}})).toBe(false);
-        expect(browser.validatePackingCreateForm({data: {...data, defaultPermissions: {...defaults, future: 1}}})).toBe(false);
+        expect(browser.validatePackingCreateForm({data: {...data, permissions: {...permissions, future: 1}}})).toBe(false);
 
-        // PermissionDefaults is also a mutation body, but its read occurrence remains additive.
-        const context = {defaults: {...defaults, future: 1}, permissions: [], presets: []};
-        expect(browser.validateEntityCreationContext(context)).toBe(true);
-        expect(server.validateEntityCreationContext(context)).toBe(false);
+        // The normalized starter shares policy fields with writes while the browser read is additive.
+        const context = {resourceType: 'packing', completeness: 'complete', policies: [], pairs: [], unresolved: [],
+            mandatoryPairs: [], optionalPairs: [], future: 1};
+        expect(browser.validateNormalizedPermissionCreationContext(context)).toBe(true);
+        expect(server.validateNormalizedPermissionCreationContext(context)).toBe(false);
     });
 
     /**
@@ -944,21 +952,21 @@ describe('generated v1 contract boundaries', () => {
     it('retains native cleared item titles in edits and duplicate reads while creation and root metadata stay required', () => {
         const item = {title: '', description: null, maxAssignees: 1, requiredByAll: false};
         const duplicate = {title: '', description: null, eventId: null, items: [item],
-            defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0},
-            formContext: {defaults: {public: 0, guest: 0, authenticated: 0, participant: 0}, permissions: [], presets: []}, selectedEvent: null};
+            formContext: {resourceType: 'packing', completeness: 'complete', policies: [], pairs: [], unresolved: [],
+                mandatoryPairs: [], optionalPairs: []}, selectedEvent: null};
         for (const validators of [server, browser]) {
             expect(validators.validatePackingItemPatch({title: ''})).toBe(true);
             expect(validators.validatePackingItemPatch({title: null})).toBe(false);
             expect(validators.validatePackingItemPatch({title: 'x'.repeat(256)})).toBe(false);
-            expect(validators.validatePackingDuplicate(duplicate)).toBe(true);
-            expect(validators.validatePackingDuplicate({...duplicate, formContext: undefined})).toBe(false);
+            expect(validators.validateNormalizedPackingDuplicate(duplicate)).toBe(true);
+            expect(validators.validateNormalizedPackingDuplicate({...duplicate, formContext: undefined})).toBe(false);
 
             // Context is additive and only requested by a new caller. Existing
             // duplicate responses remain valid during a compatible release change.
-            expect(validators.validatePackingDuplicate({...duplicate, selectedEvent: undefined})).toBe(true);
+            expect(validators.validateNormalizedPackingDuplicate({...duplicate, selectedEvent: undefined})).toBe(true);
             expect(validators.validatePackingNewItem(item)).toBe(false);
-            expect(validators.validatePackingCreateInput({title: 'New list', description: null, eventId: null,
-                items: [item], defaultPermissions: duplicate.defaultPermissions})).toBe(false);
+            expect(validators.validateNormalizedPackingCreateInput({title: 'New list', description: null, eventId: null,
+                items: [item], permissions: {policies: [], groups: []}})).toBe(false);
             expect(validators.validateBasicEntityMetadataPatch({title: ''})).toBe(false);
         }
     });
@@ -1051,10 +1059,8 @@ describe('generated v1 contract boundaries', () => {
 
         /**
          * Compare ordinary and field comparison-token admission against the shared authored maximum in both runtimes.
-         * Use valid long edit tokens, exact boundary values and malformed/weak forms, then inspect actual operation
-         * header requiredness.
-         * Relationship no-op header policy remains controller-owned; business parameter validation does not enforce a
-         * second precondition policy.
+         * Use valid long edit tokens, exact boundary values and malformed/weak forms. Verify both runtimes accept
+         * an omitted association token and enforce the same bound when a draft includes one.
          */
         function sharedComparisonBound() {
 
@@ -1072,6 +1078,8 @@ describe('generated v1 contract boundaries', () => {
             // the same finite wire values without compiling schemas at runtime.
             const settingsToken = `"edit-${'a'.repeat(787)}"`;
             const largestFieldToken = `"edit-${'a'.repeat(4089)}"`;
+            const association = {eventId: null, expectedEventId: null};
+            const changedAssociation = {eventId: itemId, expectedEventId: null};
             for (const validators of [server, browser]) {
                 expect(validators.validateComparisonToken(settingsToken)).toBe(true);
                 expect(validators.validateFieldComparisonToken(settingsToken)).toBe(true);
@@ -1080,19 +1088,18 @@ describe('generated v1 contract boundaries', () => {
                 expect(validators.validateComparisonToken(`${largestFieldToken}a`)).toBe(false);
                 expect(validators.validateFieldComparisonToken(`W/${settingsToken}`)).toBe(false);
                 expect(validators.validateComparisonToken('')).toBe(false);
+                expect(validators.validateNormalizedPermissionAssociationChange(association)).toBe(true);
+                expect(validators.validateNormalizedPermissionAssociationChange({...changedAssociation, editToken: largestFieldToken})).toBe(true);
+                expect(validators.validateNormalizedPermissionAssociationChange({...association, editToken: `${largestFieldToken}a`})).toBe(false);
+                expect(validators.validateNormalizedPermissionAssociationChange({...association, editToken: ''})).toBe(false);
             }
 
-            // Only the explicitly approved event no-op makes header presence
-            // conditional. Real changed-event admission still invokes its controller
-            // comparison; the generated business-parameter validator does not own it.
+            // Metadata retains If-Match. Association review and confirmation carry evidence in their bodies.
             const requiredHeader = operationContract('updatePackingMetadata').parameters.find(parameter => parameter.name === 'If-Match');
-            const eventHeader = operationContract('changePackingEvent').parameters.find(parameter => parameter.name === 'If-Match');
             expect(requiredHeader?.required).toBe(true);
-            expect(eventHeader?.required).toBe(false);
-
-            // Event header admission is conditional on an actual change. No-op requests
-            // ignore even malformed supplied evidence; the changed command validates it.
-            expect(eventHeader?.schema).toEqual({type: 'string'});
+            for (const operation of ['reviewResourceAssociation', 'saveResourceAssociation'] as const) {
+                expect(operationContract(operation).parameters.some(parameter => parameter.name === 'If-Match')).toBe(false);
+            }
         });
 
     /**

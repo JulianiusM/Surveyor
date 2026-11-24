@@ -13,6 +13,8 @@ import type {DriversCreateInputContract} from '../../src/types/shared/ApiSchemas
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as drivers from '../../src/backend/controller/driversController';
+import {readPreparedEntityAccess, readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
+    savePreparedPermissionAssociation, searchPreparedPermissionProfiles} from '../../src/backend/controller/entity/access';
 
 import {archiveEntity} from '../../src/backend/modules/entityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -23,12 +25,15 @@ import * as adminService from '../../src/backend/modules/database/services/Entit
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {PERM} from '../../src/backend/modules/lib/permissions';
+import {readPermissionListActionView} from '../../src/backend/modules/lists/reading';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 
 import type {ApiActor} from '../../src/types/server/ApiServerTypes';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {createApiRequest} from '../factories/apiActionFactory';
-import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
@@ -499,8 +504,26 @@ describe('versioned Drivers production operations', () => {
         expect(restricted.access).toBeNull();
         const eventId = await createIntegrationEvent(owner.id, 'Private parent');
         await adminService.updatePerms('event', eventId, {public: 0, authenticated: 0, participant: 0});
-        const settings = await drivers.readDriversSettings(id, actor(owner));
-        await drivers.changeDriversEvent(id, {eventId, expectedEventId: null}, actor(owner), settings.settingsToken);
+        const resource = {resourceType: 'drivers', resourceId: id} as const;
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const baseline = await readPreparedPermissionAssociation(resource, ownerAdmission);
+        expect(baseline.connection.event).toBeNull();
+        const draft = {eventId, expectedEventId: null, editToken: baseline.editToken};
+        const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, ownerAdmission, draft);
+        await expect(savePreparedPermissionAssociation(resource, ownerAdmission, draft, {reviewToken, prospectiveGroupIds}))
+            .resolves.toEqual({changed: true, eventId});
+
+        // The independent child Read leaves the identified Event private to this Profile.
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: other.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            ]));
+        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        expect(await readPermissionListActionView('drivers', id, ownerAdmission))
+            .toMatchObject({currentEventId: eventId, currentEventUrl: `/event/${eventId}`});
+        expect(await readPermissionListActionView('drivers', id, otherAdmission))
+            .toMatchObject({id, currentEventId: null, currentEventUrl: null, inheritedArchived: false});
+
         await adminService.updateAdminPerms('drivers', id, other.id, PERM.EDIT_TITLE | PERM.ACCESS_VIEW);
         expect((await drivers.readDriversList(id, actor(other))).data.currentEventUrl).toBeNull();
         await drivers.setDriversArchived(id, true, actor(owner));
@@ -511,6 +534,40 @@ describe('versioned Drivers production operations', () => {
         await expect(drivers.deleteDriversList(id, actor(other))).rejects.toMatchObject({status: 403});
         await drivers.deleteDriversList(id, actor(owner));
         expect(await driverService.getDriversListById(id)).toBeNull();
+    }));
+
+    it('qualifies Drivers Personal candidate search independently and revokes the same Session', withIntegrationDatabaseFixture(async () => {
+        const id = await fixture();
+        const resource = {resourceType: 'drivers', resourceId: id} as const;
+        const target = {kind: 'personal', profileId: other.id} as const;
+        const purpose = {kind: 'personalAdd'} as const;
+        const shareRead = {capability: 'resource.read', responsibility: 'share'} as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const account = passenger.user!;
+
+        // Independent Read and count-only inspection leave the Personal candidate population private.
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, target, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'description.read', responsibility: 'use', value: 'deny'},
+                {capability: 'description.read', responsibility: 'share', value: 'allow'},
+            ]));
+        expect(await readPermissionListActionView('drivers', id, admission)).toMatchObject({id});
+        expect(await readPreparedEntityAccess(resource, admission)).toMatchObject({maintenance: {personalEntries: false}});
+        await expect(searchPreparedPermissionProfiles(resource, admission, purpose, account.email)).rejects.toMatchObject({status: 403});
+
+        // A matching Use and Share qualifies the same Session. Email matching returns only the minimal stable choice.
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, target, [{...shareRead, value: 'allow'}]));
+        await expect(searchPreparedPermissionProfiles(resource, admission, purpose, account.email)).resolves.toEqual([
+            {profileId: passenger.id, name: passenger.name, username: account.username, isGuest: false},
+        ]);
+
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, target, [{...shareRead, value: 'inherit'}]));
+        expect(await readPermissionListActionView('drivers', id, admission)).toMatchObject({id});
+        expect(await readPreparedEntityAccess(resource, admission)).toMatchObject({maintenance: {personalEntries: false}});
+        await expect(searchPreparedPermissionProfiles(resource, admission, purpose, account.email)).rejects.toMatchObject({status: 403});
     }));
 
     /**

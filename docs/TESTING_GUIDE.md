@@ -179,6 +179,11 @@ Database and account names must differ across all three targets and the explicit
 including case variants and host aliases. Names alone do not prove disposability. Without these separate targets,
 the complete runner keeps one integration owner and waits for it before any browser schema reset.
 
+`npm run test:all:isolated` provisions those four schemas in one invocation-owned loopback Docker container using
+the locally available `mariadb:10.11` image and temporary memory-backed storage. It verifies each account's grants,
+uses the same full suite and framework limits, and removes the owned container after the suite and its connections
+drain. Use this command for comparable local full-suite timing with isolated database lanes.
+
 Historical per-file case/hook costs balance the integration partitions. Every discovered file is assigned once;
 new or incomplete observations receive the declared scheduling fallback. These costs omit collection/transform
 work and include some failed historical cases, so they are neither wall-time forecasts nor execution limits.
@@ -703,10 +708,11 @@ is masked. Packing compares creation, persisted table, Quick Add and Packed rest
 fresh empty region, populated owner cards and a search with no matches at those same sizes. Matched screenshots
 still require individual inspection; one field's geometry cannot establish its surrounding workflow's parity.
 
-Drivers extends its existing built suite with General, expanded image controls, Linked event, Access, Administrators
-and Actions comparisons at both sizes. Its actual settings journey submits metadata/defaults, adds/zeros/removes an
-administrator, uploads/removes an image, changes the event, archives/restores and deletes through the generated
-operations without document replacement. Restricted actions, description-only settings and inherited Event archival
+Drivers extends its existing built suite with General, expanded image controls, Linked event, Access, Personal
+permissions and Actions comparisons at both sizes. Its settings journey saves metadata and a reviewed audience
+change, adds a Personal policy, clears its last explicit setting, and separately removes the empty policy. It also
+uploads/removes an image, changes the event, archives/restores and deletes through the generated operations without
+document replacement. Restricted actions, description-only settings and inherited Event archival
 are separate scenes. Native form wrappers and Vue direct actions may have different display or dimensions.
 Current comparisons protect visible content, field constraints and selected visual identity, with nonzero painted
 areas and independent clipping/interaction checks. Complete raw style and geometry remain attached for review;

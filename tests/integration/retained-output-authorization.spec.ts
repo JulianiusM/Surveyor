@@ -1,11 +1,12 @@
 /**
  * Integrates retained Activity/Event document and PDF routes with real persisted account/guest Sessions.
- * Actual identity operations, captured audience relations and saved legacy grants drive output admission;
+ * Actual identity operations, captured audience relations and saved audience policies drive output admission;
  * the HTTP fixture observes media bytes and unchanged serialized identity before and after grant revocation.
  * Empty closed finance rows are fixture inputs, not evidence of settlement correctness or PDF layout fidelity.
  */
 
 import type {RetainedOutputAuthorizationErrorStatusCode, RetainedOutputAuthorizationSid} from '../../src/types/tests/TestPermissionTypes';
+import type {PermissionCell} from '../../src/types/server/PermissionTypes';
 import type {NextFunction, Request, Response} from 'express';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
@@ -18,12 +19,12 @@ import {randomUUID} from 'node:crypto';
 import * as userController from '../../src/backend/controller/userController';
 import {captureApiActor} from '../../src/backend/modules/api/session';
 import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import * as userService from '../../src/backend/modules/database/services/UserService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import activityRouter from '../../src/backend/routes/activity';
 import eventRouter from '../../src/backend/routes/event';
 import {
@@ -158,23 +159,46 @@ describe('retained outputs share captured identity and audience grants', () => {
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         pool.status = 'CLOSED';
         await AppDataSource.transaction(manager => invoiceService.savePool(pool, manager));
-        const audience = kind === 'account' ? 'authenticated' : 'guest';
-        await adminService.updatePerms('activity', plan, {public: 0, guest: 0, authenticated: 0,
-            [audience]: PERM.ACCESS_VIEW | PERM.DATA_EXPORT});
-        await adminService.updatePerms('event', event, {public: 0, guest: 0, authenticated: 0,
-            [audience]: PERM.ACCESS_VIEW | PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS | PERM.MANAGE_ASSIGNMENTS});
+        const target = {kind: 'audience', audience: kind === 'account' ? 'fullAccount' : 'guest'} as const;
+        const grants = [
+            {resource: {resourceType: 'activity', resourceId: plan}, capabilities: ['resource.read', 'resource.export']},
+            {resource: {resourceType: 'event', resourceId: event},
+                capabilities: ['resource.read', 'resource.export', 'participants.read', 'event.configure']},
+        ] as const;
 
+        /** Change the same fixture audience on each resource under the native policy writer. */
+        async function setAudiencePolicy(value: Exclude<PermissionCell['value'], 'deny'>) {
+            for (const {resource, capabilities} of grants) {
+                await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, target,
+                    capabilities.map(capability => ({capability, responsibility: 'use', value}))));
+            }
+        }
 
-        // All three real route/rendering paths must admit that captured audience without issuing another Session cookie.
-        for (const [url, media] of [[`/activity/${plan}/export/schedule`, 'text/html'],
-        [`/event/${event}/export/participants`, 'application/pdf'],
-        [`/event/${event}/export/invoice-pools/${pool.id}/shares`, 'application/pdf']]) {
-            const response = await fetch(origin + url, {headers: {Cookie: cookie}, redirect: 'manual'});
-            expect(response.status).toBe(200);
+        const outputs = [
+            [`/activity/${plan}/export/schedule`, 'text/html'],
+            [`/event/${event}/export/participants`, 'application/pdf'],
+            [`/event/${event}/export/invoice-pools/${pool.id}/shares`, 'application/pdf'],
+        ] as const;
+
+        /** Drain every independent output body under the same grant state before advancing the fixture. */
+        async function readOutputs() {
+            const settled = await Promise.allSettled(outputs.map(async ([url, media]) => {
+                const response = await fetch(origin + url, {headers: {Cookie: cookie}, redirect: 'manual'});
+                return {url, media, response, bytes: Buffer.from(await response.arrayBuffer())};
+            }));
+            return settled.map(result => {
+                if (result.status === 'rejected') throw result.reason;
+                return result.value;
+            });
+        }
+
+        // Admit real HTML/PDF output without issuing another Session cookie.
+        await setAudiencePolicy('allow');
+        for (const {url, media, response, bytes} of await readOutputs()) {
+            expect(response.status, url).toBe(200);
             expect(response.headers.get('content-type')).toContain(media);
             expect(response.headers.get('cache-control')).toContain('no-store');
             expect(response.headers.get('set-cookie')).toBeNull();
-            const bytes = Buffer.from(await response.arrayBuffer());
             if (media === 'application/pdf') expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
             else expect(bytes.toString()).toContain('Camp activity plan');
         }
@@ -185,13 +209,7 @@ describe('retained outputs share captured identity and audience grants', () => {
 
 
         // Later reads must observe revoked authority rather than retain an earlier output admission.
-        await adminService.updatePerms('activity', plan, {[audience]: 0});
-        await adminService.updatePerms('event', event, {[audience]: 0});
-        for (const url of [`/activity/${plan}/export/schedule`, `/event/${event}/export/participants`,
-        `/event/${event}/export/invoice-pools/${pool.id}/shares`]) {
-            const denied = await fetch(origin + url, {headers: {Cookie: cookie}, redirect: 'manual'});
-            expect(denied.status).toBe(403);
-            await denied.text();
-        }
+        await setAudiencePolicy('inherit');
+        for (const {url, response} of await readOutputs()) expect(response.status, url).toBe(403);
     }));
 });

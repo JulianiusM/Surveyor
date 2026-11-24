@@ -77,6 +77,9 @@ export interface ProfileMigrationReview {
 /** Prepare or verify the same private review on the original, currently locked transfer transaction. */
 export type ProfileMigrationReviewAction<Result> = (manager: EntityManager, review: ProfileMigrationReview) => Promise<Result>;
 
+/** Present separately token-admitted identity details alongside the completed receiver-qualified review. */
+export type ProfileTransferReviewPresentation<Report, Result> = (profile: Profile, previousOwner: User | Guest | null, report: Report) => Result;
+
 /** Inspect the exact Profiles held by an identity operation before it detaches their controller. */
 export type ProfileRemovalReviewAction<Result> = (manager: EntityManager, profiles: readonly ProfileReferenceFact[]) => Promise<Result>;
 

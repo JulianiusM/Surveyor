@@ -37,7 +37,7 @@ function workflowPresentation() {
     }
 
     return {heading: bounds('main h1'), field: bounds('main input:not([type="hidden"]):not([hidden])'),
-        submit: bounds('main button[type="submit"]'), token: bounds('main h3'),
+        submit: bounds('main button[type="submit"]'), token: bounds('main .card-body > h3.text-center'),
         submitColors: submitColors(), footer: bounds('footer'),
         scrollWidth: document.documentElement.scrollWidth, scrollY: window.scrollY};
 }

@@ -3,7 +3,7 @@
  * projections and selected HTTP handlers establish no controller admission, persistence or full-server timing. */
 
 import type {
-    EntityCreationContextContract,
+    NormalizedPermissionCreationContextContract,
     EventPickerOptionContract,
     EventResourceEntryContract,
     FinanceBreakdownContract,
@@ -1008,7 +1008,9 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
 for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}, {locale: 'de', width: 320}] as const) {
     test(`Event registration keeps native choice columns and contained labels at ${width}px in ${locale}`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
-        const {delivery} = await startupEventDocument(page, locale, false);
+        const {delivery, event} = await startupEventDocument(page, locale, false);
+        event.participationActions = {organizer: false, editAcceptedDates: false, removeRegistration: false,
+            saveOwnRegistration: true, cancelOwnRegistration: false};
         await page.goto(delivery.url);
         await waitForFrontendHydration(page);
         const grids = page.locator('main .frontend-choice-grid');
@@ -1133,12 +1135,14 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
         const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Creation fixture'};
         const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
             context: 'creation-permissions-context-1234567890', csrfToken: 'creation-permissions-csrf-1234567890'};
-        const definitions = {defaults: {participant: 1, guest: 0, authenticated: 0, public: 0}, presets: [],
-            permissions: [{key: 'ACCESS_VIEW', bit: 1}, {key: 'ITEM_ADD', bit: 2}, {key: 'EDIT_TITLE', bit: 4},
-            {key: 'MANAGE_PERMISSIONS', bit: 8}, {key: 'DATA_EXPORT', bit: 16}]};
+        const pairs = ['resource.read', 'items.add', 'resource.title.edit', 'resource.archive.manage', 'resource.export']
+            .map(capability => ({capability, responsibility: 'use' as const, label: capability, help: ''}));
+        const definitions: NormalizedPermissionCreationContextContract = {resourceType: family, completeness: 'complete',
+            optionalPairs: [], mandatoryPairs: [], unresolved: [], pairs: pairs.map(pair => ({...pair, editable: true})),
+            policies: (['participant', 'guest'] as const).map(audience => ({target: {kind: 'audience', audience},
+                cells: pairs.map(({capability, responsibility}) => ({capability, responsibility, value: 'inherit'}))}))};
         const delivery = await startupDocument(page, `/${family}/create?locale=${locale}`, {session,
-            pageEntry: {kind: 'render'}, packingCreateContext: definitions, driversCreateContext: definitions,
-            activityCreateContext: definitions, eventCreateContext: definitions});
+            pageEntry: {kind: 'render'}, [`${family}CreateContext`]: definitions});
         await page.goto(delivery.url);
         await waitForFrontendHydration(page);
         const settings = page.locator('[data-creation-permissions]');
@@ -1178,18 +1182,19 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
         await toggle.click();
         await expect(panel).toBeVisible();
         expect((await settings.boundingBox())!.height).toBeGreaterThan(compact.height + 150);
-        await panel.locator('select').selectOption('guest');
-        const permission = panel.locator('input[id$="-guest-ACCESS_VIEW"]');
-        await permission.check();
+        const audience = panel.locator('[data-creation-permission-audience]');
+        await audience.selectOption('guest');
+        const permission = panel.locator('[data-creation-capability="resource.read"][data-creation-responsibility="use"]');
+        await permission.selectOption('allow');
         const original = await permission.elementHandle();
         try {
             await toggle.click();
             await expect(panel).toBeHidden();
             expect((await settings.boundingBox())!.height).toBe(compact.height);
             await toggle.click();
-            await expect(panel.locator('select')).toHaveValue('guest');
-            await expect(permission).toBeChecked();
-            expect(await original!.evaluate(node => node === document.getElementById(node.id))).toBe(true);
+            await expect(audience).toHaveValue('guest');
+            await expect(permission).toHaveValue('allow');
+            expect(await original!.evaluate(node => node.isConnected)).toBe(true);
             await expect(panel.locator(':invalid')).toHaveCount(0);
             expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
             expect(delivery.observed.commands).toBe(0);
@@ -1206,9 +1211,8 @@ test('reduced motion suppresses the actual pending picker spinner inside its por
         startDate: '2026-10-23', endDate: '2026-10-24', archived: false, deadlinePassed: false,
     };
     const delivery = await startupDocument(page, '/packing/create', {session,
-        pageEntry: {kind: 'render'}, packingCreateContext: {
-            defaults: {participant: 0, guest: 0, authenticated: 0, public: 0}, permissions: [], presets: [],
-        }});
+        pageEntry: {kind: 'render'}, packingCreateContext: {resourceType: 'packing', completeness: 'complete',
+            policies: [], pairs: [], optionalPairs: [], mandatoryPairs: [], unresolved: []}});
     const received = readGate();
     const held = readGate();
     const completed = readGate();
@@ -1468,11 +1472,11 @@ test('initial startup exposes localized recovery before context creation when th
 });
 
 test('initial startup never exposes inactive creation controls when its bootstrap validator fails', async ({page}) => {
-    const packingCreateContext: EntityCreationContextContract = {
-        defaults: {participant: 0, guest: 0, authenticated: 0, public: 0}, permissions: [], presets: []};
+    const packingCreateContext: NormalizedPermissionCreationContextContract = {resourceType: 'packing', completeness: 'complete',
+        policies: [], pairs: [], optionalPairs: [], mandatoryPairs: [], unresolved: []};
     const delivery = await startupDocument(page, '/packing/create', {
         session: startupSession(), pageEntry: {kind: 'render'}, packingCreateContext});
-    const module = await failStartupModule(page, /\/app\/assets\/validateEntityCreationContext-[^/]+\.js(?:\?|$)/u);
+    const module = await failStartupModule(page, /\/app\/assets\/validateNormalizedPermissionCreationContext-[^/]+\.js(?:\?|$)/u);
     try {
         await page.goto(delivery.url, {waitUntil: 'commit'});
         await module.started;

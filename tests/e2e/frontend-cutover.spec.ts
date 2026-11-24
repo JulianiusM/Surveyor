@@ -83,8 +83,11 @@ test('archiving preserves saved proof bytes, export access and inherited child s
 
     // A separate anonymous actor receives no retained proof access merely because the file still exists.
     const anonymous = await browser.newContext({baseURL});
-    try { expect((await anonymous.request.get(proofUrl)).status()).toBe(401); }
-    finally { await anonymous.close(); }
+    try {
+        const denied = await anonymous.request.get(proofUrl);
+        expect(denied.status()).toBe(403);
+        expect(await denied.json()).toMatchObject({code: 'FORBIDDEN', status: 403});
+    } finally { await anonymous.close(); }
 });
 
 /**

@@ -14,7 +14,7 @@
 import type {DriversMetadataContract, DriversMetadataPatchContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendEditorEmits} from '../../../types/browser/FrontendComponentTypes';
 
-import type {DriversSettingsProps} from '../../../types/browser/FrontendListTypes';
+import type {ListSettingsProps} from '../../../types/browser/FrontendListTypes';
 
 import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/browser/FrontendEntityTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
@@ -28,22 +28,13 @@ import EntitySettingsDialog from '../../components/entity/EntitySettingsDialog.v
 // Drivers supplies actual generated operations and its scoped query families.
 // Shared settings, metadata, access, image, event and lifecycle owners retain
 // their existing draft/command responsibilities without a second settings store.
-const props = defineProps<DriversSettingsProps>();
+const props = withDefaults(defineProps<ListSettingsProps>(), {preparedSettings: true, metadataAvailable: undefined});
 const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const api = useDriversApi(context);
 const key = computed(() => driversKeys.settings(context.session.value?.context, props.listId));
-const profiles = computed(() => driversKeys.profilesFamily(context.session.value?.context, props.listId));
 const metadataProps = computed(() => ({prefix: 'drivers', resourceId: props.listId, resourceTitle: props.listTitle,
     queryKey: driversKeys.metadata(context.session.value?.context, props.listId), read: readMetadata, save: saveMetadata}));
-
-/**
- * Build the actual Drivers profile-search query key for the supplied search text and current actor/list props.
- * The dialog supplies text/disclosure and owns its query lifecycle; this feature callback preserves
- * resource/actor family isolation using the canonical key owner. It performs no search or profile
- * selection itself and does not treat a remembered result as current administrator authority.
- */
-function profileKey(query: string) { return driversKeys.profiles(context.session.value?.context, props.listId, query); }
 
 /**
  * Adapt the shared editor's requested ID/scope/AbortSignal/prior envelope to the generated Drivers metadata read.
@@ -65,18 +56,17 @@ function saveMetadata(id: string, patch: EntityMetadataValues, token: string, sc
     return api.saveMetadata(id, patch as DriversMetadataPatchContract, token, scope);
 }
 
-const operations = {settings: api.settings.bind(api), profiles: api.profiles.bind(api),
-    setDefaults: api.setDefaults.bind(api), addAdmin: api.addAdmin.bind(api), updateAdmin: api.updateAdmin.bind(api),
-    removeAdmin: api.removeAdmin.bind(api), uploadHeader: api.uploadHeader.bind(api), removeHeader: api.removeHeader.bind(api),
+const operations = {settings: api.settings.bind(api), uploadHeader: api.uploadHeader.bind(api), removeHeader: api.removeHeader.bind(api),
     archive: api.archive.bind(api), deleteResource: api.deleteDrivers.bind(api),
-    eventPicker: api.eventPicker, linkEvent: api.linkEvent.bind(api)};
+    eventPicker: api.eventPicker};
 </script>
 
 <template>
     <EntitySettingsDialog :resource-id="listId" :resource-title="listTitle" :metadata-available="metadataAvailable"
         :prepared-access="preparedAccess ? 'drivers' : undefined"
+        :prepared-settings="preparedSettings" association-resource-type="drivers"
         :metadata-component="BasicEntityMetadataFields" :metadata-props="metadataProps" :operations="operations"
-        :settings-key="key" :profile-key="profileKey" :profile-family="profiles"
+        :settings-key="key" :metadata-key="metadataProps.queryKey"
         :duplicate-to="'/drivers/' + listId + '/duplicate'" deleted-key="drivers.deleted"
-        @close="emit('close')" @saved="emit('saved')" @access-lost="emit('accessLost')" />
+        @close="emit('close')" @saved="$event ? emit('saved', $event) : emit('saved')" @access-lost="emit('accessLost')" />
 </template>

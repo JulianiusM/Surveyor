@@ -18,6 +18,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} fr
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import * as packing from '../../src/backend/controller/packingController';
+import {reviewPreparedPermissionAssociation, searchPreparedPermissionProfiles} from '../../src/backend/controller/entity/access';
 
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
@@ -25,8 +26,11 @@ import * as userService from '../../src/backend/modules/database/services/UserSe
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
-import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {createApiRequest} from '../factories/apiActionFactory';
+import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -145,7 +149,9 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(packing.updatePackingDefaults(id, {guest: 0}, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingAdminBaseline(id, target.id, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.setPackingAdmin(id, target.id, PERM.EDIT_TITLE, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.searchPackingProfiles(id, 'Public Packing', actor)).rejects.toMatchObject({status: 403});
+        const anonymous = captureApiSessionAdmission(createApiRequest());
+        await expect(searchPreparedPermissionProfiles({resourceType: 'packing', resourceId: id}, anonymous,
+            {kind: 'personalAdd'}, 'Public Packing')).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingHeaderBaseline(id, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.setPackingHeader(id, undefined, actor)).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingDescription(id, actor)).rejects.toMatchObject({status: 403});
@@ -179,7 +185,14 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(packing.patchPackingMetadata(id, {title: 'Denied properties'}, undefined, actor)).rejects.toMatchObject({status: 401});
         await expect(packing.createPackingItem(id, {title: 'Denied Quick Add', description: null, maxAssignees: 1, requiredByAll: false}, actor)).rejects.toMatchObject({status: 401});
         await expect(packing.setPackingSelfAssignment(id, items[0].id, true, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: null}, actor)).rejects.toMatchObject({status: 401});
+
+        // A public context does not qualify the current association's Profile-bound review.
+        const publicRequest = createApiRequest();
+        publicRequest.sessionID = randomUUID();
+        publicRequest.session.frontendContext = actor.context ?? undefined;
+        const admission = captureApiSessionAdmission(publicRequest);
+        expect(() => reviewPreparedPermissionAssociation({resourceType: 'packing', resourceId: id}, admission,
+            {eventId: null, expectedEventId: null})).toThrowError(expect.objectContaining({status: 401}));
         await expect(packing.setPackingArchived(id, true, actor)).rejects.toMatchObject({status: 401});
         await expect(packing.deletePackingList(id, actor)).rejects.toMatchObject({status: 401});
         expect(() => packing.requirePackingCreation(actor)).toThrowError(expect.objectContaining({status: 401}));
@@ -458,23 +471,38 @@ describe('native-granted public Packing actions through versioned operations', (
     }));
 
     /**
-     * Search actual persisted accounts and a Guest with public permission management explicitly granted.
-     * The target account must appear, the Guest must not, and result keys exclude email and unrelated identity data.
-     * Revoke the method grant and require a fresh search to fail rather than reusing the previous discovery result.
+     * Keep Personal candidate discovery tied to current named authority even with broad legacy public management.
+     * A qualified account Session can find the matching account, with no contact fields or matching Guest.
+     * Remove only the matching Share grant and reject a fresh search from that same Session.
      */
     it('keeps scoped administrator discovery grant-bounded and account-only', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
-        const actor = publicActor();
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const editor = await persistIntegrationProfile({name: 'Scoped search editor'});
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const anonymous = captureApiSessionAdmission(createApiRequest());
         const guest = await userService.createGuest('Public Packing guest must remain undiscoverable');
+        const personal = {kind: 'personal', profileId: editor.id} as const;
+        const purpose = {kind: 'personalAdd'} as const;
+        const shareRead = {capability: 'resource.read', responsibility: 'share'} as const;
         await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS});
 
-        // Account-only discovery exposes its documented keys and excludes the separate Guest and account email.
-        const options = await packing.searchPackingProfiles(id, 'Public Packing', actor);
-        expect(options.some(option => option.profileId === target.id)).toBe(true);
+        // The superseded public mask supplies neither a controlled Profile nor normalized Personal maintenance authority.
+        await expect(searchPreparedPermissionProfiles(resource, anonymous, purpose, 'Public Packing')).rejects.toMatchObject({status: 403});
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, personal, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {...shareRead, value: 'allow'},
+            ]));
+
+        // Account-only discovery includes the matching account and excludes the separate matching Guest and contact fields.
+        const options = await searchPreparedPermissionProfiles(resource, admission, purpose, 'Public Packing');
+        expect(options).toContainEqual({profileId: target.id, name: target.name, username: target.user!.username, isGuest: false});
         expect(options.some(option => option.profileId === guest.profile.id)).toBe(false);
-        expect(options.every(option => Object.keys(option).sort().join(',') === 'isGuest,name,profileId,username')).toBe(true);
-        expect(JSON.stringify(options)).not.toContain('email');
-        await adminService.updatePerms('packing', id, {public: 0});
-        await expect(packing.searchPackingProfiles(id, 'Public Packing', actor)).rejects.toMatchObject({status: 403});
+        for (const option of options) expect(Object.keys(option).sort()).toEqual(['isGuest', 'name', 'profileId', 'username']);
+
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, personal, [{...shareRead, value: 'inherit'}]));
+        await expect(searchPreparedPermissionProfiles(resource, admission, purpose, 'Public Packing')).rejects.toMatchObject({status: 403});
     }));
 });

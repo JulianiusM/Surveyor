@@ -205,9 +205,14 @@ describe('normalized ordinary resource reading foundation', () => {
         await AppDataSource.getRepository(PackingAssignment).insert({entity: {id: child.resourceId}, item: {id: item.id},
             profile: {id: holder.id}});
 
+        // Signed-out entry offers identification without disclosing a current commitment or its owner.
+        expect(await readPermissionPageEntry(event, {})).toEqual({
+            entry: {kind: 'redirect', url: `/event/${event.resourceId}/guest`, notice: null}, guest: null,
+        });
+
         // Membership in the parent, an assignment whose item belongs elsewhere and false Profile control never qualify.
         const denial = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'};
-        for (const [resource, viewer] of [[event, {}], [event, actor(outsider)], [child, actor(holder)],
+        for (const [resource, viewer] of [[event, actor(outsider)], [child, actor(holder)],
             [event, {profile: {id: holder.id}, auth: {user: outsider.user!}}]] as const) {
             expect(await readPermissionPageEntry(resource, viewer)).toEqual({entry: denial, guest: null});
         }

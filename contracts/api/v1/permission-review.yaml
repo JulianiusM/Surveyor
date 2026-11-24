@@ -2,7 +2,7 @@
 schemas:
   NormalizedPermissionReviewWarning:
     type: string
-    enum: [disclosure-limited, remaining-contributions, no-current-controller, registration-removal-finance, event-overbooking]
+    enum: [disclosure-limited, remaining-contributions, no-current-controller, registration-removal-finance]
   NormalizedPermissionReviewAcknowledgement:
     type: object
     additionalProperties: false
@@ -361,14 +361,6 @@ schemas:
         type: array
         items: {$ref: '#/schemas/NormalizedPermissionReviewAudienceChange'}
         description: Exact changed local audience settings for qualitative review. These values do not establish individual effective outcomes.
-      eventCapacity:
-        type: object
-        additionalProperties: false
-        required: [limit, currentDemand, proposedDemand]
-        properties:
-          limit: {type: integer, minimum: 0}
-          currentDemand: {type: integer, minimum: 0}
-          proposedDemand: {type: integer, minimum: 0}
       accessChanges: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewAccessChange'}}
       contributions: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewContribution'}}
       warnings: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewWarning'}}

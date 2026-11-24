@@ -13,11 +13,11 @@ import type {
     EntityAdministratorInputContract,
     EntityAdministratorProfileOptionsContract,
     EntityArchiveContract,
-    EntityEventChangeInputContract,
-    EntityEventChangeResultContract,
     EntityResourceEntryContract,
     EntryNoticeContract,
     ListSettingsContract,
+    NormalizedPermissionAssociationChangeContract,
+    NormalizedPermissionChangeReviewContract,
     PageEntryOutcomeContract,
     PermissionDefaultsContract,
     PermissionDefaultsPatchContract,
@@ -31,7 +31,7 @@ import type {FrontendRequestScope, FrontendMetadataSnapshot, FrontendEventPicker
 import type {useCommand} from '../../frontend/composables/commands/command';
 import type {FrontendListCreationSource, FrontendListCreationCopy} from './FrontendListTypes';
 import type {Component} from 'vue';
-import type {PermissionAccessEditorProps, PreparedAccessResourceType} from './FrontendPermissionTypes';
+import type {PermissionFinanceReviewOperations, PreparedAccessResourceType} from './FrontendPermissionTypes';
 
 
 /**
@@ -210,11 +210,11 @@ export type EntitySettingsCapabilities = Pick<ListSettingsContract['capabilities
     & Partial<Pick<ActivitySettingsContract['capabilities'], 'linkEvent' | 'manageAutomation' | 'export'>>;
 
 /**
- * Bind the common Settings dialog to a feature's existing settings, file, deletion, lifecycle and optional access/link operations.
+ * Bind the common Settings dialog to a feature's existing settings, file, deletion, lifecycle and optional link operations.
  * Generated results and captured scope/token values retain their original owners. The dialog coordinates one complete draft/command
  * lifetime while feature adapters select real endpoints, permission checks and actual server transaction behavior.
  */
-export interface EntitySettingsOperations extends Partial<EntityAccessOperations>, EntityLifecycleOperations {
+export interface EntitySettingsOperations extends EntityLifecycleOperations {
 
     /**
      * Read the feature's admitted Settings projection for id under captured scope and optional cancellation.
@@ -245,13 +245,6 @@ export interface EntitySettingsOperations extends Partial<EntityAccessOperations
     deleteResource(id: string, scope: FrontendRequestScope): Promise<unknown>;
     eventPicker?: FrontendEventPickerSource;
 
-    /**
-     * Optionally submit the generated Event change input for resource id with its reviewed token and scope.
-     * The feature operation rechecks actual source/destination relationship authority and returns its generated saved navigation result.
-     * The Settings dialog owns local review and related reads, preserving unknown writes rather than deriving permission from a picker label.
-     */
-    linkEvent?: (id: string, input: EntityEventChangeInputContract, token: string,
-        scope: FrontendRequestScope) => Promise<EntityEventChangeResultContract>;
 }
 
 /**
@@ -270,27 +263,23 @@ export interface EntityAutomationLabels extends EntityAutomationMessages {
  * local departure/command coordination; query keys and visible actions do not become substitutes for server authorization.
  */
 export interface EntitySettingsDialogProps {
-    /** An explicitly prepared normalized caller supplies real source adapters; default legacy callers retain their existing panel. */
-    normalizedAccess?: Omit<PermissionAccessEditorProps, 'command' | 'blocked'>;
-    /** An ordinary prepared host opens only the guarded Access projection under this resource kind. */
+
+    /** Independently qualified common Access settings for this resource. */
     preparedAccess?: PreparedAccessResourceType;
-    /** A prepared Event may open its independently admitted existing metadata editor without legacy Settings. */
+    financeReview?: PermissionFinanceReviewOperations;
+
+    /** The current normalized host supplies its existing metadata, header and lifecycle Settings projection. */
     preparedSettings?: boolean;
+    associationResourceType?: Extract<PreparedAccessResourceType, 'activity' | 'packing' | 'drivers'>;
     resourceId: string;
     resourceTitle?: string;
     metadataAvailable?: boolean;
     metadataComponent: Component;
     metadataProps: Record<string, unknown>;
+    metadataKey?: readonly unknown[];
     operations: EntitySettingsOperations;
     settingsKey: readonly unknown[];
 
-    /**
-     * Build the feature's canonical administrator-search key for the supplied query within its current actor/resource family.
-     * The parent supplies profileFamily separately for explicit retirement; the editor does not parse tuple offsets or invent endpoints.
-     * This key identifies cache ownership only and supplies no candidate data or permission to add a Profile.
-     */
-    profileKey?: (query: string) => readonly unknown[];
-    profileFamily?: readonly unknown[];
     duplicateTo: string;
     deletedKey: FrontendPlainMessageKey;
     restoreConfirmation?: FrontendPlainMessageKey;
@@ -299,6 +288,13 @@ export interface EntitySettingsDialogProps {
     eventExtraHint?: string;
     linkedEventArchiveHint?: string;
     exportLink?: {url: string; label: string};
+}
+
+/** Bind a reviewed association consequence report to its original submitted draft. */
+export interface EntitySettingsAssociationReview {
+    draft: NormalizedPermissionAssociationChangeContract;
+    report: NormalizedPermissionChangeReviewContract;
+    scope: FrontendRequestScope;
 }
 
 /** Pin the transport family selected when an ordinary page opens its Settings drawer. */
@@ -796,10 +792,10 @@ export interface EntityLifecycleActionsProps {
 }
 
 /**
- * Retain the Settings dialog's original/local Event selection and captured comparison token.
+ * Retain the Settings dialog's original and local Event selection until the reviewed association read.
  * Optional confirmed identity records the actual saved command result while related fresh reads renew authority; later reads do not silently retarget local intent.
  */
-export type EntitySettingsDialogEventOriginalValue = {original: string | null; value: string | null; token: string;
+export type EntitySettingsDialogEventOriginalValue = {original: string | null; value: string | null;
 confirmed?: string | null};
 
 /**

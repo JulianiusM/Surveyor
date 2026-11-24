@@ -11,9 +11,13 @@ import type {NormalizedPackingCreateInputContract, NormalizedActivityCreateInput
     NormalizedEventCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import type {TestMutableApiSessionAdmission} from '../../src/types/tests/TestPermissionTypes';
 import {randomUUID} from 'node:crypto';
+import {access, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {In} from 'typeorm';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import settings from '../../src/backend/modules/settings';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
@@ -35,7 +39,8 @@ import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import * as generation from '../../src/backend/modules/lib/identity/generation';
 import {createPermissionResource} from '../../src/backend/modules/permissions/management/creation';
 import {createPermissionInheritanceDefaults} from '../../src/backend/modules/permissions/catalogue/defaults';
-import {createPreparedPacking, createPreparedDrivers, createPreparedActivity, createPreparedEvent, readPreparedCreationContext,
+import {getPermissionPairs} from '../../src/backend/modules/permissions/catalogue/catalogue';
+import {createPreparedPacking, createPreparedDrivers, createPreparedActivity, createPreparedEvent, readPreparedCreationContext, readPreparedCreationEntry,
     readPreparedDuplicate, searchPreparedCreationProfiles} from '../../src/backend/controller/entity/creation';
 import {readPreparedEntityAccess} from '../../src/backend/controller/entity/access';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
@@ -195,7 +200,12 @@ describe('prepared normalized atomic creation and Duplicate', () => {
             const context = readPreparedCreationContext(type, {profile: owner, auth: {user: owner.user!}});
             expect(context.completeness).toBe('partial');
             expect(context.unresolved).toEqual([{capability: type === 'activity' ? 'self.contribute' : 'resource.export', responsibility: 'use'}]);
+            if (type === 'activity') expect(context.maxDurationDays).toBe(settings.value.activityMaxDurationDays);
+            else expect(context).not.toHaveProperty('maxDurationDays');
         }
+        const entry = await readPreparedCreationEntry('activity', admission, '/activity/create', 'invalid-event');
+        expect(entry).toMatchObject({entry: {kind: 'render'}, selectedEvent: null,
+            context: {maxDurationDays: settings.value.activityMaxDurationDays}});
     }));
 
     it('stages the native Event inputs and v054 audience policy in one prepared creation transaction', withIntegrationDatabaseFixture(async () => {
@@ -203,8 +213,9 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         const request = await persistIntegrationPermissionSession(owner);
         const admission = captureApiSessionAdmission(request);
         const context = readPreparedCreationContext('event', request.session);
-        expect(context).toMatchObject({resourceType: 'event', completeness: 'complete', unresolved: [], optionalPairs: [], mandatoryPairs: []});
-        expect(context.pairs).toHaveLength(84);
+        expect(context).toMatchObject({resourceType: 'event', completeness: 'partial', optionalPairs: [], mandatoryPairs: []});
+        expect(context.pairs).toMatchObject(getPermissionPairs('event'));
+        expect(context.pairs).toContainEqual(expect.objectContaining({capability: 'event.overbooking.allow', responsibility: 'use', editable: true}));
         const body: NormalizedEventCreateInputContract = {title: 'Prepared Event', description: 'Private Event description',
             startDate: '2027-05-01', endDate: '2027-05-03', bindingDeadline: '2027-04-30T21:00', deadlineTz: 'Europe/Berlin',
             maxParticipants: 17, requireDietaryInfo: true, permissions: {policies: [], groups: []}};
@@ -246,10 +257,11 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         const unbound = {capability: 'items.own.manage', responsibility: 'use', value: 'allow'} as const;
         await grant(source, viewer, [unbound]);
         const editor = await readPreparedEntityAccess(source, admission);
-        expect(editor.pairs).toHaveLength(84);
-        expect(editor.effective).toHaveLength(84);
+        expect(editor.pairs).toMatchObject(getPermissionPairs('event'));
+        expect(editor.effective).toMatchObject(getPermissionPairs('event'));
+        expect(editor.pairs).toContainEqual(expect.objectContaining({capability: 'event.overbooking.allow', responsibility: 'use', editable: true}));
         const viewerPolicy = editor.policies.find(({baseline: {target}}) => target.kind === 'personal' && target.profileId === viewer.id)!;
-        expect(viewerPolicy.baseline.cells).toEqual([]);
+        expect(viewerPolicy.baseline.cells).toEqual([unbound]);
         expect(permissionCanonicalDocument((await retainedState(source)).personal[0]!.policyData.canonical).cells).toContainEqual(unbound);
         await expect(readPreparedDuplicate('event', id, viewerSession)).rejects.toMatchObject({status: 403});
         await grant(source, viewer, [duplicate, {capability: 'description.read', responsibility: 'use', value: 'deny'}]);
@@ -278,8 +290,18 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         const body = packingInput();
         body.permissions.policies = [{target: {kind: 'personal', profileId: subject.id}, cells: [read]}];
         body.permissions.groups = [{name: 'Rolled-back Group', members: [subject.id], cells: [read]}];
-        await expect(createPreparedPacking(body, undefined, admission, result => { packingId = result.id; throw new Error('Receipt rejected'); }))
-            .rejects.toThrow('Receipt rejected');
+        const path = join(tmpdir(), `surveyor-permission-upload-${randomUUID()}.png`);
+        await writeFile(path, 'disposable upload bytes', {flag: 'wx'});
+        try {
+            const upload = {path, mimetype: 'image/png'} as Express.Multer.File;
+            await expect(createPreparedPacking(body, upload, admission, result => { packingId = result.id; throw new Error('Receipt rejected'); }))
+                .rejects.toThrow('Receipt rejected');
+
+            // A precommit refusal cannot leave the exact request upload attached or stranded on disk.
+            await vi.waitFor(async () => expect(access(path)).rejects.toMatchObject({code: 'ENOENT'}));
+        } finally {
+            await rm(path, {force: true});
+        }
         await expect(createPreparedActivity(activityInput(), undefined, admission, result => { activityId = result.id; throw new Error('Activity receipt rejected'); }))
             .rejects.toThrow('Activity receipt rejected');
         for (const [resourceType, resourceId] of [['packing', packingId], ['activity', activityId]] as const) {

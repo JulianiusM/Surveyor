@@ -4,17 +4,21 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: P0 current-source domain operation, permission adoption and conversion inventory; no runtime conformance or installed-data claim
+verification-scope: CT1 routing to current permission owners with original P0 operation and conversion evidence retained
 source-anchors: docs/permission-rework/PROFILE.md; src/backend/routes/packingFlow.ts; src/backend/routes/driversFlow.ts; src/backend/routes/activityFlow.ts; src/backend/routes/eventFlow.ts; src/backend/routes/api/v1/packing.ts; src/backend/routes/api/v1/drivers.ts; src/backend/routes/api/v1/activity.ts; src/backend/routes/api/v1/events.ts; src/backend/routes/api/v1/finance.ts; src/backend/controller/packingController.ts; src/backend/controller/driversController.ts; src/backend/controller/activityController.ts; src/backend/controller/eventController.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/event/linkage.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/invoice/operations/state.ts; contracts/api/v1/packing.yaml; contracts/api/v1/drivers.yaml; contracts/api/v1/activity.yaml; contracts/api/v1/events.yaml; contracts/api/v1/finance.yaml; contracts/api/v1/auth.yaml
 next-review: domain-source-change-or-next-authorized-permission-phase
 -->
 
 ## Purpose and evidence boundary
 
-**2026-10-30 amendment:** P0/P1 correction is explicitly resumed; operational adoption remains later. Preserve
-current operation facts below; apply target
+**2026-11-24 reconciliation:** use the [current caller inventory](CALLER_INVENTORY.md#current-release-source-adoption)
+and [permission reference](../PERMISSIONS_REFERENCE.md) for CT1. The tables below retain P0's original operations
+and scope. Shared Access serves Activity, Event, Packing and Drivers in the canonical release source.
+
+**2026-10-30 amendment:** P0/P1 correction was explicitly resumed, with operational adoption scheduled later. Preserve
+the operation facts at that baseline. Apply target
 meaning from the [exact handover audit](HANDOVER_AUDIT.md) and [corrected plan](IMPLEMENTATION_PLAN.md).
 Common capability validity is independent of current host operation availability; specialized definitions stay
 local. Existing code cannot reintroduce explicitly removed entry, owner, flag or Activity self-assignment shortcuts.
@@ -23,12 +27,12 @@ Current rows do not approve Event proxies, independently invented Event splits o
 This is P0 working evidence under the [selected profile](PROFILE.md), not production documentation or runtime implementation.
 Read it with the [authorization](AUTHORIZATION.md), [complete plan](IMPLEMENTATION_PLAN.md),
 [caller/routing inventory](CALLER_INVENTORY.md) and [conversion baseline](CONVERSION_BASELINE.md).
-The source baseline is **64f200a8eb5aa89f95f07b41cdfa4d066999257a**. The current Vue application is the source reference;
+The source baseline is **64f200a8eb5aa89f95f07b41cdfa4d066999257a**. The Vue application at that commit is the source reference;
 the attached 27 October handover supplies intended permission semantics and attributed decisions. Its historical source
 findings do not establish current defects. No installed database was inspected, and no application, build, migration or
 database-backed test was run for this inventory. Source and contract inspection does not certify runtime conformance.
 
-The tables identify each current HTTP operation in the five domain contracts, the live shared composition and the
+The tables identify HTTP operations in the five domain contracts at that baseline, their shared composition and the
 non-JSON outputs. They group equivalent operations without treating a generated operation identifier as authority.
 There are 190 operation identifiers in the five domain YAML files, plus the two Packing guest operations authored in
 the auth contract. The routes and flow configurations account for all 192. These counts are a reproducible source

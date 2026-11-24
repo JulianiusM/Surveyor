@@ -247,7 +247,8 @@ function statusClass(status: Link['status']): string {
                                 <thead>
                                     <tr>
                                         <th>{{ messages.t('event.organizer.token') }}</th>
-                                        <th>{{ messages.t(prepared ? 'event.organizer.remainingUses' : 'event.organizer.created') }}</th>
+                                        <th>{{ messages.t('event.organizer.created') }}</th>
+                                        <th v-if="prepared">{{ messages.t('event.organizer.remainingUses') }}</th>
                                         <th>{{ messages.t('event.organizer.expires') }}</th>
                                         <th>{{ messages.t('event.organizer.status') }}</th>
                                         <th class="text-end">{{ messages.t('event.organizer.actions') }}</th>
@@ -257,9 +258,10 @@ function statusClass(status: Link['status']): string {
                                     <tr v-for="link in section.data.value.items" :key="link.id"
                                         :data-link-id="link.id">
                                         <td>
-                                            <code v-if="link.token" class="text-wrap">{{ link.token }}</code>
+                                            <code class="text-wrap">{{ link.token }}</code>
                                         </td>
-                                        <td>{{ 'remainingUses' in link ? link.remainingUses : formatEventTimestamp(link.createdAt, messages.locale) }}</td>
+                                        <td>{{ formatEventTimestamp(link.createdAt, messages.locale) }}</td>
+                                        <td v-if="'remainingUses' in link">{{ link.remainingUses }}</td>
                                         <td>{{ formatEventTimestamp(link.expiresAt, messages.locale) }}</td>
                                         <td>
                                             <span class="badge text-uppercase" :class="statusClass(link.status)">{{ messages.t(`event.organizer.${link.status}`) }}</span>
@@ -278,7 +280,7 @@ function statusClass(status: Link['status']): string {
                                         </td>
                                     </tr>
                                     <tr v-if="!section.data.value.items.length">
-                                        <td colspan="5">
+                                        <td :colspan="prepared ? 6 : 5">
                                             <div class="text-secondary small">{{ messages.t('event.organizer.noLinks') }}</div>
                                         </td>
                                     </tr>

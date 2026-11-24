@@ -5,7 +5,7 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-19
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: retained decisions and source reviews, frozen V1 verdict and exact repair evidence
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
@@ -2681,3 +2681,331 @@ structure and Help authoring were clean, and no baseline was renewed. Evidence r
 `artifacts/permission-implementation`, alongside the untouched earlier review artifacts. After all writers closed, fresh
 target/grant checks found no other connections for the owned accounts. Both exact labelled containers and their volumes
 were retired; ownership-label inventory is empty. No installed database was inspected or changed.
+
+## 23 November Event cutover repairs
+
+R4a leaves the allocated Overbooking pairs in the catalogue and out of Event operation bindings. The implementation
+also hid unused permissions from Event editors without approval. The maintainer rejected that omission and required
+the same full applicable catalogue in the shared editors. R5a selects
+Event Read, controlled Profile and active registration for ordinary participant Finance. Both Finance audiences
+reuse the existing invoice owners. R6 uses the same held Event/child lifecycle for Activity, Packing and Drivers.
+The prepared Overview composition reuses the existing normalized contribution route. The active route registry
+still needs coherent adoption with canonical creation, Duplicate, common Access and the other host commands.
+
+The catalogue and browser Finance cases passed in their first focused invocations. MariaDB focused cases passed
+for capacity and foreign/own proof delivery on their first attempts. The hosted lifecycle case's first attempt
+failed at a bodyless archive request sent with JSON headers; attempt two passed after the fixture was corrected.
+Participant Finance passed both invocations, including the final retraction ownership review correction. Owned
+temporary databases were retired. The independent review covered the current repair scopes, and no R8 execution
+was started. These findings do not establish complete cutover acceptance.
+
+## 23 November inherited-source review and maintainer correction
+
+The maintainer's single review baseline ran `npm run test:all:isolated` on the inherited checkout in 47m 41s.
+Vitest reported 3,295 passes and 21 failures, including ten framework timeouts. The build, test contracts, tooling,
+browser lanes and eight MariaDB conversion-preflight cases passed. The disposable fixture was removed. The run
+covered the inherited composition, with no MySQL or performance execution and no installed operation.
+The ignored receipt is `artifacts/test-runs/all-385e6139-d04b-40a0-8655-1ae036ee7d65.json`.
+
+The maintainer stopped the audit's R1 transaction and interim-work proposal, requested direct cutover assessment,
+and rejected R2's proposed restoration of the six removed provisional Event allocations. The existing production
+removal stands. The maintainer also required final decision clusters to contain actual decisions only. The dated
+authorization amendment and Development Policy hold the current rules.
+
+## 24 November current drawer, linked resource and migration history checks
+
+The maintainer rejected DC1. The Development Policy requires a genuine decision in every final decision cluster.
+Its review procedure sends agents back to incomplete authorized work when no actual decision is ready.
+
+Packing and Event mounted cases covered independent Settings and Access grants. Event covered metadata
+withdrawal, a held regrant read and retained local input. The Packing audience conflict case reached its reviewed
+POST on attempt three, which exposed that the drawer's own recovery lock invalidated its review generation.
+The shared editor now retains valid reviews through its own read and fences them to the actual draft and scope.
+The corrected save remains unverified in that exact case after the focused limit was reached.
+
+The built Chromium attachment case showed that the owner receives the archived Event link and state, and an
+independently admitted guest can read the child while the parent data remains protected. Its isolated application
+and MariaDB fixture were closed. The standard application build passed.
+
+MariaDB passed the current Event deadline-link final-use case with one stored winning attendance, two saved
+link uses and the exact deadline rejection for the losing Profile. The mounted Event browser editor uses the
+same reviewed attendance commands. The Packing association transport case passed the current
+generated body-token contract with the existing request headers. Event no longer publishes the four replaced
+attendance operations.
+
+The conversion history guard's first two focused invocations selected zero cases. The third executed on MariaDB
+and failed when TypeORM tried to load auxiliary metadata for an externally generated timestamp column. The guard
+now reads physical metadata through the held runner. Read-only probes verified those metadata queries on
+MariaDB 10.11.14 and MySQL 8.0.46. All owned fixtures were removed. The corrected generated-column refusal,
+the installed transaction procedure and frozen-candidate verification remain open.
+
+## 24 November history-free conversion and canonical Settings callers
+
+MC1 superseded the plan to write a TypeORM execution record. The permission conversion was removed from
+the history-writing registry and now uses one data-only transaction on a physically prepared schema. The
+inherited transaction-mode overrides in the datasource and E2E initializer were removed.
+
+The new focused history-free case passed on MariaDB. The extended case also passed on MySQL and MariaDB.
+It verified a real prerequisite refusal and rollback, preservation of both legacy policy tables and all seven
+target tables, absence of newly created history, a successful retry, and preservation of a seeded historical
+record on exact continuation. All owned fixtures were removed. This is data-transaction evidence on prepared
+schemas. The expanded post-write fault case retains its exhausted focused history, and the installed operation
+must still address failure during schema preparation and switching.
+
+The Activity, Drivers and Packing association replacements passed real disposable MariaDB cases. The Activity
+test proved rollback on failed confirmation response preparation. The Drivers test proved that a private parent
+stays hidden from an independently admitted child reader. The Packing test distinguished local and inherited
+relink authority before permitting a no-op or changed association. The shared drawer now uses one Access and
+one reviewed association adapter. The mounted Packing fixtures use the current controls for draft protection,
+confirmed results, independent comparisons and unknown delivery. Focused cases also passed for Profile search
+cooldown and explicit retry, and for withholding a denied Group's roster and candidate identities while retaining
+local input. Some companion fixtures have source review only. The inherited baseline and each applicable
+focused attempt retain their own scope.
+
+## 24 November startup readiness and shared Profile lookup
+
+MC2 rejected offline copy and switchover and directed eventual automatic migration on the configured database
+during application startup. The read-only conversion preflight now checks the exact receiving Session column
+before examining permission sources. The focused MariaDB case verified identical physical schema and rows on
+refusal and an admissible plan after restoration. Its first attempt failed on an over-specific result assertion.
+The second attempt passed and both fixtures were removed.
+
+Event, Drivers and Packing retired the dormant Profile-search GET declarations and adapters after checking their
+shared Access replacement. Focused Drivers and Packing cases passed on MariaDB, covering qualified Personal
+search, minimal disclosure and same-Session revocation. The separate focused Survey lifecycle case passed on
+MariaDB and observed owner-only archive and restore on the held row lock without either legacy permission-table
+query. All owned fixtures were removed. These checks cover their focused cases and leave the original broad
+baseline unchanged.
+
+The old defaults and administrator paths had remained in the published API after all four Settings pages
+adopted shared Access. The release contract now publishes the shared read, review and save operations for
+those workflows. The unused Activity router and obsolete test HTTP helpers were removed. Direct legacy
+comparison cases remain available as conversion evidence.
+
+## 24 November startup migration deferral
+
+The maintainer rejected MC3's retained-table proposal and stopped the future startup feature. TypeORM remains
+the owner of migration application and tracking. The completed productive dataset must contain no obsolete
+predecessor state. Source review found no startup hook, migration enrollment or retained-table change.
+Prior conversion fixtures remain as preparation evidence. The current scope is recorded in [Authorization](../AUTHORIZATION.md).
+
+## 24 November release-source follow-up
+
+Event registration now applies the same generated URL token bound as the Event entry page. The focused mounted
+case passed on its first attempt and verified ordinary review and confirmation when the URL value exceeded the
+bound. The direct request schema and the native deadline, capacity and link-use checks were outside this change.
+
+The three Permission Links failures in the inherited broad run were framework timeouts. The exact cases have
+older focused passes against their unchanged owners. That evidence does not replace the inherited run's verdict.
+
+Confirmed Access saves now request current detail through the shared query owner. The Packing case passed on
+attempt two after correcting its initial notice assertion and extending the fixture to hold an older detail read.
+It verified cancellation, fresh denial, no stale content restoration after late delivery, and a single confirmed
+write. The Event case passed on attempt one. A fresh Things read withdrew Unlink while the card stayed visible,
+and both admitted Finance panels stayed visible with no new Finance GET. These are mounted cases with controlled
+HTTP responses. The existing Packing Audience overlap case retains its exhausted focused history separately.
+
+## 24 November Packing Audience overlap verification
+
+VR1 authorized a fourth invocation of the existing database-free mounted case after three recorded attempts.
+The run selected exactly that case and passed against unchanged source and assertions. It verified the existing
+`MetadataDraft` merge, deliberate Mine selection, the current comparison token and one confirmed sparse write.
+The generic checker still reported its ordinary three-attempt limit. The recorded maintainer exception applied
+only to the exact fourth invocation. This result leaves the inherited broad baseline separate.
+
+The shared draft now adopts current values for untouched cells that become read-only while keeping a locally
+edited lost field in explicit review. The distinct draft regression passed on its first attempt. For a known 412,
+Settings and Overview hand the existing fresh read to the original Access editor through one shared reader.
+The mounted Packing regression passed before and after consolidating those callers, on two recorded focused
+attempts. It verified one rejected write, one conflict read, and a separate deliberate review and Save using
+current comparison evidence. Both new cases are separate from the consumed VR1 invocation.
+
+## 24 November permission documentation reconciliation
+
+HG1 authorized the English and German Permissions and Sharing articles and reconciliation at the
+existing documentation owners. The changes describe the shared Access and Overview entry points,
+protected information and feature-specific qualification. They retain native Survey rules, the temporary
+organizer Finance gate and independent participant access. Predecessor caller and conversion inventories
+retain their original scope. Source documentation leaves installed activation and MC3's startup stop intact.
+
+Independent reviews checked the bilingual Help and maintainers' references against the mounted owners and
+closed the findings in those documents. The six Help images include both regenerated Packing figures,
+which now show that other assignees' names require participant-information access. Full-size and 768px
+and 298px previews were inspected. The trusted renderer checked 22 articles, 740 original headings and
+236 internal fragment links. The architecture diagram was checked against 45 registered entities and
+70 foreign-key relationships. This work did not exercise the application suite or an installed database.
+
+## 24 November permission wording and Activity availability
+
+PC1 established common localized names and descriptions for all 44 normalized capabilities. The existing locale
+generator supplies the default and optional feature text used in Settings, creation, inheritance, links and
+consequence reviews. Concealed contexts use the generic wording. The existing English API fields draw from the
+same translations. The recorded conflict with R4a leaves selectable rows and policy data intact.
+
+The focused permission-link case passed on its first recorded attempt. It covered English and German default
+wording, the Packing override on an independently revealed context, and the existing explicit confirmation after
+uncertain delivery. The generation-watcher case passed on its next recorded attempt and drained its detached
+fixture. Its coordinated batch observed the catalogue rename and generated translation-key output.
+
+The mounted Activity case first detected that an ordinary tooltip could suppress the current actor prerequisite.
+It passed on attempt two after the shared button gave the prerequisite text priority. It distinguished neutral
+unavailability, real full capacity and a missing active Profile. Packing and Drivers already share their
+assignment control. Event registration retains its native reasons. The wider inherited verification remains
+separate from these focused presentation checks.
+
+## 24 November permission editor and action visibility
+
+PV1 keeps owning feature permissions visible, including Event Overbooking, and preserves existing Event and
+Finance presentation. Activity, Packing and Drivers use their declared operations to omit unused shared choices.
+The editors retain those settings in existing drafts, inheritance and saves. AL1 withholds unavailable actions
+while showing known prerequisites through the existing action presentation. Readable assignments, saved
+settings and local drafts remain available within the current read and conflict rules.
+
+Fourteen focused cases passed across catalogue and locale generation, Access and inheritance, creation, links,
+Activity participation and drafts, shared list actions, Survey voting and Guest entry. The Activity warning
+fixture now exercises its POST preview, and the Guest fixture restores authority through the visible Retry.
+Each passed on its second focused attempt. The Drivers case exercises mounted controls under changed cached
+authority. The detached generation watcher passed on its third recorded attempt. No new broad run or migration
+was performed, and these checks did not exercise an installed database.
+
+## 24 November Overview Duplicate prerequisite
+
+DG1 brought ordinary Activity, Packing and Drivers Administrable cards onto the same Duplicate qualification
+as Settings. The card sends the full-account hint only for a granted viewer who lacks a full account. Independent
+review checked participation and Access-only disclosure, the separate source-copy and creation admissions, and
+the retained Event and Survey behavior. Event organizer linked-tool rows have the analogous omission inside the
+PV1 visibility exception.
+
+The previously generated browser validator accepted the additive card field. The regenerated server validator
+accepts literal true or an omitted field, and rejects false. The API compatibility family stays the same.
+The mounted Overview case passed on its first attempt and observed the old link retire during Session change.
+The native HTTP case passed on its first attempt through production Overview and persisted Sessions on a verified
+disposable MariaDB schema. It covered granted and denied guests, a granted full account and the participation
+collection for Packing. The test container and volume were retired. Both type checks, scoped development
+diagnostics, the bilingual Help report and whitespace checks passed. No new broad run or installed database
+operation was performed.
+
+## 24 November Event Things to do card scope
+
+The maintainer rejected EC1. The implementation at this checkpoint applied the restriction to both organizer
+and participant presentation. The subsequent clarification limited it to participant cards.
+At this checkpoint the card projection retained archival evidence and suppressed the two actions. The mounted cards
+also withheld either action when an older response contained its flags. Ordinary child links, archival, reviewed
+unlink and the independently guarded hosted API operation retained their scope. Help pointed readers to the child's
+own Settings for authorized Duplicate and Delete actions.
+
+Both mounted cases and both exact built Chromium cases passed. The mounted cases exercised retained action
+hints and an unsaved attendance draft. The built cases checked actual child rows and response fields for all
+three tools, as well as actual browser Forward draft veto and eventual deliberate departure. The native hosted
+lifecycle case used its third recorded attempt. It passed the inherited card and archive checks, then stopped on
+an expectation of explicit false where the existing direct-archive projection omits the inherited flag. The fixture
+now requires that omission and the exact permitted actions. The remainder of that invocation did not execute.
+
+## 24 November adoption of reviewed Profile transfer
+
+The current Profile transfer routes and browser form now apply the existing R9 confirmation. The receiver sees
+the same token-admitted Profile and prior-controller fields alongside the consequences their current authority
+permits. The held identity transaction requires the current review before using the original move, token
+consumption and cleanup. Existing email delivery remains after commit. Stale or uncertain completion leaves
+the entered token for deliberate recovery and clears the old review. The API compatibility family was advanced
+because confirmation now requires its review acknowledgement in the request.
+
+The mounted case passed on its first attempt, exercising deliberate rereview after a confirmed conflict and no
+replay after uncertain confirmation. The exact native HTTP guest-transfer case passed on its second recorded
+attempt after setup and teardown timed out during the initial invocation. The successful run used fresh real
+Sessions and a verified disposable MariaDB schema. It observed the previous-client update response, refusal
+without review, another receiver's stale review, confirmed cleanup and consumed-token refusal. The build,
+test type check, scoped development diagnostics and bilingual Help passed. The disposable targets were removed.
+
+## 24 November Event organizer restoration and commit preparation
+
+The maintainer clarified that **Things to do** refers to the participant cards. The organizer's linked-entity list
+again presents qualified Duplicate and Delete with the existing confirmation, protected owner check and navigation
+recovery. The participant cards omit both actions even if an older response advertises them. The Event and Finance
+redesigns and installed activation remain outside this source work. PT1 was rejected, so R9 retains its existing
+review comparison.
+
+EV1 passed on its one authorized fourth invocation in an owned disposable MariaDB schema. It compared the
+organizer and participant projections, independent Duplicate authority, native archive and restore, and direct
+Delete refusals and success for the linked tools. The disposable container and volume were removed. Both exact
+built Chromium cases passed. They verified three successful organizer Deletes and their Duplicate links, and
+confirmed navigation recovery with an unsaved attendance draft. The two built fixtures were drained and removed.
+
+The mounted organizer/participant case passed. Two mounted deletion cases had initially loaded the stale locale
+catalog before the restored keys were generated. After regeneration, the allowed second attempt of the confirmed
+navigation case passed. The other mounted case had reached its third attempt and was left at that recorded result.
+The independent built case exercised the corresponding draft and navigation sequence. The build, test type check,
+repository-wide development checker, Help report and whitespace checks passed. Integrated acceptance of the
+final candidate remains separate from commit preparation.
+
+## 24 November CV1 verification and Event and Finance parity review
+
+The one approved CV1 batch ran against the unchanged candidate with source fingerprint
+`sha256:6bce04030a7983e63c483b7420671cd77e56796503889ecd8506cead276708b7`. The full isolated MariaDB
+command finished in 2,993,468 ms. The build and test contracts passed. Vitest recorded 3,264 passes and
+73 failures. Built system Chromium recorded 116 passes and 49 failures. Isolated client Chromium recorded
+66 passes and three failures. Authentication-disabled and source-browser checks passed.
+
+The Event organizer cases passed, including linked-item deletion and draft recovery. Guest entry with a deadline
+token and one successful spend also passed. Seven mounted cases stopped at outdated fixtures. The separate
+native registration case timed out at its existing five-second limit. The built cancellation case expected a
+roster count after the guest ceased to qualify for it. The anonymous link issuance request received generic
+HTTP 403. The previous workflow and published contract used `401 EVENT_LINK_ACCOUNT_REQUIRED` for an otherwise
+qualified caller. The source review also found that the current organizer list adds a remaining-use
+count and suppresses inactive token text compared with `64f200a`. No separate approval for either display change was found.
+
+The Finance comparison found no change to the native calculations, allocation, review or settlement rules.
+The organizer HTTP fixture expected success and received 401. The upload race fixture observed no waiting SQL
+and never reached its 409 assertion. Both lacked database-backed Sessions, and the race fixture also lacked
+normalized Event Read. The CV1 launcher passed absolute Windows paths to the existing relative-path uploader.
+That setup caused HTTP 500 for two built Event cases and for all fifteen failed built Finance cases. The two
+Finance cases without proof upload passed. The upload-dependent journeys remain unverified in this batch.
+
+The separate prepared MySQL command finished in 233,868 ms. Its tagged selection recorded 58 passes, one failure
+and 239 out-of-selection cases. The post-rollback count expected one Drivers selection and returned zero.
+The fixture reused an insert object that TypeORM populates with generated timestamps on MySQL as its count
+predicate. The count therefore did not isolate the selection's primary key, and the later preservation assertions
+were not reached. Both disposable fixtures drained and were removed. CV1 consumed 3,227,336 ms of broad execution.
+The earlier inherited baseline retains its separate outcome. The application and test fingerprint matched before
+and after the batch. Each command ran once.
+
+## 24 November deadline-link and CV1 repairs
+
+The first approved repair opportunity used a frozen candidate. The build and test contracts passed. MariaDB
+passed all 3,337 named Vitest cases, including the native Event, Finance and conversion suites. A mounted
+Overview fixture still produced an unhandled rejection by supplying a null Session while the app was marked ready.
+Client Chromium passed all 69 cases. Built Chromium passed 163 of 165, including all 18 Event and all 17 Finance
+cases. The remaining failures showed two unlocked controls during a Settings save and a Drivers browser journey
+that timed out before dispatching its final deletion. The authentication-disabled and source-browser cases passed.
+
+The isolated MariaDB command finished in 2,581,161 ms. Prepared MySQL passed all 59 selected cases in 210,703 ms,
+including the conversion refusal and rollback case with its original preservation assertions. Both test databases
+drained and were removed. Only frontend and browser test changes followed this first frozen pair.
+
+The second approved opportunity ran the full isolated MariaDB command on
+`sha256:eac9d2987a4c016c7ed19869c47263bc7ca11b3d41b705eac9493156523f2e66`. Its build, test contracts and
+database-free Vitest lane passed. Vitest recorded 3,335 passes and three five-second timeouts. The timed-out cases
+covered conversion orphan cleanup, Overview permission-aware pagination and description search, and account
+retained-output delivery. Built Chromium recorded 164 passes and one failure. Settings passed its save lock case.
+The Drivers journey reached an enabled Delete, with no native confirmation or DELETE. All 18 Event and 17 Finance
+browser cases passed, as did the 45 native Event and Finance cases, 69 client browser cases, the authentication-disabled
+case and all three source-browser cases. The wrapper and its isolated database finished in 2,698,406 ms. The frozen
+source fingerprint matched at closure and the disposable container was removed. This consumed the second opportunity.
+
+Source review found that an enabled Drivers Delete could be refused by the existing root departure guard while
+the newly opened Settings dialog's Permission Links read was pending. The shared removal control now reflects
+that same busy state before the confirmation step. The browser regression holds and releases the real Links request.
+Conversion and Overview tests give independent proofs separate fixtures while preserving the assertions and time budgets. The
+retained-output fixture drains its real response bodies before changing the audience grant or checking stored Session JSON.
+
+All eight exact native cases passed on their first focused invocation using separate disposable MariaDB fixtures.
+The conversion cases cover dry planning, physical identity refusal, target refusal, held rollback and exact continuation.
+The Overview cases cover private description search, pagination and native source probes. Both retained-output cases
+exercise saved Session identity, real response content and revocation. Each exact fixture drained and was removed.
+
+The rebuilt Drivers browser case passed on its first focused invocation. It held the original Permission Links read,
+observed a disabled Delete, delivered the real response, then observed one confirmation and one successful DELETE.
+The rebuilt Event organizer deletion case passed on its second recorded invocation, preserving all three linked
+tools' native commands and destination behavior. Both browser fixtures drained and were removed. Frontend builds,
+test type checks, repository-wide development diagnostics and whitespace checks passed. Whole-workload acceptance
+remains pending for the final revision.

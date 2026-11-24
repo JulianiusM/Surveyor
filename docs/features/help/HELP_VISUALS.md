@@ -5,9 +5,9 @@ documentation-metadata
 audience: documentation contributors; feature maintainers
 owner: product documentation maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: scoped Help-policy owner links relocated; prior component/catalog/asset contract retained; no image regeneration or fresh visual acceptance claimed
+verification-scope: current Packing figure caption and assignment visibility; both locales regenerated and inspected at the full and reduced sizes
 source-anchors: docs/user-guide/en/; docs/user-guide/de/; src/frontend/components/shell/AppHeader.vue; src/frontend/features/packing/; src/frontend/features/surveys/; src/common/locales/; scripts/generate-help-visuals.mjs; .github/workflows/release.yml; tests/unit/help-documentation.spec.ts
 next-review: help-visual-or-visible-UI-change
 -->
@@ -32,7 +32,7 @@ The product documentation maintainers own the asset set. A feature maintainer id
 |---|---|---|
 | `navigation-at-a-glance.png` | User-guide home | The article's actual rendered header from `src/frontend/components/shell/AppHeader.vue`. |
 | `survey-recurring-pattern.png` | Surveys | The article's actual combination/answer controls: `src/frontend/features/surveys/combinations/CombinationFields.vue`, `src/frontend/features/surveys/SurveyPage.vue` and `src/common/locales/`. |
-| `packing-shared-vs-local.png` | Packing Lists | The article's actual shared-assignment and browser-local Packed controls; the shared owner is `src/frontend/features/packing/`. |
+| `packing-shared-vs-local.png` | Packing Lists | Shared assignment totals, own assignment visibility, permission for other people's names, and the browser-local Packed controls. See `src/backend/controller/lists/` and `src/frontend/features/packing/`. |
 
 ## Authoring rules
 

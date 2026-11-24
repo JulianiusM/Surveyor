@@ -41,13 +41,21 @@ schemas:
     required: [token]
     properties:
       token: {type: string}
+  ReviewedProfileMigrationInput:
+    type: object
+    additionalProperties: false
+    required: [token, acknowledgement]
+    properties:
+      token: {type: string}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
   ProfileMigrationPreview:
     type: object
     additionalProperties: false
-    required: [kind, token, profile]
+    required: [kind, token, profile, consequences]
     properties:
       kind: {type: string, const: preview}
       token: {type: string}
+      consequences: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
       profile:
         type: object
         additionalProperties: false

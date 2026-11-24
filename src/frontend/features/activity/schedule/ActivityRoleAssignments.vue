@@ -41,7 +41,8 @@ for (const role of props.slot.roles) selected[role.name] = role.assignmentId ?? 
 const baseline: Record<string, string> = Object.assign(Object.create(null), selected);
 const releasedSelections = new Set<string>();
 const command = useCommand(props.refresh, false, {dirty: () => props.slot.roles.some(role => selected[role.name] !== baseline[role.name]), unknownMessage: 'draft.leaveUnknown'});
-const blocked = computed(() => !props.actionsAvailable || command.action.disabled.value || !props.slot.capabilities?.manageAssignments);
+const roleEditingAvailable = computed(() => props.actionsAvailable && props.slot.capabilities?.manageAssignments === true);
+const blocked = computed(() => !roleEditingAvailable.value || command.action.disabled.value);
 watch(() => [props.slot.roles, props.slot.assignees], reconcileSelections);
 
 /**
@@ -121,7 +122,7 @@ function roleLabel(role: ActivitySlotRoleContract): string {
  * slot membership, participant set or role baseline is changed before server confirmation.
  */
 async function save(): Promise<void> {
-    if (blocked.value) return;
+    if (blocked.value || !props.slot.roles.length) return;
 
     // Empty choices mean unassigned roles, not removal of the slot membership.
     const assignments = props.slot.roles.map(role => ({role: role.name, assignmentId: selected[role.name] || null}));
@@ -178,12 +179,13 @@ async function save(): Promise<void> {
         <template #footer>
             <ActionButton type="button" class="btn-sm" variant="outline-secondary" :disabled="command.pending.value" @click="close">{{ messages.t('common.cancel') }}</ActionButton>
             <ActionButton
+                v-if="roleEditingAvailable && slot.roles.length"
                 id="slotRoleAdminSave"
                 type="submit"
                 form="slotRoleAdminForm"
                 class="btn-sm" variant="primary"
                 :pending="command.pending.value"
-                :disabled="blocked || !slot.roles.length">
+                :disabled="blocked">
                 <i class="bi bi-save me-1" aria-hidden="true"></i>{{ messages.t('activity.saveChanges') }}</ActionButton>
         </template>
     </AppDialog>

@@ -23,12 +23,12 @@ import EntitySettingsDialog from '../../../components/entity/EntitySettingsDialo
 
 // The feature supplies generated operation selection, actual metadata fields and
 // scoped cache families. The shared dialog owns all matching root-settings flows.
-const props = defineProps<EventSettingsProps>();
+const props = withDefaults(defineProps<EventSettingsProps>(), {metadataAvailable: undefined, preparedMetadata: undefined});
 const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const api = useEventApi(context);
 const key = computed(() => eventKeys.settings(context.session.value?.context, props.eventId));
-const profiles = computed(() => eventKeys.profilesFamily(context.session.value?.context, props.eventId));
+const metadataKey = computed(() => eventKeys.metadata(context.session.value?.context, props.eventId));
 const metadataProps = computed(() => ({eventId: props.eventId, eventTitle: props.eventTitle}));
 const automationLabels = computed<EntityAutomationLabels>(() => ({pause: context.messages.value.t('event.organizer.pauseAutomation'),
     resume: context.messages.value.t('event.organizer.resumeAutomation'), pausedHint: context.messages.value.t('event.automationPausedHint'),
@@ -39,18 +39,8 @@ const automationLabels = computed<EntityAutomationLabels>(() => ({pause: context
 const exportLink = computed(() => ({url: '/event/' + props.eventId + '/export/participants',
     label: context.messages.value.t('event.participantsPdf')}));
 
-/**
- * Build the actual Event profile-search key for supplied text under the live actor/Event identity.
- * The shared dialog owns search eligibility, request lifetime and selected profile; this callback
- * retains canonical family matching for denial retirement. It issues no request and derives no
- * permission from a remembered profile or export link.
- */
-function profileKey(query: string) { return eventKeys.profiles(context.session.value?.context, props.eventId, query); }
-
 // Bind methods to the feature's existing adapter; no shared control constructs endpoints.
-const operations = {settings: api.settings.bind(api), profiles: api.profiles.bind(api),
-    setDefaults: api.setDefaults.bind(api), addAdmin: api.addAdmin.bind(api), updateAdmin: api.updateAdmin.bind(api),
-    removeAdmin: api.removeAdmin.bind(api), uploadHeader: api.uploadHeader.bind(api), removeHeader: api.removeHeader.bind(api),
+const operations = {settings: api.settings.bind(api), uploadHeader: api.uploadHeader.bind(api), removeHeader: api.removeHeader.bind(api),
     archive: api.archive.bind(api), automate: api.automate.bind(api), deleteResource: api.deleteEvent.bind(api)};
 </script>
 
@@ -58,9 +48,11 @@ const operations = {settings: api.settings.bind(api), profiles: api.profiles.bin
     <EntitySettingsDialog :resource-id="eventId" :resource-title="eventTitle"
         :metadata-available="preparedSettings ? preparedMetadata : metadataAvailable" :prepared-settings="preparedSettings"
         :prepared-access="preparedAccess ? 'event' : undefined"
+        :finance-review="financeReview"
         :metadata-component="MetadataFields" :metadata-props="metadataProps" :operations="operations"
-        :settings-key="key" :profile-key="profileKey" :profile-family="profiles"
+        :metadata-key="metadataKey"
+        :settings-key="key"
         :automation-labels="automationLabels" :export-link="exportLink"
         :duplicate-to="'/event/' + eventId + '/duplicate'" deleted-key="event.deleted" restore-confirmation="event.confirmRestore" archive-confirmation="event.confirmArchive"
-        @close="emit('close')" @saved="emit('saved')" @access-lost="emit('accessLost')" />
+        @close="emit('close')" @saved="$event ? emit('saved', $event) : emit('saved')" @access-lost="emit('accessLost')" />
 </template>

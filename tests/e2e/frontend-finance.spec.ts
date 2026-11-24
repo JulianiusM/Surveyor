@@ -16,7 +16,7 @@ import {
 } from '../keywords/frontendFinanceE2EKeywords';
 import {expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page} from '@playwright/test';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {readSecondaryInstructionColors} from '../keywords/presentation/inspection';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
@@ -194,7 +194,7 @@ test('keeps five-state personal history, attribution and retained proofs private
         const organizer = await readFinance(page.request, event.id, true);
         expect(organizer.invoices.map(row => row.description)).toContain('Private pool-only expense');
         const poolOnly = organizer.invoices.find(row => row.description === 'Private pool-only expense')!;
-        expect((await financeFixtureRequest(participant.request, 'GET', poolOnly.proofUrl!, {headers: await frontendEventHeaders(participant.request)})).status()).toBe(403);
+        expect((await financeFixtureRequest(participant.request, 'GET', poolOnly.proofUrl!, {headers: await frontendEventHeaders(participant.request)})).status()).toBe(404);
 
         const participantPage = await participant.newPage();
         const closeRequests: string[] = [];
@@ -243,12 +243,12 @@ test('keeps five-state personal history, attribution and retained proofs private
         await expect(visibleHistoryRows).toHaveCount(1);
         const retainedProof = await history.getByRole('link', {name: 'View proof', exact: true}).getAttribute('href');
         expect((await financeFixtureRequest(participant.request, 'GET', retainedProof!, {headers: await frontendEventHeaders(participant.request)})).status()).toBe(200);
-        expect((await financeFixtureRequest(other.request, 'GET', retainedProof!, {headers: await frontendEventHeaders(other.request)})).status()).toBe(403);
+        expect((await financeFixtureRequest(other.request, 'GET', retainedProof!, {headers: await frontendEventHeaders(other.request)})).status()).toBe(404);
         const versionedProof = `/api/v1/events/${event.id}/finance/pools/${poolId}/invoices/${retracted.id}/proof`;
         const proofResponse = await financeFixtureRequest(participant.request, 'GET', versionedProof, {headers: await frontendEventHeaders(participant.request)});
         expect(proofResponse.status()).toBe(200);
         expect((await proofResponse.body()).subarray(0, 4).toString()).toBe('%PDF');
-        expect((await financeFixtureRequest(other.request, 'GET', versionedProof, {headers: await frontendEventHeaders(other.request)})).status()).toBe(403);
+        expect((await financeFixtureRequest(other.request, 'GET', versionedProof, {headers: await frontendEventHeaders(other.request)})).status()).toBe(404);
         await history.getByLabel('Filter invoice status', {exact: true}).selectOption('');
 
         const target = history.locator(`[data-finance-invoice="${invoice('Retract through Vue').id}"]`);
@@ -817,7 +817,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         await expect(personalPage.locator('[data-finance-history]')).toContainText('Private coverage receipt');
         await personalPage.locator('#frontend-locale').selectOption('en');
         await expect(personalPage.locator('[data-finance-history]')).toContainText('Private coverage receipt');
-        expect((await financeFixtureRequest(participant.request, 'DELETE', `/api/v1/events/${event.id}/registration`)).status()).toBe(200);
+        expect((await confirmFrontendEventAttendance(participant.request, event.id, {kind: 'cancel'})).status()).toBe(200);
         const denied = personalPage.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/events/${event.id}/finance`
             && response.status() === 403);
         await personalPage.locator('[data-finance-section]').getByRole('button', {name: 'Refresh', exact: true}).first().click();

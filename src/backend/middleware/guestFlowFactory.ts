@@ -6,13 +6,15 @@
  */
 
 import type {GuestEntryContract, GuestRegistrationInputContract, MutationResultContract} from '../../types/shared/ApiSchemas';
-import type {EntityDetailView, EntityRouteView, GuestFlow, GuestFlowConfig, GuestFlowCreateEntry, GuestFlowResponse, GuestFlowResourceEntry, GuestFlowSchemas, GuestFlowParsedInput} from '../../types/server/GuestFlowTypes';
+import type {EntityDetailView, EntityRouteView, GuestFlow, GuestFlowConfig, GuestFlowCreateEntry, GuestFlowResponse, GuestFlowResourceEntry,
+    GuestFlowSchemas, GuestFlowParsedInput, GuestFlowDocumentEntryReader, GuestFlowOrganizerEntryReader} from '../../types/server/GuestFlowTypes';
 import {Router, type Request} from 'express';
 import {getAccountPageEntry, registerGuestWithSession} from '../controller/userController';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {captureApiActor, captureApiSessionAdmission, prepareGuestIdentityReplies, requireApiContext} from '../modules/api/session';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import {ApiProblem} from '../modules/api/errors';
+import {contractValidator} from '../modules/api/contracts';
 import {
     decodeApiMultipartData, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
     sendStoredApiBinary, sendValidatedJson, validateOperationRequest,
@@ -23,7 +25,7 @@ import {getResource} from '../modules/lib/util';
 import settings from '../modules/settings';
 import {renderFrontend} from '../modules/frontendRenderer';
 import {applyPageEntry, bootstrap} from './frontendDocuments';
-import {createHeaderHandler} from './entityHeaderDownloadHandler';
+import {createHeaderHandler, createPermissionHeaderHandler} from './entityHeaderDownloadHandler';
 import {paramHandler} from './paramHandler';
 import {getIdentityAdmission} from './identityAdmission';
 import type {ApiOperationId, ApiResponseBody, ApiSuccessStatus, PreparedApiJsonResponse} from '../../types/shared/ApiTypes';
@@ -37,14 +39,31 @@ import type {EntityBase} from '../../types/server/UserTypes';
 import type {EntityType} from '../../types/shared/UtilityTypes';
 
 
-/** One normalized ordinary page entry for both document and typed entry delivery at coherent cutover.
- * Session/Profile presence and Event registration supply no blanket admission. Separate identity creation,
- * registration, manager-only Access and retained-contribution flows keep their own specific contexts. */
-export async function readPermissionPageEntry(resource: PermissionResourceReference, session: SessionLike,
-    admission?: ApiSessionAdmissionEvidence): Promise<GuestFlowResourceEntry> {
+/** Keep the existing host-relative detail and guest paths and carry an Event token only as return context. */
+function resourcePageUrl(type: EntityType, id: string, view: EntityRouteView, token?: string): string {
+    const path = `/${type}/${encodeURIComponent(id)}${view === 'detail' ? '' : `/${view}`}`;
+    return type === 'event' && token && contractValidator('EventDeadlineReturnToken')(token)
+        ? `${path}?${new URLSearchParams({regToken: token})}` : path;
+}
+
+/** An existing browser Session can still be anonymous; only admitted identity distinguishes the guest handoff. */
+function anonymousVisitor(actor: SessionLike): boolean {
+    return !actor.auth?.user && !actor.auth?.guest && !actor.profile;
+}
+
+/** Resolve ordinary Read before offering the shared identity entry for an anonymous visitor. */
+export async function readPermissionPageEntry(resource: PermissionResourceReference, actor: SessionLike,
+    admission?: ApiSessionAdmissionEvidence, regToken?: string): Promise<GuestFlowResourceEntry> {
     const type = resource.resourceType;
     try {
-        return {entry: await readPermissionResourceEntry({resource, session}, admission), guest: null};
+        const entry = await readPermissionResourceEntry({resource, session: ordinaryPermissionSession(actor)}, admission);
+
+        // An authenticated visitor without a selected Profile still has only public Read,
+        // but must keep the authenticated outcome instead of entering guest registration.
+        if (entry.kind === 'denied' && entry.status === 403 && anonymousVisitor(actor)) {
+            return {entry: {kind: 'redirect', url: resourcePageUrl(type, resource.resourceId, 'guest', regToken), notice: null}, guest: null};
+        }
+        return {entry, guest: null};
     } catch (error) {
         if (!(error instanceof APIError) || error.status !== 403 && error.status !== 404) throw error;
         return {entry: {kind: 'denied', status: error.status,
@@ -52,35 +71,55 @@ export async function readPermissionPageEntry(resource: PermissionResourceRefere
     }
 }
 
+/** Share ordinary, explicit guest and authorized organizer entry across direct documents and browser navigation. */
+function createPermissionResourceEntryReader<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>,
+    organizerEntry?: GuestFlowOrganizerEntryReader): GuestFlowDocumentEntryReader {
+    return async function readEntry(id, view, actor, admission, token) {
+        if (view === 'guest') return flow.readResourceEntry(id, view, actor, token);
+
+        // Anonymous organizers reach the identity offer only on ordinary Read denial. Signed-in organizers
+        // retain their existing entry checks, while publicly readable Events still require coordination.
+        if (view !== 'admin' || anonymousVisitor(actor)) {
+            const resource = {resourceType: flow.config.entityType, resourceId: id};
+            const ordinary = await readPermissionPageEntry(resource, actor, admission, token);
+            if (view !== 'admin' || ordinary.entry.kind !== 'render') return ordinary;
+        }
+        if (!organizerEntry) throw new ApiProblem('FORBIDDEN');
+        return organizerEntry(id, ordinaryPermissionSession(actor, admission));
+    };
+}
+
 /**
- * Bind the prepared ordinary entry, detail and header to the existing generated operations for one
- * entity. Identity transport validates the request, then each read independently uses common
- * resource permission admission. The separately composed guest, management and mutation paths
- * do not enter this router. Registration of normalized routes belongs to coherent cutover.
+ * Bind canonical entry, detail and header reads to one host's generated operations. Ordinary
+ * content uses common permission admission. An explicit guest entry uses its existing minimal
+ * guest projection, independently of the ordinary document and its data and write operations.
  */
 export function createPreparedOrdinaryApiRouter<Type extends EntityType, Root extends EntityBase>(
-    flow: GuestFlow<Type, Root>): Router {
+    flow: GuestFlow<Type, Root>, organizerEntry?: GuestFlowOrganizerEntryReader): Router {
     const {entityType, parameter, operations, ordinaryDetail} = flow.config;
     const router = Router();
     const resourcePath = `/:${parameter}`;
+    const readEntry = createPermissionResourceEntryReader(flow, organizerEntry);
 
-    /** Deliver the same normal permission receipt available to the document consumer. */
+    /** Admit the original actor and generated intent before running the same entry reader as documents. */
     router.get(`${resourcePath}/entry`, asyncHandler(async function getOrdinaryEntry(request, response) {
         const admission = captureApiSessionAdmission(request);
         const actor = await requireApiContext(request, response);
         validateOperationRequest(request, operations.resourceEntry.operation);
-        if (request.query.view !== 'detail') throw new ApiProblem('FORBIDDEN');
-        const resource = {resourceType: entityType, resourceId: String(request.params[parameter])};
-        operations.resourceEntry.send(request, response, await readPermissionPageEntry(resource, ordinaryPermissionSession(actor), admission));
+        const id = String(request.params[parameter]);
+
+        const token = typeof request.query.regToken === 'string' ? request.query.regToken : undefined;
+        const result = await readEntry(id, request.query.view as EntityRouteView, actor, admission, token);
+        operations.resourceEntry.send(request, response, result);
     }));
 
     /** Admit direct detail independently and deliver only its feature owner's current view. */
     router.get(resourcePath, asyncHandler(async function getOrdinaryDetail(request, response) {
         const admission = captureApiSessionAdmission(request);
-        const actor = await requireApiContext(request, response);
+        await requireApiContext(request, response);
         validateOperationRequest(request, operations.detail.operation);
         if (request.query.view === 'admin') throw new ApiProblem('FORBIDDEN');
-        const view = await ordinaryDetail(String(request.params[parameter]), ordinaryPermissionSession(actor, admission), request.query);
+        const view = await ordinaryDetail(String(request.params[parameter]), admission, request.query);
         operations.detail.send(request, response, view);
     }));
 
@@ -121,15 +160,18 @@ export function createGuestFlow<Type extends EntityType, Root extends EntityBase
 
     /** Account-only entry admits the exact requested return before reading Event labels. */
     async function readCreateEntry(actor: SessionLike, returnTo?: unknown,
-        eventId?: unknown): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>> {
+        eventId?: unknown, admission?: ApiSessionAdmissionEvidence): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>> {
+        if (config.readPreparedCreateEntry) {
+            if (!admission) throw new ApiProblem('INTERNAL_ERROR');
+            return config.readPreparedCreateEntry(admission, returnTo, eventId);
+        }
         const target = safeFrontendReturn(returnTo ?? `/${config.entityType}/create`);
         const entry = getAccountPageEntry(actor, '/users/login', target);
 
-        // Forbidden/absent contextual Events never become a disclosed form selection.
-        const selected = entry.kind === 'render' && config.selectEvent ? await config.selectEvent(eventId, actor) : null;
-        return {entry, context: entry.kind === 'render' ? config.formContext() : null,
-            ...(config.selectEvent && eventId !== undefined
-                ? {selectedEvent: selected ? {...selected, description: selected.description ?? null} : null} : {})};
+        // The standalone Survey form owns its static creation context.
+        if (entry.kind !== 'render') return {entry, context: null};
+        if (!config.formContext) throw new ApiProblem('INTERNAL_ERROR');
+        return {entry, context: config.formContext()};
     }
 
     /** Guest commands expose only the existing public identity and retain their ordinary read. */
@@ -154,18 +196,18 @@ export function createGuestFlow<Type extends EntityType, Root extends EntityBase
                 // Missing roots do not reveal an owner, title, settings or related rows.
                 if (!root) return {entry: {kind: 'denied', status: 404, messageKey: `${config.entityType}.notFound`}, guest: null};
                 const resourceId = config.detailAddress === 'stored' ? root.id : id;
-                const url = `/${config.entityType}/${encodeURIComponent(resourceId)}`;
-                const query = config.entityType === 'event' && regToken ? `?${new URLSearchParams({regToken})}` : '';
 
                 // Guest entry intentionally precedes linked-event admission. A current
                 // profile returns to detail without registering or consuming a token.
                 if (view === 'guest') {
-                    return actor.profile ? {entry: {kind: 'redirect', url: `${url}${query}`, notice: null}, guest: null}
+                    return actor.profile ? {entry: {kind: 'redirect', url: resourcePageUrl(config.entityType, resourceId, 'detail', regToken), notice: null}, guest: null}
                         : {entry: {kind: 'render'}, guest: {id: config.guestAddress === 'stored' ? root.id : id, title: root.title}};
                 }
 
                 const admission = await config.pageAdmission(root, actor, manager);
-                if (admission === 'guest') return {entry: {kind: 'redirect', url: `${url}/guest${query}`, notice: null}, guest: null};
+                if (admission === 'guest') {
+                    return {entry: {kind: 'redirect', url: resourcePageUrl(config.entityType, resourceId, 'guest', regToken), notice: null}, guest: null};
+                }
                 if (admission === 'event-registration-required') {
                     return {entry: {kind: 'denied', status: 400, messageKey: `${config.entityType}.eventRegistrationRequired`}, guest: null};
                 }
@@ -185,7 +227,8 @@ export function createGuestFlow<Type extends EntityType, Root extends EntityBase
  * Create the common document route surface for one configured entity. Feature
  * routers append only their own outputs/extensions; Vue remains the renderer.
  */
-export function createGuestFlowRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>): Router {
+export function createGuestFlowRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>,
+    readDocumentEntry?: GuestFlowDocumentEntryReader): Router {
     const {config} = flow;
     const router = Router();
 
@@ -202,8 +245,9 @@ export function createGuestFlowRouter<Type extends EntityType, Root extends Enti
     router.get('/create', asyncHandler(async function renderCreation(request, response) {
 
         // Bootstrap owns locale/feedback; the flow owns login/context composition.
+        const admission = captureApiSessionAdmission(request);
         const state = await bootstrap(request);
-        const form = await flow.readCreateEntry(await captureApiActor(request), request.originalUrl, request.query.eventId);
+        const form = await flow.readCreateEntry(await captureApiActor(request), request.originalUrl, request.query.eventId, admission);
         if (await applyPageEntry(request, response, state, form.entry)) return;
         config.document.seedCreate(state, form);
         await renderFrontend(response, request.originalUrl, state);
@@ -214,12 +258,13 @@ export function createGuestFlowRouter<Type extends EntityType, Root extends Enti
      * from the feature's duplication grant and error adapter, without applying
      * account-only creation admission to this read. */
         async function renderDuplicate(request, response) {
+            const admission = captureApiSessionAdmission(request);
             const state = await bootstrap(request);
             try {
 
                 // Duplication has its own controller grant; it never inherits detail
                 // admission or the account-only creation POST requirement.
-                const result = await config.duplicate(documentResourceId(request), await captureApiActor(request), request.query.eventId);
+                const result = await config.duplicate(documentResourceId(request), await captureApiActor(request), request.query.eventId, admission);
                 config.document.seedDuplicate(state, result);
             } catch (error) {
                 throw config.document.duplicateError ? config.document.duplicateError(error) : error;
@@ -234,18 +279,37 @@ export function createGuestFlowRouter<Type extends EntityType, Root extends Enti
 
         /** Registered intent survives Express's equivalent case/slash spellings. */
         router.get(`/:${config.parameter}${suffix}`, asyncHandler(async function renderResource(request, response) {
+            const admission = captureApiSessionAdmission(request);
             const state = await bootstrap(request);
             const token = typeof request.query.regToken === 'string' ? request.query.regToken : undefined;
-            const result = await flow.readResourceEntry(documentResourceId(request), view, await captureApiActor(request), token);
+            const actor = await captureApiActor(request);
+            const id = documentResourceId(request);
+            const result = readDocumentEntry ? await readDocumentEntry(id, view, actor, admission, token)
+                : await flow.readResourceEntry(id, view, actor, token);
 
             // Event seeds its entry envelope; other entities seed only guest data.
             if (config.document.seedResource) config.document.seedResource(state, result);
+
+            // An identity offer depends on the original actor, and may carry opaque Event return context.
+            if (readDocumentEntry && view !== 'guest' && result.entry.kind === 'redirect') {
+                response.set('Cache-Control', 'private, no-store');
+                if (config.entityType === 'event' && token) response.set('Referrer-Policy', 'no-referrer');
+            }
             if (await applyPageEntry(request, response, state, result.entry)) return;
             if (!config.document.seedResource) state.guestEntry = result.guest ?? undefined;
             await renderFrontend(response, request.originalUrl, state);
         }));
     }
 
+    return router;
+}
+
+/** Bind final normalized ordinary and organizer documents to the existing route and guest-entry owner. */
+export function createPermissionResourceDocumentRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>,
+    organizerEntry?: GuestFlowOrganizerEntryReader): Router {
+    const router = createGuestFlowRouter(flow, createPermissionResourceEntryReader(flow, organizerEntry));
+    paramHandler('headerId', router, undefined, flow.config.entityType);
+    router.get('/:headerId/header', createPermissionHeaderHandler(flow.config.entityType));
     return router;
 }
 
@@ -261,11 +325,10 @@ export function createGuestFlowHeaderRouter<Type extends EntityType, Root extend
 }
 
 /**
- * Create the common versioned surface from the same flow as ordinary documents.
- * Generated operation names remain feature-specific; shared handlers own request
- * stages while controller hooks retain authority and their original commit order.
+ * Bind version-one creation and Duplicate to the same flow as the corresponding documents.
+ * Shared transport retains input validation, upload ownership and prepared reply delivery.
  */
-export function createGuestFlowApiRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>): Router {
+export function createPermissionCreationApiRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>): Router {
     const {config} = flow;
     const router = Router();
     const operations = config.operations;
@@ -276,20 +339,10 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
     router.get('/create-entry', asyncHandler(async function getCreateEntry(request, response) {
 
         // Context protection precedes generated query validation and public projection.
+        const admission = captureApiSessionAdmission(request);
         const actor = await requireApiContext(request, response);
         validateOperationRequest(request, operations.createEntry.operation);
-        operations.createEntry.send(request, response, await flow.readCreateEntry(actor, request.query.returnTo, request.query.eventId));
-    }));
-
-    /** Return only page admission and the intentionally public guest envelope. */
-    router.get(`${resourcePath}/entry`, asyncHandler(async function getResourceEntry(request, response) {
-
-        // Generated validation fixes intent and address before the shared snapshot read.
-        const actor = await requireApiContext(request, response);
-        validateOperationRequest(request, operations.resourceEntry.operation);
-        const view = request.query.view as EntityRouteView;
-        operations.resourceEntry.send(request, response, await flow.readResourceEntry(String(request.params[config.parameter]), view, actor,
-            typeof request.query.regToken === 'string' ? request.query.regToken : undefined));
+        operations.createEntry.send(request, response, await flow.readCreateEntry(actor, request.query.returnTo, request.query.eventId, admission));
     }));
 
     if (operations.createContext && config.readCreateContext) {
@@ -314,9 +367,10 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
         router.get('/events', asyncHandler(async function searchEvents(request, response) {
 
             // The existing operation validates scope/labels; the factory only delivers it.
+            const admission = captureApiSessionAdmission(request);
             const actor = await requireApiContext(request, response, true);
             validateOperationRequest(request, events.operation);
-            events.send(request, response, await search(request.query, actor));
+            events.send(request, response, await search(request.query, actor, admission));
         }));
     }
 
@@ -327,6 +381,7 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
         async function createResource(request, response) {
 
             // Reject nonaccounts before multipart processing allocates a temporary file.
+            const admission = captureApiSessionAdmission(request);
             const actor = await requireApiContext(request, response, true);
             config.requireCreation(actor);
             let imageOwned = false;
@@ -339,26 +394,53 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
                 if (config.creation.imageOwnership === 'controller-entry') imageOwned = true;
                 const input = (request.body as GuestFlowParsedInput<Type>).data;
 
-                /** Transfer this request upload's cleanup responsibility at the feature's actual ownership boundary, independently of HTTP delivery. */
-                function retainImage(): void { imageOwned = true; }
                 const {operationResult: result, prepared} = await executePreparedJson(
                     (data: GuestFlowSchemas[Type]['created']) => operations.create.prepare(request, data),
-                    prepare => config.create(input, request.file, actor, {prepare, retainImage}));
+                    prepare => config.create(input, request.file, actor, {prepare}, admission));
                 imageOwned = true;
                 if (config.creation.location) response.location(`${config.apiPath}/${encodeURIComponent(result.id)}`);
 
-                // Drivers/Activity prepare under their existing controller boundary.
-                // Other features retain their established after-success serialization.
+                // Normalized creation prepares its reply before committing. Survey keeps its own delivery boundary.
                 if (config.creation.receipt === 'controller') sendPreparedJson(request, response, prepared!);
                 else operations.create.send(request, response, result);
             } finally {
 
-                // Retain bytes after the configured controller-entry/handoff or
+                // Retain bytes after the configured controller entry or
                 // successful return. Otherwise cleanup removes this request path;
                 // the local flag does not establish rollback after uncertain persistence.
                 if (!imageOwned && request.file) removeImage(request.file.path);
             }
         }));
+
+    /** Duplicate reads use separate authorization before delivering copied form data. */
+    router.get(`${resourcePath}/duplicate`, asyncHandler(async function getDuplicate(request, response) {
+        const admission = captureApiSessionAdmission(request);
+        const actor = await requireApiContext(request, response, config.profiles.duplicate);
+        validateOperationRequest(request, operations.duplicate.operation);
+        operations.duplicate.send(request, response, await config.duplicate(String(request.params[config.parameter]), actor,
+            request.query.eventId, admission));
+    }));
+    return router;
+}
+
+/** Bind the existing read and lifecycle owners for hosts that use them. */
+export function createGuestFlowApiRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>): Router {
+    const {config} = flow;
+    const operations = config.operations;
+    const resourcePath = `/:${config.parameter}`;
+    const router = Router();
+    router.use(createPermissionCreationApiRouter(flow));
+
+    /** Return only page admission and the intentionally public guest envelope. */
+    router.get(`${resourcePath}/entry`, asyncHandler(async function getResourceEntry(request, response) {
+
+        // Generated validation fixes intent and address before the shared snapshot read.
+        const actor = await requireApiContext(request, response);
+        validateOperationRequest(request, operations.resourceEntry.operation);
+        const view = request.query.view as EntityRouteView;
+        operations.resourceEntry.send(request, response, await flow.readResourceEntry(String(request.params[config.parameter]), view, actor,
+            typeof request.query.regToken === 'string' ? request.query.regToken : undefined));
+    }));
 
     /** Read protected detail through the feature controller before conditional delivery. */
     router.get(resourcePath, asyncHandler(async function getResource(request, response) {
@@ -370,15 +452,6 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
         const result = await config.detail(String(request.params[config.parameter]), actor,
             request.query.view as EntityDetailView | undefined, request.query);
         operations.detail.send(request, response, result.data, result.etag);
-    }));
-
-    /** Keep Survey profile admission and independently granted copies distinct. */
-    router.get(`${resourcePath}/duplicate`, asyncHandler(async function getDuplicate(request, response) {
-
-        // This transport prerequisite does not replace the controller's copy grant.
-        const actor = await requireApiContext(request, response, config.profiles.duplicate);
-        validateOperationRequest(request, operations.duplicate.operation);
-        operations.duplicate.send(request, response, await config.duplicate(String(request.params[config.parameter]), actor, request.query.eventId));
     }));
 
     /** Serve only a controller-admitted stored image through the confined binary adapter. */

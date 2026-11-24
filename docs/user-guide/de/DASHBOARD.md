@@ -4,9 +4,9 @@ documentation-metadata
 audience: neue Nutzer; Organisatoren; Teilnehmer
 owner: dashboard feature maintainers
 status: current
-last-verified: 2026-10-20
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Migrated controls and exact localized labels source-reconciled with current component/catalog owners; settings save/discard, refresh and notice wording corrected where applicable. Declared anchors and image bytes retained; no new browser execution claimed.
+verification-scope: current managed collections, separate Access entry, and delegated duplication; other overview guidance retained
 source-anchors: src/common/locales/de.json; src/frontend/features/identity/IdentityPage.vue; src/frontend/features/overview/OverviewPage.vue; src/frontend/features/overview/; src/common/locales/; src/frontend/; src/backend/controller/helpController.ts
 heading-anchors: 1:your-overview; 2:open-your-overview; 2:check-the-active-profile; 2:understand-the-two-collections; 2:find-an-item; 3:search; 3:filter-by-type; 2:read-and-open-a-card; 2:open-an-event-s-linked-entities; 2:find-archived-and-hidden-items; 2:hide-or-show-an-item-only-for-yourself; 2:archive-or-restore-for-everyone; 2:use-owner-actions; 2:create-a-new-item; 2:navigation-at-a-glance; 2:troubleshooting; 3:an-expected-item-is-missing; 3:an-overview-page-could-not-load; 3:duplicate-or-delete-is-missing; 3:both-collections-are-empty; 2:related-guides
 next-review: overview-or-navigation-visible-UI-change
@@ -41,9 +41,11 @@ Deine Übersicht enthält zwei getrennte Sammlungen. Beide können Umfragen, Akt
 | Sammlung | Inhalt |
 |---|---|
 | **Deine Teilnahmen** | Einträge, an denen das aktive Profil teilnimmt. Wie eine Teilnahme entsteht, hängt von der Funktion ab, etwa durch Abstimmen, Anmeldung oder Übernahme einer Zuweisung. |
-| **Verwaltbare Einträge** | Einträge, die dem aktiven Profil gehören oder denen es als Administrator hinzugefügt wurde. Aktionen richten sich nach seinen Berechtigungen; ein Administrator wird dadurch nicht zum Eigentümer. |
+| **Verwaltbare Einträge** | Einträge, die dem aktiven Profil gehören oder die es verwalten darf. Jede Karte zeigt die Aktionen, die diesem Profil zur Verfügung stehen. |
 
 Ein Eintrag kann in beiden Sammlungen erscheinen, wenn das aktive Profil sowohl teilnimmt als auch verwaltet.
+
+Wenn du Berechtigungen eines Eintrags verwalten darfst, seine Seite aber nicht öffnen kannst, kann er unter **Verwaltbare Einträge** mit **Zugriffseinstellungen öffnen** erscheinen. Damit prüfst du seine Berechtigungen direkt in der Übersicht.
 
 Veranstaltungen stehen zusammen mit unabhängigen Umfragen, Plänen und Listen in einem Kartenraster. Gehört ein verknüpfter Plan oder eine Liste zur selben Sammlung und zum selben Haupt- oder ausgeblendeten Bereich wie seine Veranstaltung, findest du ihn über **Verknüpfte Einträge anzeigen** dieser Veranstaltung. Jede Sammlung enthält nur deine relevanten verknüpften Einträge: Eine Veranstaltungsanmeldung fügt nicht automatisch alle zugehörigen Pläne und Listen zu **Deine Teilnahmen** hinzu.
 
@@ -139,16 +141,16 @@ Veranstaltungen und eigenständige Aktivitätenpläne können nach ihrem Enddatu
 
 Archivierung erhält Anmeldungen, Antworten, Zuweisungen, Rechnungsdaten, Bilder, Belege und bestehende Berechtigungen. Sie löscht keine Dateien und verhindert keine gewöhnliche berechtigte Nutzung. Für Belegaufbewahrung und bewusstes Löschen gelten weiterhin die jeweiligen Regeln. Persönliche Sichtbarkeitseinstellungen überstehen gemeinsame Archivierung und Wiederherstellung.
 
-## Eigentümeraktionen verwenden
+## Einträge duplizieren oder löschen
 
 In **Verwaltbare Einträge** können Karten diese Schaltflächen zeigen:
 
 - **Duplizieren** öffnet ein Erstellungsformular auf Grundlage des Eintrags. Prüfe die kopierten Werte vor dem Anlegen; das Original bleibt unverändert.
 - **Löschen** fragt **Diesen Gegenstand löschen?** und entfernt den Eintrag nach Bestätigung endgültig.
 
-Diese Kartenschaltflächen erscheinen nur, wenn das aktive Profil Eigentümer ist. Ein Administrator ohne Eigentümerschaft kann die Karte öffnen, erhält dort aber kein **Duplizieren** oder **Löschen**. Weitere Verwaltungsaktionen hängen von der Funktion und ihren Zugriffsregeln ab.
+Auf Karten für Veranstaltungen, Aktivitätenpläne, Packlisten und Fahrtenlisten öffnet **Duplizieren** das Formular, wenn dein aktives Profil die entsprechende Berechtigung hat und zu einem vollständigen Konto gehört. Bei Aktivitätenplänen, Packlisten und Fahrtenlisten sehen berechtigte Gäste eine deaktivierte Schaltfläche mit einem Hinweis auf das erforderliche vollständige Konto. Der Eigentümer einer Umfrage kann das Formular öffnen und braucht zum Speichern der Kopie ein vollständiges Konto. Nur der Eigentümer kann einen Eintrag löschen.
 
-Auf der Funktionsseite bietet **Entitätseinstellungen** → **Aktionen** zusätzlich **Duplizieren**, wenn das aktive Profil eines vollständigen Kontos **Daten duplizieren** besitzt, und **Endgültig löschen** für den Eigentümer. Dadurch kann ein delegiertes Profil duplizieren, ohne die Eigentümer-Schaltfläche auf der Karte zu sehen. Derselbe Dialog enthält erlaubte Exporte, soweit die Funktion sie unterstützt.
+Auf der Funktionsseite zeigt **Entitätseinstellungen** → **Aktionen** die Aktionen, die du dort verwenden kannst. Dazu gehören Duplizieren, endgültiges Löschen und die unterstützten Exporte.
 
 Ein Duplikat startet ohne eigenständige Archivierung, Automatikpause oder persönliche Sichtbarkeit des Originals. Unter einer archivierten Veranstaltung erbt es deren Archivierung. Alte Datumsangaben in einem neuen eigenständigen Plan oder einer Veranstaltung können die automatische Archivierung auslösen.
 
@@ -198,7 +200,7 @@ Wähle **Erneut versuchen** neben dem Fehler. Bist du nicht mehr angemeldet, mel
 
 ### Duplizieren oder Löschen fehlt
 
-Diese Schaltflächen stehen auf **Verwaltbare Einträge**-Karten nur dem aktiven Eigentümerprofil zur Verfügung. Administratorrechte ohne Eigentümerschaft fügen sie nicht hinzu. Prüfe das Profil und öffne dann den Eintrag für seine funktionsspezifischen Verwaltungsaktionen.
+Prüfe, welches Profil aktiv ist. Wenn **Duplizieren** bei einem Aktivitätenplan, einer Packliste oder einer Fahrtenliste deaktiviert ist, hat dein aktuelles Profil die Berechtigung. Du brauchst noch ein vollständiges Konto. Nur der Eigentümer kann einen Eintrag löschen oder eine Umfrage duplizieren. Öffne den Eintrag oder wähle **Zugriffseinstellungen öffnen**, falls die Schaltfläche angeboten wird.
 
 ### Beide Sammlungen sind leer
 

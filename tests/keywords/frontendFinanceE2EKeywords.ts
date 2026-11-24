@@ -16,7 +16,7 @@ import type {
     FinanceViewContract,
     GuestRegistrationInputContract,
 } from '../../src/types/shared/ApiSchemas';
-import {frontendEventHeaders} from './frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, frontendEventHeaders} from './frontendEventE2EKeywords';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
 import type {Page, Locator, CDPSession} from '@playwright/test';
 import type {TestPausedNetworkRequest, TestWorkflowHttpMethod} from '../../src/types/tests/TestFrontendTypes';
@@ -94,8 +94,8 @@ export async function registerFinanceParticipantFixture(request: APIRequestConte
         data: {username: name, email: email ?? null} satisfies GuestRegistrationInputContract,
     });
     expect(guest.status()).toBe(200);
-    const registration = await financeFixtureRequest(request, 'PUT', `/api/v1/events/${eventId}/registration`, {
-        data: {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['MEAT']},
+    const registration = await confirmFrontendEventAttendance(request, eventId, {kind: 'save',
+        input: {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['MEAT']},
     });
     expect(registration.status()).toBe(200);
 }

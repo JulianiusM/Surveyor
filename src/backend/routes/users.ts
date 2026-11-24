@@ -8,8 +8,9 @@
 import {Router, type Request, type Response} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {addNextQuery} from '../middleware/referrerUpdater';
-import {captureApiActor} from '../modules/api/session';
-import {classifyApiError, validatedProblemBody} from '../modules/api/problem';
+import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
+import {classifyApiError, handleApiProblem, validatedProblemBody} from '../modules/api/problem';
+import {readPreparedPermissionOwnInvoiceProof} from '../controller/eventPoolController';
 import {requestLocale} from '../modules/lib/transport/http';
 import {renderFrontend} from '../modules/frontendRenderer';
 import type {FrontendBootstrap, FrontendIdentityRedirect} from '../../types/shared/FrontendTypes';
@@ -46,6 +47,15 @@ router.get('/dashboard', asyncHandler(async function renderOverviewFrontend(req,
     // retains its complete server projection and disabled-JavaScript contract.
     await renderFrontend(res, req.originalUrl, state);
 }));
+
+/** Deliver an owned invoice proof without requiring ordinary admission to its Event. */
+router.get('/dashboard/contributions/pools/:poolId/invoices/:invoiceId/proof',
+    asyncHandler(async function downloadOwnContributionProof(req, res) {
+        const {poolId, invoiceId} = req.params;
+        const proof = await readPreparedPermissionOwnInvoiceProof({poolId: String(poolId), invoiceId: String(invoiceId)},
+            captureApiSessionAdmission(req));
+        res.set('Cache-Control', 'private, no-store').sendFile(proof);
+    }), handleApiProblem);
 
 /** Preserve existing account/guest admission before sending administration's progressive shell. */
 for (const [path, view] of [['/profile', 'edit'], ['/profile/manage', 'manage'], ['/profile/create', 'create']] as const) {

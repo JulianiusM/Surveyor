@@ -23,7 +23,7 @@
 
 import rateLimit from 'express-rate-limit';
 import type {Request, RequestHandler, Response, Router} from 'express';
-import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityAdminApiConfiguration, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration, UserSearchApiConfiguration} from '../../types/server/ApiServerTypes';
+import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration} from '../../types/server/ApiServerTypes';
 import type {SessionLike} from '../../types/server/PermissionTypes';
 import type {EntityType} from '../../types/shared/UtilityTypes';
 import {captureApiSessionAdmission, requireApiContext} from '../modules/api/session';
@@ -114,18 +114,6 @@ function commandHandler<Operation extends AdminApiOperation>(parameter: string,
     return asyncHandler(executeCommand);
 }
 
-/** Restore common administrator route creation without merging controller business operations. */
-export function createEntityAdminApiRouter<Type extends Exclude<EntityType, 'survey'>>(router: Router,
-    configuration: EntityAdminApiConfiguration<Type>): void {
-    const root = `/:${configuration.parameter}/admins`;
-
-    // Baselines are the current transport companion to the historical three commands.
-    router.get(`${root}/:profileId/edit-baseline`, readHandler(configuration.parameter, configuration.baseline));
-    router.post(root, commandHandler(configuration.parameter, configuration.add));
-    router.patch(`${root}/:profileId`, commandHandler(configuration.parameter, configuration.update));
-    router.delete(`${root}/:profileId`, commandHandler(configuration.parameter, configuration.remove));
-}
-
 /** Restore finite lifecycle command registration while preserving per-feature scheduling support. */
 export function createEntityArchiveApiRouter<Type extends EntityType>(router: Router,
     configuration: EntityArchiveApiConfiguration<Type>): void {
@@ -146,28 +134,4 @@ export function createEntityPropertyApiRouter<Type extends Exclude<EntityType, '
     router.get(`${root}/metadata`, readHandler(configuration.parameter, configuration.read));
     router.patch(`${root}/metadata`, commandHandler(configuration.parameter, configuration.update));
     if (configuration.event) router.put(`${root}/event`, commandHandler(configuration.parameter, configuration.event));
-}
-
-/** Restore scoped profile-search composition using the original shared limiter instance. */
-export function createUserSearchApiRouter<Type extends Exclude<EntityType, 'survey'>>(router: Router,
-    configuration: UserSearchApiConfiguration<Type>): void {
-    const search = configuration.search;
-
-    /** Context and generated query validation must precede any limiter response. */
-    const admitSearch = asyncHandler(async function admitSearch(request, response, next) {
-
-        // Capture once; the search below uses this same admitted actor after rate limiting.
-        await requireApiContext(request, response, search.requireProfile);
-        validateOperationRequest(request, search.operation);
-        next();
-    });
-
-    /** Let the existing controller enforce resource scope before returning only its profile options. */
-    const searchProfiles = asyncHandler(async function searchProfiles(request, response) {
-
-        // No second identity capture or unscoped user enumeration is introduced.
-        const result = await search.read(operationInput(request, configuration.parameter, request.apiActor!));
-        sendValidatedJson<AdminApiOperation, 200>(request, response, search.operation, 200, result.data, result.etag);
-    });
-    router.get(`/:${configuration.parameter}/profiles`, admitSearch, searchLimiter, searchProfiles);
 }

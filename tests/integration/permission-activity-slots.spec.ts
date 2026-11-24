@@ -108,7 +108,7 @@ describe('prepared normalized Activity slot commands', () => {
 
         // Leave requires the exact same current normalized authority, even for an existing signup.
         await grant(resource, editor, [{...anyOwn, value: 'deny'}]);
-        expect(await readPermissionActivitySlotActionView(resource.resourceId, actor)).not.toHaveProperty('canSelfAssign');
+        expect((await readPermissionActivitySlotActionView(resource.resourceId, actor)).canSelfAssign).toBe(false);
         await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
             .rejects.toMatchObject({status: 403});
 
@@ -341,7 +341,7 @@ describe('prepared normalized Activity slot commands', () => {
     }));
 
     it('assembles only implemented slot controls on the actual ordinary snapshot and refuses incomplete normalized role sources', withIntegrationDatabaseFixture(async () => {
-        const {resource, editor, slot, roles, foreignRole, request} = await slotFixture();
+        const {resource, editor, hidden, slot, roles, foreignRole, assignment, request} = await slotFixture();
         await grant(resource, editor, [read,
             {capability: 'items.title.edit', responsibility: 'use', value: 'allow'},
             {capability: 'activity.slots.order', responsibility: 'use', value: 'allow'},
@@ -349,6 +349,12 @@ describe('prepared normalized Activity slot commands', () => {
             {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
             {capability: 'activity.sharedText.read', responsibility: 'use', value: 'allow'}]);
         await AppDataSource.getRepository(ActivityPlanTextField).save({id: randomUUID(), entity: {id: resource.resourceId}, title: 'Visible text', text: 'Ordinary contents'});
+        await AppDataSource.getRepository(ActivityAssignmentRole).save({assignment: {id: assignment.id}, role: {id: roles[0].id}});
+        const peer = await AppDataSource.getRepository(ActivitySlot).save({id: randomUUID(), entity: {id: resource.resourceId},
+            profile: {id: hidden.id}, title: 'Peer slot', day: '2027-06-02', pos: 2});
+        const peerAssignments = await AppDataSource.getRepository(ActivityAssignment).save([editor, hidden].map(profile => ({
+            entity: {id: resource.resourceId}, item: {id: peer.id}, profile: {id: profile.id},
+        })));
         const outside = await AppDataSource.getRepository(ActivitySlot).save({id: randomUUID(), entity: {id: resource.resourceId},
             profile: {id: editor.id}, title: 'Historical outside date', day: '2027-06-04', pos: 8});
         const evidence = captureApiSessionAdmission(request);
@@ -361,9 +367,13 @@ describe('prepared normalized Activity slot commands', () => {
         expect(view.slots.some(row => row.id === outside.id)).toBe(false);
         expect(view.slots[0].editToken).toBe(baseline.editToken);
         expect(view.slots[0].capabilities).toEqual({editTitle: true, editCapacity: false, editDescription: false,
-            editMeta: false, inlineMetadataAdmission: true, editRoles: false, remove: false});
-        expect(view.slots[0].capabilities).not.toHaveProperty('manageAssignments');
-        expect(view).not.toHaveProperty('capabilities');
+            editMeta: false, inlineMetadataAdmission: true, editRoles: false, remove: false, manageAssignments: true});
+        expect(view.slots[0].assignees).toEqual([{assignmentId: String(assignment.id), name: hidden.name, roles: ['Kept']}]);
+        expect(view.slots[0].roles.find(role => role.id === String(roles[0].id))).toMatchObject({assignmentId: String(assignment.id)});
+        const peerView = view.slots.find(row => row.id === peer.id)!;
+        expect(peerView.hiddenParticipantCount).toBe(1);
+        expect(peerView.assignees).toEqual([{assignmentId: String(peerAssignments[0].id), name: editor.name, roles: []}]);
+        expect(peerView.capabilities).not.toHaveProperty('manageAssignments');
         expect(view.canSelfAssign).toBe(true);
         expect(view.textFields?.[0]).toMatchObject({title: 'Visible text', text: 'Ordinary contents'});
         expect(view.textFields?.[0]).not.toHaveProperty('capabilities');
@@ -378,7 +388,7 @@ describe('prepared normalized Activity slot commands', () => {
         expect(Object.values(anonymous.slots[0].capabilities!).every(value => value === false)).toBe(true);
         expect(anonymous.slots[0].capabilities).not.toHaveProperty('manageAssignments');
         expect(anonymous).not.toHaveProperty('orderToken');
-        expect(anonymous).not.toHaveProperty('canSelfAssign');
+        expect(anonymous.canSelfAssign).toBe(false);
 
         // Offered roles have set semantics even when created in the opposite order from their numeric identities.
         await grant(resource, editor, [own]);

@@ -59,8 +59,8 @@ const command = useCommand(section.refresh, false, {dirty: () => dirty.value, un
 const review = useEventRegistrationReview(() => props.eventId, command);
 const clipboard = useEventClipboard();
 const available = useActionState({eligible: mayUseSection, blocked: () => command.action.disabled.value});
-const mayEditDates = computed(() => props.registrationManagement?.editAcceptedDates ?? !!props.manageRegistrations);
-const mayRemove = computed(() => props.registrationManagement?.removeRegistration ?? !!props.manageRegistrations);
+const mayEditDates = computed(() => props.registrationManagement?.editAcceptedDates === true);
+const mayRemove = computed(() => props.registrationManagement?.removeRegistration === true);
 
 // Prepared actions open their own current baseline or review, independent of the legacy controls.
 const prepared = computed(() => !!props.registrationManagement);
@@ -283,29 +283,22 @@ function hasDetails(row: Participant): boolean {
 async function editDates(row: Participant): Promise<void> {
     if (!dateManagement.isAvailable() || row.arrivalDate === undefined || row.departureDate === undefined) return;
 
-    if (prepared.value) {
-        const eventId = props.eventId;
+    const eventId = props.eventId;
 
-        /** Publish the selected baseline only while the same organized Event and roster row remain available. */
-        await command.recover(async function readDates(scope, isCurrentRead) {
-            const baseline = await api.preparedRegistrationDates(eventId, row.id, scope);
+    /** Publish the selected baseline only while the same organized Event and roster row remain available. */
+    await command.recover(async function readDates(scope, isCurrentRead) {
+        const baseline = await api.preparedRegistrationDates(eventId, row.id, scope);
 
-            // The fresh row and unchanged organizer scope must still authorize opening these exact dates.
-            const current = section.data.value?.participants.find(participant => participant.id === row.id);
-            if (!prepared.value || !mayEditDates.value || !mayUseSection() || !current
-                || current.arrivalDate === undefined || current.departureDate === undefined
-                || !isCurrentRead() || props.eventId !== eventId) return;
-            dateToken.value = baseline.editToken;
-            const {arrivalDate, departureDate} = baseline.values;
-            Object.assign(edit, {id: row.id, arrivalDate, departureDate,
-                originalArrival: arrivalDate, originalDeparture: departureDate});
-        });
-        return;
-    }
-
-    // The registration ID scopes the subsequent operation to this Event server-side.
-    Object.assign(edit, {id: row.id, arrivalDate: row.arrivalDate ?? '', departureDate: row.departureDate ?? '',
-        originalArrival: row.arrivalDate ?? '', originalDeparture: row.departureDate ?? ''});
+        // The fresh row and unchanged organizer scope must still authorize opening these exact dates.
+        const current = section.data.value?.participants.find(participant => participant.id === row.id);
+        if (!mayEditDates.value || !mayUseSection() || !current
+            || current.arrivalDate === undefined || current.departureDate === undefined
+            || !isCurrentRead() || props.eventId !== eventId) return;
+        dateToken.value = baseline.editToken;
+        const {arrivalDate, departureDate} = baseline.values;
+        Object.assign(edit, {id: row.id, arrivalDate, departureDate,
+            originalArrival: arrivalDate, originalDeparture: departureDate});
+    });
 }
 
 /**
@@ -324,18 +317,17 @@ function closeDates(): void { if (!command.pending.value && !command.recovering.
  */
 async function saveDates(event: Event): Promise<void> {
     if (!dateManagement.isAvailable() || !currentDatesAvailable()) return;
-    if (prepared.value && !dateToken.value) return;
+    const editToken = dateToken.value;
+    if (!editToken) return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
 
     // Date controls constrain each bound; the shared server checks their order.
     const registrationId = edit.id;
     const eventId = props.eventId;
-    const editToken = dateToken.value;
     const dates = {arrivalDate: edit.arrivalDate, departureDate: edit.departureDate};
     const result = await command.run(async function writeDates(scope) {
-        if (editToken) await api.savePreparedRegistrationDates(eventId, registrationId, dates, editToken, scope);
-        else await api.updateRegistrationDates(eventId, registrationId, dates, scope);
+        await api.savePreparedRegistrationDates(eventId, registrationId, dates, editToken, scope);
         return true;
     }, true, false, {success: 'event.organizer.attendanceUpdated'});
     if (result) resetDates();
@@ -349,18 +341,7 @@ async function saveDates(event: Event): Promise<void> {
  */
 async function removeRegistration(row: Participant): Promise<void> {
     if (!removalManagement.isAvailable()) return;
-    if (prepared.value) {
-        await review.open({kind: 'remove', registrationId: row.id}, () => removable(row.id));
-        return;
-    }
-    if (!window.confirm(messages.value.t('event.organizer.deleteRegistrationConfirm'))) return;
-
-    // Freeze this row's identity before I/O, independently of later query updates.
-    removingId.value = row.id;
-    try {
-        await command.run(scope => api.removeRegistration(props.eventId, row.id, scope), true, false,
-            {success: 'event.organizer.registrationDeleted'});
-    } finally { removingId.value = null; }
+    await review.open({kind: 'remove', registrationId: row.id}, () => removable(row.id));
 }
 
 /** Check the selected prepared row against the current organizer view throughout its review. */

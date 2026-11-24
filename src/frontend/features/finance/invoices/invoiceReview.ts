@@ -248,6 +248,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
         // fields remain visible and locked; closing cannot offer the saved write again.
         baseline.value = JSON.stringify(draft);
         completed.value = true;
+        callbacks.confirmed?.();
         if (command.outcome.value?.refresh !== 'failed') {
 
             // The dialog retires on normal confirmation. Its parent receives the

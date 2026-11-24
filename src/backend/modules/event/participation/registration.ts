@@ -41,19 +41,15 @@ import {requireEventCancellationWindow} from './registrationDeadline';
  * Validation uses the existing latest attendance and capacity rules, then locks any needed deadline
  * link. The resulting plan carries only the normalized write values and locked facts for review. */
 export async function prepareEventAttendanceSave(manager: EntityManager, current: Event,
-    profileId: string, body: any, regToken?: string | null, canReviewOverbooking?: boolean): Promise<EventAttendanceSavePlan> {
+    profileId: string, body: any, regToken?: string | null): Promise<EventAttendanceSavePlan> {
 
     // An existing attendee may update at capacity. Only new admission compares the actual count.
     const registration = await eventService.getRegistrationFor(profileId, current.id, manager);
     const limit = current.maxParticipants;
-    let overbooking: EventAttendanceSavePlan['overbooking'];
     if (!registration && limit != null) {
-        const count = canReviewOverbooking === undefined
-            ? await eventService.getEventRegistrationCount(current.id, manager)
-            : await eventService.countAcceptedEventProfiles(current.id, manager);
+        const count = await eventService.getEventRegistrationCount(current.id, manager);
         if (eventCapacityReached(limit, count)) {
-            if (!canReviewOverbooking) throw new APIError('Event is full', body, 403, {cause: 'EVENT_FULL'});
-            overbooking = Object.freeze({limit, currentDemand: count, proposedDemand: count + 1});
+            throw new APIError('Event is full', body, 403, {cause: 'EVENT_FULL'});
         }
     }
 
@@ -114,7 +110,7 @@ export async function prepareEventAttendanceSave(manager: EntityManager, current
     return Object.freeze({eventId: current.id, profileId, priorRegistrationId: registration?.id ?? null,
         arrivalDate: value.arrivalDate, departureDate: value.departureDate, dietary: Object.freeze([...dietary]),
         allergyNotes: normalizeDietaryNote(allergyNotes), dietComment: normalizeDietaryNote(dietComment),
-        bindingDeadline, deadlinePassed, ...(overbooking ? {overbooking} : {}), deadlineLink});
+        bindingDeadline, deadlinePassed, deadlineLink});
 }
 
 /** Apply the attendance plan on the same transaction that admitted it and locked any deadline link.
@@ -132,10 +128,7 @@ export async function applyEventAttendanceSave(manager: EntityManager, plan: Eve
         }
     }
     if (plan.deadlineLink) {
-
-        // The live path retains its existing last-use fields. A prepared action records only aggregate use.
-        const recipientId = reviewedRegistrationId === undefined ? plan.profileId : null;
-        await eventService.consumeDeadlineBypassToken(plan.deadlineLink.id, recipientId, manager);
+        await eventService.consumeDeadlineBypassToken(plan.deadlineLink.id, plan.profileId, manager);
     }
 
     // Legacy updates retain the storage selection. Prepared commands can bind the exact row assessed on this manager.
@@ -284,8 +277,7 @@ function withReviewedAttendance<Result>(eventId: string, input: ApiSessionAdmiss
         const {profileId} = context.recipient;
         if (captured.kind !== 'remove' && profileId === null) throw new ApiProblem('AUTH_REQUIRED');
         if (captured.kind === 'save') {
-            const overbooking = permissionOperationAllowed(read, 'event.overbooking.allow');
-            const plan = await prepareEventAttendanceSave(manager, event, profileId!, captured.input, captured.input.regToken, overbooking);
+            const plan = await prepareEventAttendanceSave(manager, event, profileId!, captured.input, captured.input.regToken);
             const target = await eventService.getEventRegistrationForWrite(manager, event.id, profileId!);
             if ((plan.priorRegistrationId === null) !== (target === null)) throw new ApiProblem('PRECONDITION_FAILED');
             change = {kind: 'save', plan, registrationId: target?.id ?? null};
@@ -304,11 +296,6 @@ function withReviewedAttendance<Result>(eventId: string, input: ApiSessionAdmiss
         const {assessment, pools} = await assessPermissionEventRegistration(manager, context, event, scope, change, locale);
         const organizer = organizerTargetProfileId === undefined ? undefined : await projectPermissionOrganizerRemoval(manager, context, assessment);
         const report = organizer?.report ?? await projectPermissionControlChange(manager, context, assessment);
-        if (change.kind === 'save' && change.plan.overbooking) {
-            report.eventCapacity = change.plan.overbooking;
-            report.warnings.push('event-overbooking');
-            report.status = 'review';
-        }
         const limitedFinanceTargetProfileId = organizer?.financeVisible === false ? organizerTargetProfileId : undefined;
 
         // Other attendance flows keep their qualified plan and finance evidence, including a locked deadline
@@ -396,8 +383,8 @@ export async function listDeadlineBypassLinks(event: Event) {
 }
 
 /** Issue a bounded-use deadline link for an admitted full-account organizer. */
-export async function createDeadlineBypassLink(event: Event, body: any, session: SessionLike) {
-    if (!event) throw new APIError('Event not found', body, 404);
+export async function createDeadlineBypassLink(eventId: string, body: EventRegistrationLinkInputContract, session: SessionLike,
+    manager?: EntityManager): Promise<EventCreatedRegistrationLinkContract> {
     if (!session.auth?.user) throw new APIError('Must be logged in', body, 401, {cause: 'EVENT_LINK_ACCOUNT_REQUIRED'});
 
     // Account-only issuance is an action rejection for a valid guest, never session expiry.
@@ -408,9 +395,10 @@ export async function createDeadlineBypassLink(event: Event, body: any, session:
     }
     const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
     return await eventService.createDeadlineBypassLink(
-        event.id,
+        eventId,
         session.auth.user.id,
-        {expiresAt, maxUses}
+        {expiresAt, maxUses},
+        manager,
     );
 }
 
@@ -430,18 +418,16 @@ function withPermissionEventRegistrationManagement<Result>(eventId: string, inpu
     }, {requireFullAccount});
 }
 
-/** Read only current native deadline-override terms and copyable active credentials. */
+/** Read native deadline-override terms and the stored token for each link the organizer may manage. */
 export function readPermissionEventDeadlineLinks(eventId: string,
     admission: ApiSessionAdmissionEvidence): Promise<PermissionEventDeadlineLinkManagement> {
     return withPermissionEventRegistrationManagement(eventId, admission, false, async (manager, context) => {
         const links = await eventService.listDeadlineBypassLinks(context.resource.resourceId, manager);
-        return {items: links.map(link => {
 
-            // Revoked, expired and consumed links retain their status without returning an inactive bearer credential.
-            const status = bypassStatus(link);
-            return {id: link.id, token: status === 'active' ? link.token : null, expiresAt: link.expiresAt?.toISOString() ?? null,
-                remainingUses: Math.max(0, link.maxUses - link.usedCount), status};
-        })};
+        // The organizer retains each stored token and its unspent budget. Status still governs validity.
+        return {items: links.map(link => ({id: link.id, token: link.token, createdAt: link.track.createdAt.toISOString(),
+            expiresAt: link.expiresAt?.toISOString() ?? null,
+            remainingUses: Math.max(0, link.maxUses - link.usedCount), status: bypassStatus(link)}))};
     });
 }
 
@@ -450,16 +436,15 @@ export function createPermissionEventDeadlineLink(eventId: string, input: EventR
     admission: ApiSessionAdmissionEvidence,
     prepare?: ApiCommandPreparation<EventCreatedRegistrationLinkContract>): Promise<EventCreatedRegistrationLinkContract> {
     const draft = {...input};
+
+    // An attributed issuer still needs its held account check. Other actors reach the native account-required
+    // outcome only after current Session admission and the Event's ordinary Read and Coordination qualify.
+    const hasIssuer = Boolean(admission.identity.auth?.user);
     return withPermissionEventRegistrationManagement(eventId, admission, false, async (manager, context) => {
-        const userId = context.session.auth?.user?.id;
-        if (userId === undefined) throw new ApiProblem('FORBIDDEN');
-        const {error, value} = Joi.object({expiresAt: Joi.date().iso().allow(null),
-            maxUses: Joi.number().integer().min(1).max(32767).strict().default(1)}).validate(draft);
-        if (error) throw new ApiProblem('VALIDATION_FAILED');
-        const result = await eventService.createDeadlineBypassLink(context.resource.resourceId, userId, value, manager);
+        const result = await createDeadlineBypassLink(context.resource.resourceId, draft, context.session, manager);
         prepare?.(result);
         return result;
-    }, true);
+    }, hasIssuer);
 }
 
 /** Revoke this Event's selected native deadline link after current source and authority checks. */

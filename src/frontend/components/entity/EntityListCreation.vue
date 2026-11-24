@@ -4,23 +4,21 @@
  * Owns the shared creation/Duplicate form lifecycle for list-like roots while features retain collection-specific controls.
  * The injected source supplies real entry/copy reads, Event discovery, query keys, initial admitted data and
  * prepare/initialize/reset/draft hooks; slots render distinct Packing items, Drivers controls or Activity
- * root/slot inputs. One local root draft owns title, nullable description, selected Event, permission masks
+ * root/slot inputs. One local root draft owns title, nullable description, selected Event, initial policy settings
  * and File, with a combined root/collection dirty baseline. Read definitions can renew independently without
  * replacing entered values, and source denial after an admitted copy does not erase that independent draft.
  * The shared creation command rechecks account admission, captures one prepared operation and retains honest
  * uncertain/confirmed navigation outcomes instead of replaying a possibly completed resource creation.
  */
 
-
-
 import {uuidKey} from '../../../common/lib/uuid';
 import type {
-    EntityCreationContextContract,
-    EntityCreationEntryContract,
     EntityCreationResultContract,
     EventPickerOptionContract,
+    NormalizedPermissionCreationContextContract,
+    NormalizedPermissionCreationEntryContract,
+    NormalizedPermissionCreationSettingsContract,
     PageEntryOutcomeContract,
-    PermissionDefaultsContract,
 } from '../../../types/shared/ApiSchemas';
 import type {EntityListCreationProps} from '../../../types/browser/FrontendEntityTypes';
 
@@ -32,7 +30,7 @@ import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend} from '../../app/context';
 import {isReadDenial} from '../../app/transport/transport';
 import {isPlainMessageKey} from '../../../common/localization/translator';
-import {useCreationCommand} from '../../composables/entity/creation';
+import {usePermissionCreation} from '../../composables/entity/permissionCreation';
 import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
 import {usePageEntry} from '../../composables/navigation/pageEntry';
 import {useQueryAdmission} from '../../app/queries/queryCache';
@@ -42,7 +40,7 @@ import CommandFeedback from '../feedback/CommandFeedback.vue';
 import PageMessage from '../feedback/PageMessage.vue';
 import LoadingSkeleton from '../feedback/LoadingSkeleton.vue';
 import EventPicker from '../forms/EventPicker.vue';
-import CreationPermissions from '../permissions/CreationPermissions.vue';
+import PermissionCreationEditor from './PermissionCreationEditor.vue';
 import CreationAdmissionNotices from '../feedback/CreationAdmissionNotices.vue';
 import FormField from '../forms/FormField.vue';
 import FileField from '../forms/FileField.vue';
@@ -77,7 +75,7 @@ function isInitialForm(): boolean {
  * as null when absent. Missing/nonmatching context yields undefined so normal entry reads remain in
  * charge; copied values never become a substitute for this separate creation-page admission.
  */
-function initialCreationEntry(): EntityCreationEntryContract | undefined {
+function initialCreationEntry(): NormalizedPermissionCreationEntryContract | undefined {
     if (!isInitialForm() || !props.source.initialContext || sourceId.value) return;
     return {entry: context.bootstrap.pageEntry ?? {kind: 'render'}, context: props.source.initialContext,
         selectedEvent: props.source.initialSelectedEvent ?? null};
@@ -104,9 +102,8 @@ const selectedEvent = ref<EventPickerOptionContract | null>(null);
 // release old bytes when the committed route releases this feature-owned draft;
 // the shared FileField observes this value without keeping another File copy.
 const image = ref<File | null>(null);
-const defaults = ref<PermissionDefaultsContract | null>(null);
 const baseline = ref<string | null>(null);
-const retainedContext = ref<EntityCreationContextContract | null>(null);
+const retainedContext = ref<NormalizedPermissionCreationContextContract | null>(null);
 
 // Vue reuses this route component between creation/duplicate URLs. A confirmed navigation
 // starts a new draft instead of retaining a previous list's copied values or uploaded file.
@@ -116,7 +113,7 @@ watch([sourceId, initialEventId, context.epoch], resetCreationDraft);
 
 /**
  * Start a new root/feature draft after a committed source ID, contextual Event ID or actor epoch change.
- * Reset submission recovery, retained definitions/baseline, text/defaults/File/Event state and invoke the
+ * Reset submission recovery, retained definitions/baseline, text/policies/File/Event state and invoke the
  * feature's optional reset hook. Cancelled navigation does not commit those watched identities, and
  * fragment-only query-object replacement is not treated as another draft; no prior uncertain creation
  * may silently carry its values or become replayable in the next admitted form.
@@ -127,7 +124,6 @@ function resetCreationDraft(): void {
     retainedContext.value = null;
     title.value = '';
     description.value = '';
-    defaults.value = null;
     image.value = null;
     eventId.value = null;
     selectedEvent.value = null;
@@ -149,7 +145,7 @@ const creation = usePageEntry({
  * The enclosing shared page-entry owner validates and retains the outcome; this callback does not
  * create a resource, copy source fields or infer linkage permission from the URL context.
  */
-function readCreationEntry(scope: FrontendRequestScope, signal: AbortSignal): Promise<EntityCreationEntryContract> {
+function readCreationEntry(scope: FrontendRequestScope, signal: AbortSignal): Promise<NormalizedPermissionCreationEntryContract> {
     return props.source.createEntry(scope, signal, route.fullPath, initialEventId.value);
 }
 
@@ -268,7 +264,6 @@ function snapshot(): string {
         title: title.value,
         description: description.value,
         eventId: eventId.value,
-        defaults: defaults.value,
         featureDraft: props.source.draft?.(),
     });
 }
@@ -293,7 +288,6 @@ function initializeForm(): void {
     description.value = copy?.description ?? '';
     selectedEvent.value = (copy ? copy.selectedEvent : creation.data.value?.selectedEvent) ?? null;
     eventId.value = selectedEvent.value?.id ?? null;
-    defaults.value = {...(copy?.defaultPermissions ?? create.defaults)};
 
     // The feature initializes its independent collection before we capture one
     // root-plus-collection dirty baseline. Later reads never repeat this step.
@@ -301,16 +295,21 @@ function initializeForm(): void {
     baseline.value = snapshot();
 }
 const dirty = computed(() => image.value !== null || baseline.value !== null && snapshot() !== baseline.value);
-const submission = useCreationCommand<EntityCreationResultContract>({
+const submission = usePermissionCreation<EntityCreationResultContract>({
     dirty: () => dirty.value,
-    eligible: () => !!defaults.value && !!formContext.value,
+    eligible: () => !!formContext.value,
+    eventId: () => eventId.value,
+    collect: collectCreation,
     readEntry: readSubmissionEntry,
     navigateEntry: creation.navigate,
     destination: props.source.destination,
     success: props.created, unknownMessage: props.leaveUnknown,
 });
 const {command, blocked, createAction, submissionAdmissionError, submissionAdmittedAt,
-    submissionRetryAt, submissionRetryAction, retrySubmissionAdmission} = submission;
+    submissionRetryAt, submissionRetryAction, retrySubmissionAdmission, draft: permissionDraft, identity} = submission;
+watch([formContext, baseline], ([definitions]) => {
+    if (definitions && baseline.value !== null) submission.receive(definitions);
+}, {immediate: true});
 
 /**
  * Recheck the account creation journey for the supplied exact return destination under captured actor scope.
@@ -329,7 +328,7 @@ async function readSubmissionEntry(scope: FrontendRequestScope, returnTo: string
  * navigation owner, so cancelled/failed route loading cannot make the non-idempotent creation available again.
  */
 async function create(): Promise<void> {
-    await submission.submit(collectCreation);
+    await submission.submit();
 }
 
 /**
@@ -339,9 +338,9 @@ async function create(): Promise<void> {
  * error becomes local command feedback with no operation; otherwise return its captured operation
  * for one submission, preserving input through rejection or uncertain delivery rather than replaying it.
  */
-function collectCreation() {
+function collectCreation(permissions: NormalizedPermissionCreationSettingsContract) {
     const prepared = props.source.prepare({title: title.value, description: description.value || null,
-        eventId: eventId.value, defaultPermissions: defaults.value!}, image.value);
+        eventId: eventId.value, permissions}, image.value);
     if ('error' in prepared) {
         command.setError(prepared.error);
         return;
@@ -383,7 +382,7 @@ function collectCreation() {
             <!-- An initialized local draft keeps its controls/FileList on
                  confirmed denial. Retire server-owned definitions below and disable
                  submission until fresh admission; a cold denied visit has no form. -->
-            <form v-if="defaults && (formContext || baseline !== null)" :aria-busy="reading" @submit.prevent="create">
+            <form v-if="baseline !== null" :aria-busy="reading" @submit.prevent="create">
 
                 <!-- Additional draft controls opt in to the shared mount boundary.
                      Hydration restores their models without submitting or replaying actions. -->
@@ -417,15 +416,13 @@ function collectCreation() {
                     </div>
                     <div class="row mb-3">
                         <div class="col-md-12">
-                            <CreationPermissions
-                                v-if="formContext"
+                            <PermissionCreationEditor
+                                v-if="permissionDraft && formContext"
                                 :key="sourceId ?? 'create'"
-                                v-model="defaults"
-                                :permissions="formContext.permissions"
-                                :presets="formContext.presets"
-                                prefix="create-defaults"
-                                :disabled="blocked"
-                                hydration-draft
+                                :state="permissionDraft"
+                                :identity="identity"
+                                :connected="eventId !== null"
+                                :blocked="blocked"
                             />
                         </div>
                     </div>

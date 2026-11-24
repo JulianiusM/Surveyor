@@ -9,25 +9,18 @@ import type {EntityManager} from 'typeorm';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionGroupEditorContract} from '../../../../types/shared/ApiSchemas';
 import type {PermissionAccessReadContext, PermissionGroupEditBaseline, PermissionPolicyEditBaseline, PermissionPolicyTarget,
-    PermissionResourceReference, PermissionResourceType, PermissionStoredPair, SessionLike} from '../../../../types/server/PermissionTypes';
+    PermissionResourceReference, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
-import {permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {APIError} from '../../lib/errors';
-import {getEventPermissionOperationPairs, getPermissionCapability, getPermissionPairs} from '../catalogue/catalogue';
+import {getPermissionPairs, isPermissionPairApplicable} from '../catalogue/catalogue';
+import {permissionPairPresentation} from '../catalogue/presentation';
 import {PERMISSION_AUDIENCES} from '../catalogue/values';
-import {samePermissionPolicyTarget} from '../evaluation/resolution';
+import {isMandatoryPermissionPair, samePermissionPolicyTarget} from '../evaluation/resolution';
 import {capturePolicyTarget, permissionCellsAllowed, permissionGroupComparison, permissionPolicyComparison,
     positiveMaintenanceBasis, qualifiesPermissionMaintenance} from '../management/administration';
 import {readCurrentPermissionDecisions} from '../management/policies';
 import {readPermissionInspectionIdentities, presentPermissionAccessResults, withPermissionAccessRead} from './inspection';
-
-const eventEditorKeys = new Set(getEventPermissionOperationPairs().map(pair => permissionPairKey(pair.capability, pair.responsibility)));
-
-/** The Event editor presents its adopted operations while full stored cells still bind comparisons. */
-function visibleEditorPairs<Pair extends PermissionStoredPair>(type: PermissionResourceType, values: readonly Pair[]): Pair[] {
-    return type === 'event' ? values.filter(pair => eventEditorKeys.has(permissionPairKey(pair.capability, pair.responsibility))) : [...values];
-}
 
 /**
  * Read selected local editable values and responsibility comparisons through current administration admission.
@@ -77,15 +70,15 @@ export function readPermissionAccessEditor(resource: PermissionResourceReference
 
         // Catalogue labels and editability are server presentation. Capability keys remain symbolic wire strings.
         const type = context.resource.resourceType;
-        const editorPairs = type === 'event' ? getEventPermissionOperationPairs() : getPermissionPairs(type);
-        const pairs = editorPairs.map(pair => ({...pair,
-            label: getPermissionCapability(pair.capability).label,
-            help: getPermissionCapability(pair.capability).help,
-            editable: permissionCellsAllowed(context.authority, [pair])}));
+        const pairs = getPermissionPairs(type).map(pair => ({...permissionPairPresentation(type, pair),
+            editable: permissionCellsAllowed(context.authority, [pair]),
+            ...((type === 'activity' || type === 'packing' || type === 'drivers')
+                && isPermissionPairApplicable('event', pair) && !isMandatoryPermissionPair(pair) ? {optionalInheritance: true} : {}),
+        }));
         const policies: NormalizedPermissionAccessEditorContract['policies'] = [];
         const append = (target: PermissionPolicyTarget, name: string | null, memberCount: number | null) => {
             const baseline = policyEditBaseline(context, target);
-            policies.push({baseline: {...baseline, cells: visibleEditorPairs(type, baseline.cells)}, name, memberCount});
+            policies.push({baseline: {...baseline, cells: [...baseline.cells]}, name, memberCount});
         };
 
         // Missing audience rows display Inherit without creating a stored header. Existing personal identities remain exact.
@@ -97,7 +90,7 @@ export function readPermissionAccessEditor(resource: PermissionResourceReference
         return {resource: {...context.resource}, pairs, policies,
             maintenance: {personalEntries: positiveMaintenanceBasis(context.authority),
                 createGroup: qualifiesPermissionMaintenance(context.authority, [])},
-            effective: visibleEditorPairs(type, presentPermissionAccessResults(context))};
+            effective: presentPermissionAccessResults(context)};
     });
 }
 
@@ -144,9 +137,8 @@ export function readPermissionGroupEditor(resource: PermissionResourceReference,
         const baseline = groupEditBaseline(context, selected);
         const members = await readPermissionInspectionIdentities(manager, baseline.memberProfileIds);
         return {groupId: baseline.id, name: baseline.name, members: [...members.values()],
-            cells: visibleEditorPairs(context.resource.resourceType, readCurrentPermissionDecisions(context.resource.resourceType, baseline.decisions)),
+            cells: [...readCurrentPermissionDecisions(context.resource.resourceType, baseline.decisions)],
             editToken: baseline.editToken,
             policyEditToken: permissionPolicyComparison(context.resource, context.session, {kind: 'group', groupId: baseline.id}, baseline.decisions, true)};
     });
 }
-

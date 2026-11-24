@@ -8,6 +8,7 @@
 
 
 import type {
+    ApiOperationMap,
     EntityCardContract,
     EventMetadataContract,
     EventParticipantContract,
@@ -87,10 +88,7 @@ export type EventParticipantsCurrentDetailsAllergiesComments = Required<Pick<imp
 export type EventRegistrationProps = {event: EventViewContract; refresh: () => Promise<void>};
 
 export type EventSettingsProps = {eventId: string; eventTitle?: string; metadataAvailable?: boolean; preparedAccess?: boolean;
-    preparedSettings?: boolean; preparedMetadata?: boolean};
-
-/** Independently admitted prepared panels captured when the current Event gear opens. */
-export type EventSettingsOpening = false | 'legacy' | {access: boolean; metadata: boolean};
+    preparedSettings?: boolean; preparedMetadata?: boolean; financeReview?: import('./FrontendPermissionTypes').PermissionFinanceReviewOperations};
 
 export type EventSummaryProps = {event: EventViewContract; admin?: boolean};
 
@@ -99,6 +97,14 @@ export type EventThingsToDoProps = {eventId: string; admin?: boolean; active?: b
 export type EventThingsToDoDeletingChildTypeId = {type: FrontendEventChildType; id: string};
 
 export type EventThingsToDoPendingMenuTypeId = {type: FrontendEventCard['type']; id: string};
+
+/** Exact child and controlling visit of the Event-side unlink confirmation. */
+export interface EventThingsToDoUnlinkReview {
+    target: ApiOperationMap['getEventConnectionUnlink']['parameters']['path'];
+    editToken: string;
+    scope: FrontendRequestScope;
+    report: NormalizedPermissionChangeReviewContract;
+}
 
 export type EventTotalsProps = {entries: NonNullable<EventParticipantsContract['totals']>; dates?: boolean};
 
@@ -118,7 +124,7 @@ export type FrontendEventSectionRead<T> = (scope: import('./FrontendUiTypes').Fr
  */
 export type FrontendEventSectionRetention = (previousKey: readonly unknown[], currentKey: readonly unknown[]) => boolean;
 
-export type EventPageRefreshMode = 'dependencies' | 'page';
+export type EventPageRefreshMode = 'dependencies' | 'access' | 'page';
 
 export type FrontendEventNoteChoice = Extract<NonNullable<FrontendEventParticipant['dietary']>[number]['choice'], 'ALLERGIES' | 'COMMENT'>;
 

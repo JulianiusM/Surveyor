@@ -31,6 +31,9 @@ const {messages} = context;
 // A collection may require fresh data for writes while keeping retained cards
 // navigable. Other hosts retain their existing overall disabled contract.
 const writeDisabled = computed(() => props.disabled || props.interaction.writesDisabled);
+const duplicateDestination = computed(() => props.interaction.clientNavigation ? props.interaction.duplicateUrl : undefined);
+const duplicateUnavailable = computed(() => duplicateDestination.value && props.card.capabilities?.duplicateRequiresAccount
+    ? messages.value.t('common.actorPrerequisite.fullAccount') : undefined);
 
 // This card owns image lifetime and presentation. The region supplies the feature
 // endpoint and SPA eligibility; adding a feature does not add API imports here.
@@ -196,13 +199,21 @@ function expand(event: MouseEvent): void {
                         </template>
                 </AppNavigationDropdown>
                 <div
-                    v-if="card.capabilities?.duplicate || card.capabilities?.remove"
+                    v-if="duplicateUnavailable || card.capabilities?.duplicate || card.capabilities?.remove"
                     class="d-inline btn-group"
                 >
+                    <ActionButton
+                        v-if="duplicateUnavailable"
+                        class="btn-sm"
+                        variant="info"
+                        :unavailable-reason="duplicateUnavailable"
+                        ><i class="bi bi-files me-1" aria-hidden="true"></i
+                        >{{ messages.t('common.duplicate') }}</ActionButton
+                    >
                     <RouterLink
-                        v-if="interaction.clientNavigation && interaction.duplicateUrl && card.capabilities?.duplicate"
+                        v-else-if="duplicateDestination && card.capabilities?.duplicate"
                         class="btn btn-sm btn-info"
-                        :to="interaction.duplicateUrl"
+                        :to="duplicateDestination"
                         ><i class="bi bi-files me-1" aria-hidden="true"></i
                         >{{ messages.t('common.duplicate') }}</RouterLink
                     >

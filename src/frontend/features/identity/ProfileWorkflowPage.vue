@@ -15,13 +15,12 @@
 
 import type {
     ProblemContract,
-    ProfileMigrationPreviewOutcomeContract,
     ProfileWorkflowEntryContract,
 } from '../../../types/shared/ApiSchemas';
-import type {ProfileWorkflowWorkflowKind as WorkflowKind} from '../../../types/shared/IdentityPresentationTypes';
+import type {ProfileWorkflowPresentation, ProfileWorkflowWorkflowKind as WorkflowKind} from '../../../types/shared/IdentityPresentationTypes';
 import type {FrontendCommonPage} from '../../../types/shared/FrontendTypes';
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
-import type {PermissionConsequenceReview, PreparedProfileWorkflowPresentation, ProfileWorkflowPermissionProps} from '../../../types/browser/FrontendPermissionTypes';
+import type {PermissionConsequencePresentation, ProfileTransferPreviewVisit} from '../../../types/browser/FrontendPermissionTypes';
 
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
@@ -45,7 +44,6 @@ import PageHeading from '../../components/shell/PageHeading.vue';
 import PermissionChangeReview from '../../components/permissions/PermissionChangeReview.vue';
 import CommonPage from '../common/CommonPage.vue';
 
-const props = defineProps<ProfileWorkflowPermissionProps>();
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();
@@ -60,8 +58,7 @@ const value = ref(initialWorkflow && 'value' in initialWorkflow ? initialWorkflo
 const baseline = ref(value.value);
 const issuedToken = ref(initialWorkflow?.kind === 'token' ? initialWorkflow.token : '');
 const previewHash = computed(() => route.meta.profilePreviewHash as string | undefined);
-const preview = shallowRef<ProfileMigrationPreviewOutcomeContract>();
-const reviewedTransfer = shallowRef<PermissionConsequenceReview>();
+const preview = shallowRef<ProfileTransferPreviewVisit>();
 const reading = ref(false);
 const readError = shallowRef<Error | null>(null);
 const readRetryAvailable = useReadRetry(() => readError.value);
@@ -96,14 +93,18 @@ const workflowAction = useActionState({eligible: maySubmitWorkflow,
     // Session verification can finish before the fresh workflow entry read.
     // Keep the command owner's recovery fence visible throughout that gap.
     blocked: () => finished.value || command.recovering.value || command.uncertain.value || completion.target.value !== null});
-const previewVisit = computed(() => !props.transferReview && routeKind.value === 'entry' && route.hash === previewHash.value
-    ? preview.value : undefined);
-const currentTransferReview = computed(() => props.transferReview && routeKind.value === 'entry' && route.hash === previewHash.value
-    && reviewedTransfer.value?.input === value.value && context.isCurrent(reviewedTransfer.value.scope, true) ? reviewedTransfer.value : undefined);
+const previewVisit = computed(() => routeKind.value === 'entry' && route.hash === previewHash.value
+    && preview.value?.input === value.value
+
+    // A denial contains a message key, so it can be translated without readmitting a private preview.
+    && context.isCurrent(preview.value.scope, preview.value.outcome.kind !== 'denied') ? preview.value.outcome : undefined);
+const reviewPresentation: PermissionConsequencePresentation = {
+    openUrl: resource => `/${resource.resourceType}/${encodeURIComponent(resource.resourceId)}`,
+};
 const denied = computed(() => previewVisit.value?.kind === 'denied' ? previewVisit.value : undefined);
 const workflow = computed(workflowPresentation);
 const kind = computed(() => workflow.value?.kind ?? routeKind.value);
-const confirmingTransfer = computed(() => kind.value === 'preview' || kind.value === 'transfer-review');
+const confirmingTransfer = computed(() => kind.value === 'preview');
 const denialPage = computed<FrontendCommonPage | undefined>(() => denied.value ? {kind: 'message', severity: 'error',
     status: denied.value.status, messageKey: denied.value.messageKey, message: ''} : undefined);
 const heading = computed(() => messages.value.t(kind.value === 'token' ? 'profile.tokenHeading'
@@ -125,7 +126,6 @@ const back = computed(() => kind.value === 'deactivate' ? '/users/profile'
     : kind.value === 'delete-account' ? '/' : '/users/profile/manage');
 usePageTitle(title);
 watch([documentUrl, context.epoch], retireVisit, {flush: 'sync'});
-watch(() => props.transferReview, retirePreview, {flush: 'sync'});
 watch([() => admission.outcome.value?.kind, context.readsReady, context.hydrated], issueRequestedToken, {immediate: true});
 onBeforeUnmount(retirePreviewRead);
 
@@ -145,9 +145,8 @@ function readWorkflowEntry(scope: FrontendRequestScope, signal: AbortSignal) {
  * destructive confirmation state. Secret output remains local rather than a Query snapshot,
  * and selecting presentation performs no mutation or additional token request.
  */
-function workflowPresentation(): PreparedProfileWorkflowPresentation | undefined {
+function workflowPresentation(): ProfileWorkflowPresentation | undefined {
     if (admission.outcome.value?.kind !== 'render') return;
-    if (currentTransferReview.value) return {kind: 'transfer-review'};
     if (previewVisit.value?.kind === 'preview') return previewVisit.value;
     if (routeKind.value === 'token') return {kind: 'token', token: issuedToken.value};
     if (routeKind.value === 'entry') return {kind: 'entry'};
@@ -205,11 +204,10 @@ function retireVisit(): void {
     requestedToken = consumeTokenIntent();
 }
 
-/** Release results owned by the retired document or transport and keep any entered transfer token local. */
+/** Release results owned by the retired document and keep any entered transfer token local. */
 function retirePreview(): void {
     previewController?.abort();
     preview.value = undefined;
-    reviewedTransfer.value = undefined;
     readError.value = null;
 }
 
@@ -241,7 +239,7 @@ function isDirty(): boolean { return !acceptingInput && !finished.value && route
 function mayReadPreview(): boolean {
     return active && !finished.value && readRetryAvailable.value && context.mayRead() && !!previewHash.value
         && admission.outcome.value?.kind === 'render' && routeKind.value === 'entry'
-        && (!props.transferReview || !command.pending.value && !command.uncertain.value && !command.recovering.value);
+        && !command.pending.value && !command.uncertain.value && !command.recovering.value;
 }
 
 /**
@@ -305,15 +303,8 @@ async function submitWorkflow(event: Event): Promise<void> {
     const origin = route.fullPath;
     const submitted = workflow.value;
     const submittedKind = submitted?.kind;
-    const submittedValue = submitted?.kind === 'preview' ? submitted.token : value.value;
-    const review = currentTransferReview.value;
-    const transfer = props.transferReview;
-    if (submittedKind === 'transfer-review') {
-
-        // Consume the displayed comparison before dispatch. A definite stale result keeps the entered token
-        // available for a deliberate new review, while the command owner keeps unknown outcomes blocked.
-        reviewedTransfer.value = undefined;
-    }
+    const submittedValue = value.value;
+    const reviewed = preview.value;
 
     /**
      * Dispatch the enclosing submission's captured preview-transfer, deactivation or account-deletion input under scope.
@@ -322,20 +313,24 @@ async function submitWorkflow(event: Event): Promise<void> {
      * performs no speculative rollback, extra Session write or automatic command retry.
      */
     async function performWorkflow(scope: FrontendRequestScope) {
-        if (submittedKind === 'transfer-review') {
-            if (!review || !transfer || props.transferReview !== transfer || !context.isCurrent(review.scope, true)) {
+        if (submitted?.kind === 'preview') {
+            if (!reviewed || preview.value !== reviewed || reviewed.input !== submittedValue || !context.isCurrent(reviewed.scope, true)) {
                 throw new ObsoleteRequestError();
             }
-            const {reviewToken, prospectiveGroupIds} = review.report;
-            return transfer.confirm(review.input, {reviewToken, prospectiveGroupIds}, scope);
+            const {reviewToken, prospectiveGroupIds} = submitted.consequences;
+            return api.transfer(submitted.token, {reviewToken, prospectiveGroupIds}, scope);
         }
-        if (submittedKind === 'preview') return api.transfer(submittedValue ?? '', scope);
         if (submittedKind === 'deactivate') return api.deactivate(submittedValue ?? '', scope);
         return api.deleteAccount(submittedValue ?? '', scope);
     }
     try {
         const result = await command.run(performWorkflow, false);
-        if (!result) return;
+        if (!result) {
+
+            // A rejected or uncertain confirmation never makes the old review reusable. Keep the submitted input for a deliberate reread.
+            if (submittedKind === 'preview' && preview.value === reviewed) preview.value = undefined;
+            return;
+        }
 
         // Only confirmation releases entered values. A partial legacy failure or
         // lost response remains unknown and cannot fall through to this completion.
@@ -407,26 +402,18 @@ async function requestPreview(): Promise<void> {
     const controller = new AbortController();
     previewController = controller;
     const submittedToken = value.value;
-    const transfer = props.transferReview;
     reading.value = true;
     readError.value = null;
     try {
 
         // Remove an expired public marker before recording another explicit preview.
-        if (route.hash === previewHash.value && !preview.value && !currentTransferReview.value) await router.replace(origin);
-        if (!ownsPreviewRead(scope, controller, origin) || props.transferReview !== transfer) return;
+        if (route.hash === previewHash.value && !previewVisit.value) await router.replace(origin);
+        if (!ownsPreviewRead(scope, controller, origin)) return;
 
-        // The prepared workflow receives only the qualified report. The legacy token-holder projection may
-        // contain former-owner details, so only the legacy workflow dispatches that read.
-        if (transfer) {
-            const report = await transfer.review(submittedToken, scope, controller.signal);
-            if (!ownsPreviewRead(scope, controller, origin) || !context.isCurrent(scope, true) || value.value !== submittedToken) return;
-            reviewedTransfer.value = {report, input: submittedToken, scope};
-        } else {
-            const result = await api.preview(submittedToken, scope, controller.signal);
-            if (!ownsPreviewRead(scope, controller, origin)) return;
-            preview.value = result;
-        }
+        // The admitted response keeps the explicit identity preview and the receiver's independently qualified report together.
+        const outcome = await api.preview(submittedToken, scope, controller.signal);
+        if (!ownsPreviewRead(scope, controller, origin) || !context.isCurrent(scope, true) || value.value !== submittedToken) return;
+        preview.value = {outcome, input: submittedToken, scope};
         await router.push(origin + previewHash.value);
     } catch (failure) {
         if (ownsPreviewRead(scope, controller, origin)) readError.value = failure instanceof Error ? failure : new Error('The profile preview could not be read.');
@@ -513,10 +500,11 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
                             </div>
                             <div class="col-md-6"></div>
                         </div>
+                        <PermissionChangeReview :report="workflow.consequences" :presentation="reviewPresentation"
+                            :effective-labels="{allow: messages.t('permissions.changeReview.allowed'), unavailable: messages.t('permissions.changeReview.unavailable')}"
+                            :responsibility-labels="{use: messages.t('permissions.changeReview.use'), share: messages.t('permissions.changeReview.share'),
+                                appoint: messages.t('permissions.changeReview.appoint'), pass: messages.t('permissions.changeReview.pass')}" informational />
                     </template>
-                    <PermissionChangeReview v-else-if="workflow.kind === 'transfer-review' && currentTransferReview && transferReview"
-                        :report="currentTransferReview.report" :presentation="transferReview.presentation"
-                        :effective-labels="transferReview.effectiveLabels" :responsibility-labels="transferReview.responsibilityLabels" informational />
                     <p v-else class="lead text-center mb-4"><i class="bi bi-exclamation-diamond-fill me-1" aria-hidden="true"></i>{{ messages.t(workflow.kind === 'deactivate' ? 'profile.deactivateIntro' : 'profile.deleteAccountIntro') }}</p>
 
                     <!-- Field names and layout stay mounted; JSON commands retain the same mounted document. -->
@@ -524,7 +512,7 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
                         <div v-if="workflow.kind === 'preview'" class="col-md-6">
                             <input id="token" class="form-control text-bg-dark" type="text" name="token" :value="workflow.token" hidden />
                         </div>
-                        <FormField v-else-if="workflow.kind !== 'transfer-review'" :id="field.name" v-model="value" class="col-md-6" :name="field.name" required
+                        <FormField v-else :id="field.name" v-model="value" class="col-md-6" :name="field.name" required
                             :label="messages.t(field.label)" :label-icon="field.icon" :placeholder="messages.t(field.placeholder)" />
                         <div class="col-12 d-grid mt-2">
                             <ActionButton type="submit" :variant="destructive ? 'danger' : confirmingTransfer ? 'warning' : 'primary'" :state="workflowAction">

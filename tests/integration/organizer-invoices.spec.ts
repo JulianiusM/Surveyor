@@ -592,7 +592,7 @@ describe('organizer invoice entries without event attendance',
             const invoice = (await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!;
             expect(invoice.recordedByProfileId).toBe(organizer.id);
             await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(first))).resolves.toBe(proof.path);
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(second))).rejects.toMatchObject({status: 403});
+            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(second))).rejects.toMatchObject({status: 404});
             await expect(eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(second))).rejects.toMatchObject({status: 403});
 
             // Attribution grants the same accepted-invoice close capability as a participant's own submitted invoice.
@@ -698,8 +698,8 @@ describe('organizer invoice entries without event attendance',
             // Record an unattributed proof, then compare explicit management permission with participant, recorder-only and anonymous refusal paths.
             const invoiceId = await eventPoolController.addOrganizerInvoice(event, poolId, {amount: 20, description: 'External receipt'}, sessionFor(organizer), proof);
             await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(organizer), managePerms)).resolves.toBe(proof.path);
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(first))).rejects.toMatchObject({status: 403});
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(organizer))).rejects.toMatchObject({status: 403});
+            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(first))).rejects.toMatchObject({status: 404});
+            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(organizer))).rejects.toMatchObject({status: 404});
             await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), {} as Request['session'])).rejects.toMatchObject({status: 401});
             await expect(eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(organizer), managePerms, false)).rejects.toMatchObject({status: 403});
             await eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(organizer), managePerms);

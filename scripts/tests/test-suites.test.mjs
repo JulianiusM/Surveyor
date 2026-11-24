@@ -717,6 +717,7 @@ if (replay) {
 const config = args[args.indexOf('--config') + 1];
 record(config, 'start', {workers: args.filter(value => value.startsWith('--workers=')),
     database: process.env.E2E_DB_NAME, allTargetsLeaked: process.env.SURVEYOR_TEST_DATABASES_JSON !== undefined,
+    settings: process.env.SETTINGS_FILE, headers: process.env.E2E_HEADER_IMG_DIR, invoices: process.env.E2E_INVOICE_DIR,
     output: args[args.indexOf('--output') + 1]});
 if (config === 'playwright.frontend.config.ts') {
     flag('client-browser');
@@ -869,8 +870,15 @@ record(mode, 'finish');
         ['database-free', 'integration-0', 'integration-1', 'integration-2', 'tooling and advisory content', 'browsers']);
     assert.ok(report.stages.find(stage => stage.label === 'application tooling').command.includes('--test-concurrency=1'));
     assert.equal(report.lanes.every(lane => lane.finishedAt && lane.status !== 'running'), true);
-    assert.equal(report.ownedRuntimeDirectories.length, 4);
+    assert.equal(report.ownedRuntimeDirectories.length, 5);
     assert.ok(report.ownedRuntimeDirectories.every(owner => fs.existsSync(owner)));
+    const systemDirectory = report.ownedRuntimeDirectories.find(owner => path.basename(owner) === 'e2e');
+    for (const browser of browserStarts.filter(event => event.label === 'playwright.config.ts'
+        || event.label === 'playwright.authentication-disabled.config.ts')) {
+        assert.equal(browser.settings, path.join(systemDirectory, 'settings.csv'));
+        assert.equal(browser.headers, path.relative(directory, path.join(systemDirectory, 'headers')));
+        assert.equal(browser.invoices, path.relative(directory, path.join(systemDirectory, 'invoices')));
+    }
     assert.ok(targets.every(target => !reportText.includes(target.password)));
     const shards = report.frameworkReports.filter(item => item.role === 'shard');
     assert.equal(shards.length, 5);

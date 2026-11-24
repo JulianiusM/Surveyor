@@ -4,10 +4,10 @@ documentation-metadata
 audience: activity participants; activity organizers
 owner: activity-plan maintainers
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Configurable duration, selected calendar/print windows, read-only requirement pages and explicit saved-move choices reconciled with current source and visible English labels; earlier assignment guidance and stable heading IDs retained. No article figures or new full-article browser verification claimed.
-source-anchors: tests/unit/activity-linked-recommendations.spec.ts; tests/integration/activity-plan-interlinking.spec.ts; tests/e2e/frontend-activity-advanced.spec.ts; src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/controller/activityController.ts; src/common/activity/requirements.ts; src/backend/modules/activity/participation/availability.ts; src/backend/modules/activity/allocation/fairAssignment.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/activity/recommendations/recommendationJobs.ts; src/backend/modules/database/services/ActivityService.ts; src/backend/modules/database/services/ActivityRequirementService.ts; src/backend/modules/database/services/ActivityRecommendationService.ts; tests/unit/activity-requirements.spec.ts; tests/unit/activity-auto-assignment.spec.ts; tests/unit/activity-recommendation-jobs.spec.ts; tests/integration/activity-workflows.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/activity/recommendations/ActivityRecommendations.vue; src/frontend/features/activity/recommendations/recommendationDraft.ts; src/common/locales/en.json; src/frontend/features/activity/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/; src/backend/modules/settings.ts; src/backend/views/activity/export/schedule.pug; src/common/lib/civilDate.ts; src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts
+verification-scope: canonical Access, page admission, protected information and feature-specific actions checked against current source and locale labels
+source-anchors: tests/unit/activity-linked-recommendations.spec.ts; tests/integration/activity-plan-interlinking.spec.ts; tests/e2e/frontend-activity-advanced.spec.ts; src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/controller/activityController.ts; src/common/activity/requirements.ts; src/backend/modules/activity/participation/availability.ts; src/backend/modules/activity/allocation/fairAssignment.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/activity/recommendations/recommendationJobs.ts; src/backend/modules/database/services/ActivityService.ts; src/backend/modules/database/services/ActivityRequirementService.ts; src/backend/modules/database/services/ActivityRecommendationService.ts; tests/unit/activity-requirements.spec.ts; tests/unit/activity-auto-assignment.spec.ts; tests/unit/activity-recommendation-jobs.spec.ts; tests/integration/activity-workflows.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/activity/recommendations/ActivityRecommendations.vue; src/frontend/features/activity/recommendations/recommendationDraft.ts; src/common/locales/en.json; src/frontend/features/activity/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/modules/settings.ts; src/backend/views/activity/export/schedule.pug; src/common/lib/civilDate.ts; src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/activity/management/requirements.ts; src/backend/modules/activity/management/selfAssignment.ts; src/backend/modules/activity/reading/reading.ts
 heading-anchors: 1:activity-plans; 2:choose-your-task; 3:i-am-participating; 3:i-am-organizing; 2:before-you-begin; 2:participate-in-an-activity-plan; 3:find-a-slot; 3:join-a-whole-slot; 3:take-a-named-role; 3:leave-a-slot-or-role; 3:understand-assignment-warnings; 3:use-shared-text-fields; 2:organize-an-activity-plan; 3:create-an-activity-plan; 3:understand-the-tabs; 3:change-plan-properties; 3:link-change-or-remove-an-event; 3:add-and-edit-slots; 4:add-a-slot-after-creation; 4:edit-a-slot; 3:add-named-roles-to-a-slot; 3:manage-role-assignments; 3:review-participants; 3:configure-basic-assignment-rules; 3:change-permissions-and-administrators; 3:export-the-schedule; 2:advanced-requirements-and-assignment-recommendations; 3:set-participant-requirements; 4:understand-which-requirement-wins; 3:check-requirement-coverage; 3:generate-assignment-suggestions; 3:review-generated-suggestions; 3:stage-a-manual-assignment-change; 3:save-and-apply-the-review; 3:advanced-limitations; 2:archive-or-restore-a-plan; 2:troubleshooting; 3:i-see-registration-required; 3:join-or-take-is-unavailable; 3:a-slot-does-not-appear-under-open-slots; 3:i-joined-the-wrong-profile; 3:i-cannot-edit-slots-roles-participants-rules-settings-or-exports; 3:my-changes-in-rules-and-auto-assign-were-lost; 3:auto-generate-is-disabled; 3:requirement-coverage-says-the-configuration-is-incomplete; 3:recommendation-generation-became-stale-or-failed; 3:a-participant-still-needs-shifts-after-generation; 3:an-approved-change-was-not-applied; 2:related-guides
 next-review: activity-plan-visible-UI-or-behavior-change
 -->
@@ -45,7 +45,7 @@ Use activity plans to schedule group activities, talks or tasks. Participants ca
 
 The name shown in the user menu is your active profile. Participation, ownership, and assignments belong to that profile. See [Getting Started](GETTING_STARTED.md#understand-accounts-and-profiles) when you need to switch profiles or recover guest access.
 
-A plan can be independent or assigned to an event. For an event-linked plan, you normally need a registration for that event before you can join slots. An organizer can instead enable **Allow non-participants to take slots**. You may still be able to view a linked plan when you cannot join it; in that case the schedule displays **Registration required** and an explanation above the filters.
+A plan can stand alone or be linked to an event. Opening it and taking a slot require separate permissions. Registration can make a participant policy apply to your profile. The organizer controls who can join or leave a slot.
 
 The actions visible to you depend on the plan’s sharing settings. See [Permissions and Sharing](PERMISSIONS.md) for audience permissions and delegated organizer access.
 
@@ -108,6 +108,8 @@ There are two different **Leave** actions:
 
 After the plan’s **Binding deadline**, participants can no longer join, take, or leave slots and roles. An organizer with assignment-management access can still make necessary corrections.
 
+If your current permissions or the deadline make **Leave** unavailable, the control disappears. Your assignment is still visible. Ask the organizer if you need to change it.
+
 ### Understand assignment warnings
 
 Surveyor can warn before joining a slot or taking a role. The **Assignment warnings** dialog can identify issues such as:
@@ -146,7 +148,7 @@ Creation requires a signed-in full account. The active profile becomes the owner
    - **Description (optional)** — up to 16,000 characters.
    - **Header image (optional)** — JPEG, PNG, or GIF, up to 10 MiB.
    - **Assign to event (optional)** — connects registration, attendance, participant, and advanced assignment features to an event.
-4. Open **Group Permissions** to review who can view, join, edit, administer, or export the plan. See [Permissions and Sharing](PERMISSIONS.md).
+4. Open **Access** to review who can view, join, edit, administer, or export the plan. See [Permissions and Sharing](PERMISSIONS.md).
 5. After selecting the date range, add at least one initial slot in the calendar:
    - Select **+ Slot** under the correct day.
    - Enter its **Title**.
@@ -167,7 +169,7 @@ The tabs are shown only when they apply to the plan and your access:
 | Tab | Purpose | When it appears |
 |---|---|---|
 | **Schedule** | View slots, join or leave, and perform slot-management tasks. | Always. |
-| **Participants** | Review assignment, requirement, attendance, and role information. | When participant data exists and you have **Access Participants**. |
+| **Participants** | Review assignment, requirement, attendance, and role information. | When the relevant information is available to your profile. |
 | **Rules & auto-assign** | Configure event-linked assignment rules and, with the relevant access, work with assignment suggestions. | On an event-linked plan for organizers with rule- or assignment-management access. |
 
 The plan description appears above **Shared text fields**. To change it, open **Entity settings** in the header. Only the settings and actions available to your active profile appear in that dialog.
@@ -192,9 +194,9 @@ During creation, use **Assign to event (optional)**. For an existing plan:
 
 1. Open **Entity settings** → **Linked event**.
 2. Find and select an event, or select **No event** to make the plan standalone.
-3. Review the effect on access and archival, then select **Save event link** and confirm.
+3. Review the access changes, check the archival effect and save.
 
-Changing the relationship requires **Edit Meta** on the plan. Selecting an event also requires **Manage Assignments** on that event. Past events, events whose registration deadline has passed, and archived events are selectable when authorized. See [Choose an event](EVENTS.md#choose-an-event) for the shared search and filters.
+Your profile needs permission to inspect and manage connections for the plan and any event you select. Past events, events whose registration deadline has passed, and archived events are selectable when authorized. See [Choose an event](EVENTS.md#choose-an-event) for the shared search and filters.
 
 Activity plans linked to the same event automatically share overlap checks. Linking, changing, or removing the event immediately changes which plans are checked together; archived or personally hidden plans still contribute their saved commitments.
 
@@ -266,7 +268,7 @@ The columns show **Participant**, **Assignments**, **Requirement**, **Attendance
 
 For a plan above the site's duration limit, assignment counts and roles reflect the selected calendar window. **Requirement** shows a dash and requirement-progress filters are unavailable until the plan fits the limit. The participant view remains available.
 
-Attendance and requirement information is meaningful mainly for a plan assigned to an event. Treat this view as participant information and grant **Access Participants** only to people who should see it.
+Attendance and requirement information is meaningful mainly for a plan assigned to an event. Treat this view as participant information and allow only the people who need this information to read it.
 
 ### Configure basic assignment rules
 
@@ -275,20 +277,20 @@ For an event-linked plan, authorized organizers can open **Rules & auto-assign**
 - **Assignment mode** — **Free** means no minimum slot count; **Required** enables participant requirements.
 - **Binding deadline** — after this time, participants cannot join or leave on their own.
 - **Allow assignments beyond slot capacity** — exposes **Full — join anyway** and the capacity warning for general slot participation.
-- **Allow non-participants to take slots** — allows profiles with plan access to join without an event registration.
+- **Allow non-participants to take slots** affects eligibility in the assignment rules. Check self-sign-up permissions separately in **Access**.
 - **Allow arrival-day evening assignments** and **Allow departure-day morning assignments** — permit those attendance-boundary exceptions when applicable.
 
 Select **Save settings** or **Save requirement settings** before leaving the tab. For a required-participation plan, continue with [Set participant requirements](#set-participant-requirements), [Check requirement coverage](#check-requirement-coverage), and [Generate assignment suggestions](#generate-assignment-suggestions).
 
-### Change permissions and administrators
+### Change access policies
 
-Open **Entity settings** and select **Access** to edit **Group Permissions** and delegated administrators. This section appears only with **Manage Permissions**. The plan's assignment rules remain under **Rules & auto-assign**.
+Open **Entity settings** → **Access** to review and save policies for a group, audience or person. Use **Rules & auto-assign** for the plan’s assignment rules.
 
-The owner always keeps full access. A delegated organizer needs the specific permissions for the tasks they perform; being listed as an administrator does not automatically grant every capability. See [Permissions and Sharing](PERMISSIONS.md#delegate-a-limited-organizer).
+Check each organizer’s access to the information and actions they need. For example, taking a slot, managing someone else’s assignments and configuring roles use separate permissions. See [Permissions and Sharing](PERMISSIONS.md#delegate-a-limited-organizer).
 
 ### Export the schedule
 
-With **Data Export** permission:
+Export the plan from its settings if your profile has permission.
 
 1. Open **Entity settings**.
 2. Select **Export schedule**.
@@ -309,7 +311,7 @@ The advanced workflow is available only for an activity plan assigned to an even
 2. **Check coverage**.
 3. **Generate & apply suggestions**.
 
-A delegated organizer needs **Manage Requirements** for the first two steps and **Manage Assignments** for the third. Grant **Access Participants** as well when that person must see participant names and detailed participant status. These permissions are cumulative; see [Permissions and Sharing](PERMISSIONS.md).
+Requirements and coverage use the plan’s requirement-management permission. In a linked plan, the organizer also needs access to participant and attendance information. Generating and applying suggestions uses the separate permission to coordinate other people’s assignments. See [Permissions and Sharing](PERMISSIONS.md).
 
 Before using automatic suggestions, finish the event registrations and attendance dates, add the plan's slots and capacities, set reliable slot times, and add any named roles. Automatic generation works from the saved plan and requirement configuration, not from unsaved draft values.
 
@@ -443,7 +445,7 @@ Keep these boundaries in mind:
 
 ## Archive or restore a plan
 
-Owners and organizers with **Edit Meta** can open **Entity settings** → **Actions** → **Archival** and use **Archive for everyone** or **Restore for everyone**. Archival preserves slots, roles, assignments, requirements, images, and existing permissions; normal authorized actions stay available. The ordinary plan view shows only **This entity is archived.** when applicable.
+If you can manage archival, open **Entity settings** → **Actions** → **Archival** and select **Archive for everyone** or **Restore for everyone**. Archival preserves slots, roles, assignments, requirements, images, and existing permissions; normal authorized actions stay available. The ordinary plan view shows only **This entity is archived.** when applicable.
 
 A standalone plan can be archived automatically after its inclusive end date and the site's configured delay. Restoring it pauses automatic archival until you select **Resume automatic archival**. **Pause automatic archival** is also available before it is archived.
 
@@ -453,9 +455,9 @@ Find archived plans in **Archived and hidden** in [Your Overview](DASHBOARD.md#f
 
 ## Troubleshooting
 
-### I see Registration required
+### I see Participation unavailable
 
-The plan is linked to an event, and the active profile is not registered for it. Register with that same profile, switch to the registered profile, or ask the organizer whether external participation should be enabled.
+Check which profile is active and whether it can take or leave a slot. A registration can make a participant policy apply. Ask the organizer to check page access and the separate permission for your own assignments.
 
 ### Join or Take is unavailable
 
@@ -464,7 +466,7 @@ Check whether:
 - The slot is full and over-capacity assignment is disabled.
 - The plan’s binding deadline has passed.
 - Your active profile lacks plan access or the necessary participation permission.
-- An event-linked plan requires a registration.
+- The plan gives **Participants** permission to take slots, and your active profile is not registered for the linked event.
 - The named role is already held by another participant.
 
 ### A slot does not appear under Open slots
@@ -485,7 +487,7 @@ Use **Save settings**, **Save requirement settings**, or **Save changes**, depen
 
 ### Auto-generate is disabled
 
-The plan must be linked to an event, **Assignment mode** must be **Required**, and your profile needs **Manage Assignments**. The plan must also fit the site's current duration limit. Save a complete requirement table before generating. For a longer plan, saved values remain readable in pages and manual review remains available.
+The plan must be linked to an event, **Assignment mode** must be **Required**, and your profile needs permission to coordinate other people’s assignments. The plan must also fit the site's current duration limit. Save a complete requirement table before generating. For a longer plan, saved values remain readable in pages and manual review remains available.
 
 ### Requirement coverage says the configuration is incomplete
 

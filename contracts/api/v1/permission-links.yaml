@@ -1,4 +1,4 @@
-# Owns prepared generic permission-link management and receiving-Profile claim contracts. No routes are activated here.
+# Generic permission-link management and receiving-Profile claim contracts.
 # Historical fixed selections retain exact strings; new selections use the current shared catalogue tuple contract.
 schemas:
   NormalizedPermissionLinkStoredPair:
@@ -115,3 +115,135 @@ schemas:
       protectedDenials:
         type: array
         items: {$ref: './common.yaml#/schemas/NormalizedPermissionPair'}
+  PermissionLinkToken:
+    type: string
+    pattern: '^[0-9a-f]{64}$'
+  PermissionLinkCredential:
+    type: object
+    additionalProperties: false
+    required: [token]
+    properties:
+      token: {$ref: '#/schemas/PermissionLinkToken'}
+  PermissionLinkClaimInput:
+    type: object
+    additionalProperties: false
+    required: [token, reviewToken]
+    properties:
+      token: {$ref: '#/schemas/PermissionLinkToken'}
+      reviewToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
+paths:
+  management:
+    parameters: &resourceParameters
+      - {name: resourceType, in: path, required: true, schema: {type: string, enum: [activity, event, packing, drivers]}}
+      - {name: resourceId, in: path, required: true, schema: {$ref: './common.yaml#/schemas/Uuid'}}
+    get:
+      operationId: listPermissionLinks
+      summary: Read this manager's qualified resource links
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      parameters:
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {name: offset, in: query, required: false, schema: {type: string, pattern: '^(?:0|[1-9][0-9]{0,8})$'}}
+      responses:
+        '200':
+          description: The authorized page and its distinct bounded aggregate.
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionLinkPage'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    post:
+      operationId: createPermissionLink
+      summary: Create a fixed qualified offer
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: &commandParameters
+        - {$ref: './common.yaml#/parameters/Context'}
+        - {$ref: './common.yaml#/parameters/Locale'}
+        - {$ref: './common.yaml#/parameters/Csrf'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionLinkCreate'}
+      responses: &linkResponse
+        '200':
+          description: The current offer without its bearer credential.
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionLinkView'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  selected:
+    parameters: &selectedParameters
+      - {name: resourceType, in: path, required: true, schema: {type: string, enum: [activity, event, packing, drivers]}}
+      - {name: resourceId, in: path, required: true, schema: {$ref: './common.yaml#/schemas/Uuid'}}
+      - {name: linkId, in: path, required: true, schema: {$ref: './common.yaml#/schemas/Uuid'}}
+    patch:
+      operationId: editPermissionLink
+      summary: Change selected metadata using its current comparison
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: *commandParameters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionLinkPatch'}
+      responses: *linkResponse
+    delete:
+      operationId: discontinuePermissionLink
+      summary: Revoke the selected offer
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: *commandParameters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/NormalizedPermissionLinkDiscontinue'}
+      responses: *linkResponse
+  copy:
+    parameters: *selectedParameters
+    post:
+      operationId: copyPermissionLink
+      summary: Deliver the offer credential only to a currently qualified manager
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: *commandParameters
+      responses:
+        '200':
+          description: A private credential for immediate Share or Copy.
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/PermissionLinkCredential'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  claim:
+    post:
+      operationId: previewPermissionLink
+      summary: Review the current Profile's eligible settings for the private offer
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: *commandParameters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/PermissionLinkCredential'}
+      responses:
+        '200':
+          description: Current Profile, selected settings and qualified consequences.
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionLinkClaimPreview'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+    patch:
+      operationId: claimPermissionLink
+      summary: Confirm this specific current Profile's reviewed offer
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: *commandParameters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/PermissionLinkClaimInput'}
+      responses:
+        '200':
+          description: Committed settings and preserved Deny decisions.
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/NormalizedPermissionLinkClaimResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}

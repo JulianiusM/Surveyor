@@ -164,6 +164,9 @@ async function prepareGenerationTree(directory: string): Promise<void> {
     await fs.copyFile(path.join(root, 'src/common/lib/utf8.ts'), path.join(directory, 'src/common/lib/utf8.ts'));
     await fs.mkdir(path.join(directory, 'src/backend/modules/lib'), {recursive: true});
     await fs.copyFile(path.join(root, 'src/backend/modules/lib/permissions.ts'), path.join(directory, 'src/backend/modules/lib/permissions.ts'));
+    const normalizedCatalogue = 'src/backend/modules/permissions/catalogue/capabilities.ts';
+    await fs.mkdir(path.join(directory, path.dirname(normalizedCatalogue)), {recursive: true});
+    await fs.copyFile(path.join(root, normalizedCatalogue), path.join(directory, normalizedCatalogue));
     await fs.mkdir(path.join(directory, 'src/backend/modules/invoice/locales'), {recursive: true});
     await fs.copyFile(path.join(root, 'src/backend/modules/invoice/locales/en.ts'), path.join(directory, 'src/backend/modules/invoice/locales/en.ts'));
     await fs.symlink(path.join(root, 'node_modules'), path.join(directory, 'node_modules'),
@@ -263,7 +266,7 @@ async function prepareSelectedGenerationTree(directory: string, paths: readonly 
  * Full application compilation remains covered by the separate complete-output comparison.
  */
 async function prepareWatcherTree(directory: string): Promise<void> {
-    await prepareSelectedGenerationTree(directory, ['/session'], ['Problem', 'SessionView', 'LocaleTag']);
+    await prepareSelectedGenerationTree(directory, ['/session'], ['Problem', 'SessionView', 'LocaleTag', 'EntityRootType']);
 }
 
 /**
@@ -1050,6 +1053,7 @@ describe('contract and catalog generation', () => {
                 // interface messages and their version had finished regenerating.
                 const scripts = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).scripts;
                 expect(scripts['server:dev']).toContain('--ignore src/backend/modules/invoice/locales/en.ts');
+                expect(scripts['server:dev']).toContain('--ignore src/backend/modules/permissions/catalogue/capabilities.ts');
                 expect(scripts['server:dev']).toContain('--watch .generated/frontend-ready.json');
 
                 // Run copies of the actual watcher/generators against a detached authored
@@ -1215,8 +1219,8 @@ describe('contract and catalog generation', () => {
                     .toContain('Missing permission message: WATCHER_MISSING');
                 expect(await fs.readFile(markerPath, 'utf8')).toBe(firstMarker);
 
-                // Recover the original registry and adopt both other dependency families in one coherent pass.
-                // Hold real callbacks until all three atomic replacements are available to the same watcher batch.
+                // Recover the original registry and adopt the other dependency changes in one coherent pass.
+                // Hold real callbacks until all four atomic replacements are available to the same watcher batch.
                 const beforeUtf8 = JSON.parse(await fs.readFile(path.join(temporary, '.generated/api/v1/operations.json'), 'utf8'));
                 const dependencyBatchStart = trace.length;
                 watcher.send({kind: 'hold-inputs'});
@@ -1224,13 +1228,16 @@ describe('contract and catalog generation', () => {
 
                     /**
                      * Inspect the recorded IPC trace for acknowledgment that real input callbacks are being held.
-                     * The case waits for this boundary before delivering its coordinated registry, invoice and UTF-8
-                     * changes.
+                     * The case waits for this boundary before delivering the catalogue, legacy registry, invoice
+                     * and UTF-8 changes.
                      * The predicate does not itself intercept or release any filesystem event.
                      */
                     function inputDeliveryHeld() { return trace.some(entry => entry.event === 'inputs-held'); }, {timeout: 10_000}).toBe(true);
                 await fs.writeFile(replacement, originalPermissions);
                 await fs.rename(replacement, permissionsPath);
+                const cataloguePath = path.join(temporary, 'src/backend/modules/permissions/catalogue/capabilities.ts');
+                await fs.writeFile(`${cataloguePath}.next`, await fs.readFile(cataloguePath, 'utf8') + '\n// Watched normalized catalogue input.\n');
+                await fs.rename(`${cataloguePath}.next`, cataloguePath);
 
                 const invoicePath = path.join(temporary, 'src/backend/modules/invoice/locales/en.ts');
                 const invoiceSource = await fs.readFile(invoicePath, 'utf8');
@@ -1244,7 +1251,7 @@ describe('contract and catalog generation', () => {
                 await expect.poll(
 
                     /**
-                     * Inspect this coordinated batch's trace for held callbacks from all three changed source
+                     * Inspect this coordinated batch's trace for held callbacks from all four changed source
                      * families.
                      * Require permission, invoice wording and UTF-8 source observations before releasing callback
                      * delivery together.
@@ -1253,10 +1260,10 @@ describe('contract and catalog generation', () => {
                     function allDependencySavesHeld() {
                         const events = trace.slice(dependencyBatchStart).map(entry => entry.event);
                         return events.includes('input-held permissions.ts') && events.includes('input-held en.ts')
-                            && events.includes('input-held utf8.ts');
+                            && events.includes('input-held utf8.ts') && events.includes('input-held capabilities.ts');
                     }, {timeout: 10_000}).toBe(true);
                 watcher.send({kind: 'release-inputs'});
-                enterPhase('recover original registry with invoice and UTF-8 dependency edits');
+                enterPhase('recover original registry with catalogue, invoice and UTF-8 dependency edits');
                 await expect.poll(
 
                     /**
@@ -1294,6 +1301,7 @@ describe('contract and catalog generation', () => {
                 const recoveredPermissions = await fs.readFile(path.join(generatedDirectory, 'permissions.ts'), 'utf8');
                 expect(recoveredPermissions).toContain('"EDIT_TITLE": "permissions.EDIT_TITLE"');
                 expect(recoveredPermissions).not.toContain('"WATCHER_PERMISSION":');
+                expect(recoveredPermissions).toContain('"help": "permissions.capabilityOverrides.event.assignments.others.manage.help"');
                 const recoveredManifest = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'manifest.json'), 'utf8'));
                 expect(recoveredManifest.version).not.toBe(firstManifest.version);
 
@@ -1644,7 +1652,7 @@ describe('contract and catalog generation', () => {
                 for (const validators of [browser, server]) {
                     if (!validators.validateGetHelpPageParameters({path: {}, query: {q: 'packing'}, header: {}})) throw new Error('Current Help parameters rejected');
                     if (!validators.validatePackingCreateForm({data: {title: 'Packing fixture', description: null, eventId: null,
-                        defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0},
+                        permissions: {policies: [], groups: []},
                         items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false},
                             {title: 'Water', description: null, maxAssignees: 2, requiredByAll: false}]}})) throw new Error('Current Packing form rejected');
                     if (!validators.validateBasicEntityMetadataPatch({title: '💡'.repeat(255)})) throw new Error('Unicode boundary rejected');
@@ -1700,11 +1708,14 @@ describe('contract and catalog generation', () => {
     it('derives selected invoice text from its literal owner and tracks source changes without executing catalog code', trackedGenerationCase(async () => {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-invoice-'));
         try {
-            await prepareWatcherTree(temporary);
+            await prepareGenerationTree(temporary);
 
-            // Compile the actual Session operation and complete Problem metadata needed by the locale generator.
-            // Full application contract compilation belongs to the independent determinism fixture.
-            generate('generate-api.mjs', [], temporary);
+            // Locale-only changes use the already compiled API metadata. The separate compiler tests verify its generation.
+            const apiDirectory = '.generated/api/v1';
+            await fs.mkdir(path.join(temporary, apiDirectory), {recursive: true});
+            for (const file of ['openapi.json', 'operations.json']) {
+                await fs.copyFile(path.join(root, apiDirectory, file), path.join(temporary, apiDirectory, file));
+            }
             const destination = path.join(temporary, 'output');
             const localePath = path.join(temporary, 'src/common/locales/en.json');
             const english = JSON.parse(await fs.readFile(localePath, 'utf8'));
@@ -1748,8 +1759,8 @@ describe('contract and catalog generation', () => {
             }
             await fs.writeFile(localePath, JSON.stringify(english));
             for (const [source, message] of [
-                [originalInvoice.replace('base: "Base share"', 'base: (() => "must not run")()'), 'Unsupported invoice catalog literal'],
-                [originalInvoice.replace('base: "Base share"', 'base: "First", base: "Second"'), 'Duplicate invoice catalog key'],
+                [originalInvoice.replace('base: "Base share"', 'base: (() => "must not run")()'), 'Unsupported catalog literal'],
+                [originalInvoice.replace('base: "Base share"', 'base: "First", base: "Second"'), 'Duplicate catalog key'],
                 [originalInvoice.replace('base: "Base share"', 'base: "{{#label}}"'), 'Unsupported interpolation'],
             ] as const) {
                 await fs.writeFile(invoicePath, source);

@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; architecture reviewers
 owner: architecture maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-ci-repair
-verification-scope: Overview projection and session-store persistence source ownership corrected; existing 32 structural views and approved identity/Event boundaries retained; no live installation or deployment certification
+verification-scope: normalized permission entity topology, access and runtime boundaries compared with release source; no installed-schema verification
 source-anchors: src/backend/server.ts; src/backend/app.ts; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; src/backend/modules/activity/; src/backend/modules/invoice/; src/frontend/; src/common/; src/types/; contracts/api/v1/; scripts/generate-api.mjs; scripts/generate-locales.mjs; package.json; .github/workflows/
 next-review: architecture-or-delivery-change
 -->
@@ -32,7 +32,7 @@ Flowchart arrows show calls, ownership or data movement as labeled; they do not 
 
 ```mermaid
 flowchart LR
-  People["Visitors, guests and account holders<br/>Owners, administrators and participants"]
+  People["Visitors, guests and account holders<br/>Owners, policy delegates and participants"]
   Operator["Operator / release maintainer"]
   App["Surveyor<br/>Events and attendance; packing; drivers;<br/>surveys; activity plans; finance;<br/>profiles, overview and localized Help"]
   SMTP["SMTP mail service"]
@@ -69,7 +69,7 @@ flowchart LR
     Jobs --> Business
     Jobs --> DBAL
   end
-  SQL[("MariaDB / configured MySQL-family SQL<br/>38 modeled tables incl session + proof ledger<br/>plus TypeORM migration tracking")]
+  SQL[("MariaDB / configured MySQL-family SQL<br/>45 modeled tables incl normalized policies, Session + proof ledger<br/>plus TypeORM migration tracking")]
   Files[("Local file roots<br/>Private proof files and header images;<br/>built assets, fonts, Pug and Help payload")]
   Mail["SMTP"]
   IdP["Optional OIDC"]
@@ -95,10 +95,10 @@ flowchart LR
   Docs["Document routers<br/>Landing/users/guest/help<br/>+ five configured entity flows + exports"]
   V1["/api/v1 composition<br/>session, auth/profiles, overview, help,<br/>packing, drivers, surveys, activity, events<br/>finance nested below Event"]
   Admission["Common API admission<br/>Stored generation / actor; context;<br/>origin + CSRF + client compatibility;<br/>generated parameter/body validators"]
-  Factories["Shared HTTP factories<br/>guest/create/detail; admin/archive/property;<br/>assignment/role; header upload/download"]
+  Factories["Shared HTTP factories<br/>guest/create/detail; archive/property;<br/>assignment/role; header upload/download"]
   Owners["Coordinating controllers<br/>user, survey, packing, drivers, activity,<br/>event, eventPool, help; shared Entity/List adapters"]
   Shared["Shared business modules<br/>Identity; Event attendance/linkage;<br/>permissions; archival/overview;<br/>invoice and activity workflows"]
-  DBAL["Persistence services<br/>User / Survey / Packing / Driver / Activity<br/>ActivityRequirement / ActivityRecommendation<br/>Event / EventInvoice / EntityAdmin<br/>EntityLifecycle / shared ListService"]
+  DBAL["Persistence services<br/>User / Survey / Packing / Driver / Activity<br/>ActivityRequirement / ActivityRecommendation<br/>Event / EventInvoice / PermissionStorage<br/>EntityLifecycle / shared ListService"]
   ORM["AppDataSource<br/>Generated entity + migration inventory<br/>Explicit transactions / locks; synchronize=false"]
   Output["Delivery owners<br/>Validated JSON/problem/binary; prepared receipts;<br/>Vue SSR; pdfmake/Pug; SMTP; confined files"]
   Entry --> MW
@@ -130,8 +130,8 @@ flowchart LR
   Identity["Identity and profiles<br/>Local login/register/activate/reset;<br/>guest login/recovery; profile selection,<br/>management/migration/deactivation/deletion"] --> Users["userController + auth/profiles/session API<br/>identity feature + UserService<br/>SQL session owner + SMTP/OIDC"]
   Overview["Overview<br/>Owned/involved collections;<br/>search, pagination and personal visibility"] --> UO["Overview API in userController<br/>Permissions + EntityLifecycleService"]
   Survey["Surveys<br/>Create/duplicate; combinations;<br/>ballot/results; settings"] --> SC["surveyController → SurveyService"]
-  Packing["Packing<br/>Items, quantities, assignments, packed state;<br/>metadata, permissions, admins, optional Event"] --> PC["packingController → PackingService / ListService"]
-  Drivers["Drivers<br/>Trips/items, seats, assignments;<br/>metadata, permissions, admins, optional Event"] --> DC["driversController → DriverService / ListService"]
+  Packing["Packing<br/>Items, quantities, assignments, packed state;<br/>metadata, Access, optional Event"] --> PC["Packing adapters → list operations<br/>PackingService / ListService"]
+  Drivers["Drivers<br/>Trips/items, seats, assignments;<br/>metadata, Access, optional Event"] --> DC["Drivers adapters → list operations<br/>DriverService / ListService"]
   Activity["Activity<br/>Slots, roles, requirements and participants;<br/>manual/automatic assignments and review;<br/>schedule PDF; optional Event"] --> AC["activityController → activity business modules<br/>Activity / Requirement / Recommendation services"]
   Event["Event<br/>Attendance/dietary/stay dates; bypass links;<br/>participants, linked tasks and finance;<br/>administration and participant PDF"] --> EC["eventController → attendance/linkage modules<br/>EventService + child feature owners"]
   Finance["Finance section<br/>Pools, coverage, factors, takeovers;<br/>invoice/proof review; calculation snapshots;<br/>shares, settlements, email, PDF"] --> FC["eventPoolController → invoice modules<br/>EventInvoiceService + durable proof ledger"]
@@ -140,7 +140,7 @@ flowchart LR
   Packing -.->|"Optional attachment"| Event
   Drivers -.->|"Optional attachment"| Event
   Activity -.->|"Optional attachment"| Event
-  Shared["Shared across admitted features<br/>Entity settings/access/metadata/header controls;<br/>owner/admin/audience grants; archive/restore;<br/>query/command/draft lifetime; localization"]
+  Shared["Shared across admitted features<br/>Entity settings/access/metadata/header controls;<br/>normalized Audience, Personal and Group policy;<br/>archive/restore; query, command and draft lifetimes"]
   Document --- Shared
   Users --- Shared
   EC --- Shared
@@ -228,9 +228,11 @@ Source owners: [`src/backend/modules/frontendBoundary.ts`](../../../src/backend/
 
 The entity relationship views preserve the authored ORM foreign-key topology, including inheritance, physical nullability and unique-key membership. They are structural references: a nullable column does not mean the corresponding business operation permits a missing relationship. These charts do not define new schema invariants or verify the state of an installed database. Dashed application-reference arrows are distinguished from actual foreign keys in their own view.
 
-### Whole database with 38 tables and 66 foreign keys
+<a id="whole-database-with-38-tables-and-66-foreign-keys"></a>
 
-*Entity relationship diagram.* Complete source-derived table and foreign-key topology, including inherited relations. Primary keys are shown; domain diagrams expand key columns and constraints. Dotted lines mean non-identifying foreign keys. This is the authored ORM model, not a verified installed schema; physical nullability does not define which relationships business operations require.
+### Whole database with 45 tables and 70 foreign keys
+
+*Entity relationship diagram.* The authored ORM topology includes inherited relations and retained predecessor permission tables. Keys and relationship labels reflect the source model. Domain diagrams expand key columns and constraints. Dotted lines mean non-identifying foreign keys. Business operations retain their own relationship requirements.
 
 ```mermaid
 erDiagram
@@ -346,6 +348,33 @@ erDiagram
     PackingList {
         uuid id PK
     }
+    PermissionAcceptance {
+        varchar resource_type PK
+        uuid resource_id PK
+        varbinary capability PK
+        varbinary responsibility PK
+    }
+    PermissionAudiencePolicy {
+        int id PK
+    }
+    PermissionGroup {
+        uuid id PK
+    }
+    PermissionGroupMember {
+        uuid group_id PK, FK
+        uuid profile_id PK, FK
+    }
+    PermissionLink {
+        uuid id PK
+    }
+    PermissionLinkPair {
+        uuid link_id PK, FK
+        varbinary capability PK
+        varbinary responsibility PK
+    }
+    PermissionPersonalPolicy {
+        int id PK
+    }
     %% UNIQUE Profile.REL_74c607202390168d8cb82bfd1e (guest_id)
     Profile {
         uuid id PK
@@ -428,6 +457,10 @@ erDiagram
     PackingItem }o..o| PackingList : "entity_id"
     PackingList }o..o| Profile : "owner_id"
     PackingList }o..o| Event : "event_id"
+    PermissionGroupMember }o--|| PermissionGroup : "group_id"
+    PermissionGroupMember }o--|| Profile : "profile_id"
+    PermissionLinkPair }o--|| PermissionLink : "link_id"
+    PermissionPersonalPolicy }o..|| Profile : "profile_id"
     Profile }o..o| User : "user_id"
     Profile |o..o| Guest : "guest_id"
     Survey }o..o| Profile : "owner_id"
@@ -440,9 +473,11 @@ erDiagram
 
 Source owners: [`src/backend/modules/database/entities/activity/ActivityAssignment.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignment.ts), [`src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts), [`src/backend/modules/database/entities/activity/ActivityAssignmentRole.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignmentRole.ts), [`src/backend/modules/database/entities/activity/ActivityPlan.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlan.ts), [`src/backend/modules/database/entities/activity/ActivityPlanRequirement.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanRequirement.ts), [`src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride.ts), [`src/backend/modules/database/entities/activity/ActivityPlanStayRequirement.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement.ts), [`src/backend/modules/database/entities/activity/ActivityPlanTextField.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanTextField.ts), [`src/backend/modules/database/entities/activity/ActivityRole.ts`](../../../src/backend/modules/database/entities/activity/ActivityRole.ts), [`src/backend/modules/database/entities/activity/ActivitySlot.ts`](../../../src/backend/modules/database/entities/activity/ActivitySlot.ts), [`src/backend/modules/database/entities/activity/ActivitySlotRole.ts`](../../../src/backend/modules/database/entities/activity/ActivitySlotRole.ts), [`src/backend/modules/database/entities/drivers/DriversAssignment.ts`](../../../src/backend/modules/database/entities/drivers/DriversAssignment.ts), [`src/backend/modules/database/entities/drivers/DriversItem.ts`](../../../src/backend/modules/database/entities/drivers/DriversItem.ts), [`src/backend/modules/database/entities/drivers/DriversList.ts`](../../../src/backend/modules/database/entities/drivers/DriversList.ts), [`src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts`](../../../src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts), [`src/backend/modules/database/entities/permissions/EntityPermissions.ts`](../../../src/backend/modules/database/entities/permissions/EntityPermissions.ts), [`src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts`](../../../src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts), [`src/backend/modules/database/entities/event/Event.ts`](../../../src/backend/modules/database/entities/event/Event.ts), [`src/backend/modules/database/entities/event/EventInvoice.ts`](../../../src/backend/modules/database/entities/event/EventInvoice.ts), [`src/backend/modules/database/entities/event/EventInvoicePool.ts`](../../../src/backend/modules/database/entities/event/EventInvoicePool.ts), [`src/backend/modules/database/entities/event/EventInvoiceShare.ts`](../../../src/backend/modules/database/entities/event/EventInvoiceShare.ts), [`src/backend/modules/database/entities/event/EventInvoiceSurcharge.ts`](../../../src/backend/modules/database/entities/event/EventInvoiceSurcharge.ts), [`src/backend/modules/database/entities/event/EventPoolAssignment.ts`](../../../src/backend/modules/database/entities/event/EventPoolAssignment.ts), [`src/backend/modules/database/entities/event/EventPoolTakeover.ts`](../../../src/backend/modules/database/entities/event/EventPoolTakeover.ts), [`src/backend/modules/database/entities/event/EventRegBypassLink.ts`](../../../src/backend/modules/database/entities/event/EventRegBypassLink.ts), [`src/backend/modules/database/entities/event/EventRegistration.ts`](../../../src/backend/modules/database/entities/event/EventRegistration.ts), [`src/backend/modules/database/entities/event/EventRegistrationDietary.ts`](../../../src/backend/modules/database/entities/event/EventRegistrationDietary.ts), [`src/backend/modules/database/entities/user/Guest.ts`](../../../src/backend/modules/database/entities/user/Guest.ts), [`src/backend/modules/database/entities/event/InvoiceProofFile.ts`](../../../src/backend/modules/database/entities/event/InvoiceProofFile.ts), [`src/backend/modules/database/entities/packing/PackingAssignment.ts`](../../../src/backend/modules/database/entities/packing/PackingAssignment.ts), [`src/backend/modules/database/entities/packing/PackingItem.ts`](../../../src/backend/modules/database/entities/packing/PackingItem.ts), [`src/backend/modules/database/entities/packing/PackingList.ts`](../../../src/backend/modules/database/entities/packing/PackingList.ts), [`src/backend/modules/database/entities/user/Profile.ts`](../../../src/backend/modules/database/entities/user/Profile.ts), [`src/backend/modules/database/entities/session/Session.ts`](../../../src/backend/modules/database/entities/session/Session.ts), [`src/backend/modules/database/entities/surveys/Survey.ts`](../../../src/backend/modules/database/entities/surveys/Survey.ts), [`src/backend/modules/database/entities/surveys/SurveyCombination.ts`](../../../src/backend/modules/database/entities/surveys/SurveyCombination.ts), [`src/backend/modules/database/entities/surveys/SurveyResponse.ts`](../../../src/backend/modules/database/entities/surveys/SurveyResponse.ts), [`src/backend/modules/database/entities/user/User.ts`](../../../src/backend/modules/database/entities/user/User.ts).
 
+[Registered entities](../../../src/backend/modules/database/__index__.ts) and [normalized permission entity definitions](../../../src/backend/modules/database/entities/permissions/) supply the permission tables and the four normalized foreign keys.
+
 ### Identity and access data
 
-*Entity relationship diagram.* Profiles connect optional account and guest identities to the rest of the application. Profile.guest_id is unique. Permission/admin/visibility target pairs have no root foreign key; their logical targets are shown separately. UK marks membership in a unique key, including composite keys; source comments identify each grouped constraint.
+*Entity relationship diagram.* Profiles connect optional account and guest identities to the application. Normalized policy targets use exact resource type and UUID without a root foreign key. Groups and fixed link pairs have independent rows. The two legacy mask tables remain in the source schema for predecessor evidence. UK marks membership in a unique key, including composite keys.
 
 ```mermaid
 erDiagram
@@ -477,6 +512,63 @@ erDiagram
         uuid id PK
         varchar token UK
     }
+    PermissionAcceptance {
+        varchar resource_type PK
+        uuid resource_id PK
+        varbinary capability PK
+        varbinary responsibility PK
+    }
+    %% UNIQUE PermissionAudiencePolicy.uk_permission_audience_subject (resource_type, resource_id, audience)
+    PermissionAudiencePolicy {
+        int id PK
+        varchar resource_type UK
+        uuid resource_id UK
+        enum audience UK
+        json policy_json
+        varchar policy_layout
+        longblob policy_allow
+        longblob policy_deny
+    }
+    PermissionGroup {
+        uuid id PK
+        varchar resource_type
+        uuid resource_id
+        varchar name
+        json policy_json
+        varchar policy_layout
+        longblob policy_allow
+        longblob policy_deny
+    }
+    PermissionGroupMember {
+        uuid group_id PK, FK
+        uuid profile_id PK, FK
+    }
+    PermissionLink {
+        uuid id PK
+        varchar resource_type
+        uuid resource_id
+        varchar token UK
+        uuid issuer_profile_id
+        int remaining_uses "nullable, unlimited"
+        datetime expires_at "nullable"
+        boolean revoked
+    }
+    PermissionLinkPair {
+        uuid link_id PK, FK
+        varbinary capability PK
+        varbinary responsibility PK
+    }
+    %% UNIQUE PermissionPersonalPolicy.uk_permission_personal_subject (resource_type, resource_id, profile_id)
+    PermissionPersonalPolicy {
+        int id PK
+        varchar resource_type UK
+        uuid resource_id UK
+        uuid profile_id FK, UK
+        json policy_json
+        varchar policy_layout
+        longblob policy_allow
+        longblob policy_deny
+    }
     %% UNIQUE Profile.REL_74c607202390168d8cb82bfd1e (guest_id)
     Profile {
         uuid id PK
@@ -487,6 +579,7 @@ erDiagram
         bigint expiredAt
         varchar id PK
         text json
+        varchar permission_link_confirmation "private, nullable"
         datetime destroyedAt
     }
     %% UNIQUE User.username (username)
@@ -500,6 +593,10 @@ erDiagram
     }
     EntityAdminAssignment }o..o| Profile : "profile_id"
     EntityVisibilityPreference }o..o| Profile : "profile_id"
+    PermissionGroupMember }o--|| PermissionGroup : "group_id"
+    PermissionGroupMember }o--|| Profile : "profile_id"
+    PermissionLinkPair }o--|| PermissionLink : "link_id"
+    PermissionPersonalPolicy }o..|| Profile : "profile_id"
     Profile }o..o| User : "user_id"
     Profile |o..o| Guest : "guest_id"
 ```
@@ -806,22 +903,27 @@ Source owners: [`src/backend/modules/database/entities/activity/ActivityAssignme
 
 ### Application references beyond foreign keys
 
-*Flowchart diagram.* These dashed arrows are application-level references only, not SQL constraints. Polymorphic target kinds are selected by entity_type. Session and calculation snapshot references are embedded data. Proof ownership is path based so it survives domain cascades. The role-capacity trigger is migration-owned database logic.
+*Flowchart diagram.* Dashed arrows show application-level references. Normalized policy, link and acceptance references use the actual resource type and UUID. Legacy masks retain their separate root/item target vocabulary. Session and calculation snapshot references are embedded data. Proof ownership is path based so it survives domain cascades. The role-capacity trigger is migration-owned database logic.
 
 ```mermaid
 flowchart LR
-  EP["EntityPermissions<br/>entity_type + entity_id"]
-  EA["EntityAdminAssignment<br/>entity_type + entity_id"]
+  EP["Legacy EntityPermissions<br/>entity_type + entity_id"]
+  EA["Legacy EntityAdminAssignment<br/>entity_type + entity_id"]
+  N["Audience and Personal policies · Group<br/>Link · Acceptance<br/>resource_type + resource_id"]
+  NR["General roots<br/>Event · ActivityPlan · PackingList · DriversList"]
+  LP["PermissionLink.issuer_profile_id"]
   EV["EntityVisibilityPreference<br/>entity_type + entity_id"]
   R["Roots<br/>Event · ActivityPlan · PackingList<br/>DriversList · Survey"]
   I["Items<br/>EventRegistration · ActivitySlot<br/>PackingItem · DriversItem · SurveyCombination"]
   EP -. "target type + ID; no root/item FK" .-> R
+  N -. "exact root type + UUID" .-> NR
   EP -. "CombEntityType also permits item kinds" .-> I
   EA -. "target type + ID; no root/item FK" .-> R
   EA -. "CombEntityType also permits item kinds" .-> I
   EV -. "root type + UUID only" .-> R
   S["Session.json"] -. "serialized auth + active profile" .-> ID["User · Guest · Profile"]
-  P["EventInvoicePool.calculation_snapshot"] -. "saved IDs and numeric provenance" .-> REG["EventRegistration IDs<br/>takeover payer / beneficiary pairs"]
+  LP -. "stored issuer Profile UUID" .-> P["Profile.id"]
+  SNAP["EventInvoicePool.calculation_snapshot"] -. "saved IDs and numeric provenance" .-> REG["EventRegistration IDs<br/>takeover payer / beneficiary pairs"]
   INV["EventInvoice.proof_path"] -. "path matching, no FK" .-> LED["InvoiceProofFile.path<br/>durable ownership and cleanup state"]
   LED -. "managed file path" .-> DISK["Invoice proof directory<br/>quarantine + recovery manifests"]
   AUD["EventRegBypassLink.created_by<br/>EntityAdminAssignment.created_by"] -. "numeric audit ID; no FK" .-> U["User.id"]
@@ -919,6 +1021,8 @@ classDiagram
     NumericBase <|-- EventPoolTakeover
     NumericBase <|-- EventRegistrationDietary
     NumericBase <|-- NumericProfileBase
+    NumericBase <|-- PermissionAudiencePolicy
+    NumericBase <|-- PermissionPersonalPolicy
     NumericBase <|-- User
     NumericDefaultEntityItem <|-- SurveyCombination
     NumericDescriptionEntityItem <|-- ActivityRole
@@ -933,10 +1037,14 @@ classDiagram
     TrackedBase <|-- BaseEntityItem
     TrackedBase <|-- InvoiceProofFile
     TrackedBase <|-- NumericBase
+    TrackedBase <|-- PermissionAcceptance
+    TrackedBase <|-- PermissionGroupMember
+    TrackedBase <|-- PermissionLinkPair
     TrackedBase <|-- UuidBase
     UuidBase <|-- BaseEntity
     UuidBase <|-- EventInvoicePool
     UuidBase <|-- Guest
+    UuidBase <|-- PermissionResourceRecord
     UuidBase <|-- Profile
     UuidBase <|-- UuidProfileBase
     UuidDefaultEntityItem <|-- ActivitySlot
@@ -948,6 +1056,8 @@ classDiagram
     UuidProfileBase <|-- DefaultUuidEntityItemAssignment
     UuidProfileBase <|-- EventRegBypassLink
     UuidProfileEntityItem <|-- UuidDefaultEntityItem
+    PermissionResourceRecord <|-- PermissionGroup
+    PermissionResourceRecord <|-- PermissionLink
 ```
 
 Source owners: [`src/backend/modules/database/entities/abstract/profiles.ts`](../../../src/backend/modules/database/entities/abstract/profiles.ts), [`src/backend/modules/database/entities/abstract/profiles.ts`](../../../src/backend/modules/database/entities/abstract/profiles.ts), [`src/backend/modules/database/entities/abstract/resources.ts`](../../../src/backend/modules/database/entities/abstract/resources.ts), [`src/backend/modules/database/entities/abstract/tracking.ts`](../../../src/backend/modules/database/entities/abstract/tracking.ts), [`src/backend/modules/database/entities/abstract/tracking.ts`](../../../src/backend/modules/database/entities/abstract/tracking.ts), [`src/backend/modules/database/entities/abstract/tracking.ts`](../../../src/backend/modules/database/entities/abstract/tracking.ts), [`src/backend/modules/database/entities/abstract/profiles.ts`](../../../src/backend/modules/database/entities/abstract/profiles.ts), [`src/backend/modules/database/entities/abstract/resources.ts`](../../../src/backend/modules/database/entities/abstract/resources.ts), [`src/backend/modules/database/entities/abstract/profiles.ts`](../../../src/backend/modules/database/entities/abstract/profiles.ts), [`src/backend/modules/database/entities/abstract/resources.ts`](../../../src/backend/modules/database/entities/abstract/resources.ts), [`src/backend/modules/database/entities/abstract/resources.ts`](../../../src/backend/modules/database/entities/abstract/resources.ts), [`src/backend/modules/database/entities/abstract/resources.ts`](../../../src/backend/modules/database/entities/abstract/resources.ts), [`src/backend/modules/database/entities/abstract/tracking.ts`](../../../src/backend/modules/database/entities/abstract/tracking.ts), [`src/backend/modules/database/entities/activity/ActivityAssignment.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignment.ts), [`src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts), [`src/backend/modules/database/entities/activity/ActivityAssignmentRole.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignmentRole.ts), [`src/backend/modules/database/entities/activity/ActivityPlan.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlan.ts), [`src/backend/modules/database/entities/activity/ActivityPlanRequirement.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanRequirement.ts), [`src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride.ts), [`src/backend/modules/database/entities/activity/ActivityPlanStayRequirement.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement.ts), [`src/backend/modules/database/entities/activity/ActivityPlanTextField.ts`](../../../src/backend/modules/database/entities/activity/ActivityPlanTextField.ts), [`src/backend/modules/database/entities/activity/ActivityRole.ts`](../../../src/backend/modules/database/entities/activity/ActivityRole.ts), [`src/backend/modules/database/entities/activity/ActivitySlot.ts`](../../../src/backend/modules/database/entities/activity/ActivitySlot.ts), [`src/backend/modules/database/entities/activity/ActivitySlotRole.ts`](../../../src/backend/modules/database/entities/activity/ActivitySlotRole.ts), [`src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts`](../../../src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts), [`src/backend/modules/database/entities/drivers/DriversAssignment.ts`](../../../src/backend/modules/database/entities/drivers/DriversAssignment.ts), [`src/backend/modules/database/entities/drivers/DriversItem.ts`](../../../src/backend/modules/database/entities/drivers/DriversItem.ts), [`src/backend/modules/database/entities/drivers/DriversList.ts`](../../../src/backend/modules/database/entities/drivers/DriversList.ts), [`src/backend/modules/database/entities/event/Event.ts`](../../../src/backend/modules/database/entities/event/Event.ts), [`src/backend/modules/database/entities/event/EventInvoice.ts`](../../../src/backend/modules/database/entities/event/EventInvoice.ts), [`src/backend/modules/database/entities/event/EventInvoicePool.ts`](../../../src/backend/modules/database/entities/event/EventInvoicePool.ts), [`src/backend/modules/database/entities/event/EventInvoiceShare.ts`](../../../src/backend/modules/database/entities/event/EventInvoiceShare.ts), [`src/backend/modules/database/entities/event/EventInvoiceSurcharge.ts`](../../../src/backend/modules/database/entities/event/EventInvoiceSurcharge.ts), [`src/backend/modules/database/entities/event/EventPoolAssignment.ts`](../../../src/backend/modules/database/entities/event/EventPoolAssignment.ts), [`src/backend/modules/database/entities/event/EventPoolTakeover.ts`](../../../src/backend/modules/database/entities/event/EventPoolTakeover.ts), [`src/backend/modules/database/entities/event/EventRegBypassLink.ts`](../../../src/backend/modules/database/entities/event/EventRegBypassLink.ts), [`src/backend/modules/database/entities/event/EventRegistration.ts`](../../../src/backend/modules/database/entities/event/EventRegistration.ts), [`src/backend/modules/database/entities/event/EventRegistrationDietary.ts`](../../../src/backend/modules/database/entities/event/EventRegistrationDietary.ts), [`src/backend/modules/database/entities/event/InvoiceProofFile.ts`](../../../src/backend/modules/database/entities/event/InvoiceProofFile.ts), [`src/backend/modules/database/entities/packing/PackingAssignment.ts`](../../../src/backend/modules/database/entities/packing/PackingAssignment.ts), [`src/backend/modules/database/entities/packing/PackingItem.ts`](../../../src/backend/modules/database/entities/packing/PackingItem.ts), [`src/backend/modules/database/entities/packing/PackingList.ts`](../../../src/backend/modules/database/entities/packing/PackingList.ts), [`src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts`](../../../src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts), [`src/backend/modules/database/entities/permissions/EntityPermissions.ts`](../../../src/backend/modules/database/entities/permissions/EntityPermissions.ts), [`src/backend/modules/database/entities/session/Session.ts`](../../../src/backend/modules/database/entities/session/Session.ts), [`src/backend/modules/database/entities/surveys/Survey.ts`](../../../src/backend/modules/database/entities/surveys/Survey.ts), [`src/backend/modules/database/entities/surveys/SurveyCombination.ts`](../../../src/backend/modules/database/entities/surveys/SurveyCombination.ts), [`src/backend/modules/database/entities/surveys/SurveyResponse.ts`](../../../src/backend/modules/database/entities/surveys/SurveyResponse.ts), [`src/backend/modules/database/entities/user/Guest.ts`](../../../src/backend/modules/database/entities/user/Guest.ts), [`src/backend/modules/database/entities/user/Profile.ts`](../../../src/backend/modules/database/entities/user/Profile.ts), [`src/backend/modules/database/entities/user/User.ts`](../../../src/backend/modules/database/entities/user/User.ts).
@@ -1229,7 +1339,7 @@ flowchart LR
   Context["API context boundary<br/>Context token; current profile if required;<br/>mutation origin/CSRF + API compatibility"]
   Schema["Generated closed request contracts<br/>Parameters; JSON/media shape; multipart limits"]
   Business["Controller/business admission<br/>Ownership; page/method grants; Event membership;<br/>locked current state + applicable edit token"]
-  Perms["Permission engine<br/>Owner; individual grants; active public /<br/>authenticated / guest / participant audiences;<br/>parent/item masks remain distinct"]
+  Perms["Normalized permission engine<br/>Owner; Audience, Group and Personal;<br/>qualified Event inheritance; exact action and target"]
   DB[("SQL domain data + private session JSON")]
   Projection["Authorized response projection<br/>Declared JSON validator / private no-store;<br/>captured receipt / scoped browser cache"]
   File["Confined authorized file owners<br/>Header images; invoice proofs; PDF exports"]

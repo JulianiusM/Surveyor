@@ -158,14 +158,12 @@ watch(metadata.error, (failure) => {
     if (isReadDenial(failure)) emit('accessLost');
 });
 
-// Language changes retain this machine-state projection. Prefer current admitted
-// field authority; a retained draft baseline cannot restore a revoked field.
-const fields = computed(
-    () => metadata.data.value?.data.editableFields ?? draft.value?.baseline.editableFields ?? [],
-);
+// The draft can outlive a withdrawn or canceled projection. Only current data supplies fields on regrant.
+const currentMetadata = computed(() => metadata.data.value?.data);
+const fields = computed(() => currentMetadata.value?.editableFields ?? []);
 const lostAuthority = computed(() => isReadDenial(metadata.error.value));
 const fieldAccessChanged = computed(
-    () => !!draft.value?.baseline.editableFields.some((field) => !fields.value.includes(field)),
+    () => !!currentMetadata.value && !!draft.value?.baseline.editableFields.some((field) => !fields.value.includes(field)),
 );
 const canReview = computed(
     () => draft.value?.remote && draft.value.conflicts.every((field) => draft.value?.choices[field]),
@@ -205,7 +203,7 @@ function mayPresentResult(scope: FrontendRequestScope, resource: string): boolea
  * of this presentation decision and still requires a fresh read for actual token/grant renewal.
  */
 function mayPublishSavedResult(scope: FrontendRequestScope, resource: string): boolean {
-    return mayPresentResult(scope, resource) && !fieldAccessChanged.value;
+    return !!currentMetadata.value && mayPresentResult(scope, resource) && !fieldAccessChanged.value;
 }
 
 /**
@@ -330,7 +328,7 @@ async function refreshAfterSettings(discard = false): Promise<void> {
  * it sends no PATCH and keeps saving the resulting sparse draft as a separate deliberate action.
  */
 function review(): void {
-    if (props.busy || pending.value || refreshing.value || lostAuthority.value) return;
+    if (!currentMetadata.value || props.busy || pending.value || refreshing.value || lostAuthority.value) return;
     if (draft.value?.review()) {
         command.acknowledge();
     }
@@ -361,6 +359,7 @@ function comparisonValue(value: EntityMetadataValues[string]): string {
 async function save(): Promise<void> {
     if (
         !draft.value ||
+        !currentMetadata.value ||
         pending.value ||
         refreshing.value ||
         props.busy ||
@@ -490,7 +489,7 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
                      retain their independent broader fieldset blocking policy. -->
                 <slot :values="draft.values" :fields="fields" :pending="pending" />
             </fieldset>
-            <section v-if="draft.remote && !lostAuthority" class="border border-warning rounded p-3 mb-3">
+            <section v-if="draft.remote && currentMetadata && !lostAuthority" class="border border-warning rounded p-3 mb-3">
 
                 <!-- A lost response requires review even when authority is unchanged. Describe
                      that uncertainty without claiming another client changed the list. -->
@@ -548,7 +547,7 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
                 <ActionButton
                     type="submit"
                     :pending="pending"
-                    :disabled="disabled || busy || refreshing || unknown || awaitingAuthority || lostAuthority || fieldAccessChanged || requiresReview"
+                    :disabled="!currentMetadata || disabled || busy || refreshing || unknown || awaitingAuthority || lostAuthority || fieldAccessChanged || requiresReview"
                 >
                     {{ messages.t('packing.saveProperties') }}
                 </ActionButton>

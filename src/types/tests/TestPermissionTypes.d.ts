@@ -11,11 +11,16 @@ import type {EntityType} from '../shared/UtilityTypes';
 
 import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from './TestMigrationTypes';
 import type {TestNamedRow, TestRestCallback} from './TestTypes';
-import type {EntityPermissionDefaultsBaselineContract} from '../shared/ApiSchemas';
+import type {NormalizedPermissionPersonalEntryChangeContract,
+    NormalizedPermissionPolicyMutationContract} from '../shared/ApiSchemas';
 import type {ApiSessionAdmissionEvidence} from '../server/ApiServerTypes';
 
 /** Deliberately mutable caller-owned evidence exercises synchronous command detachment before database checkout. */
 export type TestMutableApiSessionAdmission = {-readonly [Key in keyof ApiSessionAdmissionEvidence]: ApiSessionAdmissionEvidence[Key]};
+
+/** A test selects its exact symbolic edits before reading current server comparison evidence. */
+export type TestReviewedResourcePolicy = Omit<NormalizedPermissionPolicyMutationContract, 'editToken'>
+    | Omit<NormalizedPermissionPersonalEntryChangeContract, 'editToken'>;
 
 import type {EntityManager, Table, TableColumn, TableForeignKey} from 'typeorm';
 
@@ -239,12 +244,6 @@ export interface TestPermissionBatchFixture {
     includeCalls: number;
     runCalls: number;
 }
-
-/**
- * Read only the canonical defaults baseline's required edit token from an actual response.
- * The owning keyword obtains current actor headers and performs the command; this projection cannot manufacture comparison evidence.
- */
-export type E2eCoreKeywordsUpdateEntityDefaultsForE2EEditToken = Pick<EntityPermissionDefaultsBaselineContract, 'editToken'>;
 
 /**
  * Observe optional status/code fields on an authorization failure without presuming every thrown value is an application error.

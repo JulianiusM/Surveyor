@@ -12,11 +12,11 @@
  * behavior. Guarded schema setup and tracked drain hooks retain unfinished work before teardown.
  */
 
-import type {PackingCreateInputContract} from '../../src/types/shared/ApiSchemas';
+import type {NormalizedPermissionAssociationChangeContract, PackingCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import type {PackingManagementApiRemovalsPathPersisted, PackingManagementApiCasesValueSaved} from '../../src/types/tests/TestDomainTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import type {PermissionCell, PermissionResourceReference, SessionLike} from '../../src/types/server/PermissionTypes';
 import type {EntityMutationOutcome} from '../../src/types/server/EntityTypes';
 import {readEventLinkSelection} from '../../src/backend/modules/event/linkage';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -30,6 +30,15 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import * as packing from '../../src/backend/controller/packingController';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
+import {createPreparedEvent, createPreparedPacking, readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
+import {readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
+    savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {readPermissionListActionView} from '../../src/backend/modules/lists/reading';
+import {readPermissionPolicyEdit} from '../../src/backend/modules/permissions/delivery/access';
+import {capturePermissionCommandAdmission} from '../../src/backend/modules/permissions/management/administration';
+import {savePermissionAdministration} from '../../src/backend/modules/permissions/management/commands';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readOverview, setOverviewVisibility} from '../../src/backend/controller/userController';
 
 import {changeEntityEvent, getEntityViewAdmission} from '../../src/backend/modules/event/linkage';
@@ -42,7 +51,7 @@ import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createApiRequest} from '../factories/apiActionFactory';
 import {
     createEventActivityPlan, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations,
-    persistIntegrationProfile,
+    persistIntegrationProfile, persistIntegrationPermissionSession,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -78,6 +87,18 @@ function creation(eventId: string | null = null): PackingCreateInputContract {
  * No ORM, permission, lock or transaction implementation is substituted, and production failures propagate.
  */
 async function fixture() { return (await packing.createPackingList(creation(), undefined, actor(owner))).id; }
+
+/** Attach a fixture list through the current association baseline and confirmed review. */
+async function attachPackingFixture(id: string, eventId: string): Promise<void> {
+    const resource = {resourceType: 'packing', resourceId: id} as const;
+    const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+    const baseline = await readPreparedPermissionAssociation(resource, admission);
+    expect(baseline.connection.event).toBeNull();
+    const draft = {eventId, expectedEventId: null, editToken: baseline.editToken};
+    const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, admission, draft);
+    await expect(savePreparedPermissionAssociation(resource, admission, draft, {reviewToken, prospectiveGroupIds}))
+        .resolves.toEqual({changed: true, eventId});
+}
 
 /**
  * Compare native detail/duplicate reads with versioned detail/duplicate/order baselines for one current list.
@@ -233,33 +254,48 @@ describe('complete versioned packing management', () => {
      * changing the source list or turning discovery into a lasting attachment grant.
      */
     it('shares native initial event admission for create and duplicate while rechecking grants after revocation', withIntegrationDatabaseFixture(async () => {
-        const allowed = await createIntegrationEvent(owner.id, 'Allowed initial selection');
-        const forbidden = await createIntegrationEvent(editor.id, 'Private initial selection');
-        const id = await fixture();
         const currentActor = actor(owner);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const issuer = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const fields = {startDate: '2027-06-01', endDate: '2027-06-03', deadlineTz: 'UTC', permissions: {policies: [], groups: []}};
+        const {id: allowed} = await createPreparedEvent({...fields, title: 'Allowed initial selection'}, undefined, admission, () => undefined);
+        const {id: forbidden} = await createPreparedEvent({...fields, title: 'Private initial selection'}, undefined, issuer, () => undefined);
+        const {id} = await createPreparedPacking({title: 'Source list', description: null, eventId: null,
+            items: [{title: 'Source item', description: null, maxAssignees: 1, requiredByAll: false}],
+            permissions: {policies: [], groups: []}}, undefined, admission, () => undefined);
 
         for (const eventId of [undefined, '', 'invalid-initial-selection', randomUUID(), forbidden, allowed]) {
             const native = await readEventLinkSelection(eventId, currentActor);
-            const entry = await packingFlow.readCreateEntry(currentActor, undefined, eventId);
-            const duplicate = await packing.readPackingDuplicate(id, currentActor, eventId);
+            const entry = await packingFlow.readCreateEntry(currentActor, undefined, eventId, admission);
+            const duplicate = await readPreparedDuplicate('packing', id, admission, eventId);
             const expectedId = eventId === allowed ? allowed : null;
             expect(native?.id ?? null).toBe(expectedId);
             expect(entry.selectedEvent?.id ?? null).toBe(expectedId);
             expect(duplicate.selectedEvent?.id ?? null).toBe(expectedId);
             expect(duplicate.eventId).toBeNull();
-            expect(contractValidator('EntityCreationEntry')(entry)).toBe(true);
-            expect(contractValidator('PackingDuplicate')(duplicate)).toBe(true);
+            expect(contractValidator('NormalizedPermissionCreationEntry')(entry)).toBe(true);
+            expect(contractValidator('NormalizedPackingDuplicate')(duplicate)).toBe(true);
             expect(Object.hasOwn(entry, 'selectedEvent')).toBe(eventId !== undefined);
             expect(Object.hasOwn(duplicate, 'selectedEvent')).toBe(eventId !== undefined);
         }
 
         // Discovery/admission is a current read, never a lasting attachment grant.
         // A later revocation removes the new URL seed without changing the source.
-        await adminService.addAdmin('event', forbidden, owner.id, PERM.MANAGE_ASSIGNMENTS);
-        expect((await packingFlow.readCreateEntry(currentActor, undefined, forbidden)).selectedEvent?.id).toBe(forbidden);
-        await adminService.removeAdmin('event', forbidden, owner.id);
-        expect((await packing.readPackingDuplicate(id, currentActor, forbidden)).selectedEvent).toBeNull();
-        expect((await packingFlow.readCreateEntry({}, undefined, allowed)).selectedEvent).toBeNull();
+        const resource = {resourceType: 'event', resourceId: forbidden} as const;
+        const target = {kind: 'personal', profileId: owner.id} as const;
+        const issuerCommand = capturePermissionCommandAdmission(issuer);
+        const baseline = await readPermissionPolicyEdit(resource, target, issuer);
+        await savePermissionAdministration({resource, ...issuerCommand, groups: [], policies: [{target, entry: 'add',
+            changes: [{capability: 'connections.read', responsibility: 'use', value: 'allow'},
+                {capability: 'connections.manage', responsibility: 'use', value: 'allow'}], editToken: baseline.editToken}]});
+        expect((await packingFlow.readCreateEntry(currentActor, undefined, forbidden, admission)).selectedEvent?.id).toBe(forbidden);
+
+        const granted = await readPermissionPolicyEdit(resource, target, issuer);
+        await savePermissionAdministration({resource, ...issuerCommand, groups: [],
+            policies: [{target, entry: 'remove', changes: [], editToken: granted.editToken}]});
+        expect((await readPreparedDuplicate('packing', id, admission, forbidden)).selectedEvent).toBeNull();
+        const anonymous = {sessionId: 'anonymous-creation', identity: {}, recognized: false, cookiePresent: false};
+        expect((await packingFlow.readCreateEntry({}, undefined, allowed, anonymous)).selectedEvent).toBeNull();
     }));
 
     /**
@@ -743,8 +779,7 @@ describe('complete versioned packing management', () => {
         // context. The original native root transaction rejects that stale captured
         // entity; the literal protects its unchanged native conflict wording.
         const eventId = await createIntegrationEvent(owner.id, 'Relinked metadata parent');
-        const settings = await packing.readPackingSettings(id, actor(owner));
-        await packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(owner), settings.settingsToken);
+        await attachPackingFixture(id, eventId);
         const conflict = {status: 409, message: 'The linked event changed. Reload and try again.'};
         await expect(packing.updateProperties(entity, {title: 'Retired native context'})).rejects.toMatchObject(conflict);
         expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Frontend setup edit', eventId});
@@ -759,8 +794,7 @@ describe('complete versioned packing management', () => {
     it('keeps native persistence hooks independent of versioned linked-page admission', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Private native mutation parent');
         const id = await fixture();
-        const settings = await packing.readPackingSettings(id, actor(owner));
-        await packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(owner), settings.settingsToken);
+        await attachPackingFixture(id, eventId);
         await adminService.updatePerms('packing', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_TITLE | PERM.ITEM_ADD | PERM.EDIT_META);
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
@@ -800,8 +834,7 @@ describe('complete versioned packing management', () => {
     it('shares independently granted metadata, item and access actions while keeping private projections bounded', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Action-only linked parent');
-        const ownerSettings = await packing.readPackingSettings(id, actor(owner));
-        await packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(owner), ownerSettings.settingsToken);
+        await attachPackingFixture(id, eventId);
         await adminService.updatePerms('packing', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_TITLE);
         const item = (await packingService.getPackingItems(id))[0];
@@ -854,8 +887,7 @@ describe('complete versioned packing management', () => {
         const id = await fixture();
         const foreign = identity === 'account' ? await fixture() : null;
         const eventId = await createIntegrationEvent(owner.id, 'Private edit-baseline parent');
-        const settings = await packing.readPackingSettings(id, actor(owner));
-        await packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(owner), settings.settingsToken);
+        await attachPackingFixture(id, eventId);
         await adminService.updatePerms('packing', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
         const [first, second] = await packingService.getPackingSnapshotItems(AppDataSource.manager, id);
         await adminService.addAdmin('packingItem', first.id, session.profile!.id, PERM.EDIT_DESC);
@@ -1068,54 +1100,76 @@ describe('complete versioned packing management', () => {
     it('prepares the Packing relink receipt for the resulting association and retains authorized no-op order', withIntegrationDatabaseFixture(
 
         /**
-         * Relink with metadata authority but without resulting linked-page admission and compare the resulting receipt.
-         * Same-target acknowledgements retain their existing ordering before stale/missing comparison evidence,
-         * while revoked authority still rejects. Finally unlink with fresh settings and require standalone admission;
-         * all state reads/writes and native-overload comparisons use the same real persisted list.
+         * Relink through the current Connection Uses and compare the saved relation and independent Read.
+         * Confirm authorized no-ops with absent or valid stale comparisons and refuse malformed or revoked requests.
+         * Unlink through a fresh comparison and preserve native no-op parity on the same stored list.
          */
         async function resultingRelinkReceipt() {
-            const session = actor(editor);
             const eventId = await createIntegrationEvent(owner.id, 'Packing receipt without event membership');
-            const input = creation();
-            input.defaultPermissions.public = 0;
-            const id = (await packing.createPackingList(input, undefined, actor(owner))).id;
-            await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
-            await adminService.addAdmin('event', eventId, editor.id, PERM.MANAGE_ASSIGNMENTS);
-            const settings = await packing.readPackingSettings(id, session);
-            const ownerSettings = await packing.readPackingSettings(id, actor(owner));
+            const id = await fixture();
+            const resource = {resourceType: 'packing', resourceId: id} as const;
+            const event = {resourceType: 'event', resourceId: eventId} as const;
+            const editorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+            const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            await setConnectionUses(resource, 'allow');
+            await setConnectionUses(event, 'allow');
+            const baseline = await readPreparedPermissionAssociation(resource, editorAdmission);
+            const ownerBaseline = await readPreparedPermissionAssociation(resource, ownerAdmission);
 
-            // EDIT_META permits relinking without granting the resulting attached page's
-            // ACCESS_VIEW. The reply describes the new association, not the old standalone one.
-            const changed = await packing.changePackingEvent(id, {eventId, expectedEventId: null}, session, settings.settingsToken);
-            expect(changed).toEqual({changed: true, canView: false});
-            expect(contractValidator('EntityEventChangeResult')(changed)).toBe(true);
+            // The independent connection grant admits the move while the resulting ordinary detail stays private.
+            await expect(confirm({eventId, expectedEventId: null, editToken: baseline.editToken}))
+                .resolves.toEqual({changed: true, eventId});
             expect((await packingService.getPackingListById(id))?.eventId).toBe(eventId);
+            await expect(readPermissionListActionView('packing', id, editorAdmission)).rejects.toMatchObject({status: 403});
+            expect(await readPermissionListActionView('packing', id, ownerAdmission)).toMatchObject({currentEventId: eventId});
 
-            // Same-target acknowledgement still precedes stale/absent comparison evidence.
+            // A no-op still requires current connection authority. Only a changed relation compares the token.
             const beforeNoOp = (await packingService.getPackingListById(id))!;
-            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session))
-                .resolves.toEqual({changed: false, canView: false});
-            expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
-
-            // The same linked root supplies owner-readable acknowledgements and the
-            // unchanged native overload, alongside the editor's private-page result.
-            const ownerSession = actor(owner);
-            for (const token of [undefined, ownerSettings.settingsToken, '*', `W/${ownerSettings.settingsToken}`]) {
-                await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, ownerSession, token))
-                    .resolves.toEqual({changed: false, canView: true});
+            const unchanged = {eventId, expectedEventId: null};
+            await expect(confirm(unchanged)).resolves.toEqual({changed: false, eventId});
+            await expect(confirm({...unchanged, editToken: ownerBaseline.editToken}, ownerAdmission))
+                .resolves.toEqual({changed: false, eventId});
+            for (const editToken of ['', '*', `W/${ownerBaseline.editToken}`]) {
+                expect(() => reviewPreparedPermissionAssociation(resource, ownerAdmission, {...unchanged, editToken}))
+                    .toThrowError(expect.objectContaining({code: 'VALIDATION_FAILED'}));
             }
-            expect((await changeEntityEvent('packing', beforeNoOp, {eventId, expectedEventId: null}, ownerSession)).changed).toBe(false);
-            await adminService.removeAdmin('packing', id, editor.id);
-            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session)).rejects.toMatchObject({status: 403});
-            await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession)).rejects.toMatchObject({status: 428});
-            await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession, ownerSettings.settingsToken)).rejects.toMatchObject({status: 412});
-            expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
-            await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
+            expect((await changeEntityEvent('packing', beforeNoOp, unchanged, actor(owner))).changed).toBe(false);
 
-            // Unlinking restores the existing standalone admission rule on the same receipt path.
-            const linkedSettings = await packing.readPackingSettings(id, session);
-            await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, session, linkedSettings.settingsToken))
-                .resolves.toEqual({changed: true, canView: true});
+            // Revoke both the child grant and its inherited Event authority before challenging the no-op.
+            await setConnectionUses(resource, 'inherit');
+            await setConnectionUses(event, 'inherit');
+            await expect(reviewPreparedPermissionAssociation(resource, editorAdmission, unchanged)).rejects.toMatchObject({status: 403});
+
+            // A changed selection must pass its own current comparison.
+            const unlink = {eventId: null, expectedEventId: eventId};
+            await expect(reviewPreparedPermissionAssociation(resource, ownerAdmission, unlink))
+                .rejects.toMatchObject({code: 'PRECONDITION_REQUIRED'});
+            await expect(reviewPreparedPermissionAssociation(resource, ownerAdmission, {...unlink, editToken: ownerBaseline.editToken}))
+                .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+            expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
+
+            // Regrant connection authority, unlink through fresh evidence and recheck the independent ordinary Read.
+            await setConnectionUses(resource, 'allow');
+            const linked = await readPreparedPermissionAssociation(resource, editorAdmission);
+            expect(linked.connection.event?.id).toBe(eventId);
+            await expect(confirm({...unlink, editToken: linked.editToken})).resolves.toEqual({changed: true, eventId: null});
+            expect((await packingService.getPackingListById(id))?.eventId).toBeNull();
+            await expect(readPermissionListActionView('packing', id, editorAdmission)).rejects.toMatchObject({status: 403});
+
+            /** Update exactly two Connection Uses on the selected stored resource. */
+            async function setConnectionUses(reference: PermissionResourceReference, value: PermissionCell['value']): Promise<void> {
+                await adminService.withLockedPermissionWrite(reference, [editor.id], manager =>
+                    writePermissionDecisions(manager, reference, {kind: 'personal', profileId: editor.id}, [
+                        {capability: 'connections.read', responsibility: 'use', value},
+                        {capability: 'connections.manage', responsibility: 'use', value},
+                    ]));
+            }
+
+            /** Confirm the exact draft on the same stored Session used to generate the consequence review. */
+            async function confirm(draft: NormalizedPermissionAssociationChangeContract, admission = editorAdmission) {
+                const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, admission, draft);
+                return savePreparedPermissionAssociation(resource, admission, draft, {reviewToken, prospectiveGroupIds});
+            }
         }));
 
     it('rolls back archive and restore completion failures and preserves repeated command acknowledgements', withIntegrationDatabaseFixture(
@@ -1181,16 +1235,24 @@ describe('complete versioned packing management', () => {
         }));
 
     /**
-     * Relink with a current settings baseline, then reject reuse of that stale association evidence.
+     * Relink with a current association baseline and review, then reject reuse of the stale comparison.
      * Archive the actual parent and retain inherited archival management without inventing a child restore action.
      * Item editing remains usable while archived; permanent owner deletion still removes the actual child rows.
      */
     it('checks event relink drafts under the shared lock and retains inherited archive management without a restore action', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Packing lifecycle parent');
-        const settings = await packing.readPackingSettings(id, actor(owner));
-        await packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(owner), settings.settingsToken);
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, actor(owner), settings.settingsToken)).rejects.toMatchObject({status: 412});
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const baseline = await readPreparedPermissionAssociation(resource, admission);
+        expect(baseline.connection.event).toBeNull();
+        const draft = {eventId, expectedEventId: null, editToken: baseline.editToken};
+        const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, admission, draft);
+        await expect(savePreparedPermissionAssociation(resource, admission, draft, {reviewToken, prospectiveGroupIds}))
+            .resolves.toEqual({changed: true, eventId});
+        await expect(reviewPreparedPermissionAssociation(resource, admission,
+            {eventId: null, expectedEventId: eventId, editToken: baseline.editToken})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect(await packingService.getPackingListById(id)).toMatchObject({eventId});
         await archiveEntity({type: 'event', id: eventId}, {}, actor(owner));
         const inherited = await packing.readPackingSettings(id, actor(owner));
         expect(inherited.capabilities).toMatchObject({manageArchive: true, restore: false});

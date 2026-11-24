@@ -65,10 +65,12 @@ const {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, rev
     active: isActive, denied: () => denied.value, reading: () => list.isFetching.value,
     error: () => list.error.value, refresh: refreshBallot,
 }, {dirty: () => ballotDirty.value || combinationDirty.value, unknownMessage: 'draft.leaveUnknown'});
-const ballotAction = useActionState({eligible: () => !!data.value?.capabilities?.submitBallot
-    && data.value.ownAnswers !== undefined && data.value.profileName !== undefined,
+const canSubmitBallot = computed(() => !!data.value?.capabilities?.submitBallot
+    && data.value.ownAnswers !== undefined && data.value.profileName !== undefined);
+const canAddCombination = computed(() => !!data.value?.capabilities?.addCombination);
+const ballotAction = useActionState({eligible: () => canSubmitBallot.value,
     pending: () => command.pending.value && pendingControl.value === 'ballot', blocked: () => blocked.value});
-const combinationAction = useActionState({eligible: () => !!data.value?.capabilities?.addCombination,
+const combinationAction = useActionState({eligible: () => canAddCombination.value,
     pending: () => command.pending.value && pendingControl.value === 'combination', blocked: () => blocked.value});
 usePageTitle(() => messages.value.t('survey.documentTitle', {title: data.value?.title ?? messages.value.t('app.survey')}), true);
 watch(data, value => receiveBallot(value), {immediate: true});
@@ -254,14 +256,19 @@ async function addCombination(): Promise<void> {
                     </tr></thead></table>
                 </div>
                 <SurveyBallot v-if="data.ownAnswers !== undefined && data.profileName !== undefined"
-                    :combinations="data.combinations" :answers="answers" :profile-name="data.profileName" :disabled="blocked || !ballotAction.available.value" :action="ballotAction"
+                    :combinations="data.combinations" :answers="answers" :profile-name="data.profileName" :can-submit="canSubmitBallot"
+                    :disabled="!ballotAction.available.value" :action="ballotAction"
                     @answer="(id, answer) => answers[id] = answer" @submit="submitBallot" />
                 <SurveyResults v-if="data.responses !== undefined" :combinations="data.combinations" :responses="data.responses" />
-                <h2 v-if="data.capabilities?.addCombination || combinationDirty" class="text-center mt-5 mb-3"><i class="bi bi-calendar-plus-fill me-2" aria-hidden="true"></i>{{ messages.t('survey.addNewCombination') }}</h2>
-                <form v-if="data.capabilities?.addCombination || combinationDirty" id="survey-add-combination" class="row g-3 justify-content-center" @submit.prevent="addCombination">
-                    <CombinationFields v-model:weekday="combination.weekday" v-model:nth-week="combination.nthWeek" prefix="survey-add" :disabled="blocked || !combinationAction.available.value" />
-                    <div class="col-12 text-center d-grid mt-3"><ActionButton type="submit" variant="outline-primary" :state="combinationAction"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{{ messages.t('survey.add') }}</ActionButton></div>
-                </form>
+                <template v-if="canAddCombination || combinationDirty || combinationAction.pending.value">
+                    <h2 class="text-center mt-5 mb-3"><i class="bi bi-calendar-plus-fill me-2" aria-hidden="true"></i>{{ messages.t('survey.addNewCombination') }}</h2>
+                    <form id="survey-add-combination" class="row g-3 justify-content-center" @submit.prevent="addCombination">
+                        <CombinationFields v-model:weekday="combination.weekday" v-model:nth-week="combination.nthWeek" prefix="survey-add" :disabled="!combinationAction.available.value" />
+                        <div v-if="canAddCombination || combinationAction.pending.value" class="col-12 text-center d-grid mt-3">
+                            <ActionButton type="submit" variant="outline-primary" :state="combinationAction"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{{ messages.t('survey.add') }}</ActionButton>
+                        </div>
+                    </form>
+                </template>
             </template>
         </div>
     </section>

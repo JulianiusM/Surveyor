@@ -31,7 +31,7 @@ const key = computed(() => [...queryFamily, context.session.value?.context, cont
     props.participant ? ['participant', props.participant.eventId, props.participant.registrationId]
         : ['own', eventFilter.value, cursors.value.at(-1)]]);
 const section = useEventSection<NormalizedPermissionOwnContributionPageContract | NormalizedPermissionParticipantContributionsContract>(
-    key, read, computed(() => !!context.session.value?.activeProfile), computed(() => false));
+    key, read, computed(() => !!props.participant || !!context.session.value?.activeProfile), computed(() => false));
 const next = computed(() => section.data.value?.scope === 'own-current-sources' ? section.data.value.nextCursor : null);
 watch(context.epoch, retireFilter, {flush: 'sync'});
 onBeforeUnmount(retirePages);

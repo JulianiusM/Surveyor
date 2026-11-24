@@ -8,7 +8,7 @@
  */
 
 import type {PermissionDefaultsContract, NormalizedPermissionResponsibilityContract, NormalizedPermissionPairContract,
-    NormalizedPermissionPolicyTargetContract, NormalizedPermissionResourceContract,
+    NormalizedPermissionPolicyTargetContract, NormalizedPermissionResourceContract, NormalizedPermissionEditorPairContract,
     NormalizedPermissionCellContract, NormalizedPermissionPolicyBaselineContract,
     NormalizedPermissionLinkViewContract, NormalizedPermissionLinkPageContract,
     NormalizedPermissionAssociationBaselineContract, NormalizedPermissionAssociationChangeContract,
@@ -452,10 +452,14 @@ export type PermissionOperationBlock = NonNullable<PermissionOperationDefinition
 export interface PermissionCapabilityDefinition {
     readonly owner: 'common' | PermissionResourceType;
     readonly kind: 'admission' | 'action' | 'information';
-    readonly label: string;
-    readonly help: string;
     readonly operations: readonly PermissionOperationDefinition[];
 }
+
+/** Optional feature-specific message keys for either part of a declared capability's presentation. */
+export type PermissionCapabilityWordingOverrides = {
+    readonly [Host in PermissionResourceType]?: Partial<Record<PermissionCapabilityId,
+        Partial<Pick<NormalizedPermissionEditorPairContract, 'label' | 'help'>>>>;
+};
 
 /** Authoring preserves literal prerequisites before the catalogue-derived public Read identity is available.
  * The existing public catalogue accessor checks every completed definition against that finite identity. */
@@ -1138,14 +1142,14 @@ export interface StoredCompiledPermissionFrame {
 
 /** Authorized identity relations are composed before feature search, grouping, totals or pagination. */
 export interface PermissionOverviewRelations {
-    readonly read: Readonly<Record<EntityType, SelectQueryBuilder<ObjectLiteral>>>;
-    readonly description: Readonly<Record<EntityType, SelectQueryBuilder<ObjectLiteral>>>;
-    readonly access: Readonly<Record<EntityType, SelectQueryBuilder<ObjectLiteral>>>;
+    readonly read: Readonly<Record<Exclude<EntityType, 'survey'>, SelectQueryBuilder<ObjectLiteral>>>;
+    readonly description: Readonly<Record<Exclude<EntityType, 'survey'>, SelectQueryBuilder<ObjectLiteral>>>;
+    readonly access: Readonly<Record<Exclude<EntityType, 'survey'>, SelectQueryBuilder<ObjectLiteral>>>;
 }
 
 /** Captured navigation is independent of permission identity and never supplies an authorization result. */
 export interface PermissionDiscoveryRequest {
-    readonly session: SessionLike;
+    readonly session: SessionLike | ApiSessionAdmissionEvidence;
     readonly queries: readonly OverviewQuery[];
     readonly accessPage?: number;
 }

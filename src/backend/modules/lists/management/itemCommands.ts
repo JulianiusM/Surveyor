@@ -14,6 +14,7 @@ import type {PermissionWriteOptions, SessionLike} from '../../../../types/server
 
 import {isUuidIdentity, sameUuid, uuidKey, resolveCompleteUuidOrder} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
+import {requireApiProfileId} from '../../api/session';
 import {contractValidator} from '../../api/contracts';
 import {comparisonToken, requireComparisonToken, requireFieldComparison} from '../../api/transport';
 import {getListResourceAssignment, getLockedListAssignment} from '../../database/services/ListService';
@@ -24,7 +25,7 @@ import {permissionOperationAllowed, permissionReadAllows} from '../../permission
 import * as packing from '../../database/services/PackingService';
 import * as drivers from '../../database/services/DriverService';
 import {
-    capturePermissionAdministrationSession, permissionAuthorityReadContext, withPermissionAuthority, withPermissionOperationAuthority,
+    capturePermissionAdministrationSession, permissionAuthorityReadContext, withPermissionOperationAuthority,
 } from '../../permissions/management/administration';
 import {
     listOrderComparison, permissionListItemCapabilities, permissionListItemEditValues,
@@ -38,12 +39,12 @@ import {applyListItemPatch, createListItem} from './items';
  * ordinary flag Use. Reuse existing creation/position persistence and prepare the id reply before commit.
  */
 export function createPermissionListItem<Type extends ListType>(type: Type, listId: string, input: ListNewItems[Type],
-    session: SessionLike, prepare?: ApiCommandPreparation<EntityCreationResultContract>): Promise<EntityCreationResultContract> {
+    session: SessionLike | ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<EntityCreationResultContract>): Promise<EntityCreationResultContract> {
     const fields = {...input};
     if (type !== 'packing' && type !== 'drivers'
         || !contractValidator(type === 'packing' ? 'PackingNewItem' : 'DriversNewItem')(fields)) throw new ApiProblem('VALIDATION_FAILED');
-    const actor = capturePermissionAdministrationSession(session);
-    return withPermissionAuthority({resourceType: type, resourceId: listId}, actor, [], async (manager, context) => {
+    requireApiProfileId('sessionId' in session ? session.identity : session);
+    return withPermissionOperationAuthority({resourceType: type, resourceId: listId}, session, [], async (manager, context) => {
         const read = permissionAuthorityReadContext(context);
         if (!permissionOperationAllowed(read, 'items.add')) throw new ApiProblem('FORBIDDEN');
 

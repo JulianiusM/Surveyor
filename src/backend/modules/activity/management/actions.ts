@@ -12,7 +12,7 @@ import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
 import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
 import type {EntityManager} from 'typeorm';
 
-import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
+import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {comparisonToken} from '../../api/transport';
 import {APIError} from '../../lib/errors';
 import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted} from '../../permissions/reading/reading';
@@ -39,6 +39,12 @@ export function permissionActivitySlotOwned(context: PermissionReadContext, slot
         || !sameUuid(slot.entityId, context.resource.resourceId)
         || slot.profileId != null && !isUuidIdentity(slot.profileId)) throw new APIError('Activity action source unavailable', {}, 503);
     return Boolean(context.recipient.profileId && sameUuid(slot.profileId, context.recipient.profileId));
+}
+
+/** Use the same common or saved-own-slot coordination decision for each slot's projection and writer. */
+export function mayCoordinateActivitySlot(context: PermissionReadContext, slot: ActivitySlot): boolean {
+    return permissionOperationAllowed(context, 'assignments.others.manage')
+        || permissionOperationAllowed(context, 'activity.assignments.ownSlots.manage', permissionActivitySlotOwned(context, slot));
 }
 
 /** Advertise an unmet actor prerequisite for the current non-deadline Activity controls. */
@@ -87,11 +93,11 @@ export function permissionActivitySlotEditValues(context: PermissionReadContext,
  * Prepare the implemented finite slot surface from one admitted content/source/view snapshot.
  * Reconnect every displayed slot to its actual saved row before deriving ownership and editable values.
  * Offered-role IDs come from this same prepared view's scoped role structure; no permission is inferred
- * from ordinary content. The existing comparison domains match guarded baselines/commands. Pending root,
- * self, text and assignment-coordination controls stay absent, including for otherwise authorized actors.
+ * from ordinary content. Assignment handles require current coordination and already visible identities.
+ * Whole-slot role replacement also requires every saved assignment to be visible to this reader.
  */
 export function preparePermissionActivitySlotActions(context: PermissionReadContext, prepared: ActivityContentPresentation,
-    view: ActivityViewContent): ActivitySlotActionContext {
+    view: ActivityViewContent, comparison?: SessionLike): ActivitySlotActionContext {
     const {plan, slots} = prepared.source;
     if (context.resource.resourceType !== 'activity' || !sameUuid(context.resource.resourceId, plan.id)
         || !sameUuid(prepared.content.resource.resourceId, plan.id) || !sameUuid(view.id, plan.id)
@@ -102,28 +108,48 @@ export function preparePermissionActivitySlotActions(context: PermissionReadCont
     if (saved.size !== slots.length || new Set(view.slots.map(slot => uuidKey(slot.id))).size !== view.slots.length) {
         throw new APIError('Activity action source unavailable', {}, 503);
     }
-    const session: SessionLike = context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {};
+    const session = comparison ?? (context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {});
     const actions = new Map<string, ActivitySlotViewActions>();
     const nonownedBlockers = permissionActivityNonownedSlotBlockers(context);
+    const savedAssignments = groupByUuid(prepared.source.assignments, assignment => assignment.itemId);
+    const visibleSlots = new Map(prepared.content.slots.map(slot => [uuidKey(slot.id), slot.participants]));
     for (const slot of view.slots) {
         const source = saved.get(uuidKey(slot.id));
+        const visible = visibleSlots.get(uuidKey(slot.id));
         const roles = slot.roles.map(role => Number(role.id));
-        if (!source || roles.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+        if (!source || !visible || roles.some(id => !Number.isSafeInteger(id) || id <= 0)) {
             throw new APIError('Activity action source unavailable', {}, 503);
         }
         const values = permissionActivitySlotEditValues(context, source, roles);
         const editTitle = Object.hasOwn(values, 'title');
         const editCapacity = Object.hasOwn(values, 'maxAssignees');
 
-        // Only current finite Uses supply controls; no legacy metadata wrapper or pending coordination is fabricated.
+        // Only current finite Uses supply controls. Filter assignment handles using the already admitted actual roster.
         const owned = permissionActivitySlotOwned(context, source);
         const remove = permissionOperationAllowed(context, 'items.remove') || permissionOperationAllowed(context, 'items.own.manage', owned);
         const blockedActions = owned ? undefined : nonownedBlockers;
+        const coordinate = mayCoordinateActivitySlot(context, source);
+        const slotAssignments = savedAssignments.get(uuidKey(slot.id)) ?? [];
+        const visibleProfiles = new Set(visible.rows.map(person => uuidKey(person.profileId)));
+        const assignments = coordinate ? slotAssignments.filter(row => visibleProfiles.has(uuidKey(row.profileId))) : [];
+        const manageAssignments = coordinate && assignments.length === slotAssignments.length;
+        const assignees = assignments.map(row => ({assignmentId: String(row.id), name: row.profile.name,
+            roles: row.activityAssignmentRoles.map(link => link.role.title)}));
+
+        // The native role form initializes from actual role placement only when it can replace the full slot.
+        const placements = manageAssignments ? slot.roles.map(role => {
+
+            // Use the exact offered role identity, with the first available assignment as in the native selector.
+            const holder = assignments.find(row => row.activityAssignmentRoles.some(link => String(link.role.id) === role.id));
+            return {...role, assignmentId: holder ? String(holder.id) : null};
+        }) : undefined;
         actions.set(slot.id, {capabilities: {editTitle, editCapacity,
             editDescription: Object.hasOwn(values, 'description'), editMeta: Object.hasOwn(values, 'startTime'),
-            inlineMetadataAdmission: editTitle || editCapacity, editRoles: Object.hasOwn(values, 'roles'), remove},
-        ...(blockedActions ? {blockedActions} : {}),
-        editToken: comparisonToken('activity-slot', uuidKey(source.id), session, values)});
+            inlineMetadataAdmission: editTitle || editCapacity, editRoles: Object.hasOwn(values, 'roles'), remove,
+            ...(manageAssignments ? {manageAssignments: true} : {})},
+            ...(coordinate ? {assignees} : {}), ...(placements ? {roles: placements} : {}),
+            ...(blockedActions ? {blockedActions} : {}),
+            editToken: comparisonToken('activity-slot', uuidKey(source.id), session, values)});
     }
 
     // The existing order owner scopes only oversized plans to the window. Historical out-of-range rows

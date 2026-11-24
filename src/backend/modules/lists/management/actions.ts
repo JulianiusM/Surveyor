@@ -17,8 +17,8 @@ import type {
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {comparisonActor, comparisonToken, entityTag} from '../../api/transport';
 import {APIError} from '../../lib/errors';
-import {isPermissionManagementResponsibility} from '../../permissions/catalogue/values';
-import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted, permissionReadAllows} from '../../permissions/reading/reading';
+import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted} from '../../permissions/reading/reading';
+import {permissionListSettingsActions} from '../metadata';
 
 /**
  * Select the permitted edit values for one actual saved list item from its independently allowed fields.
@@ -107,7 +107,7 @@ export function listOrderComparison(type: ListType, rootId: string, items: reado
  * identity. Reuse existing comparison domains and captured recipient scalars; no database read is added.
  */
 export function preparePermissionListActions<Type extends ListType>(type: Type, context: PermissionReadContext,
-    presentation: ListPermissionPresentation<Type>): ListViewActions<Type> {
+    presentation: ListPermissionPresentation<Type>, comparison?: SessionLike): ListViewActions<Type> {
     const {root, source, content} = presentation;
     if (context.resource.resourceType !== type || content.resource.resourceType !== type || !sameUuid(context.resource.resourceId, root.id)
         || !sameUuid(content.resource.resourceId, root.id)
@@ -115,7 +115,7 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
             || item.profileId != null && !isUuidIdentity(item.profileId))) {
         throw new APIError('List action source unavailable', {}, 503);
     }
-    const session: SessionLike = context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {};
+    const session: SessionLike = comparison ?? (context.recipient.profileId ? {profile: {id: context.recipient.profileId}} : {});
     const items = new Map<string, ListItemViewActions<Type>>();
     const sourceItems = new Map(source.items.map(item => [uuidKey(item.id), item]));
     const nonownedBlockers = permissionListNonownedItemBlockers(type, context);
@@ -159,14 +159,9 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
     }
 
     // Settings entry summarizes available operations, without making inspection an ordinary action grant.
-    const editTitle = permissionOperationAllowed(context, 'resource.title.edit');
-    const editDescription = permissionOperationAllowed(context, 'resource.description.edit');
-    const manageSettings = editTitle || editDescription
-        || permissionOperationAllowed(context, 'resource.header.edit')
-        || permissionOperationAllowed(context, 'resource.archive.manage')
-        || permissionOperationAllowed(context, 'resource.duplicate')
-        || context.recipient.profileId !== null && (context.allowedPairs.some(pair => isPermissionManagementResponsibility(pair.responsibility))
-            || permissionReadAllows(context, {capability: 'connections.read', responsibility: 'use'}));
+    const {available: manageSettings, editableFields} = permissionListSettingsActions(context, root.ownerId);
+    const editTitle = editableFields.includes('title');
+    const editDescription = editableFields.includes('description');
     return {capabilities: {editTitle, editDescription, selfAssign: permissionOperationAllowed(context, 'self.contribute'),
         addItem: permissionOperationAllowed(context, 'items.add'),
         reorder: permissionOperationAllowed(context, type === 'packing' ? 'packing.items.order' : 'drivers.items.order'), manageSettings},

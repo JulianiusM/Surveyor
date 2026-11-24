@@ -18,7 +18,7 @@ const confirmationColumn = 'permission_link_confirmation';
  * Admit an exact nullable, default-free confirmation field with no independent key or
  * constraint on it. Return false if absent, and refuse drift before altering the table.
  */
-async function hasExactConfirmationColumn(queryRunner: QueryRunner): Promise<boolean> {
+export async function hasExactConfirmationColumn(queryRunner: QueryRunner): Promise<boolean> {
     const storage = await getMigrationColumnStorage(queryRunner, sessionTable, confirmationColumn);
     if (!storage) return false;
 

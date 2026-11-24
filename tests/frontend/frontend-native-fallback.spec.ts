@@ -223,7 +223,8 @@ describe('admitted initial document delivery', () => {
             const result = await render(`/packing/create?eventId=${entityId}`, {
                 session: {...session, kind: 'account', activeProfile: {id: profileId, name: 'Account owner'}},
                 pageEntry: {kind: 'render'}, packingSelectedEvent: selectedEvent,
-                packingCreateContext: {defaults: {public: 0, guest: 0, authenticated: 0, participant: 0}, permissions: [], presets: []},
+                packingCreateContext: {resourceType: 'packing', completeness: 'complete',
+                    policies: [], pairs: [], optionalPairs: [], mandatoryPairs: [], unresolved: []},
             });
             const document = new DOMParser().parseFromString(result.html, 'text/html');
             expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
@@ -233,8 +234,8 @@ describe('admitted initial document delivery', () => {
         const result = await render(`/packing/${entityId}/duplicate`, {session,
             packingDuplicate: {title: 'Public copy', description: 'Copied description', eventId: null,
                 items: [{title: 'Camping stove', description: null, maxAssignees: null, requiredByAll: true}],
-                defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0},
-                formContext: {defaults: {public: 0, guest: 0, authenticated: 0, participant: 0}, permissions: [], presets: []}},
+                formContext: {resourceType: 'packing', completeness: 'complete',
+                    policies: [], pairs: [], optionalPairs: [], mandatoryPairs: [], unresolved: []}},
         });
         const document = new DOMParser().parseFromString(result.html, 'text/html');
         expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();

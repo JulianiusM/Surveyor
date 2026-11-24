@@ -17,6 +17,7 @@ import {readFileSync} from 'node:fs';
 import {createTranslator} from '../../src/common/localization/translator';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {loginForE2E} from '../keywords/identity/commands';
+import {reviewResourceAssociationInBrowserForE2E} from '../keywords/resources/commands';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {
@@ -775,8 +776,11 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
     await choice.click();
     const recommendationEntry = page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname === `/api/v1/activity-plans/${plan.id}/recommendations/entry`);
-    await observeActivityCommand(page, plan.id, '/event', 'PUT',
-        () => settings.getByRole('button', {name: 'Save event link', exact: true}).click());
+    const association = await reviewResourceAssociationInBrowserForE2E(page, settings, {resourceType: 'activity', resourceId: plan.id});
+    const linked = page.waitForResponse(response => response.request().method() === 'PATCH'
+        && new URL(response.url()).pathname === association);
+    await settings.getByRole('button', {name: 'Save event link', exact: true}).click();
+    expect((await linked).status()).toBe(200);
 
     // Relinking admits the hidden Rules workspace. Its protected entry command
     // must settle before a later destructive action can leave the document.

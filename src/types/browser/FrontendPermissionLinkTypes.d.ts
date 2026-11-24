@@ -7,7 +7,7 @@ import type {NormalizedPermissionEditorPairContract, NormalizedPermissionLinkCre
 import type {FrontendMetadataSnapshot, FrontendRequestScope, FrontendValueGetter} from './FrontendUiTypes';
 import type {MetadataDraft} from '../../frontend/composables/entity/metadataDraft';
 import type {usePermissionLinks} from '../../frontend/composables/entity/permissionLinks';
-import type {PermissionAccessEditorLabels, PermissionChangeReviewProps} from './FrontendPermissionTypes';
+import type {PermissionAccessEditorLabels, PermissionChangeReviewProps, PreparedAccessResource} from './FrontendPermissionTypes';
 
 /** Finite input is deliberately empty after leaving Unlimited; no remembered historical budget is restored. */
 export interface PermissionLinkMetadataValues {
@@ -73,6 +73,14 @@ export interface PermissionLinksEditorProps {
     labels: PermissionLinksLabels;
 }
 
+/** Bind the shared editor to the actual displayed Access resource and its current pair hints. */
+export interface PreparedPermissionLinksProps {
+    resource: PreparedAccessResource;
+    pairs: readonly NormalizedPermissionEditorPairContract[];
+    responsibilities: PermissionLinksLabels['responsibilities'];
+    blocked: boolean;
+}
+
 /** A host binds both prepared operations to one offer without exposing the bearer token to the presentation. */
 export interface PermissionLinkClaimSource {
     preview(scope: FrontendRequestScope): Promise<NormalizedPermissionLinkClaimPreviewContract>;
@@ -80,7 +88,7 @@ export interface PermissionLinkClaimSource {
         scope: FrontendRequestScope): Promise<NormalizedPermissionLinkClaimResultContract>;
 }
 
-/** Keep the host's shared catalogue and safe consequence navigation with the one receiver confirmation. */
-export interface PermissionLinkClaimProps extends Omit<PermissionChangeReviewProps, 'report'> {
+/** Keep safe consequence navigation and localized result wording with the one receiver confirmation. */
+export interface PermissionLinkClaimProps extends Pick<PermissionChangeReviewProps, 'presentation' | 'effectiveLabels' | 'responsibilityLabels'> {
     source: PermissionLinkClaimSource;
 }

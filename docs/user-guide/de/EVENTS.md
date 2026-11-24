@@ -4,10 +4,10 @@ documentation-metadata
 audience: Veranstaltungsteilnehmer; Veranstaltungsorganisatoren
 owner: event feature maintainers
 status: current
-last-verified: 2026-10-23
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Creation and duplication permission instructions reconciled with the shared collapsed disclosure and exact localized labels; existing task guidance, anchors and image bytes retained. Source review only; no new full-article browser verification claimed.
-source-anchors: src/backend/controller/eventController.ts; src/frontend/features/event/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/; src/backend/controller/helpController.ts
+verification-scope: canonical Access, page admission, protected information and feature-specific actions checked against current source and locale labels
+source-anchors: src/backend/controller/eventController.ts; src/frontend/features/event/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/controller/helpController.ts; src/backend/modules/event/reading/reading.ts; src/backend/modules/event/participation/registration.ts; src/backend/modules/invoice/authority.ts
 heading-anchors: 1:events-guide; 2:choose-your-task; 2:join-and-register-for-an-event; 3:1-open-the-invitation; 3:2-review-the-event-information; 3:3-complete-register-for-this-event; 3:dietary-information; 2:change-or-cancel-your-registration; 3:what-the-binding-deadline-changes; 2:what-appears-after-registration; 2:create-an-event; 3:creation-fields; 3:deadline-and-dietary-switches; 2:review-permissions-before-sharing; 2:share-the-event; 2:change-event-properties; 2:open-the-administration-dashboard; 2:manage-registrations; 3:view-and-filter-participants; 3:adjust-or-remove-a-registration; 2:create-a-late-registration-link; 2:link-plans-and-lists-to-the-event; 3:choose-an-event; 2:export-the-participant-list; 2:header-image-duplication-and-deletion; 2:archive-or-restore-the-event; 2:troubleshooting; 3:i-cannot-see-the-registration-form; 3:i-cannot-update-or-cancel-after-the-deadline; 3:a-related-plan-or-list-is-missing; 3:i-cannot-open-or-use-the-administration-dashboard; 3:participant-information-is-visible-to-more-people-than-expected
 next-review: event-visible-UI-or-behavior-change
 -->
@@ -31,7 +31,7 @@ Mit einer Veranstaltung sammelst du Anwesenheitstage, optionale Ernährungsangab
 
 ### 1. Die Einladung öffnen
 
-Öffne den Veranstaltungslink des Organisators. Ohne aktives Profil bittet Surveyor dich, ein bestehendes Konto zu verwenden, ein vollständiges Konto anzulegen oder **Als Gast fortfahren** zu wählen.
+Öffne den Veranstaltungslink des Organisators. Öffentliche Veranstaltungen öffnen direkt. Bist du abgemeldet und ist die Veranstaltung privat, melde dich an oder wähle **Als Gast fortfahren**, falls angeboten.
 
 Gib als Gast möglichst eine E-Mail-Adresse an und bewahre den privaten Gastlink auf. Adresse und Link ermöglichen die spätere Rückkehr zur selben Anmeldung. Den vollständigen Gast- und Wiederherstellungsablauf beschreibt [Erste Schritte](GETTING_STARTED.md#join-an-invitation-as-a-guest).
 
@@ -54,7 +54,7 @@ Trage ein:
 1. **Anreisedatum** — deinen ersten Anwesenheitstag.
 2. **Abreisedatum** — deinen letzten Anwesenheitstag.
 3. Ernährungsangaben, falls der Organisator sie verlangt.
-4. Wähle **Anmeldung speichern**.
+4. Wähle **Anmeldung speichern**, prüfe die vorgeschlagene Anmeldung und bestätige.
 
 An- und Abreise sind Pflichtfelder. Beide müssen innerhalb des Veranstaltungszeitraums liegen; Anreise darf nicht nach Abreise liegen.
 
@@ -75,7 +75,7 @@ Zusätzlich kannst du **Halal**, **Koscher** oder **Allergien** wählen. Bei All
 
 Hat der Organisator Ernährungskommentare aktiviert, kannst du bei **Weitere Ernährungskommentare (optional)** **Kommentar** auswählen und die Erläuterung unter **Kommentar (falls ausgewählt)** eingeben. Auch hier sind bis zu 4.000 Zeichen möglich.
 
-Behandle Allergie- und Ernährungskommentare als sensible personenbezogene Daten. Der Organisator bestimmt, wer **Zugriff auf Teilnehmer** erhält und damit diese Angaben zusammen mit Namen, E-Mail-Adressen und Anwesenheitstagen sehen darf.
+Behandle Allergie- und Ernährungskommentare als sensible personenbezogene Daten. Der Organisator kann Ernährungsdaten, Kontaktdaten und Anwesenheitsdaten getrennt freigeben.
 
 ## Deine Anmeldung ändern oder stornieren
 
@@ -85,7 +85,7 @@ Zum Ändern:
 
 1. Bearbeite **Anreise ändern** und **Abreise ändern**.
 2. Aktualisiere gegebenenfalls angezeigte Ernährungsfelder.
-3. Wähle **Aktualisieren**.
+3. Wähle **Aktualisieren**, prüfe die Änderungen und bestätige.
 
 Zum Zurückziehen wählst du **Anmeldung stornieren** und bestätigst.
 
@@ -108,8 +108,8 @@ Ein Nachmeldelink umgeht ausschließlich die verbindliche Frist. Er umgeht weder
 
 Ein angemeldeter Teilnehmer kann sehen:
 
-- **Teilnehmende**, wenn seine effektiven Rechte **Zugriff auf Teilnehmer** enthalten;
-- **Aktivitäten und Listen**, wenn die Veranstaltung **Zugriff auf Gegenstände** gewährt und Pack-, Aktivitäten- oder Fahrtenlisten verknüpft sind;
+- **Teilnehmende**, mit den Informationen, die das aktive Profil lesen darf;
+- **Aktivitäten und Listen**, wenn das Profil verknüpfte Einträge der Veranstaltung sehen und den jeweiligen Plan oder die jeweilige Liste öffnen darf;
 - **Rechnungspools und Zahlungen**, wenn Kostenpools verwendet werden.
 
 [Kostenpools und Zahlungen](INVOICE_POOLS.md) erklärt Belegeinreichung mit Fortschrittsanzeige, Teilnehmerfaktoren, Übernahmen und Zuschläge/Rabatte, Berechnungsvorschauen, Übernahme bereits gebuchter Zahlungen, Rücknahme unberechneter Änderungen, Abrechnungs-E-Mails und Belegaufbewahrung.
@@ -121,7 +121,7 @@ Du brauchst ein angemeldetes vollständiges Konto. Das aktive Profil wird Eigent
 1. Öffne oben **Neu**.
 2. Wähle unter **Planen und entscheiden** **Veranstaltung**.
 3. Fülle das Erstellungsformular aus.
-4. Öffne **Gruppenberechtigungen** und prüfe insbesondere die Sichtbarkeit von Teilnehmerdaten.
+4. Öffne **Zugriff** und prüfe insbesondere die Sichtbarkeit von Teilnehmerdaten.
 5. Wähle **Veranstaltung erstellen**.
 
 ### Felder bei der Erstellung
@@ -137,7 +137,7 @@ Du brauchst ein angemeldetes vollständiges Konto. Das aktive Profil wird Eigent
 | **Zeitzone** | Erforderliche Zeitzone zur Interpretation und Anzeige der Frist. Surveyor zeigt Teilnehmern zusätzlich die entsprechende Zeit ihrer eigenen Zeitzone. |
 | **Beschreibung (optional)** | Veranstaltungsdetails bis 16.000 Zeichen. |
 | **Kopfbild (optional)** | JPEG, PNG oder GIF bis 10 MiB. |
-| **Gruppenberechtigungen** | Anfängliche Rechte für Teilnehmer, Gast, Angemeldet und Öffentlich. |
+| **Zugriff** | Anfangsauswahl für den Seitenzugang, die Anmeldung und geschützte Informationen. |
 
 ### Frist- und Ernährungsschalter
 
@@ -153,27 +153,13 @@ Eine übliche strenge Einstellung setzt eine Frist und lässt alle drei Schalter
 
 ## Berechtigungen vor dem Teilen prüfen
 
-Veranstaltungen verwenden das allgemeine System aus [Berechtigungen und Freigaben](PERMISSIONS.md). Rechte addieren sich. **Zugriff auf Verwaltung** öffnet nur die Verwaltungsseite und gewährt nicht automatisch jede dortige Aktion.
+Prüfe vor dem Teilen, wer die Veranstaltung öffnen und sich anmelden darf. Prüfe den Zugriff auf Namen, Anwesenheitsdaten, Kontaktdaten und Ernährungsdaten jeweils getrennt. Gib Organisatoren nur die für ihre Aufgabe nötigen Informationen und Aktionen frei. Wer Anwesenheitszeiten anpasst, braucht beispielsweise andere Informationen als jemand, der Mahlzeiten plant.
 
-Anfangs gelten:
-
-- Öffentlich: Zugriff auf Anmeldung, Ansicht, Erstellung und Gegenstände.
-- Teilnehmer: Zugriff auf Teilnehmer.
-
-Diese Teilnehmervorgabe bedeutet, dass angemeldete Personen zunächst die Teilnehmerliste mit Namen, vorhandenen E-Mail-Adressen, Anwesenheitstagen, Ernährungswahl, Allergien und Kommentaren sehen können. Entscheide vor dem Teilen, ob dies für die Gruppe angemessen ist.
-
-Für eine datenschutzorientierte Veranstaltung:
-
-1. Entferne **Zugriff auf Teilnehmer** aus der Zielgruppe Teilnehmer.
-2. Gib dieses Recht nur vertrauenswürdigen Organisatoren über Einzelzuweisungen.
-3. Ergänze **Anmeldungen verwalten** nur, wenn sie Nachmeldelinks erstellen, Anwesenheit ändern oder Anmeldungen löschen sollen.
-4. Ergänze **Daten exportieren** zusätzlich zum Teilnehmerzugriff nur, wenn sie Teilnehmer-PDFs erstellen sollen.
-
-[Berechtigungen und Freigaben](PERMISSIONS.md#delegate-a-limited-organizer) enthält Delegationsbeispiele und erklärt addierte Freigaben.
+[Berechtigungen und Freigaben](PERMISSIONS.md#delegate-a-limited-organizer) erklärt die Auswahl und Delegation. Teste die Einladung mit der Profilart, die sie später verwenden soll.
 
 ## Die Veranstaltung teilen
 
-Teile die normale Veranstaltungs-URL. Empfänger können sich anmelden, ein Konto erstellen oder als Gast fortfahren, bevor sie **Für diese Veranstaltung anmelden** ausfüllen.
+Teile die normale Veranstaltungsseite. Bei einer privaten Veranstaltung können Besucher sich anmelden, ein Konto erstellen oder als Gast fortfahren. Ihr aktives Profil muss die Veranstaltung danach öffnen und sich anmelden dürfen.
 
 Vor der Frist ist die normale URL die passende Einladung. Verwende einen Nachmeldelink nur für Personen, die sich nach der Frist anmelden müssen.
 
@@ -183,42 +169,29 @@ Vor der Frist ist die normale URL die passende Einladung. Verwende einen Nachmel
 2. Klappe unter **Allgemein** die Gruppen **Details**, **Datum und Uhrzeit**, **Anmeldung** oder **Ernährungsanforderungen** auf und bearbeite erlaubte Felder.
 3. Wähle **Eigenschaften speichern**.
 
-Der Dialog zeigt nur erlaubte Felder und Aktionen. Ein reiner Titelbearbeiter sieht den Titel; ein Verwalter von Ernährungsanforderungen deren Schalter. **Zugriff auf Verwaltung** ist für diese Einstellungen auf der normalen Seite nicht nötig. Derselbe Dialog ist auch in der Verwaltungsübersicht verfügbar.
+Der Dialog zeigt nur erlaubte Felder und Aktionen. Ein reiner Titelbearbeiter sieht den Titel; ein Verwalter von Ernährungsanforderungen deren Schalter. Diese Einstellungen können auf der normalen Veranstaltungsseite und in der Verwaltungsübersicht verfügbar sein.
 
-**Allgemein** enthält Eigenschaftsgruppen und Kopfzeilenbild. **Zugriff** enthält Gruppenberechtigungen und Administratoren. **Aktionen** enthält Archivierung und weitere erlaubte Befehle. Ein Reiter erscheint nur, wenn du etwas darin verwenden darfst. Reiterwechsel erhalten Entwürfe; das Öffnen zeigt nicht sofort sämtliche Bedienelemente.
+**Allgemein** enthält Eigenschaftsgruppen und Kopfzeilenbild. **Zugriff** enthält die Freigaben. **Aktionen** enthält Archivierung und weitere erlaubte Befehle. Ein Reiter erscheint nur, wenn du etwas darin verwenden darfst. Reiterwechsel erhalten Entwürfe; das Öffnen zeigt nicht sofort sämtliche Bedienelemente.
 
 Unter **Datum und Uhrzeit** kannst du über **Zeitzone** Zeitzonennamen suchen oder **Häufige Zeitzonen** öffnen. Jeder Treffer zeigt seine UTC-Abweichung. **Meine Zeitzone verwenden** wählt die Browserzeitzone. Die Auswahl öffnet sich innerhalb des Einstellungsdialogs und besitzt dieselben Funktionen bei der Veranstaltungserstellung.
 
-Daten, Ort, Frist, Zeitzone, Regeln nach der Frist, **Maximale Teilnehmerzahl** und Ernährungsschalter verwenden die unten genannten getrennten Rechte. Jeder Abschnitt speichert separat. Das Speichern lässt die Seite geöffnet und erhält unvollständige Eingaben anderer Abschnitte. Ein fehlgeschlagenes Speichern erhält den Entwurf. Beim Schließen mit ungespeicherten Änderungen entscheidest du, ob du diese verwerfen möchtest; brich das Schließen ab, um weiterzubearbeiten.
+Das Recht zur Veranstaltungskonfiguration umfasst Daten, Ort, Zeitzone, Anmelderegeln, Frist und Ernährungseinstellungen. Speichere die Veranstaltungseigenschaften getrennt von Freigaben, Bild und Archivierung. Das Speichern lässt die Seite geöffnet und erhält unvollständige Eingaben anderer Abschnitte. Ein fehlgeschlagenes Speichern erhält den Entwurf. Beim Schließen mit ungespeicherten Änderungen entscheidest du, ob du diese verwerfen möchtest; brich das Schließen ab, um weiterzubearbeiten.
 
 Freigaben und Delegation änderst du unter **Entitätseinstellungen** → **Zugriff**. Siehe [Berechtigungen und Freigaben](PERMISSIONS.md#after-creation).
 
 ## Die Verwaltungsübersicht öffnen
 
-Profile mit **Zugriff auf Verwaltung** sehen auf der Veranstaltungsseite **Veranstaltungsverwaltung**.
+Wer die Teilnahme anderer Personen koordinieren darf, sieht auf der Veranstaltungsseite **Veranstaltungsverwaltung**.
 
-Die Übersicht enthält Arbeitsbereiche für Teilnehmer, Anmeldungen, verknüpfte Ressourcen und Kosten. Eigenschaften und Freigaben stehen in **Entitätseinstellungen**. Jede Aktion prüft ihr eigenes Recht:
+Die Übersicht bündelt die Koordination von Anmeldungen und die verfügbaren verknüpften Einträge. Teilnehmerdaten, verknüpfte Einträge und Export haben eigene Zugriffsregeln. Wer die Veranstaltung konfigurieren darf, kann unter **Entitätseinstellungen** unter anderem Daten, Ort, Fristen, Kapazität und Ernährungsoptionen ändern.
 
-| Recht | Hauptfunktion in der Veranstaltungsverwaltung |
-|---|---|
-| **Titel bearbeiten** | Titel ändern. |
-| **Beschreibung bearbeiten** | Beschreibung ändern. |
-| **Metadaten bearbeiten** | Daten, Ort, Frist, Zeitzone, Regeln für Datumsänderung/Stornierung nach der Frist und Bild ändern; archivieren, wiederherstellen und Automatik pausieren/fortsetzen. |
-| **Kapazität bearbeiten** | **Maximale Teilnehmerzahl** in den Entitätseinstellungen ändern. |
-| **Anforderungen verwalten** | Erforderliche Ernährungsangaben sowie Kommentar- und Änderungsregeln ändern. |
-| **Berechtigungen verwalten** | Zielgruppenrechte und Administratorrechte bearbeiten. |
-| **Zugriff auf Teilnehmer** | Teilnehmerdetails, Anwesenheits- und Ernährungszahlen, Allergien und Kommentare sehen. |
-| **Anmeldungen verwalten** | Nachmeldelinks erstellen/widerrufen, Anwesenheitstage ändern und Anmeldungen löschen. |
-| **Zuweisungen verwalten** | Verknüpfte Pläne/Listen erstellen und Kostenpools verwalten. Den vollständigen Kostenablauf und Datenschutz erläutert [Kostenpools und Zahlungen](INVOICE_POOLS.md#organizer-tasks). |
-| **Daten exportieren** | Zusammen mit Teilnehmerzugriff das Teilnehmer-PDF erstellen. |
-
-Der Eigentümer hat alle Fähigkeiten. Individuelle Administratoren erhalten nur ausdrücklich erteilte Rechte plus alle für ihr Profil passenden Zielgruppenrechte.
+Für die Kostenverwaltung benötigst du Zugriff auf die Veranstaltung und das Recht, sie zu konfigurieren. Die Kostenverwaltung kann auch auf der normalen Veranstaltungsseite erscheinen. Teilnehmende benötigen Zugriff auf die Veranstaltung und eine gespeicherte Anmeldung für ihr aktives Profil. [Kostenpools und Zahlungen](INVOICE_POOLS.md#organizer-tasks) erklärt den Ablauf für Kosten und Belege.
 
 ## Anmeldungen verwalten
 
 ### Teilnehmer ansehen und filtern
 
-Öffne mit Teilnehmerzugriff **Teilnehmende** in der Verwaltungsübersicht. Der Abschnitt enthält:
+Öffne **Teilnehmende** auf der Veranstaltungsseite oder in der Verwaltungsübersicht, falls verfügbar. Der Abschnitt kann Folgendes zeigen:
 
 - Anwesenheitszahlen je Veranstaltungstag;
 - Ernährungszahlen;
@@ -226,14 +199,14 @@ Der Eigentümer hat alle Fähigkeiten. Individuelle Administratoren erhalten nur
 - einen Filter für Namen, E-Mail oder Ernährungsangaben;
 - eine Tabelle mit **Name**, **E-Mail**, **Zeitraum**, **Ernährung** und **Aktionen**.
 
-Derselbe Abschnitt kann für angemeldete Teilnehmer mit Teilnehmerzugriff auf der normalen Veranstaltungsseite erscheinen.
+Namen, Daten, Kontaktdaten, Ernährungsinformationen und Aktionen hängen von deiner Freigabe ab. Bei geschützten Informationen fehlen gegebenenfalls einzelne Spalten, Summen oder Filter.
 
 ### Eine Anmeldung anpassen oder entfernen
 
-Mit **Anmeldungen verwalten**:
+Wer die Teilnahme anderer Personen koordinieren darf, kann die folgenden Aktionen verwenden.
 
 - Öffne über die Datumsaktion **Aufenthaltszeitraum anpassen**, halte beide Daten im Veranstaltungszeitraum und wähle **Zeitraum speichern**.
-- Entferne eine Anmeldung über die Löschaktion. Die Teilnehmertabelle kann die Löschung nicht rückgängig machen.
+- Öffne die Löschaktion, prüfe die Auswirkungen und bestätige die Entfernung. Die Teilnehmertabelle kann sie nicht rückgängig machen.
 
 Organisatoren ändern dort An- und Abreise. Teilnehmer bearbeiten ihre Ernährungswahl selbst über **Ihre Anmeldung**.
 
@@ -241,7 +214,7 @@ Das Entfernen einer Anmeldung entfernt auch den veranstaltungsbezogenen Teilnehm
 
 ## Einen Nachmeldelink erstellen
 
-Mit **Anmeldungen verwalten** kannst du unter **Anmeldelinks** in der Verwaltungsübersicht Links zur Fristumgehung erstellen.
+Melde dich mit einem Benutzerkonto an, das die Teilnahme anderer Personen koordinieren darf. Öffne **Anmeldelinks** in der Verwaltungsübersicht.
 
 1. Wähle **Link erstellen**.
 2. Setze **Nutzungen** auf `1` für eine einzelne erfolgreiche Nachmeldung oder eine größere positive ganze Zahl für mehrfache Nutzung.
@@ -249,7 +222,7 @@ Mit **Anmeldungen verwalten** kannst du unter **Anmeldelinks** in der Verwaltung
 4. Wähle **Erstellen**.
 5. Gib den kopierten Link nur der gewünschten Person oder Gruppe.
 
-Die Liste zeigt Token, Erstellungszeit, Ablauf und Status. Ein Link kann sein:
+Die Liste zeigt Token, Erstellungszeit, Ablauf, **Verbleibende Nutzungen** und Status. Am Token erkennst du auch einen alten Link. Der Status zeigt, ob du die verbleibenden Nutzungen noch verwenden kannst. Ein Link kann sein:
 
 - **Aktiv** — verwendbar;
 - **Verbraucht** — erlaubte Zahl an Anmeldungen erreicht;
@@ -268,25 +241,27 @@ Die Veranstaltungsverwaltung bietet drei verknüpfte Ressourcentypen:
 - **Aktivitätspläne der Veranstaltung** → **Neuen Aktivitätsplan erstellen**;
 - **Fahrerlisten der Veranstaltung** → **Neue Fahrerliste erstellen**.
 
-Diese Aktionen wählen die aktuelle Veranstaltung vor. Dafür benötigt das Profil **Zuweisungen verwalten** auf der Veranstaltung.
+Diese Aktionen wählen die aktuelle Veranstaltung vor. Dein Profil muss den Eintrag erstellen und die Verknüpfung der Veranstaltung verwalten dürfen.
 
 Du kannst dieselben Ressourcen auch über **Neu** erstellen und im Formular **Veranstaltung zuordnen (optional)** wählen.
 
-Bei bestehenden Ressourcen öffnest du deren **Entitätseinstellungen** → **Verknüpfte Veranstaltung**, wählst das Ziel und **Veranstaltungsverknüpfung speichern** mit Bestätigung. Der Wechsel verlangt Metadatenbearbeitung auf dem Plan beziehungsweise der Liste und Zuweisungsverwaltung auf dem Ziel. **Keine Veranstaltung** hebt die Verknüpfung auf und erhält Ressource, Datensätze, Zuweisungen, Dateien und eigenständige Archivierung.
+Bei bestehenden Plänen oder Listen öffne **Entitätseinstellungen** → **Verknüpfte Veranstaltung**. Wähle ein Ziel oder **Keine Veranstaltung**, prüfe die Zugriffsänderungen und speichere. Dein Profil benötigt Berechtigungen für Verknüpfungen des Plans oder der Liste und der ausgewählten Veranstaltung. Beim Aufheben bleiben der Eintrag, Zuweisungen, Dateien und eigenständige Archivierung erhalten. Wer die Verknüpfungen der Veranstaltung verwalten darf, kann auch eine sichtbare Karte unter **Aktivitäten und Listen** prüfen und lösen.
 
 Ein Wechsel ändert die Veranstaltung für Teilnehmerzugriff und geerbte Archivierung. Bisher zugeordnete Personen werden nicht automatisch beim Ziel angemeldet. Aktivitätenpläne derselben Veranstaltung prüfen automatisch Zuweisungen und aktive Empfehlungen planübergreifend. Jeder Plan behält seine eigenen Anforderungen; Überschneidungen bleiben für organisatorische Prüfung und Bestätigung sichtbar. Aktivitätenpläne prüfen zusätzlich die Eignung von Empfehlungen neu und entfernen veraltete generierte offene Vorschläge. Siehe [Aktivitätenpläne](ACTIVITY_PLANS.md#link-change-or-remove-an-event).
 
-Angemeldete Teilnehmer erreichen verknüpfte Ressourcen über ihre Veranstaltungsteilnahme. **Aktivitäten und Listen** erscheint nur, wenn die Veranstaltung zusätzlich **Zugriff auf Gegenstände** gewährt. Nicht angemeldete Personen benötigen passenden direkten Zugriff auf die Ressource.
+Unter **Aktivitäten und Listen** erscheinen nur Einträge, die dein Profil öffnen darf. Eine Anmeldung kann eine Freigabe für Teilnehmende wirksam machen. Wenn eine Karte fehlt, prüfe die Freigabe für verknüpfte Einträge und den Zugang zur jeweiligen Liste oder zum Plan.
+
+In der Organisatoransicht bieten verknüpfte Pläne und Listen bei entsprechender Berechtigung **Duplizieren** oder **Löschen** an. Wenn du einen Eintrag in der Teilnehmeransicht unter **Aktivitäten und Listen** siehst, öffne ihn und wähle **Entitätseinstellungen** → **Aktionen**.
 
 Erstelle und teile Umfragen separat. Zu den verknüpften Ressourcen einer Veranstaltung gehören Packlisten, Aktivitätspläne und Fahrerlisten.
 
 ### Eine Veranstaltung auswählen
 
-Die Auswahl arbeitet beim Erstellen und unter **Entitätseinstellungen** → **Verknüpfte Veranstaltung** gleich. Sie enthält alle Veranstaltungen, mit denen das aktive Profil verknüpfen darf, einschließlich vergangener, nach Anmeldeschluss liegender und archivierter Veranstaltungen. Du brauchst auf dem Ziel **Zuweisungen verwalten**; eine bloße Administratorzuweisung garantiert das nicht.
+Die Auswahl arbeitet beim Erstellen und unter **Entitätseinstellungen** → **Verknüpfte Veranstaltung** gleich. Sie enthält alle Veranstaltungen, mit denen das aktive Profil verknüpfen darf, einschließlich vergangener, nach Anmeldeschluss liegender und archivierter Veranstaltungen.
 
 1. Suche unter **Veranstaltungen suchen** nach Titel oder Beschreibung.
 2. Wähle ein Ergebnis; verwende bei Bedarf die nächste Seite.
-3. Schließe bei der Erstellung das Formular ab. Unter **Verknüpfte Veranstaltung** speicherst und bestätigst du die Verknüpfung.
+3. Schließe bei der Erstellung das Formular ab. Unter **Verknüpfte Veranstaltung** prüfst du die Zugriffsänderungen und speicherst.
 
 Die Auswahl zeigt jeweils eine Seite. Mit nächster und vorheriger Seite blätterst du, während die Auswahl erhalten bleibt. Öffne bei langen Listen die Datums- und Zustandsfilter:
 
@@ -305,24 +280,17 @@ Verwende bei Ladefehlern **Erneut versuchen**. Fehlt eine erwartete Veranstaltun
 
 ## Die Teilnehmerliste exportieren
 
-Ein Profil braucht sowohl **Daten exportieren** als auch **Zugriff auf Teilnehmer**.
-
-1. Öffne Veranstaltung und **Entitätseinstellungen**.
-2. Wähle unter **Aktionen** **Teilnehmende (PDF)**.
-
-Die Verwaltungsübersicht bietet für dort zugelassene Profile außerdem **Exporte** → **Teilnehmende (PDF)**.
-
-Das PDF enthält Veranstaltungsinformationen, Anwesenheits- und Ernährungszahlen sowie Teilnehmerzeilen mit Namen, vorhandenen E-Mail-Adressen, Daten, Ernährungswahl, Allergien und Kommentaren. Behandle Speicherung und Weitergabe als sensible personenbezogene Daten und lösche lokale Kopien, wenn sie nicht mehr benötigt werden.
+Öffne auf der Veranstaltungsseite oder in der Verwaltungsübersicht **Exporte** und wähle **Teilnehmer (PDF)**, falls verfügbar. Dieselbe Aktion findest du unter **Entitätseinstellungen** → **Aktionen**. Dein Profil benötigt das Exportrecht und Zugriff auf die jeweiligen Teilnehmerinformationen. Das PDF enthält die Informationen, die du lesen darfst. Schütze es als Datei mit personenbezogenen Daten und lösche nicht mehr benötigte Kopien.
 
 ## Kopfzeilenbild, Duplizieren und Löschen
 
-Mit **Metadaten bearbeiten** öffnest du **Entitätseinstellungen** → **Allgemein** → **Kopfzeilenbild**, wählst über **Bild auswählen** eine Datei und **Hochladen**. Erlaubt sind JPEG, PNG und GIF bis 10 MiB. Zum Entfernen wählst du **Bild entfernen** und bestätigst.
+Wenn du das Kopfzeilenbild verwalten darfst, öffne **Entitätseinstellungen** → **Allgemein** → **Kopfzeilenbild**, wählst über **Bild auswählen** eine Datei und **Hochladen**. Erlaubt sind JPEG, PNG und GIF bis 10 MiB. Zum Entfernen wählst du **Bild entfernen** und bestätigst.
 
-Unter **Aktionen** öffnet **Duplizieren** ein vorausgefülltes Formular für eine neue Veranstaltung. Es verlangt ein vollständiges Konto und **Daten duplizieren**. **Endgültig löschen** ist dem Eigentümer vorbehalten; prüfe Veranstaltung und verknüpfte Inhalte vor der Bestätigung. Eigentümer können auch in **Deine Übersicht** duplizieren oder löschen.
+Unter **Aktionen** öffnet **Duplizieren** ein vorausgefülltes Formular für eine neue Veranstaltung. Es verlangt ein vollständiges Konto und die Berechtigung zum Duplizieren. Prüfe die Freigaben im neuen Formular. **Endgültig löschen** ist dem Eigentümer vorbehalten; prüfe vor der Bestätigung alle verknüpften Einträge. Wenn ein verknüpfter Eintrag einem anderen Profil gehört, lass zuerst die Verknüpfung aufheben. Eigentümer können auch in **Deine Übersicht** duplizieren oder löschen.
 
 ## Die Veranstaltung archivieren oder wiederherstellen
 
-Unter **Entitätseinstellungen** → **Aktionen** → **Archivierung** können Eigentümer oder Organisatoren mit Metadatenbearbeitung **Für alle archivieren** wählen und bestätigen. Veranstaltung, verknüpfte Pläne und Listen, Anmeldungen und Kostenpools werden gemeinsam archiviert. Bisheriger Zugriff und Aktionen bleiben verfügbar; alle Daten und Dateien bleiben erhalten. **Aktivitäten und Listen** und Kostenbereiche sind weiter nutzbar. Die gewöhnliche Ansicht zeigt gegebenenfalls nur **Dieser Eintrag ist archiviert.**
+Wenn du die Archivierung verwalten darfst, öffne **Entitätseinstellungen** → **Aktionen** → **Archivierung**. Wähle **Für alle archivieren** und bestätige. Verknüpfte Pläne und Listen erben den Zustand. Bestehender Zugriff, Anmeldungen, Kostendaten und Dateien bleiben erhalten. **Aktivitäten und Listen** und Kostenbereiche bleiben bei entsprechender Freigabe nutzbar.
 
 Veranstaltungen können nach ihrem einschließlich geltenden Enddatum und der konfigurierten Verzögerung automatisch archiviert werden. **Automatische Archivierung pausieren** hält eine Veranstaltung aktiv. **Für alle wiederherstellen** stellt sie wieder her und pausiert die Automatik, bis **Automatische Archivierung fortsetzen** gewählt wird. Separat archivierte Untereinträge bleiben nach Wiederherstellung ihrer Veranstaltung archiviert.
 
@@ -336,7 +304,7 @@ Prüfe:
 
 - Du bist angemeldet oder über den Gasteinstieg eingetreten und hast ein aktives Profil.
 - Die Veranstaltung ist nicht voll.
-- Deine effektiven Rechte enthalten **Zugriff auf Anmeldung**.
+- Dein aktives Profil darf die Veranstaltung öffnen und sich anmelden.
 - Nach Ablauf der Frist hast du einen aktiven Nachmeldelink geöffnet.
 
 ### Nach der Frist kann ich nicht ändern oder stornieren
@@ -349,18 +317,18 @@ Prüfe:
 
 - Du verwendest das für die Veranstaltung angemeldete Profil.
 - Die Ressource ist dieser Veranstaltung zugeordnet.
-- Die Veranstaltung gibt dir **Zugriff auf Gegenstände**, wenn du sie unter **Aktivitäten und Listen** erwartest.
+- Du darfst verknüpfte Einträge der Veranstaltung sehen und den jeweiligen Plan oder die Liste öffnen.
 - Der Organisator hat deine Anmeldung nicht entfernt.
 
 ### Ich kann die Verwaltungsübersicht nicht öffnen oder verwenden
 
-Zum Öffnen ist **Zugriff auf Verwaltung** nötig. Danach braucht jeder Abschnitt sein eigenes Recht. Bitte den Eigentümer um die konkrete Aktion, nicht nur um den Eingang zur Verwaltung.
+Bitte den Eigentümer, das Recht zur Koordination von Anmeldungen und den Zugriff auf die benötigten Informationen oder Aktionen zu prüfen.
 
 Eigenschaften, Bilder, Freigaben und Archivierung können auf der gewöhnlichen Veranstaltungsseite unter **Entitätseinstellungen** ohne Verwaltungszugang verfügbar sein. Fehlt die Schaltfläche oder ein Feld, fehlt dem aktiven Profil das zugehörige Aktionsrecht.
 
 ### Teilnehmerinformationen sind für mehr Personen sichtbar als erwartet
 
-Berechtigungen addieren sich. Entferne **Zugriff auf Teilnehmer** aus jeder für diese Profile passenden Zielgruppen- und Einzelzuweisung und gib es nur den gewünschten Organisatoren. Die Problemlösungen unter [Berechtigungen und Freigaben](PERMISSIONS.md#troubleshooting) helfen beim Finden überlappender Freigaben.
+Prüfe Namen, Anwesenheitsdaten, Kontaktdaten und Ernährungsdaten getrennt. Wähle unter **Zugriff** die betreffende Zielgruppe oder Person und prüfe das wirksame Recht. Hilfe findest du unter [Berechtigungen und Freigaben](PERMISSIONS.md#troubleshooting).
 
 ---
 

@@ -13,10 +13,11 @@
 
 
 
-import type {EntityEventChangeResultContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendEditorEmits} from '../../../types/browser/FrontendComponentTypes';
 
-import type {EntitySettingsDialogEventOriginalValue, EntityHeaderLabels, EntityLifecycleLabels, EntitySettingsDialogProps, EntitySettingsProjection, EntitySettingsPendingAction, EntityAccessOperations} from '../../../types/browser/FrontendEntityTypes';
+import type {EntitySettingsAssociationReview, EntitySettingsDialogEventOriginalValue, EntityHeaderLabels, EntityLifecycleLabels,
+    EntitySettingsDialogProps, EntitySettingsProjection, EntitySettingsPendingAction} from '../../../types/browser/FrontendEntityTypes';
+import type {PermissionConsequencePresentation} from '../../../types/browser/FrontendPermissionTypes';
 
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 
@@ -24,11 +25,12 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
 import {createEntityLifecycle, useEntityRemoval} from '../../composables/entity/entityLifecycle';
 import {useActionState, useFrontend, refreshInterval} from '../../app/context';
+import {ObsoleteRequestError} from '../../app/transport/errors';
 import {isReadDenial} from '../../app/transport/transport';
 import {useCommand} from '../../composables/commands/command';
 import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback';
 import {useConfirmedNavigation} from '../../composables/navigation/pageEntry';
-import {observeQueryReads, refetchFreshQuery, useQueryAdmission} from '../../app/queries/queryCache';
+import {observeQueryReads, refetchFreshQuery, retireQueryFamily, useQueryAdmission} from '../../app/queries/queryCache';
 import ActionButton from '../feedback/ActionButton.vue';
 import AppDialog from '../navigation/AppDialog.vue';
 import StatusNotice from '../feedback/StatusNotice.vue';
@@ -39,21 +41,30 @@ import EntityMetadataEditor from './EntityMetadataEditor.vue';
 import EntityHeaderEditor from './EntityHeaderEditor.vue';
 import EntityEventEditor from './EntityEventEditor.vue';
 import EntityLifecycleActions from './EntityLifecycleActions.vue';
-import EntityAccessEditor from './EntityAccessEditor.vue';
 import PermissionAccessEditor from './PermissionAccessEditor.vue';
+import PermissionChangeReview from '../permissions/PermissionChangeReview.vue';
 import {usePreparedAccessSettings} from './usePreparedAccessSettings';
+import {usePreparedAccessApi} from './preparedAccessApi';
 
 // The detail's metadata capability schedules its independent read early. It never
 // grants fields or commands; each metadata response supplies its own authority/token.
-const props = defineProps<EntitySettingsDialogProps>();
+const props = withDefaults(defineProps<EntitySettingsDialogProps>(), {metadataAvailable: undefined});
 const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const api = props.operations;
+const associationApi = usePreparedAccessApi(context);
+const associationReview = ref<EntitySettingsAssociationReview>();
+const associationResource = computed(() => props.associationResourceType ? {
+    resourceType: props.associationResourceType, resourceId: props.resourceId,
+} : undefined);
+const associationPresentation: PermissionConsequencePresentation = {
+    openUrl: resource => `/${resource.resourceType}/${encodeURIComponent(resource.resourceId)}`,
+};
 const {messages} = context;
-const preparedOnly = computed(() => props.preparedSettings === true || props.preparedAccess !== undefined);
+const preparedOnly = computed(() => props.preparedAccess !== undefined && props.preparedSettings !== true);
 const access = usePreparedAccessSettings(() => props.preparedAccess
-    ? {resourceType: props.preparedAccess, resourceId: props.resourceId} : undefined);
-const normalizedAccess = computed(() => preparedOnly.value ? access.editor.value : props.normalizedAccess);
+    ? {resourceType: props.preparedAccess, resourceId: props.resourceId} : undefined, () => props.financeReview);
+const normalizedAccess = access.editor;
 
 // Shared panels receive catalog wording and admitted presentation. This dialog and
 // its section editors own drafts, tokens and commands for root features;
@@ -82,29 +93,7 @@ function retireEditor(): void {
     active = false;
 }
 const panel = ref(props.metadataAvailable === true ? 'general' : '');
-const accessEditor = ref<InstanceType<typeof EntityAccessEditor> | null>(null);
 const normalizedAccessEditor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
-
-// Surveys deliberately have no general permission model. Require a complete
-// feature adapter and profile-query inputs before composing the shared ACL panel;
-// absent controls never require dummy operations or create discovery requests.
-const accessSetup = computed(() => {
-    if (!hasAccessOperations(api) || !props.profileKey || !props.profileFamily) return null;
-    return {operations: api, profileKey: props.profileKey, profileFamily: props.profileFamily};
-});
-
-/**
- * Check whether the supplied optional feature adapter implements all five actual access-management operations.
- * Return a type predicate for profiles, defaults and add/update/remove admin methods without extracting their
- * receivers; accessSetup additionally requires the real query family/keys. This only composes a complete
- * panel contract and does not replace current server-projected access capability or invent Survey ACL methods.
- */
-function hasAccessOperations(operations: EntitySettingsDialogProps['operations']): operations is EntitySettingsDialogProps['operations'] & EntityAccessOperations {
-
-    // Keep these methods on their owning API object so method receivers survive.
-    return !!operations.profiles && !!operations.setDefaults && !!operations.addAdmin
-        && !!operations.updateAdmin && !!operations.removeAdmin;
-}
 const fields = ref<InstanceType<typeof EntityMetadataEditor> | null>(null);
 const image = ref<File | null>(null);
 const event = ref<EntitySettingsDialogEventOriginalValue | null>(null);
@@ -130,7 +119,7 @@ const settings = useQuery({
 // Retain draft owners through same-key language refreshes, but remove authority immediately on a confirmed
 // denial. Each independently saved form keeps the token of the snapshot it actually edited.
 const last = ref<EntitySettingsProjection | null>(null);
-let completedSettingsReads = 0;
+const awaitingOrdinaryRead = ref(false);
 let relinkingMetadata = false;
 
 /**
@@ -141,27 +130,25 @@ let relinkingMetadata = false;
  * so a concurrent relationship change remains visible rather than silently replacing the dirty baseline.
  */
 function receiveSettings(value: EntitySettingsProjection | undefined, fresh = false): void {
-    if (preparedOnly.value || !value) return;
+    if (preparedOnly.value || awaitingOrdinaryRead.value || !value) return;
     last.value = value;
 
     // A canceled warm refetch can expose retained data as a successful observer
     // result. Keep confirmed values/tokens separate until an actual fresh read;
     // in-flight commands likewise own their causal post-confirmation adoption.
     if (!fresh && (command.pending.value || command.recovering.value || awaitingSettingsAuthority())) return;
-    accessEditor.value?.receiveSettings(value, fresh);
 
     // Event selection is a draft ID. Its current title/access projection can change independently.
     const eventId = value.currentEvent?.id ?? null;
     const originalEvent = event.value?.confirmed !== undefined ? event.value.confirmed : event.value?.original;
     if (!event.value || event.value.value === originalEvent) {
-        event.value = {original: eventId, value: eventId, token: value.settingsToken};
+        event.value = {original: eventId, value: eventId};
     } else if (event.value.confirmed !== undefined) {
 
         // Further local edits keep the confirmed value as their baseline. The new
         // read can then expose a genuine overlap instead of comparing against stale data.
         event.value.original = event.value.confirmed;
         delete event.value.confirmed;
-        if (event.value.original === eventId) event.value.token = value.settingsToken;
     }
 }
 
@@ -172,20 +159,59 @@ function receiveSettings(value: EntitySettingsProjection | undefined, fresh = fa
  * reconciliation and the underlying retained drafts with their existing owners.
  */
 function awaitingSettingsAuthority(): boolean {
-    return !!accessEditor.value?.awaitingAuthority || !!normalizedAccessEditor.value?.awaitingAuthority || event.value?.confirmed !== undefined;
+    return !!normalizedAccessEditor.value?.awaitingAuthority || event.value?.confirmed !== undefined;
 }
 
-const data = computed(() => preparedOnly.value ? null : settings.data.value ?? last.value);
+const data = computed(() => preparedOnly.value || awaitingOrdinaryRead.value || isReadDenial(settings.error.value)
+    ? null : settings.data.value ?? last.value);
 const metadataDenied = ref(false);
-const showMetadata = computed(() => preparedOnly.value
-    ? props.preparedSettings === true && props.metadataAvailable === true && !metadataDenied.value
-    : data.value ? !!data.value.editableFields.length : props.metadataAvailable === true);
+
+// A live detail hint can start an independent metadata read after a grant. Only that read supplies fields and a comparison token.
+const showMetadata = computed(() => !preparedOnly.value && !awaitingOrdinaryRead.value && !metadataDenied.value && !isReadDenial(settings.error.value)
+    && (props.metadataAvailable ?? !!data.value?.editableFields.length));
+
+watch(() => props.metadataAvailable, (available, previous) => {
+    if (available === true && previous === false) metadataDenied.value = false;
+
+    // A definite withdrawal drops private read data. The mounted metadata editor retains its local draft for a new grant.
+    if (available === false) retireMetadataRead();
+}, {immediate: true, flush: 'sync'});
+
+/** Drop only the scoped metadata response and its terminal retry state before any later independent read. */
+function retireMetadataRead(): void {
+    if (props.metadataKey) void retireQueryFamily(context.queryClient, props.metadataKey, new ObsoleteRequestError());
+}
+
+/** Retire the ordinary read, draft and comparison material when only independent Access remains. */
+watch(preparedOnly, onlyAccess => {
+    if (!onlyAccess) return;
+    awaitingOrdinaryRead.value = true;
+    last.value = null;
+    event.value = null;
+    associationReview.value = undefined;
+    image.value = null;
+    imageToken.value = null;
+    imageOriginal.value = null;
+    metadataDenied.value = false;
+
+    // Keep the existing observers' recovery attachment while canceling prior requests and erasing their DTOs.
+    const retired = new ObsoleteRequestError();
+    void retireQueryFamily(context.queryClient, settingsKey.value, retired);
+    if (props.metadataKey) void retireQueryFamily(context.queryClient, props.metadataKey, retired);
+}, {immediate: true, flush: 'sync'});
 const readError = computed(() => {
-    if (!preparedOnly.value) return settings.error.value;
-    const failure = access.query.error.value;
-    return showMetadata.value && isReadDenial(failure) ? null : failure;
+    const settingsFailure = settings.error.value instanceof ObsoleteRequestError ? null : settings.error.value;
+    if (!props.preparedAccess) return settingsFailure;
+    const accessFailure = access.query.error.value;
+    if (preparedOnly.value) return accessFailure;
+
+    // The two current admissions are independent. A denial retires only its
+    // panel while the other remains available or awaits its own result.
+    if (isReadDenial(settingsFailure) && !isReadDenial(accessFailure)) return accessFailure;
+    if (isReadDenial(accessFailure) && !isReadDenial(settingsFailure)) return settingsFailure;
+    return settingsFailure ?? accessFailure;
 });
-const hasReadData = computed(() => preparedOnly.value ? !!access.query.data.value : !!settings.data.value);
+const hasReadData = computed(() => preparedOnly.value ? !!access.query.data.value : !awaitingOrdinaryRead.value && !!settings.data.value);
 const lastReadAt = computed(() => preparedOnly.value ? access.query.dataUpdatedAt.value : settings.dataUpdatedAt.value);
 watch(readError, (failure) => {
     if (isReadDenial(failure)) emit('accessLost');
@@ -202,8 +228,8 @@ const retainedMetadata = computed(() => (!preparedOnly.value || showMetadata.val
 /**
  * Derive the visible Settings tab families from the current admitted settings projection.
  * Unknown settings yield no invented tabs. General requires editable fields or header capability;
- * Event requires link capability; Access requires permission-management capability, its admitted
- * projection and all access operations/profile query inputs; Actions requires archive management,
+ * Event uses the reviewed association capability; Access needs its independently admitted projection;
+ * Actions requires archive management,
  * duplicate/remove or an admitted export with a real supplied link. Tab presence selects presentation: each control
  * still applies its independent field/method capability, command locks and own retained draft.
  */
@@ -215,25 +241,28 @@ const panels = computed(() => {
         {key: 'access', label: 'packing.access' as const, enabled: !!normalizedAccess.value},
     ].filter(tab => tab.enabled);
     const state = data.value;
-    if (!state) return [];
+    if (!state) return [
+        {key: 'general', label: 'packing.general' as const, enabled: showMetadata.value},
+        {key: 'access', label: 'packing.access' as const, enabled: !!normalizedAccess.value},
+    ].filter(tab => tab.enabled);
     return [
         {
             key: 'general',
             label: 'packing.general' as const,
             icon: 'bi-sliders',
-            enabled: state.editableFields.length || state.capabilities.editHeader,
+            enabled: showMetadata.value || state.capabilities.editHeader,
         },
         {
             key: 'event',
             label: 'packing.linkedEvent' as const,
             icon: 'bi-calendar-event',
-            enabled: state.capabilities.linkEvent,
+            enabled: !!(state.capabilities.linkEvent && associationResource.value && api.eventPicker),
         },
         {
             key: 'access',
             label: 'packing.access' as const,
             icon: 'bi-people',
-            enabled: props.normalizedAccess || state.capabilities.managePermissions && state.access && accessSetup.value,
+            enabled: !!normalizedAccess.value,
         },
         {
             key: 'actions',
@@ -255,7 +284,7 @@ watch(
 
         // Keep the known metadata panel usable while unrelated settings are still
         // loading. Actual settings authority controls all panels once it arrives.
-        if (!data.value && !preparedOnly.value) return;
+        if (!data.value && !preparedOnly.value && !props.preparedSettings) return;
         if (!values.some((value) => value.key === panel.value)) panel.value = values[0]?.key ?? '';
     },
     {immediate: true},
@@ -264,7 +293,7 @@ watch(
 /**
  * Read fresh settings after a shared command while this dialog and read admission remain current.
  * Capture actor/resource, use the certified fresh-query owner and reconcile only a matching current result;
- * count completed settings reads for causal Event-link adoption. Refresh currently admitted metadata with
+ * retain a confirmed Event link only until that causal read reconciles it. Refresh currently admitted metadata with
  * its own draft-aware comparison rules, including confirmed relinking, then emit saved while current.
  * Retired/denied dialogs start no new read, and a dependent read failure remains a confirmed-write recovery issue.
  */
@@ -275,14 +304,25 @@ async function refreshAfterCommand(): Promise<void> {
     if (!active || isReadDenial(readError.value)) return;
     const scope = context.capture();
     if (preparedOnly.value) {
-        if (props.preparedAccess) await access.read(scope);
+        if (props.preparedAccess) await access.readAfterCommand(scope, normalizedAccessEditor);
         return;
     }
     const resource = props.resourceId;
-    const result = await refetchFreshQuery<EntitySettingsProjection>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
+    let result: EntitySettingsProjection;
+    try {
+        result = await refetchFreshQuery<EntitySettingsProjection>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
+    } catch (error) {
+        if (!isReadDenial(error) || !active || resource !== props.resourceId || !context.isCurrent(scope)) throw error;
+
+        // Settings and ordinary content have independent admission. Recheck the enclosing view
+        // even if an independent Access entry can keep this dialog open.
+        event.value = null;
+        emit('saved');
+        if (props.preparedAccess) await access.readAfterCommand(scope, normalizedAccessEditor);
+        return;
+    }
     if (!active || resource !== props.resourceId || !context.isCurrent(scope)) return;
     receiveSettings(result, true);
-    completedSettingsReads++;
 
     // Refresh related snapshots after a confirmed settings write. Each dirty form compares
     // only its own edited fields; unrelated setup changes do not manufacture conflicts.
@@ -291,7 +331,10 @@ async function refreshAfterCommand(): Promise<void> {
     if (showMetadata.value) {
         await fields.value?.refreshAfterSettings(relinkingMetadata && command.outcome.value?.confirmation === 'confirmed');
     }
-    if (active && resource === props.resourceId && context.isCurrent(scope)) emit('saved');
+    if (active && resource === props.resourceId && context.isCurrent(scope)) {
+        emit('saved');
+        if (props.preparedAccess) await access.readAfterCommand(scope, normalizedAccessEditor);
+    }
 
     /**
      * Fence the enclosing command catch-up read to its captured actor/resource and still-active dialog.
@@ -300,9 +343,10 @@ async function refreshAfterCommand(): Promise<void> {
      * resource/actor ownership after delivery before adopting settings and publishing saved feedback.
      */
     function mayRead(): boolean {
-        return active && resource === props.resourceId && context.mayRead(scope);
+        return active && !preparedOnly.value && resource === props.resourceId && context.mayRead(scope);
     }
 }
+
 const command = useCommand(refreshAfterCommand, false, {
     dirty: () => dirty.value || !!fields.value?.dirty,
     busy: () => !!busy.value,
@@ -325,7 +369,15 @@ onBeforeUnmount(stopSettingsReads);
  * cache alias, cancelled warm result or local confirmation as renewed server authority.
  */
 function receiveSettingsRead(value: EntitySettingsProjection): void {
-    if (active && !preparedOnly.value && !command.pending.value && !command.recovering.value) receiveSettings(value, true);
+    if (!active || preparedOnly.value) return;
+    awaitingOrdinaryRead.value = false;
+
+    // The same grant can return between two detail polls. An actual Settings read can reopen metadata discovery.
+    if (metadataDenied.value && props.metadataAvailable !== false && value.editableFields.length) {
+        retireMetadataRead();
+        metadataDenied.value = false;
+    }
+    if (!command.pending.value && !command.recovering.value) receiveSettings(value, true);
 }
 
 /**
@@ -378,7 +430,7 @@ function mayRefreshSettings(): boolean { return active && context.mayRead() && r
 async function metadataSaved(): Promise<void> {
 
     // The prepared metadata owner already refreshes its exact field snapshot.
-    if (preparedOnly.value) {
+    if (props.preparedSettings || preparedOnly.value) {
         emit('saved');
         return;
     }
@@ -398,7 +450,7 @@ async function metadataSaved(): Promise<void> {
          * command independently of those current server projections.
          */
         function mayRead(): boolean {
-            return active && resource === props.resourceId && context.mayRead(scope);
+            return active && !preparedOnly.value && resource === props.resourceId && context.mayRead(scope);
         }
     } catch (failure) {
         command.setReadNotice('state.savedRefreshFailed', failure);
@@ -408,12 +460,15 @@ async function metadataSaved(): Promise<void> {
     }
 }
 
-/** Retire denied Event fields without removing an independently admitted Access panel. */
+/** Retire denied metadata while the current canonical drawer still has its own independent Settings or Access admission. */
 function metadataAccessLost(): void {
-    if (preparedOnly.value && props.preparedAccess) metadataDenied.value = true;
+    if (props.preparedSettings || props.preparedAccess) metadataDenied.value = true;
     else emit('accessLost');
 }
 const eventConflict = computed(() => !!event.value && event.value.original !== (data.value?.currentEvent?.id ?? null));
+watch([() => event.value?.value, () => event.value?.original, () => props.resourceId, () => props.associationResourceType, context.epoch], () => {
+    associationReview.value = undefined;
+}, {flush: 'sync'});
 const headerConflict = computed(() => !!image.value && imageOriginal.value !== (data.value?.headerVersion ?? null));
 
 /**
@@ -458,7 +513,6 @@ function reviewHeader(): void {
 const dirty = computed(
     () =>
         !!image.value ||
-        !!accessEditor.value?.dirty ||
         !!normalizedAccessEditor.value?.dirty ||
         event.value?.value !== (event.value?.confirmed !== undefined ? event.value.confirmed : event.value?.original),
 );
@@ -546,69 +600,76 @@ async function removeImage(): Promise<void> {
     }
 }
 
-/**
- * Relink the resource to one explicitly reviewed Event draft through the shared command/departure owner.
- * Reject current conflict/blocked state, explain an unchanged selection without writing, confirm linkage
- * and require the independent metadata editor's leave decision. Capture target/original/token before
- * awaiting; the server can revoke view access, otherwise retain confirmed presentation until a causal
- * fresh settings read renews authority. Preserve other drafts and never turn that local confirmation
- * into a replacement comparison token or replay an uncertain association command.
- */
+/** Explain an unchanged selection locally or review an actual association change. */
 async function saveEvent(): Promise<void> {
-    if (!event.value || blocked.value || eventConflict.value) return;
-
-    // The unchanged-link branch precedes confirmation and cross-form
-    // discard decisions. A no-op explains itself without sending an empty write.
+    if (!associationResource.value || !event.value || blocked.value || eventConflict.value) return;
     if (event.value.value === event.value.original) {
         command.setInformation('metadata.eventUnchanged');
         return;
     }
-    if (!window.confirm(messages.value.t('packing.confirmEvent'))) return;
 
-    // Relinking changes inherited access/archive state. Never abandon a properties draft to
-    // perform it; the existing dialog requires the same explicit discard decision first.
-    if (!(fields.value?.mayLeave() ?? true)) return;
+    // The shared association owner requires a current comparison and a separate deliberate confirmation.
+    await requestAssociationReview();
+}
 
-    // Capture the reviewed choice before awaiting the write. Later settings reads must
-    // not change the submitted target or its original relationship precondition.
-    const submitted = {value: event.value.value, original: event.value.original, token: event.value.token};
-    const previousRead = completedSettingsReads;
-    relinkingMetadata = true;
+/** Read a fresh connection comparison and review the current draft before a separate Save. */
+async function requestAssociationReview(): Promise<void> {
+    const resource = associationResource.value;
+    if (!resource || !event.value) return;
+    const original = event.value.original;
+    const selected = event.value.value;
     pendingAction.value = 'event';
-    let result: EntityEventChangeResultContract | undefined;
     try {
-        result = await command.run((scope) =>
-            api.linkEvent!(
-                props.resourceId,
-                {eventId: submitted.value, expectedEventId: submitted.original},
-                submitted.token,
-                scope,
-            ),
-            true, false, {success: 'metadata.eventUpdated'},
-        );
+        const review = await command.run(async scope => {
+            const baseline = await associationApi.association(resource, scope);
+
+            // Keep the original selection in the draft so a concurrent relink is refused by the held owner.
+            const draft = {expectedEventId: original, eventId: selected, editToken: baseline.editToken};
+            const report = await associationApi.reviewAssociation(resource, draft, scope);
+            return {draft, report, scope};
+        }, false, false);
+        if (review && context.isCurrent(review.scope, true) && associationResource.value?.resourceId === resource.resourceId
+            && associationResource.value.resourceType === resource.resourceType && event.value?.original === original && event.value?.value === selected) {
+            associationReview.value = review;
+        }
+    } finally {
+        pendingAction.value = null;
+    }
+}
+
+/** Submit the exact reviewed association once and let the shared command recover its delivery. */
+async function confirmAssociation(): Promise<void> {
+    const reviewed = associationReview.value;
+    const resource = associationResource.value;
+    if (!reviewed || !resource || blocked.value || eventConflict.value || !context.isCurrent(reviewed.scope, true)) return;
+    if (event.value?.original !== reviewed.draft.expectedEventId || event.value?.value !== reviewed.draft.eventId) {
+        associationReview.value = undefined;
+        return;
+    }
+    if (!(fields.value?.mayLeave() ?? true)) return;
+    associationReview.value = undefined;
+    pendingAction.value = 'event';
+    relinkingMetadata = true;
+    try {
+        const {reviewToken, prospectiveGroupIds} = reviewed.report;
+        await command.run(async scope => {
+            const result = await associationApi.saveAssociation(resource, reviewed.draft, {reviewToken, prospectiveGroupIds}, scope);
+
+            // Retain the accepted selection while the command owner obtains fresh authority.
+            if (context.isCurrent(scope) && associationResource.value?.resourceId === resource.resourceId
+                && associationResource.value.resourceType === resource.resourceType && event.value) {
+                event.value.confirmed = result.eventId;
+            }
+            return result;
+        }, true, false, {success: 'metadata.eventUpdated'});
     } finally {
         relinkingMetadata = false;
         pendingAction.value = null;
     }
-
-    // The result may close this dialog entirely. Only a readable result can update
-    // local presentation; receiveSettings separately adopts freshly read authority.
-    if (result && !result.canView) {
-        emit('accessLost');
-        return;
-    }
-    if (result && event.value) {
-        event.value.value = submitted.value;
-        event.value.confirmed = submitted.value;
-        if (completedSettingsReads > previousRead && last.value) receiveSettings(last.value, true);
-    }
-
-    // The command owner's refresh already updates related metadata. A failed read
-    // keeps its existing recovery controls instead of throwing from this click handler.
 }
 
 /**
- * Accept the current admitted Event association and settings token as this retained selection's new baseline.
+ * Accept the current admitted Event association as this retained selection's new baseline.
  * Do nothing while controls are pending or draft/current settings are absent; keep the local selected
  * value unchanged so the user can compare and deliberately save it afterward. Review itself neither
  * relinks the resource nor grants destination eligibility or discards another editor's dirty fields.
@@ -616,7 +677,6 @@ async function saveEvent(): Promise<void> {
 function reviewEvent(): void {
     if (controlsPending.value || !event.value || !data.value) return;
     event.value.original = data.value.currentEvent?.id ?? null;
-    event.value.token = data.value.settingsToken;
 }
 
 /**
@@ -764,12 +824,18 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                 @choose="chooseImage" @review="reviewHeader" @upload="upload" @remove="removeImage" />
         </div>
         <LoadingSkeleton v-if="initialLoading" variant="form" :rows="3" />
-        <PermissionAccessEditor v-if="normalizedAccess && (data || preparedOnly)" ref="normalizedAccessEditor" v-show="panel === 'access'"
-            :key="normalizedAccess.snapshot.resource.resourceType + ':' + normalizedAccess.snapshot.resource.resourceId"
-            v-bind="normalizedAccess" :command="command" :blocked="!!blocked" />
+        <div v-if="normalizedAccess" v-show="panel === 'access'" id="frontend-settings-access"
+            role="tabpanel" aria-labelledby="frontend-settings-tab-access">
+            <!-- The parent fence covers every native control while work is pending. Settled recovery keeps its own admission. -->
+            <fieldset class="m-0 p-0 border-0" :disabled="controlsPending">
+                <PermissionAccessEditor ref="normalizedAccessEditor"
+                    :key="normalizedAccess.snapshot.resource.resourceType + ':' + normalizedAccess.snapshot.resource.resourceId"
+                    v-bind="normalizedAccess" :command="command" :blocked="!!blocked" @saved="emit('saved', $event)" />
+            </fieldset>
+        </div>
         <template v-if="data">
             <section
-                v-if="data.capabilities.linkEvent && event && api.eventPicker"
+                v-if="data.capabilities.linkEvent && event && api.eventPicker && associationResource"
                 v-show="panel === 'event'"
                 id="frontend-settings-event"
                 class="mb-4"
@@ -781,14 +847,18 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :current="data.currentEvent ?? null" :source="api.eventPicker" prefix="settings"
                     :title="messages.t('packing.linkedEvent')" :hint="messages.t('packing.eventHint')"
                     :extra-hint="eventExtraHint"
-                    :submit-label="messages.t('packing.saveEvent')" :active="panel === 'event'"
+                    :submit-label="messages.t('permissions.changeReview.heading')" :active="panel === 'event'"
                     :conflict="eventConflict" :disabled="!!blocked" :pending="pendingAction === 'event' && command.pending.value"
                     @review="reviewEvent" @save="saveEvent" />
+                <template v-if="associationReview">
+                    <PermissionChangeReview :report="associationReview.report" :presentation="associationPresentation"
+                        :effective-labels="{allow: messages.t('permissions.changeReview.allowed'), unavailable: messages.t('permissions.changeReview.unavailable')}"
+                        :responsibility-labels="{use: messages.t('permissions.changeReview.use'), share: messages.t('permissions.changeReview.share'),
+                            appoint: messages.t('permissions.changeReview.appoint'), pass: messages.t('permissions.changeReview.pass')}" />
+                    <ActionButton variant="outline-light" @click="associationReview = undefined">{{ messages.t('common.cancel') }}</ActionButton>
+                    <ActionButton :disabled="!!blocked" @click="confirmAssociation">{{ messages.t('packing.saveEvent') }}</ActionButton>
+                </template>
             </section>
-            <EntityAccessEditor v-if="!normalizedAccess && data.access && accessSetup" ref="accessEditor" v-show="panel === 'access'"
-                :settings="data" :resource-id="resourceId" :command="command" :operations="accessSetup.operations"
-                :profile-key="accessSetup.profileKey" :profile-family="accessSetup.profileFamily" :blocked="!!blocked"
-                :controls-pending="!!controlsPending" />
             <div
                 v-show="panel === 'actions'"
                 id="frontend-settings-actions"
@@ -801,8 +871,6 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :can-restore="data.capabilities.restore" :can-duplicate="data.capabilities.duplicate"
                     :can-remove="data.capabilities.remove" :duplicate-to="duplicateTo"
                     :duplicate-unavailable-reason="data.capabilities.duplicateRequiresAccount ? messages.t('common.actorPrerequisite.fullAccount') : undefined"
-                    :remove-unavailable-reason="panel === 'actions' && data.capabilities.remove === false
-                        ? messages.t('common.actorPrerequisite.resourceOwner') : undefined"
                     :context-hint="data.currentEvent ? linkedEventArchiveHint : undefined"
                     :export-link="data.capabilities.export ? exportLink : undefined"
                     :automation="data.capabilities.manageAutomation && api.automate && automationLabels ? {paused: data.archive.autoArchivePaused,

@@ -12,7 +12,7 @@
 
 
 
-import type {DriversDuplicateContract} from '../../../types/shared/ApiSchemas';
+import type {NormalizedDriversDuplicateContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendListCreationSource} from '../../../types/browser/FrontendListTypes';
 import {useFrontend} from '../../app/context';
 import {driversKeys} from '../../app/queries/queryKeys';
@@ -24,7 +24,7 @@ import EntityListCreation from '../../components/entity/EntityListCreation.vue';
 // offer by its own active profile on the resulting detail page.
 const context = useFrontend();
 const api = useDriversApi(context);
-const source: FrontendListCreationSource<DriversDuplicateContract> = {
+const source: FrontendListCreationSource<NormalizedDriversDuplicateContract> = {
     creationKey: driversKeys.creation, duplicateKey: driversKeys.duplicate, eventPicker: api.eventPicker,
     initialContext: context.bootstrap.driversCreateContext, initialSelectedEvent: context.bootstrap.driversSelectedEvent,
     initialDuplicate: context.bootstrap.driversDuplicate,

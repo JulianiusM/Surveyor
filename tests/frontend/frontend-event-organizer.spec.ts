@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
 /** Exercise organizer settings, private rosters/links and typed child actions through real frontend owners.
- * Controlled projections and held delivery/cancellation expose sibling-draft consent, exclusive deletion
- * receipts and independent read authority; browser persistence and backend authorization are separate evidence. */
+ * Controlled projections and held delivery/cancellation expose draft protection, confirmed deletion recovery
+ * and independent read authority. Browser persistence and backend authorization have separate fixtures. */
 
 import type {
     EventParticipantContract,
@@ -62,6 +62,8 @@ const participant: EventParticipantContract = {id: '17', profileId: childId, nam
 const roster: EventParticipantsContract = {participants: [participant],
     totals: [{key: 'ALLERGIES', count: 1}, {key: 'MEAT', count: 1}], dateTotals: [{date: '2027-06-01', count: 1}],
     allergies: ['<peanuts>', 'lactose'], comments: [], generatedAt: '2026-10-16T00:00:00Z'};
+const organizerDatesPath = `/api/v1/events/${eventId}/registrations/${participant.id}/dates`;
+const organizerDatesToken = '"edit-ZGF0ZXM"';
 const link: EventRegistrationLinkContract = {id: linkId, token: 'real-row-token',
     createdAt: '2026-10-16T00:00:00Z', expiresAt: null, revokedAt: null, used: false, profileId: null, status: 'active'};
 const card: OverviewCardContract = {id: childId, type: 'activity', title: 'Shared shifts',
@@ -86,6 +88,14 @@ function denied(): Response {
     return new Response(JSON.stringify({type: 'about:blank', title: 'Forbidden', status: 403,
         detail: 'Not allowed', code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}, requestId: 'organizer-denial'}),
         {status: 403, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
+}
+
+/** Supply the versioned comparison response independently of the current roster projection. */
+function organizerDatesResponse(arrivalDate = participant.arrivalDate): Response {
+    const response = json({registrationId: Number(participant.id), editToken: organizerDatesToken,
+        values: {arrivalDate, departureDate: participant.departureDate}});
+    response.headers.set('ETag', organizerDatesToken);
+    return response;
 }
 
 /** Replace only HTTP delivery while mounting real generated adapters, query admission,
@@ -119,16 +129,25 @@ describe('Event organizer workflows', () => {
         expect(wrapper.text()).toContain('No links yet.');
 
         const terms: PreparedEventRegistrationLinksContract = {projection: 'management', items: [
-            {id: linkId, token: 'visible-active-fixture-link', expiresAt: null, remainingUses: 2, status: 'active'},
-            {id: childId, token: null, expiresAt: null, remainingUses: 1, status: 'revoked'},
+            {id: linkId, token: 'visible-active-fixture-link', createdAt: '2026-08-06T00:00:00.000Z',
+                expiresAt: null, remainingUses: 2, status: 'active'},
+            {id: childId, token: 'visible-revoked-fixture-link', createdAt: '2026-08-06T00:00:00.000Z',
+                expiresAt: null, remainingUses: 1, status: 'revoked'},
+            {id: '44444444-4444-4444-8444-444444444444', token: 'visible-expired-fixture-link', createdAt: '2000-08-06T00:00:00.000Z',
+                expiresAt: '2000-08-07T00:00:00.000Z', remainingUses: 1, status: 'expired'},
+            {id: '55555555-5555-4555-8555-555555555555', token: 'visible-consumed-fixture-link', createdAt: '2026-08-06T00:00:00.000Z',
+                expiresAt: null, remainingUses: 0, status: 'consumed'},
         ]};
         delivered = terms;
         await context.queryClient.refetchQueries({queryKey: preparedKey, exact: true});
         await flushPromises();
         expect(wrapper.text()).toContain('Remaining uses');
-        expect(wrapper.get(`[data-link-id="${linkId}"] code`).text()).toBe('visible-active-fixture-link');
-        expect(wrapper.find(`[data-link-id="${childId}"] code`).exists()).toBe(false);
-        expect(button(wrapper.get(`[data-link-id="${childId}"]`), 'Copy').attributes()).toHaveProperty('disabled');
+        for (const link of terms.items) {
+            const row = wrapper.get(`[data-link-id="${link.id}"]`);
+            expect(row.get('code').text()).toBe(link.token);
+            expect(row.get('td:nth-child(3)').text()).toBe(String(link.remainingUses));
+            expect(button(row, 'Copy').attributes('disabled') !== undefined).toBe(link.status !== 'active');
+        }
 
         delivered = {...terms, items: [{...terms.items[0], profileId: childId}]};
         await context.queryClient.refetchQueries({queryKey: preparedKey, exact: true});
@@ -139,6 +158,7 @@ describe('Event organizer workflows', () => {
         await wrapper.setProps({prepared: false});
         await vi.waitFor(() => expect(context.queryClient.getQueryState(nativeKey)?.status).toBe('error'));
         expect(wrapper.text()).not.toContain('visible-active-fixture-link');
+        expect(wrapper.text()).not.toContain('visible-revoked-fixture-link');
         delivered = {items: []};
         await context.queryClient.refetchQueries({queryKey: nativeKey, exact: true});
         await vi.waitFor(() => expect(wrapper.text()).toContain('No links yet.'));
@@ -276,6 +296,40 @@ describe('Event organizer workflows', () => {
         expect(result.request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
 
+    it('shows qualified organizer linked actions and omits them from Event participant cards', async () => {
+        const previouslyOwned = {...card, capabilities: {...card.capabilities, duplicate: true, remove: true}};
+        const unrelatedHint: OverviewCardContract = {...card, id: linkId, type: 'packing', title: 'Shared supplies',
+            url: '/packing/' + linkId, archived: false, capabilities: {archive: false, restore: false,
+                duplicate: false, remove: false, duplicateRequiresAccount: true}, automation: undefined};
+
+        for (const admin of [false, true]) {
+            const {wrapper, request} = await mounted(EventThingsToDo, async received => {
+                const url = new URL(received.url);
+                expect(received.method).toBe('GET');
+                expect(url.pathname).toBe('/api/v1/events/' + eventId + '/things-to-do');
+                expect(url.searchParams.get('view')).toBe(admin ? 'admin' : 'detail');
+                return json({items: [previouslyOwned, unrelatedHint], mayUnlink: true});
+            }, {admin});
+            if (admin) await wrapper.findAll('.dashboard-accordion-button')[1]!.trigger('click');
+            expect(wrapper.get('a[href="' + card.url + '"]').text()).toContain(card.title);
+            expect(wrapper.get('a[href="' + unrelatedHint.url + '"]').text()).toContain(unrelatedHint.title);
+            if (admin) {
+                const ownedRow = wrapper.findAll('.dashboard-list .list-group-item').find(row => row.text().includes(card.title))!;
+                expect(ownedRow.get('a[href="' + card.url + '/duplicate"]').text()).toBe('Duplicate');
+                expect(button(ownedRow, 'Delete').attributes('disabled')).toBeUndefined();
+                const otherRow = wrapper.findAll('.dashboard-list .list-group-item').find(row => row.text().includes(unrelatedHint.title))!;
+                expect(otherRow.find('a[href$="/duplicate"], button.btn-outline-danger, button[aria-disabled="true"]').exists()).toBe(false);
+            } else {
+                expect(wrapper.find('a[href$="/duplicate"]').exists()).toBe(false);
+                expect(wrapper.findAll('button').map(action => action.text().trim())
+                    .some(label => label === 'Delete' || label.startsWith('Duplicate'))).toBe(false);
+                expect(button(wrapper, 'Restore for everyone').attributes('disabled')).toBeUndefined();
+            }
+            expect(button(wrapper, 'Unlink from event').attributes('disabled')).toBeUndefined();
+            expect(request).toHaveBeenCalledOnce();
+        }
+    });
+
     it('approves sibling drafts before deleting a captured child and retries only confirmed navigation', async () => {
         const host = defineComponent({inheritAttrs: false, components: {EventThingsToDo}, setup() {
                 const draft = ref('');
@@ -344,8 +398,10 @@ describe('Event organizer workflows', () => {
     });
 
     it.each([true])('protects sibling deletion and a new attendance draft after confirmed child deletion (held invalidation: %s)', async heldInvalidation => {
-        const event = createFrontendEventView({capabilities: {...createFrontendEventView().capabilities,
-                admin: true, participants: true, settings: true, manageRegistrations: true, manageAssignments: true}});
+        const event = createFrontendEventView({preparedSettings: true,
+            information: {participants: true, attachments: true, exportParticipants: false, organizerFinance: true},
+            participationActions: {organizer: true, editAcceptedDates: true, removeRegistration: true,
+                saveOwnRegistration: true, cancelOwnRegistration: false}});
         const settings: EventSettingsContract = {id: eventId, title: event.title,
             settingsToken: 'organizer-settings-token', headerUrl: null, headerVersion: null, editableFields: [], access: null,
             capabilities: {editHeader: false, managePermissions: false, duplicate: false, remove: true,
@@ -366,9 +422,10 @@ describe('Event organizer workflows', () => {
                 expect(url.searchParams.get('view')).toBe('admin');
                 return json({changed: true});
             }
+            if (url.pathname === organizerDatesPath) return organizerDatesResponse();
             if (url.pathname.endsWith('/participants')) return json(roster);
             if (url.pathname.endsWith('/settings')) return json(settings);
-            if (url.pathname.endsWith('/registration-links')) return json({items: []});
+            if (url.pathname.endsWith('/links')) return json({projection: 'management', items: []});
             if (url.pathname.endsWith('/things-to-do')) return json({items: [owned]});
             if (url.pathname.endsWith('/finance/organizer')) return json({audience: 'organizer', registrationId: null,
                 pools: [], invoices: [], shares: []});
@@ -601,8 +658,10 @@ describe('Event organizer workflows', () => {
             {id: '17', profileId: childId, name: 'Permitted participant'}], hiddenParticipantCount: 2,
             generatedAt: roster.generatedAt};
         let current = limited;
-        const {wrapper, request, context} = await mounted(EventParticipants, async () => json(current),
-            {startDate: '2027-06-01', endDate: '2027-06-03', manageRegistrations: true});
+        const {wrapper, request, context} = await mounted(EventParticipants, async request =>
+            new URL(request.url).pathname === organizerDatesPath ? organizerDatesResponse() : json(current),
+            {startDate: '2027-06-01', endDate: '2027-06-03',
+                registrationManagement: {editAcceptedDates: true, removeRegistration: true}});
         await wrapper.get('.accordion-button').trigger('click');
         expect(wrapper.text()).toContain('Permitted participant');
         expect(wrapper.find('.accordion-button .badge').exists()).toBe(false);
@@ -725,9 +784,18 @@ describe('Event organizer workflows', () => {
     it('preserves an organizer date draft through a fresh roster read and sends the captured registration once', async () => {
         const writes: FrontendEventOrganizerWritesPathBody[] = [];
         const {wrapper, context} = await mounted(EventParticipants, async request => {
-            if (request.method === 'PATCH') { writes.push({path: new URL(request.url).pathname, body: await request.json()}); return json({changed: true}); }
+            const path = new URL(request.url).pathname;
+            if (path === organizerDatesPath) {
+                if (request.method === 'PATCH') {
+                    expect(request.headers.get('If-Match')).toBe(organizerDatesToken);
+                    writes.push({path, body: await request.json()});
+                    return organizerDatesResponse('2027-06-02');
+                }
+                return organizerDatesResponse();
+            }
             return json(roster);
-        }, {startDate: '2027-06-01', endDate: '2027-06-03', manageRegistrations: true});
+        }, {startDate: '2027-06-01', endDate: '2027-06-03',
+            registrationManagement: {editAcceptedDates: true, removeRegistration: true}});
         await wrapper.get('.accordion-button').trigger('click');
         await button(wrapper, 'Edit dates').trigger('click');
         await flushPromises();
@@ -741,7 +809,7 @@ describe('Event organizer workflows', () => {
         const form = document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
         form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await flushPromises();
-        expect(writes).toEqual([{path: `/api/v1/events/${eventId}/registrations/17`, body: {arrivalDate: '2027-06-02', departureDate: '2027-06-03'}}]);
+        expect(writes).toEqual([{path: organizerDatesPath, body: {arrivalDate: '2027-06-02', departureDate: '2027-06-03'}}]);
         expect(dialog.props('open')).toBe(false);
         expect(wrapper.text()).toContain('Attendance dates updated');
         const notices = document.querySelectorAll<HTMLElement>('.frontend-notification.alert-success');
@@ -750,51 +818,52 @@ describe('Event organizer workflows', () => {
         expect(notices[0]!.querySelector('.frontend-notice-actions')).toBeNull();
     });
 
-    it('retains a readable date draft but disables its command when the management grant is revoked', async () => {
-        const {wrapper, request} = await mounted(EventParticipants, async () => json(roster),
-            {startDate: '2027-06-01', endDate: '2027-06-03', manageRegistrations: true});
+    it('retires the comparison when prepared date management is revoked and requires a fresh opening', async () => {
+        const {wrapper, request} = await mounted(EventParticipants, async request =>
+            new URL(request.url).pathname === organizerDatesPath ? organizerDatesResponse() : json(roster),
+            {startDate: '2027-06-01', endDate: '2027-06-03',
+                registrationManagement: {editAcceptedDates: true, removeRegistration: true}});
         await wrapper.get('.accordion-button').trigger('click');
         await button(wrapper, 'Edit dates').trigger('click');
         await flushPromises();
         const arrival = document.querySelector<HTMLInputElement>('[role="dialog"] [name="arrivalDate"]')!;
         arrival.value = '2027-06-02';
         arrival.dispatchEvent(new Event('input', {bubbles: true}));
-        await wrapper.setProps({manageRegistrations: false});
-        const save = document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!;
-        expect(save.disabled).toBe(true);
-        expect(arrival.disabled).toBe(true);
-        expect(arrival.value).toBe('2027-06-02');
+        const staleForm = document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+        await wrapper.setProps({registrationManagement: {editAcceptedDates: false, removeRegistration: true}});
+        expect(arrival.isConnected).toBe(false);
         expect(wrapper.text()).toContain('<A guest>');
-        document.querySelector<HTMLFormElement>('[role="dialog"] form')!
-            .dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        staleForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await flushPromises();
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'PATCH')).toHaveLength(0);
-        await wrapper.setProps({manageRegistrations: true});
-        expect(save.disabled).toBe(false);
-        expect(arrival.value).toBe('2027-06-02');
-        await wrapper.setProps({manageRegistrations: false});
-        const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
-            .find(control => control.textContent?.trim() === 'Cancel')!;
-        expect(cancel.disabled).toBe(false);
-        cancel.click();
+        await wrapper.setProps({registrationManagement: {editAcceptedDates: true, removeRegistration: true}});
+        expect(document.querySelector('[role="dialog"] [name="arrivalDate"]')).toBeNull();
+        await button(wrapper, 'Edit dates').trigger('click');
         await flushPromises();
-        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        expect(document.querySelector<HTMLInputElement>('[role="dialog"] [name="arrivalDate"]')?.value).toBe(participant.arrivalDate);
     });
 
     it('removes only the confirmed row and retires private roster/modal content after a real denial', async () => {
         let fail = false;
+        const review: NormalizedPermissionChangeReviewContract = {reviewToken: '"edit-cmV2aWV3"', prospectiveGroupIds: [],
+            status: 'review', disclosure: 'limited', accessChanges: [], contributions: [], warnings: ['registration-removal-finance']};
         const {wrapper, context, request} = await mounted(EventParticipants, async req => {
-            if (req.method === 'DELETE') return json({changed: true});
+            if (req.method === 'POST') return json(review);
+            if (req.method === 'PATCH') return json({changed: true});
             return fail ? denied() : json(roster);
-        }, {startDate: '2027-06-01', endDate: '2027-06-03', manageRegistrations: true});
-        const confirm = vi.mocked(window.confirm).mockReturnValue(false);
+        }, {startDate: '2027-06-01', endDate: '2027-06-03',
+            registrationManagement: {editAcceptedDates: true, removeRegistration: true}});
         await wrapper.get('.accordion-button').trigger('click');
         await button(wrapper, 'Delete').trigger('click');
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'DELETE')).toHaveLength(0);
-        confirm.mockReturnValue(true);
+        await flushPromises();
+        [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+            .find(control => control.textContent?.trim() === 'Cancel')!.click();
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'PATCH')).toHaveLength(0);
         await button(wrapper, 'Delete').trigger('click');
         await flushPromises();
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'DELETE')).toHaveLength(1);
+        document.querySelector<HTMLButtonElement>('[data-event-registration-confirm]')!.click();
+        await flushPromises();
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'PATCH')).toHaveLength(1);
         await button(wrapper, 'Details').trigger('click');
         fail = true;
         await context.queryClient.refetchQueries({queryKey: eventKeys.participants(session.context, eventId)});

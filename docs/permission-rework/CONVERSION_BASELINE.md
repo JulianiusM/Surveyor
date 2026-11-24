@@ -4,14 +4,21 @@ documentation-metadata
 audience: permission rework maintainers; database migration authors; reviewers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: complete P0 source-derived mask, schema, identity and conversion-state inventory; future verification specified, no database inspected or migration executed
+verification-scope: historical P0 mask, schema and conversion-state inventory with current MC3 preservation boundary
 source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/declarations.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/; contracts/api/v1/common.yaml; package.json
 next-review: next-authorized-permission-rework-phase-or-source-change
 -->
 
 ## Scope, authority and completion meaning
+
+The inventory below records the P0 predecessor, including each stored legacy bit and consumer. The current
+normalized release uses the [permission reference](../PERMISSIONS_REFERENCE.md) and [current source plan](IMPLEMENTATION_PLAN.md).
+The [MC3 amendment](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
+keeps future startup migration stopped and TypeORM responsible for application and tracking. Preserve exact
+business data and conversion evidence during preparation. Any later authorized completed migration must leave
+no obsolete predecessor state in the productive dataset.
 
 **2026-10-30 correction:** P0/P1 is explicitly resumed; migration remains a later phase. The [exact audit](HANDOVER_AUDIT.md)
 withdraws the manufactured MC01/PC03-versus-D2 conflict. OI02 explicitly preserves legitimate ongoing behavior
@@ -45,31 +52,34 @@ permits narrowly scoped removal of legacy rows for verified absent objects befor
 
 ## Current sources and exact evaluation
 
-The executable catalogue is [permissions.ts](../../src/backend/modules/lib/permissions.ts). Its 21 bits cover
+This section uses “current” in the sense of the recorded P0 source commit. The normalized release uses the
+permission reference linked above.
+
+The predecessor mask catalogue is [permissions.ts](../../src/backend/modules/lib/permissions.ts). Its 21 bits cover
 positions 0 through 20, with `ALL_MASK = 2097151` (`0x1fffff`). The seven preset names are `FULL_EDIT`, `FULL_ITEM`,
 `FULL_MANAGE`, `FULL_DATA`, `FULL_ACCESS`, `ADMIN` and `DEFAULT_ENTITY`. Preset selection is an input transformation;
 the database stores the resulting number, not its preset origin.
 
-Current creation supplies Public `DEFAULT_ENTITY = 552960` (`0x87000`: registration, View, Create and Items),
+At P0, creation supplies Public `DEFAULT_ENTITY = 552960` (`0x87000`: registration, View, Create and Items),
 with Event additionally supplying Participant `ACCESS_PARTICIPANTS = 131072`. Other creation audience keys are
 absent. The complete generated preset composition remains in the existing
 [permission reference](../PERMISSIONS_REFERENCE.md); it is not duplicated as another normative catalogue here.
 Creation inputs are distinct from saved existing-resource sources and must not be retroactively reapplied.
 
-[Legacy evaluation](../../src/backend/modules/permissions/legacy/evaluation.ts) owns current source combination. A matching
+[Legacy evaluation](../../src/backend/modules/permissions/legacy/evaluation.ts) owns the predecessor source combination. A matching
 active Profile owner immediately receives `ALL_MASK`. Otherwise the effective mask ORs the same subject's named
 Profile row, Public row, broad Guest row when the Profile belongs to a Guest **or** User, Authenticated row when it
 belongs to a User, and Participant row when `isRegisteredForEvent` qualifies at the subject's Event. That helper
 also treats Event ownership as registration. A standalone subject has no Participant input. Event registration
 activates the child's own Participant mask; it does not import the Event's policy mask.
 
-Items are currently evaluated independently from the containing root. Their `profile_id` supplies item ownership;
+The predecessor evaluates items independently from the containing root. Their `profile_id` supplies item ownership;
 item audience/personal rows use the item's type and ID. `PermView.has` sees the item's own mask only; `allow` accepts
 the item mask or a route-declared parent alternative. Composite `hasPerm` checks require all requested bits.
 Batch evaluation preloads named/audience rows, registrations and owned Events into actor-local caches. The target
 must replace these semantics coherently, including their SQL discovery equivalents.
 
-Ordinary admission is not equivalent to current `ACCESS_VIEW`: standalone active Profiles and linked Event members
+Predecessor ordinary admission is not equivalent to `ACCESS_VIEW`: standalone active Profiles and linked Event members
 can enter without that bit. The target's approved Read checks remove that bypass. No conversion may turn those
 entry facts, owner masks, prior visits, control visibility or an empty personal row into an invented Read grant.
 
@@ -232,6 +242,8 @@ Public-to-Profile mapping still governs requests without a selected Profile.
 ## Future normal TypeORM migration safeguards
 
 These requirements constrain later authorized migration work; no executable implementation is included in P0.
+The [MC3 startup deferral](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
+keeps startup migration outside current work. The established owner for migration application and tracking is TypeORM.
 Use [package scripts](../../package.json), [the settings wrapper](../../scripts/runMigration.ts),
 [migration datasource](../../migrationDataSource.ts), the generated DB index and existing
 [migration guards](../../src/backend/modules/database/utils/migrations/). Schema writes use explicit
@@ -266,6 +278,10 @@ applied migration records, or implement a second conversion runner.
    Do not clear target data to make a downgrade pass. Do not restore an older backup over newer committed writes as a
    task completion strategy. Backups are protection, not authorization to discard post-backup changes. Any future
    lossless reverse conversion requires its own representability proof; this task selects no such mechanism.
+
+These steps retain evidence during conversion and refusal. MC3 governs completed migration: the productive dataset
+must contain no obsolete predecessor state, and only TypeORM supplies migration application and tracking. The deferred
+startup work would require its own authorization before implementation or testing.
 
 The maintainer's no-data-loss direction is specific to this rework and its new migration. It does not silently
 rewrite existing historical migration behavior or the general operational guide. Existing permanent operator-rehearsal

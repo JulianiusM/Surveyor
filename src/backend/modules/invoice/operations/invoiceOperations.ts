@@ -20,7 +20,8 @@
  * Proof attachment shares the invoice transaction, and returned winner/result evidence lets controllers queue
  * notices after commit without making delivery part of financial success. */
 
-import type {InvoiceRejectionStatus, InvoiceReviewDecision, InvoiceProof, InvoiceCorrections, InvoiceRevision, ConfirmedInvoiceChange, InvoiceManagementContext} from '../../../../types/server/InvoicePoolTypes';
+import type {InvoiceRejectionStatus, InvoiceReviewDecision, InvoiceProof, InvoiceCorrections, InvoiceRevision, ConfirmedInvoiceChange,
+    InvoiceManagementContext, InvoiceParticipantContext, InvoicePoolAuthority} from '../../../../types/server/InvoicePoolTypes';
 
 import {invoiceText, invoiceRejectionCause} from '../wording';
 import type {EntityManager} from 'typeorm';
@@ -108,7 +109,8 @@ export function assertInvoiceClosureActor(invoice: EventInvoice, actorRegistrati
 /** Save a participant's NEW invoice and attach its proof on the same locked pool transaction, returning its ID.
  * Recheck OPEN state and current membership after locking. Upload ownership spans the operation so failure or
  * uncertain commit cannot trigger blind proof deletion; accepted costs and saved share rows remain unchanged. */
-export async function persistSubmittedInvoice(poolId: string, registrationId: number, amount: number, description: string | null, proof: InvoiceProof = null): Promise<number> {
+export async function persistSubmittedInvoice(poolId: string, registrationId: number, amount: number, description: string | null,
+    proof: InvoiceProof = null, participation?: InvoiceParticipantContext): Promise<number> {
 
     /** Retain upload ownership through all admission, persistence and receipt work. */
     return withInvoiceProofUpload(proof, async function persistOwnedProof() {
@@ -137,7 +139,7 @@ export async function persistSubmittedInvoice(poolId: string, registrationId: nu
             await savePoolChange(manager, pool);
             return invoice.id;
         }
-        return invoiceService.withLockedPool(poolId, submitLocked);
+        return withInvoicePoolOperation(poolId, submitLocked, participation);
     }, proof?.path);
 }
 
@@ -227,7 +229,7 @@ export async function acceptSavedInvoice(poolId: string, invoiceId: number, corr
 
 /** Close an accepted invoice idempotently without replacing calculated share rows. */
 export async function closeSavedInvoice(poolId: string, invoiceId: number,
-    management?: InvoiceManagementContext): Promise<boolean> {
+    authority?: InvoicePoolAuthority): Promise<boolean> {
 
     /** Close the current accepted invoice, returning false for an already CLOSED row.
      * Refresh stored aggregates on this transaction while retaining the counted cost and saved shares. */
@@ -237,7 +239,9 @@ export async function closeSavedInvoice(poolId: string, invoiceId: number,
         requireLockedPool(row);
 
         // Read the current review state within this pool; preloaded request data cannot authorize a stale transition.
-        const invoice = requireInvoiceForClosure(await invoiceService.getInvoiceWithRegistration(poolId, invoiceId, manager), true);
+        const current = await invoiceService.getInvoiceWithRegistration(poolId, invoiceId, manager);
+        if (current && authority && 'registrationId' in authority) assertInvoiceClosureActor(current, authority.registrationId, false);
+        const invoice = requireInvoiceForClosure(current, true);
         if (!invoice) return false;
 
         // Closing retains the accepted cost; refresh aggregates without changing saved shares or pool inputs.
@@ -246,7 +250,7 @@ export async function closeSavedInvoice(poolId: string, invoiceId: number,
         await invoiceService.refreshPoolTotals(manager, poolId);
         return true;
     }
-    return withInvoicePoolOperation(poolId, closeLocked, management);
+    return withInvoicePoolOperation(poolId, closeLocked, authority);
 }
 
 /** Reject an unreviewed invoice while retaining its submitted evidence and review history. */
@@ -348,7 +352,8 @@ export async function rejectAcceptedSavedInvoice(poolId: string, invoiceId: numb
 }
 
 /** Allow only an invoice’s authenticated submitter to withdraw it before organizer review. */
-export async function retractSavedInvoice(poolId: string, invoiceId: number, profileId: string, confirmation: ConfirmedInvoiceChange): Promise<EventInvoice> {
+export async function retractSavedInvoice(poolId: string, invoiceId: number, profileId: string, confirmation: ConfirmedInvoiceChange,
+    participation?: InvoiceParticipantContext): Promise<EventInvoice> {
 
     // The authenticated profile is explicit input; route visibility alone is not an ownership check.
     if (!profileId) throw new APIError(invoiceText('logInToRetractYourInvoice'), {}, 401);
@@ -375,5 +380,5 @@ export async function retractSavedInvoice(poolId: string, invoiceId: number, pro
         await savePoolChange(manager, pool, false);
         return saved;
     }
-    return invoiceService.withLockedPool(poolId, retractLocked);
+    return withInvoicePoolOperation(poolId, retractLocked, participation);
 }

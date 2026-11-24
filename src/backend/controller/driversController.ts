@@ -16,8 +16,6 @@ import type {
     DriversDescriptionBaselineContract,
     DriversDescriptionPatchContract,
     DriversDuplicateContract,
-    DriversEventChangeContract,
-    DriversEventChangedContract,
     DriversHeaderBaselineContract,
     DriversItemEditBaselineContract,
     DriversItemOrderContract,
@@ -26,7 +24,6 @@ import type {
     DriversMetadataPatchContract,
     DriversNewItemContract,
     DriversOrderEditBaselineContract,
-    DriversProfileOptionsContract,
     DriversSettingsContract,
     EntityDescriptionBaselineContract,
     MutationResultContract,
@@ -60,7 +57,6 @@ import {applyListItemPatch, createListItem} from '../modules/lists/management/it
 import {listOrderComparison} from '../modules/lists/management/actions';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
-    changeEntityEvent, getEntityViewAdmission,
 } from '../modules/event/linkage';
 import {
     withListRootLock, getLockedListAssignment, withListCreationTransaction,
@@ -70,12 +66,11 @@ import {
     saveListMetadata, listMetadataResult, listPermissions, assertListContext, listDescriptionBaseline,
     mayEditListMetadataField,
 } from '../modules/lists/metadata';
-import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues, listSettingsToken } from './lists/reading';
+import { readListItemEditBaseline, readListHeaderBaseline, readListHeaderPath, readListMetadata, readListDescription, readListOrderBaseline, readListSettings, projectListItemEditValues } from './lists/reading';
 import { authorizeListRead, listItemPermissions, mayOpenListSettings } from './lists/authority';
-import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, searchEntityProfiles, completeDefaults, entityCreationPermissionContext } from './entity/access';
+import { readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator, completeDefaults, entityCreationPermissionContext } from './entity/access';
 import { updateListItem, deleteListItem, reorderListItems, deleteListAssignment } from './lists/commands';
 import { normalizeBasicProperties } from './entity/properties';
-import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 
 
 import {hasAccountProfile} from './userController';
@@ -187,7 +182,7 @@ export async function fetchForView(list: DriversList, req: Request) {
 
 /** Delete through the common permission-cleanup boundary after current owner and optional parent-scope admission.
  * Return the current stored header for postcommit cleanup; an existing manager keeps the caller's transaction. */
-export async function deleteEntity(list: DriversList, session: SessionLike, manager?: EntityManager,
+export async function deleteEntity(list: Pick<DriversList, 'id'>, session: SessionLike, manager?: EntityManager,
     validateScope?: PermissionCleanupAdmission) {
     return deleteRootWithPermissionState({type: 'drivers', id: list.id},
         async function removeStoredList(transaction, current) {
@@ -782,55 +777,6 @@ export async function setDriversAdmin(
         if (!mayPerformDriversMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
         return updateEntityAdministrator('drivers', list.id, profileId, mask, session, token, manager, {comparisonId: list.id});
     }, prepare);
-}
-
-/** Authorize scoped administrator discovery before using the secure
- * account search. Its projected options exclude guest credentials and raw emails;
- * the route uses the shared per-IP limiter and admitted API context. */
-export async function searchDriversProfiles(id: string, query: string, session: SessionLike): Promise<DriversProfileOptionsContract> {
-    await driverService.withDriversReadSnapshot(id, async function requireManagement(manager, row) {
-        if (!mayPerformDriversMethod(await listPermissions('drivers', manager, requireList(row), session), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
-    });
-
-    // Reuse the account-only secure search; no guest-token discovery or raw emails enter this DTO.
-    return searchEntityProfiles(query);
-}
-
-/** The shared Event linkage feature remains authoritative; adapt only its conflict into the stable contract. */
-export async function changeDriversEvent(
-    id: string,
-    body: DriversEventChangeContract,
-    session: SessionLike,
-    token?: string,
-    prepare?: ApiCommandPreparation<DriversEventChangedContract>
-): Promise<DriversEventChangedContract> {
-    requireApiProfileId(session);
-    const list = requireList(await driverService.getDriversListById(id));
-    try {
-
-        /** The shared relink owner already checked source/target method authority;
-         * compare only this actor's reviewed association inside those same locks. */
-        async function validateContext(manager: EntityManager): Promise<void> {
-            const current = requireList(await driverService.getDriversSnapshotRoot(manager, id));
-            await listPermissions('drivers', manager, current, session);
-            requireFieldComparison(token, await listSettingsToken('drivers', manager, current, session), ['eventId']);
-        }
-
-        /** Use the shared admission owner and this transaction's resulting association for the exact v1 receipt. */
-        async function prepareEventCompletion(manager: EntityManager, outcome: EntityMutationOutcome): Promise<DriversEventChangedContract> {
-
-            // Membership and grants must be read on the mutation's connection, so a failed
-            // projection still rolls back the relink rather than rejecting a committed write.
-            const canView = await getEntityViewAdmission('drivers', outcome.root, session, manager) === 'render';
-            const result = {changed: outcome.changed, canView};
-            prepare?.(result);
-            return result;
-        }
-        return await changeEntityEvent('drivers', list, body, session, undefined, validateContext, {prepare: prepareEventCompletion});
-    } catch (error) {
-        if (error instanceof APIError && error.status === 409) throw new ApiProblem('RESOURCE_CONFLICT');
-        throw error;
-    }
 }
 
 /**

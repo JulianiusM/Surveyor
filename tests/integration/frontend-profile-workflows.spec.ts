@@ -52,10 +52,12 @@ function createHttpActor() {
         if (cookie) headers.set('Cookie', cookie);
         if (method !== 'GET') {
             headers.set('Origin', submission?.origin ?? origin);
-            if (submission?.fields) headers.set('Content-Type', submission.format === 'json' ? 'application/json' : 'application/x-www-form-urlencoded');
+            if (submission?.json !== undefined) headers.set('Content-Type', 'application/json');
+            else if (submission?.fields) headers.set('Content-Type', 'application/x-www-form-urlencoded');
         }
         let body: string | URLSearchParams | undefined;
-        if (submission?.fields) body = submission.format === 'json' ? JSON.stringify(submission.fields) : new URLSearchParams(submission.fields);
+        if (submission?.json !== undefined) body = JSON.stringify(submission.json);
+        else if (submission?.fields) body = new URLSearchParams(submission.fields);
         const response = await fetch(new URL(target, origin), {method, headers, redirect: 'manual', body});
 
         // Express owns all session creation, signatures and persistence. The fixture
@@ -74,18 +76,18 @@ function createHttpActor() {
     }
 
     /** Send generated POST fields with caller-held Session evidence and optional adverse origin, without manufacturing identity. */
-    function postJson(target: string, fields: Record<string, string>, headers: Record<string, string>, requestOrigin = origin): Promise<DocumentResponse> {
-        return dispatch('POST', target, {fields, headers, format: 'json', origin: requestOrigin});
+    function postJson(target: string, body: unknown, headers: Record<string, string>, requestOrigin = origin): Promise<DocumentResponse> {
+        return dispatch('POST', target, {json: body, headers, origin: requestOrigin});
     }
 
     /** Submit the account-deletion body's explicit confirmation using its real DELETE operation and captured evidence. */
     function deleteJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<DocumentResponse> {
-        return dispatch('DELETE', target, {fields, headers, format: 'json'});
+        return dispatch('DELETE', target, {json: fields, headers});
     }
 
     /** Select a Profile through the actual PUT identity operation, retaining the same server-issued cookie actor. */
     function putJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<DocumentResponse> {
-        return dispatch('PUT', target, {fields, headers, format: 'json'});
+        return dispatch('PUT', target, {json: fields, headers});
     }
 
     /** Invoke a declared body-free POST such as deliberate token issuance with the actor's actual transport evidence. */
@@ -232,8 +234,7 @@ function apiReceipt(state: Pick<FrontendBootstrap, 'session'>): Record<string, s
 async function postWorkflow(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>, expectedStatus = 200) {
     const response = suffix === 'account/delete'
         ? await actor.agent.deleteJson('/api/v1/account', fields, apiReceipt(state))
-        : await actor.agent.postJson(suffix === 'profile/delete' ? '/api/v1/profiles/current/deactivate' : '/api/v1/profiles/migration/execute',
-            fields, apiReceipt(state));
+        : await actor.agent.postJson('/api/v1/profiles/current/deactivate', fields, apiReceipt(state));
     expect(response.status).toBe(expectedStatus);
     return response;
 }
@@ -249,6 +250,16 @@ async function previewMigration(actor: Actor, state: Pick<FrontendBootstrap, 'se
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     return {response, preview: JSON.parse(response.text) as Preview};
+}
+
+/** Send only the exact bearer and receipt from the selected preview, under the receiver's actual Session. */
+async function confirmMigration(actor: Actor, state: Pick<FrontendBootstrap, 'session'>, preview: Preview, expectedStatus = 200) {
+    if (preview.kind !== 'preview') throw new Error('Expected admitted transfer consequences.');
+    const {reviewToken, prospectiveGroupIds} = preview.consequences;
+    const response = await actor.agent.postJson('/api/v1/profiles/migration/execute',
+        {token: preview.token, acknowledgement: {reviewToken, prospectiveGroupIds}}, apiReceipt(state));
+    expect(response.status).toBe(expectedStatus);
+    return response;
 }
 
 /** Read the current public Session projection through the actual actor cookie, requiring successful delivery before decoding. */
@@ -319,7 +330,11 @@ describe('shared profile workflows through versioned SPA commands and initial do
 
         // Native preview may disclose these fields to a token holder. The adapter
         // must not broaden that projection to credentials or nested ORM relations.
-        expect(preview).toEqual({kind: 'preview', token, profile: {id: source.profileId, name: sourceProfile.name, owner}});
+        expect(preview.kind).toBe('preview');
+        if (preview.kind !== 'preview') throw new Error('Expected a token-admitted preview.');
+        expect(preview.profile).toEqual({id: source.profileId, name: sourceProfile.name, owner});
+        expect(preview.token).toBe(token);
+        expect(preview.consequences).toMatchObject({reviewToken: expect.stringMatching(/^"edit-[A-Za-z0-9_-]+"$/u), prospectiveGroupIds: []});
         expect(JSON.stringify(preview)).not.toMatch(/"(?:password|activationToken|resetToken|profiles|guestToken)"/u);
         const stored = await userService.getProfileById(source.profileId);
         expect(stored).toMatchObject(kind === 'account' ? {userId: source.userId, migrationToken: token}
@@ -361,7 +376,27 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const entry = {state: {session: await sessionOf(recipient)}};
         const {preview} = await previewMigration(recipient, entry.state, token);
         expect(preview.kind).toBe('preview');
-        const response = await postWorkflow(recipient, 'profile/migrate/execute', entry.state, {token});
+
+        // The older loaded client receives the update signal before request validation.
+        const endpoint = '/api/v1/profiles/migration/execute';
+        const outdated = await recipient.agent.postJson(endpoint, {token}, {...apiReceipt(entry.state),
+            'X-Surveyor-Api-Compatibility': 'v1-2026-11-23-normalized-permissions'});
+        expect(outdated.status).toBe(409);
+        expect(JSON.parse(outdated.text)).toMatchObject({code: 'CLIENT_UPDATE_REQUIRED'});
+
+        // Neither a current request without confirmation nor another receiver's review executes the transfer.
+        const unreviewed = await recipient.agent.postJson(endpoint, {token}, apiReceipt(entry.state));
+        expect(unreviewed.status).toBe(400);
+        expect(JSON.parse(unreviewed.text)).toMatchObject({code: 'VALIDATION_FAILED'});
+        const otherRecipient = await accountActor();
+        const otherEntry = {session: await sessionOf(otherRecipient)};
+        const {preview: otherPreview} = await previewMigration(otherRecipient, otherEntry, token);
+        const foreignReview = await confirmMigration(recipient, entry.state, otherPreview, 412);
+        expect(JSON.parse(foreignReview.text)).toMatchObject({code: 'PRECONDITION_FAILED'});
+        expect(await userService.getProfileById(source.profileId)).toMatchObject({userId: source.userId ?? null,
+            guestId: source.guestId ?? null, migrationToken: token});
+        expect(mailer.sendMigrationEmail).not.toHaveBeenCalled();
+        const response = await confirmMigration(recipient, entry.state, preview);
 
         // The shared transfer commits previous-owner cleanup with its prepared
         // completion. Separate real-ORM cases exercise competing capabilities.
@@ -382,7 +417,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
             else expect(previousOwner).toBeNull();
         }
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
-        const invalid = await postWorkflow(recipient, 'profile/migrate/execute', entry.state, {token}, 401);
+        const invalid = await confirmMigration(recipient, entry.state, preview, 401);
         expect(JSON.parse(invalid.text)).toMatchObject({status: 401, code: 'TOKEN_INVALID'});
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
     }));
@@ -408,8 +443,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const entry = await workflowDocument(recipient, 'profile/migrate/show');
         expect(entry.state.session.context).toBeTypeOf('string');
         expect(entry.state.session.context).not.toBe(partialContext);
-        const response = await postWorkflow(recipient, 'profile/migrate/execute', entry.state,
-            {token: issued.state.profileWorkflow.token});
+        const {preview} = await previewMigration(recipient, entry.state, issued.state.profileWorkflow.token);
+        const response = await confirmMigration(recipient, entry.state, preview);
         const completion = JSON.parse(response.text) as ProfileWorkflowCompletionContract;
         expect(completion.resultingContext).toBe(entry.state.session.context);
         expect(response.headers.get('X-Surveyor-Context')).toBe(entry.state.session.context);
@@ -430,6 +465,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const recipient = await accountActor();
         const issued = await issueMigrationToken(source);
         const entry = {state: {session: await sessionOf(recipient)}};
+        const {preview} = await previewMigration(recipient, entry.state, issued.token);
         const prepare = vi.mocked(emailOwner.prepareMigrationEmail).getMockImplementation()!;
 
         /** Retain real mail preparation and replace only the returned receipt's delivery promise with a controlled rejection. */
@@ -437,8 +473,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
             prepare(...args);
             return {deliver: vi.fn().mockRejectedValue(new Error('Controlled external delivery failure'))};
         });
-        const response = await postWorkflow(recipient, 'profile/migrate/execute', entry.state,
-            {token: issued.token});
+        const response = await confirmMigration(recipient, entry.state, preview);
         expect(JSON.parse(response.text)).toMatchObject({notice: {messageKey: 'profile.migrationCompletedAccountDeleted'}});
         expect(await userService.getProfileById(source.profileId)).toMatchObject({userId: recipient.userId, migrationToken: null});
         expect(await AppDataSource.getRepository(User).findOneBy({id: source.userId!})).toBeNull();

@@ -1,8 +1,8 @@
 /** Compose one fresh prepared Access projection and its existing editor operations for the common Settings drawer. */
 
-import type {PreparedAccessResource, PermissionAccessEditorProps} from '../../../types/browser/FrontendPermissionTypes';
+import type {PreparedAccessResource, PermissionAccessEditorProps, PermissionFinanceReviewOperations} from '../../../types/browser/FrontendPermissionTypes';
 import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/browser/FrontendUiTypes';
-import {computed, onBeforeUnmount, useId} from 'vue';
+import {computed, onBeforeUnmount, useId, type Ref} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
 import {sameUuid} from '../../../common/lib/uuid';
 import {refreshInterval, useFrontend} from '../../app/context';
@@ -10,14 +10,16 @@ import {refetchFreshQuery, useQueryAdmission} from '../../app/queries/queryCache
 import {ObsoleteRequestError} from '../../app/transport/errors';
 import {isReadDenial} from '../../app/transport/transport';
 import {usePreparedAccessApi} from './preparedAccessApi';
+import type PermissionAccessEditor from './PermissionAccessEditor.vue';
 
 /** Scope the private initial drawer read to this visit, same Session and exact selected resource. */
-export function usePreparedAccessSettings(resource: FrontendValueGetter<PreparedAccessResource | undefined>) {
+export function usePreparedAccessSettings(resource: FrontendValueGetter<PreparedAccessResource | undefined>,
+    financeReview?: FrontendValueGetter<PermissionFinanceReviewOperations | undefined>) {
     const context = useFrontend();
     const {messages} = context;
     const api = usePreparedAccessApi(context);
     const visit = useId();
-    const owner = context.capture();
+    const owner = computed(() => context.session.value && resource() ? context.capture() : undefined);
     let active = true;
     onBeforeUnmount(() => { active = false; });
     const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
@@ -25,19 +27,19 @@ export function usePreparedAccessSettings(resource: FrontendValueGetter<Prepared
     // Access projections supply machine draft baselines. Keep the draft mounted on locale changes.
     const key = computed(() => {
         const target = resource();
-        return ['prepared-access', visit, owner.context, target?.resourceType, target?.resourceId];
+        return ['prepared-access', visit, owner.value?.context, owner.value?.epoch, target?.resourceType, target?.resourceId];
     });
     const admission = useQueryAdmission(context, key, computed(() =>
-        !!resource() && context.hydrated.value && context.visible.value && context.isCurrent(owner)));
+        !!owner.value && context.hydrated.value && context.visible.value && context.isCurrent(owner.value)));
     const query = useQuery({queryKey: key, ...admission, gcTime: 0,
         queryFn: ({signal}) => api.editor(requireResource(), context.capture(), signal),
-        refetchInterval: observer => resource() && context.mayRead(owner) && context.visible.value
+        refetchInterval: observer => owner.value && context.mayRead(owner.value) && context.visible.value
             ? refreshInterval(observer.state.error, observer.state.fetchFailureCount, jitter) : false});
 
     /** Resolve a configured prepared target or retire the already abandoned observer read. */
     function requireResource(): PreparedAccessResource {
         const target = resource();
-        if (!target || !active || !context.isCurrent(owner)) throw new ObsoleteRequestError();
+        if (!target || !active || !owner.value || !context.isCurrent(owner.value)) throw new ObsoleteRequestError();
         return target;
     }
 
@@ -50,10 +52,18 @@ export function usePreparedAccessSettings(resource: FrontendValueGetter<Prepared
         /** Check the original actor, target and locale again after cancellation yields. */
         function stillOwnsRead(): boolean {
             const current = resource();
-            return active && context.isCurrent(owner)
+            return active && !!owner.value && context.isCurrent(owner.value)
                 && current?.resourceType === requested.resourceType && sameUuid(current.resourceId, requested.resourceId)
                 && context.mayRead(scope, true);
         }
+    }
+
+    /** Offer the existing fresh command read to the same mounted editor; it admits only a known rejection. */
+    async function readAfterCommand(scope: FrontendRequestScope,
+        currentEditor: Readonly<Ref<InstanceType<typeof PermissionAccessEditor> | null>>): Promise<void> {
+        const editor = currentEditor.value;
+        const snapshot = await read(scope);
+        if (editor && editor === currentEditor.value) editor.receive(snapshot, scope, true);
     }
 
     /** Reuse the shared editor's existing draft, review, candidate and maintenance operations. */
@@ -62,7 +72,7 @@ export function usePreparedAccessSettings(resource: FrontendValueGetter<Prepared
         const target = resource();
 
         // A rekeyed query can still hold its earlier result. A real denial also retires retained private data.
-        if (!context.isCurrent(owner) || isReadDenial(query.error.value) || !snapshot || !target || snapshot.resource.resourceType !== target.resourceType
+        if (!owner.value || !context.isCurrent(owner.value) || isReadDenial(query.error.value) || !snapshot || !target || snapshot.resource.resourceType !== target.resourceType
             || !sameUuid(snapshot.resource.resourceId, target.resourceId)) return undefined;
         const {t} = messages.value;
         const maintenance: NonNullable<PermissionAccessEditorProps['maintenance']> = {
@@ -74,7 +84,17 @@ export function usePreparedAccessSettings(resource: FrontendValueGetter<Prepared
             save: (draft, acknowledgement, scope) => api.save(target, draft, acknowledgement, scope),
         };
         return {
-            snapshot, read, maintenance,
+            snapshot, read, maintenance, linkResource: target,
+            remedies: {
+                finance: financeReview?.(),
+                apply: (remedy, scope) => api.applyItemRemedy(remedy, scope),
+                inspect: (remedy, scope) => api.remedyPresence(remedy, scope),
+                registration: {
+                    review: (remedy, scope) => api.reviewRegistrationRemedy(remedy, scope),
+                    apply: (remedy, acknowledgement, scope) => api.applyRegistrationRemedy(remedy, acknowledgement, scope),
+                    inspect: (remedy, scope) => api.remedyPresence(remedy, scope),
+                },
+            },
             review: (draft, scope) => maintenance.review({...draft, groups: []}, scope),
             save: (draft, acknowledgement, scope) => maintenance.save({...draft, groups: []}, acknowledgement, scope),
             labels: {
@@ -103,11 +123,9 @@ export function usePreparedAccessSettings(resource: FrontendValueGetter<Prepared
                 acknowledge: t('permissions.changeReview.acknowledge'),
             },
             consequences: {
-                capabilityLabel: pair => snapshot.pairs.find(candidate => candidate.capability === pair.capability)?.label
-                    ?? pair.capability.replaceAll('.', ' '),
                 openUrl: resource => `/${resource.resourceType}/${resource.resourceId}`,
             },
         };
     });
-    return {editor, query, read};
+    return {editor, query, read, readAfterCommand};
 }

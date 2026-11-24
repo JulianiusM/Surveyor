@@ -1,15 +1,20 @@
 
 import type {
     BasicEntityMetadataPatchContract,
-    EntityCreationContextContract,
-    EntityCreationEntryContract,
     EventPickerOptionContract,
     EventPickerOptionsContract,
     ListSettingsContract,
+    NormalizedPackingCreateInputContract,
+    NormalizedPackingDuplicateContract,
+    NormalizedPermissionAccessConfirmationContract,
+    NormalizedPermissionAccessEditorContract,
+    NormalizedPermissionAudienceContract,
+    NormalizedPermissionCellContract,
+    NormalizedPermissionChangeReviewContract,
+    NormalizedPermissionCreationContextContract,
+    NormalizedPermissionCreationEntryContract,
     OverviewCardContract,
     OverviewRegionContract,
-    PackingCreateInputContract,
-    PackingDuplicateContract,
     PackingItemViewContract,
     PackingListViewContract,
     PackingMetadataContract,
@@ -26,13 +31,16 @@ import {deferredResponse} from '../support/frontendAsync';
  * stub and the context starts hydrated. These cases inspect DOM state and request schedules, not server authorization,
  * database commits, browser layout or native modal behavior.
  */
-import type {TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh, PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiWritesBodyToken, PackingManagementUiUploadsNameToken, PackingManagementUiSubmittedDataImage} from '../../src/types/tests/TestDomainTypes';
+import type {TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh, PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiUploadsNameToken} from '../../src/types/tests/TestDomainTypes';
 import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
 import type {TestLocaleProjection} from '../../src/types/tests/TestFrontendTypes';
 import type {TestProfileDiscoveryOutcome, TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 
 import type {FrontendContext, FrontendEventPickerSource} from '../../src/types/browser/FrontendUiTypes';
 import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
+import {permissionAudiences} from '../../src/common/generated/domainChoices';
+import {permissionText} from '../../src/common/localization/permissionLabels';
+import {createTranslator} from '../../src/common/localization/translator';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -68,8 +76,8 @@ beforeAll(() => prepareFrontendInputContracts([
     'getPackingCreateEntry',
     'createPackingList',
     'getPackingSettings',
-    'searchPackingProfiles',
-    'addPackingAdmin',
+    'reviewPreparedResourceAccess',
+    'savePreparedResourceAccess',
 ]));
 
 const id = '11111111-1111-4111-8111-111111111111';
@@ -80,7 +88,13 @@ const session: SessionViewContract & TestSessionProof = {
     activeProfile: {id, name: 'Organizer'}, profiles: [{id, name: 'Organizer'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const defaults = {participant: 0, guest: 0, authenticated: 0, public: 0};
+const creationTitlePair = {capability: 'resource.title.edit', responsibility: 'use'} as const;
+const formContext: NormalizedPermissionCreationContextContract = {
+    resourceType: 'packing', completeness: 'complete', unresolved: [], optionalPairs: [], mandatoryPairs: [],
+    pairs: [{...creationTitlePair, label: 'Edit resource title', help: 'Change the title.', editable: true}],
+    policies: permissionAudiences.map(audience => ({target: {kind: 'audience', audience},
+        cells: [{...creationTitlePair, value: 'inherit'}]})),
+};
 const settings: ListSettingsContract = {
     id, title: 'Equipment', headerUrl: null, headerVersion: null, settingsToken: '"edit-settings-original"',
     editableFields: [], currentEvent: null, access: null,
@@ -184,6 +198,17 @@ function button(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, label: strin
     const result = wrapper.findAll('button, a.btn').find(candidate => candidate.text() === label);
     expect(result, label).toBeDefined();
     return result!;
+}
+
+/** Locate one current English Use control without relying on the obsolete labels carried in fixture DTOs. */
+function accessUseCell(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, capability: NormalizedPermissionCellContract['capability']) {
+    const {t} = createTranslator('en');
+    const {label} = permissionText(capability, t, 'packing');
+    const caption = `${label} — ${t('permissions.accessEditor.local')}`;
+    const use = wrapper.findAll('details').find(section => section.get('summary').text() === t('permissions.changeReview.use'));
+    const row = use?.findAll('label').find(element => element.text().startsWith(caption));
+    expect(row, caption).toBeDefined();
+    return row!.get<HTMLSelectElement>('select');
 }
 
 /** Hold only the injected inline save result. The mounted editor still owns its
@@ -523,7 +548,6 @@ describe('progressive packing loading', () => {
         archived: false, inheritedArchived: false};
     const projection: ListSettingsContract = {...settings, title: 'Original',
         editableFields: ['title'], capabilities: {...settings.capabilities, editHeader: true}};
-    const formContext: EntityCreationContextContract = {defaults, permissions: [], presets: []};
 
     it('replaces the missing table once and preserves a quick-add draft while its locale read is pending', async () => {
         const first = deferredResponse();
@@ -731,7 +755,7 @@ describe('progressive packing loading', () => {
     });
 
     it('retains unbounded creation drafts while generated code-point validation stops an invalid write', async () => {
-        const writes: PackingCreateInputContract[] = [];
+        const writes: NormalizedPackingCreateInputContract[] = [];
         const {wrapper} = await mounted(PackingCreatePage, {}, async request => {
             if (request.method === 'POST') {
                 const form = await request.formData();
@@ -773,7 +797,7 @@ describe('progressive packing loading', () => {
         expect(wrapper.find(initialForm).exists()).toBe(true);
         expect(wrapper.find('form').exists()).toBe(false);
         delayed.resolve(json(duplicate ? {title: 'Empty source', description: null, eventId: null,
-            items: [], defaultPermissions: defaults, formContext} : {entry: {kind: 'render'}, context: formContext}));
+            items: [], formContext} : {entry: {kind: 'render'}, context: formContext}));
         await flushPromises();
         expect(wrapper.find(initialForm).exists()).toBe(false);
         expect(wrapper.find('#create-title').exists()).toBe(true);
@@ -2042,86 +2066,231 @@ describe('packing command forms', () => {
         expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-    it('retains overlapping audience input, adopts untouched masks and saves only the deliberately reviewed audience', async () => {
-        let projection: ListSettingsContract = {...settings,
-            capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}, {key: 'EDIT_DESCRIPTION', bit: 2}], presets: []}};
-        const writes: PackingManagementUiWritesPatchToken[] = [];
+    it('retains overlapping audience input and saves only the reviewed Packing permission cells', async () => {
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const description = {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'} as const;
+        const report: NormalizedPermissionChangeReviewContract = {status: 'informational', disclosure: 'complete',
+            reviewToken: '"edit-audience-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        let projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            pairs: [{capability: title.capability, responsibility: 'use', label: 'Title', help: '', editable: true},
+                {capability: description.capability, responsibility: 'use', label: 'Description', help: '', editable: true}],
+            policies: [audience('participant', [], '"edit-participant-original"'), audience('guest', [], '"edit-guest-original"')], effective: []};
+        const confirmations: NormalizedPermissionAccessConfirmationContract[] = [];
+        const review = vi.fn();
+        const {wrapper, context} = await mounted(PackingSettings, {listId: id, preparedAccess: true, preparedSettings: false},
+            async function updateAudiences(request) {
+                const path = new URL(request.url).pathname;
+                const accessPath = `/api/v1/access/packing/${id}`;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') return json(projection);
+                if (request.method === 'POST') {
+                    review(await request.json());
+                    return json(report);
+                }
+                expect(request.method).toBe('PATCH');
+                confirmations.push(await request.json());
+                projection = {...projection, policies: [audience('participant', [title, description], '"edit-saved"'), projection.policies[1]!]};
+                return json({createdGroupIds: []});
+            });
 
-        const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async function updateAudiences(request) {
-            if (request.method === 'GET') return json(projection);
-            const patch = await request.json() as PermissionDefaultsPatchContract;
-            writes.push({patch, token: request.headers.get('If-Match')});
-            projection = {...projection, settingsToken: '"edit-saved"',
-                access: {...projection.access!, defaults: {...projection.access!.defaults, ...patch}}};
-            return json({changed: true});
-        });
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
+        /** Produce the actual normalized row for one audience, with this read's current comparison evidence. */
+        function audience(name: NormalizedPermissionAudienceContract, cells: NormalizedPermissionCellContract[], editToken: string) {
+            return {baseline: {target: {kind: 'audience' as const, audience: name}, exists: true, cells, editToken}, name: null, memberCount: null};
+        }
 
-        // A disjoint change adopts its token immediately, without altering local input.
-        projection = {...projection, settingsToken: '"edit-disjoint"',
-            access: {...projection.access!, defaults: {...defaults, guest: 2}}};
-        await context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, id), exact: true});
-        await flushPromises();
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeUndefined();
-
-        // Overlap retains the user's mask, while another audience still follows the read.
-        projection = {...projection, settingsToken: '"edit-overlap"',
-            access: {...projection.access!, defaults: {...defaults, participant: 2, guest: 1}}};
-        await context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, id), exact: true});
-        await flushPromises();
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeDefined();
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_DESCRIPTION').element.checked).toBe(false);
-
-        // Editing back to the original mask is a pristine no-op. Typing the remote
-        // mask instead still needs its reviewed token; input alone grants no authority.
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(false);
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeUndefined();
-        await wrapper.get('#settings-defaults-participant-EDIT_DESCRIPTION').setValue(true);
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeDefined();
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-        await wrapper.get('#settings-defaults-participant-EDIT_DESCRIPTION').setValue(false);
-        await wrapper.get('#settings-defaults-audience').setValue('guest');
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-guest-EDIT_TITLE').element.checked).toBe(true);
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-guest-EDIT_DESCRIPTION').element.checked).toBe(false);
-
-        await button(wrapper, context.messages.value.t('draft.review')).trigger('click');
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
-        await flushPromises();
-        expect(writes).toEqual([{patch: {participant: 1}, token: '"edit-overlap"'}]);
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-guest-EDIT_TITLE').element.checked).toBe(true);
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeUndefined();
-    });
-
-    it('shows both missing-selection messages in one actual settings dialog without moving focus or writing', async () => {
-        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleFeedbackRects);
-        const projection: ListSettingsContract = {...settings,
-            capabilities: {...settings.capabilities, editHeader: true, managePermissions: true},
-            access: {defaults, admins: [], permissions: [], presets: []}};
-        const {wrapper, request} = await mounted(PackingSettings, {listId: id}, async () => json(projection));
-        for (const section of ['image', 'administrator-add'] as const) {
-            if (section === 'administrator-add') {
-                await wrapper.get('#frontend-settings-tab-access').trigger('click');
-                await wrapper.get('#frontend-access-admins-tab').trigger('click');
-                await button(wrapper, 'Add').trigger('click');
-                const form = wrapper.get('[data-entity-section="administrator-add"]');
-                expect(button(form, 'Add').attributes('disabled')).toBeUndefined();
-                await form.trigger('submit');
-            } else {
-                expect(button(wrapper, 'Upload').attributes('disabled')).toBeUndefined();
-                await button(wrapper, 'Upload').trigger('click');
-            }
-            await flushPromises();
-            const feedback = wrapper.get('[data-frontend-notices]');
-            expect(feedback.get('.alert-danger').text()).toBe(section === 'image' ? 'Choose an image to upload.' : 'Please select a user');
-            expect(feedback.get('.btn-close').attributes('aria-label')).toBe('Dismiss notification');
-            expect(feedback.element.contains(document.activeElement)).toBe(false);
-            expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
-            await feedback.get('.btn-close').trigger('click');
+        /** Publish an independent current Access read through the actual mounted observer. */
+        async function refreshAccess() {
+            await context.queryClient.refetchQueries({predicate: query => query.queryKey[0] === 'prepared-access'});
             await flushPromises();
         }
+
+        await accessUseCell(wrapper, title.capability).setValue('allow');
+        projection = {...projection, policies: [projection.policies[0]!, audience('guest', [title], '"edit-guest-later"')]};
+        await refreshAccess();
+        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeUndefined();
+
+        // A different current value for the edited participant cell requires an explicit conflict choice.
+        projection = {...projection, policies: [audience('participant', [{...title, value: 'deny'}, description],
+            '"edit-participant-overlap"'), projection.policies[1]!]};
+        await refreshAccess();
+        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
+        expect(wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
+        expect(review).not.toHaveBeenCalled();
+        const choice = wrapper.findAll<HTMLSelectElement>('select').find(control => control.find('option[value="mine"]').exists());
+        expect(choice).toBeDefined();
+        await choice!.setValue('mine');
+        const conflictReview = wrapper.findAll('button').find(candidate => candidate.text() === context.messages.value.t('draft.review')
+            && candidate.attributes('data-permission-review-request') === undefined
+            && !candidate.element.closest('[data-permission-inheritance], [data-permission-links]'));
+        expect(conflictReview).toBeDefined();
+        await conflictReview!.trigger('click');
+        await wrapper.get('[data-permission-review-request]').trigger('click');
+        await flushPromises();
+        const draft = {policies: [{target: {kind: 'audience', audience: 'participant'}, changes: [title], editToken: '"edit-participant-overlap"'}], groups: []};
+        expect(review).toHaveBeenCalledExactlyOnceWith(draft);
+        expect(confirmations).toHaveLength(0);
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
+        await flushPromises();
+        expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
+        expect(accessUseCell(wrapper, description.capability).element.value).toBe('allow');
+        const guestPolicy = JSON.stringify(['audience', 'guest']);
+        const policies = wrapper.findAll<HTMLSelectElement>('select').find(control => [...control.element.options].some(option => option.value === guestPolicy));
+        await policies!.setValue(guestPolicy);
+        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+    });
+
+    it('reconciles a rejected Packing Access Save through its existing 412 read before a new review', async () => {
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const target = {kind: 'audience', audience: 'participant'} as const;
+        const title = {capability: 'resource.title.edit', responsibility: 'use'} as const;
+        const remote = deferredResponse();
+        const reviews: unknown[] = [];
+        const saves: NormalizedPermissionAccessConfirmationContract[] = [];
+        let reads = 0;
+        const {wrapper, context} = await mounted(PackingSettings, {listId: id, preparedAccess: true, preparedSettings: false},
+            async function serveReviewedAudience(request) {
+                const path = new URL(request.url).pathname;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') {
+                    reads++;
+                    if (reads === 2) return remote.response;
+                    return reads === 1 ? json(authority('inherit', '"edit-before-rejection"'))
+                        : json(authority('allow', '"edit-after-confirmation"'));
+                }
+                if (request.method === 'POST') {
+                    reviews.push(await request.json());
+                    return json({status: 'informational', disclosure: 'complete', reviewToken: `"edit-review-${reviews.length}"`,
+                        prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []});
+                }
+                expect(request.method).toBe('PATCH');
+                saves.push(await request.json());
+                return saves.length === 1 ? problem('PRECONDITION_FAILED', 412) : json({createdGroupIds: []});
+            });
+
+        /** Supply the one independent policy's currently admitted cells and exact opaque comparison. */
+        function authority(value: NormalizedPermissionCellContract['value'], editToken: string): NormalizedPermissionAccessEditorContract {
+            return {resource: {resourceType: 'packing', resourceId: id},
+                pairs: [{...title, label: 'Title', help: '', editable: true}], effective: [],
+                policies: [{baseline: {target, exists: true, cells: value === 'inherit' ? [] : [{...title, value}], editToken},
+                    name: null, memberCount: null}]};
+        }
+
+        const changedAuthority = json(authority('deny', '"edit-after-rejection"'));
+        try {
+            const panel = wrapper.get('#frontend-settings-access');
+            const cell = accessUseCell(panel, title.capability);
+            await cell.setValue('allow');
+            await panel.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            await panel.get('[data-permission-review-confirm]').trigger('click');
+            await vi.waitFor(() => expect(reads).toBe(2));
+            expect(saves).toHaveLength(1);
+            expect(cell.element.value).toBe('allow');
+            expect(panel.find('[data-permission-review-confirm]').exists()).toBe(false);
+
+            // The actual 412 read exposes the overlap without retrying the Save or adopting the token before review.
+            remote.resolve(changedAuthority);
+            await flushPromises();
+            const option = panel.findAll<HTMLSelectElement>('select').find(select => select.find('option[value="mine"]').exists());
+            expect(option).toBeDefined();
+            expect(panel.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
+            expect(panel.find('[data-permission-inspect]').exists()).toBe(false);
+            expect(cell.element.value).toBe('allow');
+            expect(saves).toHaveLength(1);
+            await option!.setValue('mine');
+            const conflictReview = panel.findAll('button').find(button => button.text() === context.messages.value.t('draft.review')
+                && button.attributes('data-permission-review-request') === undefined
+                && !button.element.closest('[data-permission-inheritance], [data-permission-links]'));
+            expect(conflictReview).toBeDefined();
+            await conflictReview!.trigger('click');
+            await panel.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            expect(saves).toHaveLength(1);
+            await panel.get('[data-permission-review-confirm]').trigger('click');
+            await flushPromises();
+
+            const first = {policies: [{target, changes: [{...title, value: 'allow'}], editToken: '"edit-before-rejection"'}], groups: []};
+            const second = {policies: [{...first.policies[0]!, editToken: '"edit-after-rejection"'}], groups: []};
+            expect(reviews).toEqual([first, second]);
+            expect(saves).toEqual([
+                {draft: first, acknowledgement: {reviewToken: '"edit-review-1"', prospectiveGroupIds: []}},
+                {draft: second, acknowledgement: {reviewToken: '"edit-review-2"', prospectiveGroupIds: []}},
+            ]);
+            expect(reads).toBe(3);
+        } finally {
+            remote.resolve(changedAuthority);
+        }
+    });
+
+    it('explains a missing header file and blocks an unselected Personal add without moving focus or writing', async () => {
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleFeedbackRects);
+        const settingsProjection: ListSettingsContract = {...settings,
+            capabilities: {...settings.capabilities, editHeader: true, managePermissions: true}};
+        const accessProjection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: false}, pairs: [], policies: [], effective: []};
+        const candidate = {profileId: otherId, name: 'Qualified delegate', username: 'qualified-delegate', isGuest: false};
+        const searches: unknown[] = [];
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const {wrapper, context, request} = await mounted(PackingSettings, {listId: id, preparedAccess: true}, async request => {
+            const path = new URL(request.url).pathname;
+            if (request.method === 'GET') {
+                if (path === `/api/v1/packing-lists/${id}/settings`) return json(settingsProjection);
+                if (path === `${accessPath}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                expect(path).toBe(accessPath);
+                expect(request.headers.get('X-Surveyor-Access-Selection')).toBeNull();
+                return json(accessProjection);
+            }
+            expect(request.method).toBe('POST');
+            expect(path).toBe(accessPath);
+            searches.push(await request.json());
+            return json([candidate]);
+        });
+
+        const file = wrapper.get<HTMLInputElement>('#frontend-header-image');
+        file.element.focus();
+        const upload = button(wrapper, 'Upload');
+        expect(upload.attributes('disabled')).toBeUndefined();
+        await upload.trigger('click');
+        await flushPromises();
+        const feedback = wrapper.get('[data-frontend-notices]');
+        expect(feedback.get('.alert-danger').text()).toBe('Choose an image to upload.');
+        expect(feedback.get('.btn-close').attributes('aria-label')).toBe('Dismiss notification');
+        expect(document.activeElement).toBe(file.element);
+        expect(request.mock.calls.every(([value]) => (value as Request).method === 'GET')).toBe(true);
+        await feedback.get('.btn-close').trigger('click');
+        await flushPromises();
+
+        await wrapper.get('#frontend-settings-tab-access').trigger('click');
+        const accessPanel = wrapper.get('#frontend-settings-access');
+        const search = accessPanel.get<HTMLInputElement>('[data-permission-search]');
+        const selection = accessPanel.get<HTMLSelectElement>('[data-permission-candidate]');
+        await search.setValue('qualified');
+        await vi.waitFor(() => expect(selection.get(`option[value="${otherId}"]`).text())
+            .toBe('Qualified delegate (qualified-delegate)'));
+        expect(searches).toEqual([{kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'qualified'}]);
+        expect(selection.element.value).toBe('');
+
+        const add = accessPanel.findAll<HTMLButtonElement>('button').find(control =>
+            control.element.parentElement === selection.element.parentElement?.parentElement
+            && control.text() === context.messages.value.t('permissions.accessEditor.addPerson'));
+        expect(add?.element.disabled).toBe(true);
+        const callsBeforeAdd = request.mock.calls.length;
+        selection.element.focus();
+        expect(document.activeElement).toBe(selection.element);
+        add!.element.click();
+        await flushPromises();
+        expect(document.activeElement).toBe(selection.element);
+        expect(feedback.find('.alert-danger').exists()).toBe(false);
+        expect(request.mock.calls).toHaveLength(callsBeforeAdd);
+        expect(request.mock.calls.map(([value]) => (value as Request).method).filter(method => method !== 'GET')).toEqual(['POST']);
     });
 
     it('explains an unchanged event before confirmation and preserves other dirty fields without a write', async () => {
@@ -2149,190 +2318,330 @@ describe('packing command forms', () => {
         expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-    it('keeps confirmed Remove Admin feedback visible in the same dialog after its authoritative read removes the initiating row', async () => {
+    it('keeps confirmed Personal removal feedback in the same Packing drawer after the initiating row disappears', async () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleFeedbackRects);
-        vi.stubGlobal('confirm', () => true);
         let removed = false;
-        const projection: ListSettingsContract = {...settings,
-            capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false,
-                    mask: 0, editToken: '"edit-remove-admin-original"'}], permissions: [], presets: []}};
-        const {wrapper, request} = await mounted(PackingSettings, {listId: id}, async function removeGrant(request) {
-            if (request.method === 'DELETE') { removed = true; return json({changed: true}); }
-            return json(removed ? {...projection, access: {...projection.access!, admins: []}} : projection);
-        });
-        await wrapper.get('#frontend-access-admins-tab').trigger('click');
-        await wrapper.get('.accordion-button').trigger('click');
-        const original = wrapper.get('[data-entity-section="administrator"]').element;
-        await button(wrapper, 'Remove').trigger('click');
+        const baseline = {target: {kind: 'personal' as const, profileId: otherId}, exists: true, cells: [],
+            editToken: '"edit-remove-person-original"'};
+        const projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: false}, pairs: [], effective: [],
+            policies: [{baseline, name: 'Delegate', memberCount: null}]};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'no-affected-contributions', disclosure: 'complete',
+            reviewToken: '"edit-reviewed-personal-removal"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const reviews: unknown[] = [];
+        const confirmations: unknown[] = [];
+        const {wrapper} = await mounted(PackingSettings, {listId: id, preparedAccess: true, preparedSettings: false},
+            async function removeGrant(request) {
+                const path = new URL(request.url).pathname;
+                const accessPath = `/api/v1/access/packing/${id}`;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') return json(removed ? {...projection, policies: []} : projection);
+                if (request.method === 'POST') {
+                    reviews.push(await request.json());
+                    return json(report);
+                }
+                expect(request.method).toBe('PATCH');
+                confirmations.push(await request.json());
+                removed = true;
+                return json({createdGroupIds: []});
+            });
+        const original = button(wrapper, 'Remove person');
+        await original.trigger('click');
+        expect(removed).toBe(false);
+        await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
-        expect(original.isConnected).toBe(false);
-        expect(wrapper.find('[data-entity-section="administrator"]').exists()).toBe(false);
+        const draft = {policies: [{profileId: otherId, entry: 'remove', changes: [], editToken: baseline.editToken}], groups: []};
+        expect(reviews).toEqual([draft]);
+        expect(confirmations).toHaveLength(0);
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
+        await flushPromises();
+        expect(original.element.isConnected).toBe(false);
+        expect(wrapper.findAll('button').some(control => control.text() === 'Remove person')).toBe(false);
         const feedback = wrapper.get('[data-frontend-notices]');
-        expect(feedback.get('.alert-success').text()).toBe('Admin removed');
+        expect(feedback.get('.alert-success').text()).toBe('Permissions updated');
         expect(feedback.element.contains(document.activeElement)).toBe(false);
         expect(feedback.get('.btn-close').attributes('disabled')).toBeUndefined();
         await feedback.get('.btn-close').trigger('click');
         expect(feedback.find('.alert').exists()).toBe(false);
-        expect(request.mock.calls.filter(([request]) => (request as Request).method === 'DELETE')).toHaveLength(1);
+        expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
     });
 
-    it.each(['defaults', 'event', 'admin'] as const)('retains confirmed %s values without adopting stale authority after a failed read', async editor => {
+    it.each(['audience', 'association', 'personal'] as const)('retains confirmed %s values without adopting stale authority after a failed read', async editor => {
+        const association = editor === 'association';
+        const target = editor === 'audience' ? {kind: 'audience', audience: 'participant'} as const
+            : {kind: 'personal', profileId: otherId} as const;
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const currentToken = '"edit-current-settings-baseline"';
+        const originalToken = '"edit-original-settings-baseline"';
         const choice = {id: itemId, title: 'Chosen camp', startDate: '2026-10-07', endDate: '2026-10-08',
             archived: false, description: null, deadlinePassed: false};
-        let projection: ListSettingsContract = {...settings,
-            capabilities: {...settings.capabilities, managePermissions: true, linkEvent: true},
-            access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false,
-                    mask: 0, editToken: '"edit-admin-original"'}], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'no-affected-contributions', disclosure: 'complete',
+            reviewToken: '"edit-confirmed-settings-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const reviews: unknown[] = [];
+        const writes: unknown[] = [];
         let failRead = false;
-        const writes: PackingManagementUiWritesBodyToken[] = [];
+        const accessPath = `/api/v1/access/packing/${id}`;
         const {wrapper, context} = await mounted(PackingSettings, context => {
             context.queryClient.setDefaultOptions({queries: {retry: false}});
-            return {listId: id};
+            return {listId: id, preparedAccess: !association, preparedSettings: association};
         }, async function settingsRequest(request) {
             const path = new URL(request.url).pathname;
-            if (path.endsWith('/events')) return json({items: [choice], selected: null, nextCursor: null});
+            const event = writes.length ? {id: itemId, title: choice.title} : null;
+            const editToken = writes.length ? currentToken : originalToken;
+            if (path.endsWith('/events')) return json({items: [choice], selected: event ? choice : null, nextCursor: null});
+            if (path.endsWith('/settings')) {
+                if (failRead) throw new TypeError('Settings read unavailable');
+                return json({...settings, capabilities: {...settings.capabilities, linkEvent: true},
+                    currentEvent: event ? {...event, startDate: choice.startDate, endDate: choice.endDate, url: null} : null});
+            }
+            if (path === `${accessPath}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+            expect(path).toBe(association ? `${accessPath}/association` : accessPath);
             if (request.method === 'GET') {
-                if (failRead) throw new TypeError('Read unavailable');
+                if (failRead) throw new TypeError('Access read unavailable');
+                const resource = {resourceType: 'packing' as const, resourceId: id};
+                if (association) return json({connection: {resource, title: 'Equipment', ownerName: 'Organizer', event}, editToken});
+                const projection: NormalizedPermissionAccessEditorContract = {resource,
+                    pairs: [{capability: title.capability, responsibility: 'use', label: 'Title', help: '', editable: true}],
+                    policies: [{baseline: {target, exists: true, cells: writes.length ? [title] : [], editToken},
+                        name: editor === 'personal' ? 'Delegate' : null, memberCount: null}], effective: []};
                 return json(projection);
             }
-            const body = await request.json();
-            writes.push({body, token: request.headers.get('If-Match')});
-            if (editor === 'defaults') projection = {...projection, access: {...projection.access!,
-                    defaults: {...defaults, participant: 1}}};
-            else if (editor === 'event') projection = {...projection,
-                currentEvent: {id: itemId, title: choice.title, startDate: null, endDate: null, url: null}};
-            else projection = {...projection, access: {...projection.access!, admins: [{profileId: otherId,
-                        name: 'Delegate', isGuest: false, mask: 1, editToken: '"edit-admin-current"'}]}};
-            projection = {...projection, settingsToken: '"edit-current"'};
+            if (request.method === 'POST') {
+                reviews.push(await request.json());
+                return json(report);
+            }
+            expect(request.method).toBe('PATCH');
+            writes.push(await request.json());
             failRead = true;
-            return json(editor === 'event' ? {changed: true, canView: true} : {changed: true});
+            return json(association ? {changed: true, eventId: itemId} : {createdGroupIds: []});
         });
-        const confirm = vi.fn(() => true);
-        vi.stubGlobal('confirm', confirm);
-        if (editor === 'event') {
+        if (association) {
             await wrapper.get('#frontend-settings-tab-event').trigger('click');
+            await vi.waitFor(() => expect(wrapper.find('[data-event-id="' + itemId + '"]').exists()).toBe(true));
             await wrapper.get('[data-event-id="' + itemId + '"]').trigger('click');
             await wrapper.get('#frontend-settings-event form').trigger('submit');
+            await flushPromises();
+            await button(wrapper, 'Save event link').trigger('click');
         } else {
-            await wrapper.get('#frontend-settings-tab-access').trigger('click');
-            if (editor === 'defaults') {
-                await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-                await wrapper.get('#frontend-access-defaults').trigger('submit');
-            } else {
-                await wrapper.get('#frontend-access-admins-tab').trigger('click');
-                await wrapper.get('.accordion-button').trigger('click');
-                await wrapper.get('#admin-' + otherId + '-EDIT_TITLE').setValue(true);
-                await button(wrapper, 'Save').trigger('click');
-            }
+            await titleCell().setValue('allow');
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
         }
         await flushPromises();
         expect(writes).toHaveLength(1);
         expect(wrapper.text()).toContain(context.messages.value.t('state.savedRefreshFailed'));
-        if (editor === 'event') expect(wrapper.get('[data-event-id="' + itemId + '"]').attributes('aria-pressed')).toBe('true');
-        else expect(wrapper.get<HTMLInputElement>(editor === 'defaults'
-            ? '#settings-defaults-participant-EDIT_TITLE' : '#admin-' + otherId + '-EDIT_TITLE').element.checked).toBe(true);
-        if (editor === 'defaults') {
-            confirm.mockClear();
-            expect(context.mayChangeIdentity()).toBe(true);
-            expect(confirm).not.toHaveBeenCalled();
-            expect(button(wrapper, 'Close').attributes('disabled')).toBeUndefined();
+        if (association) {
+            expect(wrapper.get('[data-event-id="' + itemId + '"]').attributes('aria-pressed')).toBe('true');
+        } else {
+            expect(titleCell().element.value).toBe('allow');
+            expect(titleCell().attributes('disabled')).toBeDefined();
+            if (editor === 'audience') {
+                const confirm = vi.fn(() => false);
+                vi.stubGlobal('confirm', confirm);
+                expect(context.mayChangeIdentity()).toBe(true);
+                expect(confirm).not.toHaveBeenCalled();
+                expect(button(wrapper, 'Close').attributes('disabled')).toBeUndefined();
+            }
         }
-        expect(button(wrapper, editor === 'event' ? 'Save event link' : editor === 'defaults'
-            ? 'Update permissions' : 'Save').attributes('disabled')).toBeDefined();
 
         failRead = false;
-        await button(wrapper, 'Refresh').trigger('click');
+        const refresh = wrapper.findAll('button').find(control => control.text() === 'Refresh'
+            && !control.element.closest('[data-permission-links], [data-permission-inheritance]'));
+        expect(refresh).toBeDefined();
+        await refresh!.trigger('click');
         await flushPromises();
         expect(writes).toHaveLength(1);
-        expect(button(wrapper, editor === 'event' ? 'Save event link' : editor === 'defaults'
-            ? 'Update permissions' : 'Save').attributes('disabled')).toBeUndefined();
-        if (editor === 'defaults') {
-            await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(false);
-            await wrapper.get('#frontend-access-defaults').trigger('submit');
-        } else if (editor === 'admin') {
-            await wrapper.get('#admin-' + otherId + '-EDIT_TITLE').setValue(false);
-            await button(wrapper, 'Save').trigger('click');
-        } else {
-
-            // The accepted event is now pristine. Native Save explains that no-op;
-            // only a newly selected value is another conditional write.
+        if (association) {
             wrapper.findComponent(EventPicker).vm.$emit('update:modelValue', null);
             await nextTick();
             await wrapper.get('#frontend-settings-event form').trigger('submit');
+            await flushPromises();
+            expect(reviews[1]).toEqual({eventId: null, expectedEventId: itemId, editToken: currentToken});
+        } else {
+            expect(titleCell().attributes('disabled')).toBeUndefined();
+            await titleCell().setValue('inherit');
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            expect(reviews[1]).toEqual({policies: [{target, changes: [{...title, value: 'inherit'}], editToken: currentToken}], groups: []});
         }
-        await flushPromises();
-        expect(writes[1]?.token).toBe(editor === 'admin' ? '"edit-admin-current"' : '"edit-current"');
+        expect(writes).toHaveLength(1);
+
+        /** Use the selected current policy's editable Title cell. */
+        function titleCell() {
+            return accessUseCell(wrapper, title.capability);
+        }
     });
 
     it('recovers an unknown audience save from an identical-token read without replaying or clearing its input', async () => {
-        let loseResponse = true;
-        let projection: ListSettingsContract = {...settings,
-            capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
-        const writes: PackingManagementUiWritesPatchToken[] = [];
-        const {wrapper} = await mounted(PackingSettings, {listId: id}, async function saveAudiences(request) {
-            if (request.method === 'GET') return json(projection);
-            const patch = await request.json() as PermissionDefaultsPatchContract;
-            writes.push({patch, token: request.headers.get('If-Match')});
-            if (loseResponse) throw new TypeError('Command response lost');
-            projection = {...projection, settingsToken: '"edit-confirmed"',
-                access: {...projection.access!, defaults: {...projection.access!.defaults, ...patch}}};
-            return json({changed: true});
-        });
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const target = {kind: 'audience', audience: 'participant'} as const;
+        const originalToken = '"edit-audience-original"';
+        const savedToken = '"edit-audience-saved"';
+        const firstReview = '"edit-audience-review-1"';
+        const secondReview = '"edit-audience-review-2"';
+        const participant = {baseline: {target, exists: true, cells: [], editToken: originalToken}, name: null, memberCount: null};
+        const original: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            pairs: [{capability: title.capability, responsibility: 'use', label: 'Title', help: '', editable: true}],
+            policies: [participant], effective: []};
+        const saved: NormalizedPermissionAccessEditorContract = {...original,
+            policies: [{...participant, baseline: {...participant.baseline, cells: [title], editToken: savedToken}}]};
+        const inspection = deferredResponse();
+        const afterSave = deferredResponse();
+        const readTokens: string[] = [];
+        const reviews: NormalizedPermissionAccessConfirmationContract['draft'][] = [];
+        const writes: NormalizedPermissionAccessConfirmationContract[] = [];
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const {wrapper} = await mounted(PackingSettings, {listId: id, preparedSettings: false, preparedAccess: true},
 
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
-        await flushPromises();
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeDefined();
+            /** Hold the two authoritative reads independently of the lost write and later confirmed receipt. */
+            async function saveAudiences(request) {
+                const path = new URL(request.url).pathname;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') {
+                    readTokens.push(writes.length === 2 ? savedToken : originalToken);
+                    if (writes.length === 1) return inspection.response;
+                    if (writes.length === 2) return afterSave.response;
+                    return json(original);
+                }
+                if (request.method === 'POST') {
+                    reviews.push(await request.json());
+                    const report: NormalizedPermissionChangeReviewContract = {status: 'informational', disclosure: 'complete',
+                        reviewToken: `"edit-audience-review-${reviews.length}"`, prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+                    return json(report);
+                }
+                expect(request.method).toBe('PATCH');
+                writes.push(await request.json());
+                if (writes.length === 1) throw new TypeError('Command response lost');
+                return json({createdGroupIds: []});
+            });
 
-        // The read returns the original token and values. It provides current
-        // authority, without proving whether the previous command ever committed.
-        await button(wrapper, 'Refresh').trigger('click');
-        await flushPromises();
-        expect(writes).toHaveLength(1);
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
-        expect(button(wrapper, 'Update permissions').attributes('disabled')).toBeUndefined();
+        const cell = accessUseCell(wrapper, title.capability);
+        const draft = {policies: [{target, changes: [title], editToken: originalToken}], groups: []};
+        try {
+            await cell.setValue('allow');
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushPromises();
+            expect(writes).toEqual([{draft, acknowledgement: {reviewToken: firstReview, prospectiveGroupIds: []}}]);
+            expect(cell.attributes('disabled')).toBeDefined();
+            expect(wrapper.get('[data-permission-acknowledge]').attributes('disabled')).toBeDefined();
 
-        loseResponse = false;
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
-        await flushPromises();
-        expect(writes).toEqual([
-            {patch: {participant: 1}, token: settings.settingsToken},
-            {patch: {participant: 1}, token: settings.settingsToken},
-        ]);
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
+            // A real identical baseline leaves the local choice in place and still requires deliberate acknowledgement.
+            await wrapper.get('[data-permission-inspect]').trigger('click');
+            await flushPromises();
+            expect(readTokens).toEqual([originalToken, originalToken]);
+            expect(wrapper.get('[data-permission-acknowledge]').attributes('disabled')).toBeDefined();
+            inspection.resolve(json(original));
+            await flushPromises();
+            expect(wrapper.get('[data-permission-acknowledge]').attributes('disabled')).toBeUndefined();
+            expect(wrapper.find('[data-permission-review-request]').exists()).toBe(false);
+            expect(cell.element.value).toBe('allow');
+            expect(reviews).toEqual([draft]);
+            expect(writes).toHaveLength(1);
+
+            await wrapper.get('[data-permission-acknowledge]').trigger('click');
+            expect(cell.element.value).toBe('allow');
+            expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeUndefined();
+            expect(writes).toHaveLength(1);
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            expect(reviews).toEqual([draft, draft]);
+            expect(writes).toHaveLength(1);
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushPromises();
+            expect(writes).toEqual([
+                {draft, acknowledgement: {reviewToken: firstReview, prospectiveGroupIds: []}},
+                {draft, acknowledgement: {reviewToken: secondReview, prospectiveGroupIds: []}},
+            ]);
+
+            // A successful receipt keeps the field disabled until its own new read supplies the saved comparison.
+            expect(readTokens).toEqual([originalToken, originalToken, savedToken]);
+            expect(cell.attributes('disabled')).toBeDefined();
+            expect(cell.element.value).toBe('allow');
+            afterSave.resolve(json(saved));
+            await flushPromises();
+            expect(cell.attributes('disabled')).toBeUndefined();
+            await cell.setValue('deny');
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            expect(reviews).toEqual([draft, draft, {policies: [{target, changes: [{...title, value: 'deny'}], editToken: savedToken}], groups: []}]);
+            expect(writes).toHaveLength(2);
+        } finally {
+            inspection.resolve(json(original));
+            afterSave.resolve(json(saved));
+        }
     });
 
     it('offers acknowledged Settings departure when a response and reconciliation are unavailable, without replay', async () => {
-        let failRead = false;
-        let writes = 0;
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const target = {kind: 'audience', audience: 'participant'} as const;
+        const editToken = '"edit-departure-original"';
+        const reviewToken = '"edit-departure-review"';
+        const projection: NormalizedPermissionAccessEditorContract = {
+            resource: {resourceType: 'packing', resourceId: id},
+            pairs: [{capability: title.capability, responsibility: 'use', label: 'Title', help: '', editable: true}],
+            policies: [{baseline: {target, exists: true, cells: [], editToken}, name: null, memberCount: null}],
+            effective: [],
+        };
+        const report: NormalizedPermissionChangeReviewContract = {
+            status: 'informational', disclosure: 'complete', reviewToken,
+            prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: [],
+        };
+        const draft = {policies: [{target, changes: [title], editToken}], groups: []};
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const writes: NormalizedPermissionAccessConfirmationContract[] = [];
+        let reads = 0;
         const {wrapper, context, router} = await mounted(PackingSettings, context => {
             context.queryClient.setDefaultOptions({queries: {retry: false}});
-            return {listId: id};
-        }, async function settingsRequest(request) {
-            if (request.method !== 'GET') {
-                writes++;
-                failRead = true;
+            return {listId: id, preparedSettings: false, preparedAccess: true};
+        },
+
+            /** Lose the confirmed audience write and refuse the actual inspection read independently. */
+            async function audienceRequest(request) {
+                const path = new URL(request.url).pathname;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') {
+                    reads++;
+                    if (writes.length) throw new TypeError('Reconciliation unavailable');
+                    return json(projection);
+                }
+                if (request.method === 'POST') {
+                    expect(await request.json()).toEqual(draft);
+                    return json(report);
+                }
+                expect(request.method).toBe('PATCH');
+                writes.push(await request.json());
                 throw new TypeError('Command response lost');
-            }
-            if (failRead) throw new TypeError('Reconciliation unavailable');
-            return json(projection);
-        });
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
+            });
+        const cell = accessUseCell(wrapper, 'resource.title.edit');
+        await cell.setValue('allow');
+        await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
-        await button(wrapper, 'Refresh').trigger('click');
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
+        expect(writes).toEqual([{draft, acknowledgement: {reviewToken, prospectiveGroupIds: []}}]);
+        await wrapper.get('[data-permission-inspect]').trigger('click');
+        await flushPromises();
+        expect(reads).toBe(2);
+        expect(wrapper.get('[data-permission-acknowledge]').attributes('disabled')).toBeDefined();
         expect(button(wrapper, 'Close').attributes('disabled')).toBeUndefined();
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
         await button(wrapper, 'Close').trigger('click');
         expect(wrapper.emitted('close')).toBeUndefined();
         expect(confirm).toHaveBeenCalledOnce();
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
+        expect(cell.element.value).toBe('allow');
         confirm.mockClear();
         expect(context.mayChangeIdentity()).toBe(false);
         expect(confirm).toHaveBeenCalledOnce();
@@ -2351,27 +2660,62 @@ describe('packing command forms', () => {
         await router.push('/away');
         expect(router.currentRoute.value.path).toBe('/away');
         expect(confirm).toHaveBeenCalledOnce();
-        expect(writes).toBe(1);
+        expect(writes).toHaveLength(1);
         expect(context.mayChangeIdentity()).toBe(true);
     });
 
-    it('asks once for a quick-add draft and an open Settings draft and retains both on cancellation', async () => {
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
-        const {wrapper, router, context} = await mounted(PackingPage, {}, async request =>
-            json(new URL(request.url).pathname.endsWith('/settings') ? projection
-                : {...list, capabilities: {...list.capabilities, manageSettings: true}}));
-        await wrapper.get('#quick-title').setValue('Retained stove');
+    const departureAccessPath = `/api/v1/access/packing/${id}`;
+    const departureTitle = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+
+    /** Supply the current reviewable Access cells while each case controls its own command and draft lifetime. */
+    function departureAccess(guestSaved = false): NormalizedPermissionAccessEditorContract {
+        return {resource: {resourceType: 'packing', resourceId: id},
+            pairs: [{capability: departureTitle.capability, responsibility: 'use', label: 'Title', help: '', editable: true}],
+            policies: [
+                {baseline: {target: {kind: 'audience', audience: 'participant'}, exists: true, cells: [], editToken: '"edit-departure-participant"'},
+                    name: null, memberCount: null},
+                {baseline: {target: {kind: 'audience', audience: 'guest'}, exists: true,
+                    cells: guestSaved ? [departureTitle] : [], editToken: guestSaved ? '"edit-departure-guest-saved"' : '"edit-departure-guest"'},
+                    name: null, memberCount: null},
+            ], effective: []};
+    }
+
+    /** Dispatch only observed reads for the mounted page, its ordinary Settings and its independent Access editor. */
+    function departureRead(request: Request, projection = departureAccess(), remove = true): Response {
+        expect(request.method).toBe('GET');
+        const path = new URL(request.url).pathname;
+        if (path === departureAccessPath) return json(projection);
+        if (path === `${departureAccessPath}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+        if (path.endsWith('/settings')) {
+            return json({...settings, capabilities: {...settings.capabilities, managePermissions: true, editHeader: !remove, remove}});
+        }
+        return json({...list, preparedAccess: true, capabilities: {...list.capabilities, manageSettings: true}});
+    }
+
+    /** Find the editable Use cell in the real Access pane, including while that pane is hidden by Actions. */
+    function departureAccessCell(wrapper: Awaited<ReturnType<typeof mounted>>['wrapper']) {
+        return accessUseCell(wrapper.get('#frontend-settings-access'), departureTitle.capability);
+    }
+
+    /** Open the current Settings drawer and its independently loaded Access pane. */
+    async function openDepartureAccess(wrapper: Awaited<ReturnType<typeof mounted>>['wrapper']): Promise<void> {
         await button(wrapper, 'Entity settings').trigger('click');
         await flushPromises();
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
+        await wrapper.get('#frontend-settings-tab-access').trigger('click');
+    }
+
+    it('asks once for a quick-add draft and an open Settings draft and retains both on cancellation', async () => {
+        const {wrapper, router, context} = await mounted(PackingPage, {}, async request => departureRead(request, departureAccess(), false));
+        await wrapper.get('#quick-title').setValue('Retained stove');
+        await openDepartureAccess(wrapper);
+        await departureAccessCell(wrapper).setValue('allow');
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
         await router.push('/away');
         expect(router.currentRoute.value.path).not.toBe('/away');
         expect(confirm).toHaveBeenCalledOnce();
         expect(wrapper.get<HTMLInputElement>('#quick-title').element.value).toBe('Retained stove');
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
+        expect(departureAccessCell(wrapper).element.value).toBe('allow');
         confirm.mockClear();
         expect(context.mayChangeIdentity()).toBe(false);
         expect(confirm).toHaveBeenCalledOnce();
@@ -2385,44 +2729,53 @@ describe('packing command forms', () => {
 
     it('rejects then approves every page/dialog draft before deletion and never asks after its write', async () => {
         let approve = false;
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true, remove: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+        let projection = departureAccess();
+        const reviewToken = '"edit-departure-review"';
+        const report: NormalizedPermissionChangeReviewContract = {status: 'informational', disclosure: 'complete', reviewToken,
+            prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const draft = {groups: [], policies: [{target: {kind: 'audience', audience: 'guest'}, changes: [departureTitle],
+            editToken: '"edit-departure-guest"'}]};
         let deletes = 0;
         let permissionWrites = 0;
         const {wrapper, router} = await mounted(PackingPage, {}, async request => {
-            if (request.method === 'PUT' && new URL(request.url).pathname.endsWith('/default-permissions')) {
-                expect(await request.json()).toEqual({guest: 1});
-                expect(request.headers.get('If-Match')).toBe(settings.settingsToken);
+            const path = new URL(request.url).pathname;
+            if (path === departureAccessPath && request.method === 'POST') {
+                expect(await request.json()).toEqual(draft);
+                return json(report);
+            }
+            if (path === departureAccessPath && request.method === 'PATCH') {
+                expect(await request.json()).toEqual({draft, acknowledgement: {reviewToken, prospectiveGroupIds: []}});
                 permissionWrites++;
-                projection.access.defaults = {...defaults, guest: 1};
-                return json({changed: true});
+                projection = departureAccess(true);
+                return json({createdGroupIds: []});
             }
             if (request.method === 'DELETE') {
                 deletes++;
                 return json({changed: true});
             }
-            return json(new URL(request.url).pathname.endsWith('/settings') ? projection
-                : {...list, capabilities: {...list.capabilities, manageSettings: true}});
+            return departureRead(request, projection);
         });
 
         // The committed destination is a different feature, as in the real route table.
         router.addRoute({name: 'packing-test-overview', path: '/users/dashboard',
             component: defineComponent({template: '<p>Overview destination</p>'})});
         await wrapper.get('#quick-title').setValue('Parent draft');
-        await button(wrapper, 'Entity settings').trigger('click');
-        await flushPromises();
+        await openDepartureAccess(wrapper);
 
         // A genuinely confirmed preceding command must not confirm a later canceled DELETE.
         // Reuse this dialog and its actual generated transport instead of fabricating an outcome.
-        await wrapper.get('#settings-defaults-audience').setValue('guest');
-        await wrapper.get('#settings-defaults-guest-EDIT_TITLE').setValue(true);
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
+        const audience = wrapper.get('#frontend-settings-access select');
+        await audience.setValue(audience.findAll<HTMLOptionElement>('option').find(option => option.text() === 'Guests')!.element.value);
+        await departureAccessCell(wrapper).setValue('allow');
+        await wrapper.get('[data-permission-review-request]').trigger('click');
+        await flushPromises();
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
         expect(permissionWrites).toBe(1);
         expect(wrapper.text()).toContain('Permissions updated');
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-guest-EDIT_TITLE').element.checked).toBe(true);
-        await wrapper.get('#settings-defaults-audience').setValue('participant');
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
+        expect(departureAccessCell(wrapper).element.value).toBe('allow');
+        await audience.setValue(audience.findAll<HTMLOptionElement>('option').find(option => option.text() === 'Participants')!.element.value);
+        await departureAccessCell(wrapper).setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
 
         // A prompt after DELETE would be too late. Make such a prompt fail so the
@@ -2436,7 +2789,7 @@ describe('packing command forms', () => {
         expect(confirm.mock.calls.map(([message]) => message)).toEqual(['Discard changes?']);
         expect(router.currentRoute.value.path).toBe('/packing/' + id);
         expect(wrapper.get<HTMLInputElement>('#quick-title').element.value).toBe('Parent draft');
-        expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
+        expect(departureAccessCell(wrapper).element.value).toBe('allow');
         confirm.mockClear();
         approve = true;
         await button(wrapper, 'Delete permanently').trigger('click');
@@ -2450,18 +2803,14 @@ describe('packing command forms', () => {
 
     it('keeps Settings and its draft through a rejected then unknown pending DELETE', async () => {
         let deletion = deferredResponse();
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true, remove: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
         const {wrapper, context, request} = await mounted(PackingPage, {}, async captured => {
             if (captured.method === 'DELETE') return deletion.response;
-            return json(new URL(captured.url).pathname.endsWith('/settings') ? projection
-                : {...list, capabilities: {...list.capabilities, manageSettings: true}});
+            return departureRead(captured);
         });
         vi.stubGlobal('confirm', vi.fn(() => true));
-        await button(wrapper, 'Entity settings').trigger('click');
-        await flushPromises();
-        const checkbox = wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE');
-        await checkbox.setValue(true);
+        await openDepartureAccess(wrapper);
+        const cell = departureAccessCell(wrapper);
+        await cell.setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
         for (const [index, disposition] of ['rejected', 'unknown'].entries()) {
             if (index > 0) deletion = deferredResponse();
@@ -2474,8 +2823,8 @@ describe('packing command forms', () => {
                     : new Response('Temporary proxy failure', {status: 503}));
                 await flushPromises();
                 expect(wrapper.findComponent(PackingSettings).exists()).toBe(true);
-                expect(wrapper.get<HTMLInputElement>('#settings-defaults-participant-EDIT_TITLE').element).toBe(checkbox.element);
-                expect(checkbox.element.checked).toBe(true);
+                expect(departureAccessCell(wrapper).element).toBe(cell.element);
+                expect(cell.element.value).toBe('allow');
                 expect(request.mock.calls.filter(([captured]) => (captured as Request).method === 'DELETE')).toHaveLength(index + 1);
                 expect(document.body.textContent).toContain(context.messages.value.t(disposition === 'unknown'
                     ? 'state.unknownOutcome' : 'api:errors.FORBIDDEN'));
@@ -2487,16 +2836,13 @@ describe('packing command forms', () => {
     });
 
     it('rechecks retained drafts on confirmed deletion Retry without another DELETE', async () => {
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true, remove: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
         let deletes = 0;
         const {wrapper, root, router, context, request} = await mounted(PackingPage, {}, async request => {
             if (request.method === 'DELETE') {
                 deletes++;
                 return json({changed: true});
             }
-            return json(new URL(request.url).pathname.endsWith('/settings') ? projection
-                : {...list, capabilities: {...list.capabilities, manageSettings: true}});
+            return departureRead(request);
         }, '/packing/' + id, session, {}, true);
 
         // Detail/Settings deletion must retire every warm Overview variant too,
@@ -2513,9 +2859,8 @@ describe('packing command forms', () => {
         router.onError(() => {});
         await wrapper.get('#quick-title').setValue('Parent draft');
         const parentDraft = wrapper.get<HTMLInputElement>('#quick-title').element;
-        await button(wrapper, 'Entity settings').trigger('click');
-        await flushPromises();
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
+        await openDepartureAccess(wrapper);
+        await departureAccessCell(wrapper).setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
         let approveRetryDeparture = false;
         const confirm = vi.fn(() => deletes === 0 || approveRetryDeparture);
@@ -2530,7 +2875,7 @@ describe('packing command forms', () => {
         // unrelated parent draft remains mounted, and common recovery is usable
         // without a modal covering the one failure message at the top.
         expect(wrapper.findComponent(PackingSettings).exists()).toBe(false);
-        expect(wrapper.find('#settings-defaults-participant-EDIT_TITLE').exists()).toBe(false);
+        expect(wrapper.find('#frontend-settings-access').exists()).toBe(false);
         expect(root.get('[data-frontend-notices] .alert-warning').text()).toContain(context.messages.value.t('state.deliveryFailed'));
         expect(context.queryClient.getQueryState(warmDefault)?.isInvalidated).toBe(true);
         expect(context.queryClient.getQueryState(warmFiltered)?.isInvalidated).toBe(true);
@@ -2563,18 +2908,26 @@ describe('packing command forms', () => {
     });
 
     it('rechecks the retained parent draft through shell recovery after post-deletion denial closes the editor', async () => {
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true, remove: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+        const listPath = `/api/v1/packing-lists/${id}`;
+        const settingsPath = `${listPath}/settings`;
+        const deniedEditors: string[] = [];
         let deletes = 0;
         const deletion = deferredResponse();
         const {root, wrapper, router, context} = await mounted(PackingPage, {}, async request => {
+            const path = new URL(request.url).pathname;
             if (request.method === 'DELETE') {
+                expect(path).toBe(listPath);
                 deletes++;
                 return deletion.response;
             }
-            if (deletes) return problem('NOT_FOUND', 404);
-            return json(new URL(request.url).pathname.endsWith('/settings') ? projection
-                : {...list, capabilities: {...list.capabilities, manageSettings: true}});
+            if (deletes && request.method === 'GET') {
+                if (path === settingsPath || path === departureAccessPath) {
+                    deniedEditors.push(path);
+                    return problem('NOT_FOUND', 404);
+                }
+                if (path === listPath) return problem('NOT_FOUND', 404);
+            }
+            return departureRead(request);
         }, '/packing/' + id, session, {}, true);
         let failNavigation = true;
         router.addRoute({name: 'packing-test-overview', path: '/users/dashboard', component: async function loadOverview() {
@@ -2583,9 +2936,8 @@ describe('packing command forms', () => {
             }});
         router.onError(() => {});
         await wrapper.get('#quick-title').setValue('Parent draft');
-        await button(wrapper, 'Entity settings').trigger('click');
-        await flushPromises();
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
+        await openDepartureAccess(wrapper);
+        await departureAccessCell(wrapper).setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
         let approveRetryDeparture = false;
         const confirm = vi.fn(() => deletes === 0 || approveRetryDeparture);
@@ -2596,6 +2948,14 @@ describe('packing command forms', () => {
         try {
             await context.queryClient.invalidateQueries({queryKey: packingKeys.editors(session.context, id)});
             await flushPromises();
+
+            // The ordinary Settings denial leaves the independently admitted Access pane open until its own read denies.
+            expect(deniedEditors).toEqual([settingsPath]);
+            expect(wrapper.findComponent(PackingSettings).exists()).toBe(true);
+            await context.queryClient.invalidateQueries({predicate: query => query.queryKey[0] === 'prepared-access'
+                && query.queryKey.at(-2) === 'packing' && query.queryKey.at(-1) === id});
+            await flushPromises();
+            expect(deniedEditors).toEqual([settingsPath, departureAccessPath]);
             expect(wrapper.findComponent(PackingSettings).exists()).toBe(false);
             expect(context.mayChangeIdentity()).toBe(false);
             const pendingDeparture = new Event('beforeunload', {cancelable: true});
@@ -2674,7 +3034,7 @@ describe('packing command forms', () => {
                 if (writing) return problem('NOT_FOUND', 404);
                 const path = new URL(request.url).pathname;
                 return json(path.endsWith('/metadata') ? metadata : path.endsWith('/settings') ? projection
-                    : {...list, capabilities: {...list.capabilities, manageSettings: true}});
+                    : {...list, capabilities: {...list.capabilities, editTitle: true, manageSettings: true}});
             }, '/packing/' + id, session, {}, true);
             const confirmation = vi.fn(() => true);
             vi.stubGlobal('confirm', confirmation);
@@ -2724,47 +3084,60 @@ describe('packing command forms', () => {
             expect(reads).toBe(deniedReads);
         });
 
-    it.each(['confirmed'])(
-        'settles a held settings PUT %s without refetching an evicted editor', async outcome => {
-            const held = deferredResponse();
-            let writing = false;
-            let reads = 0;
-            let writes = 0;
-            const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
-                access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
-            const {wrapper, context} = await mounted(PackingPage, {}, async request => {
-                if (request.method === 'PUT') {
-                    writing = true;
-                    writes++;
+    it('settles a held Access Save without refetching an evicted Packing editor', async () => {
+        const held = deferredResponse();
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const target = {kind: 'audience', audience: 'participant'} as const;
+        const editor: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            pairs: [{capability: title.capability, responsibility: 'use', label: 'Title', help: '', editable: true}],
+            policies: [{baseline: {target, exists: true, cells: [], editToken: '"edit-retired-access"'}, name: null, memberCount: null}],
+            effective: []};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'informational', disclosure: 'complete',
+            reviewToken: '"edit-retired-access-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const writes: unknown[] = [];
+        let accessReads = 0;
+        const {wrapper, context} = await mounted(PackingPage, {}, async request => {
+            const path = new URL(request.url).pathname;
+            if (path === `${accessPath}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+            if (path === accessPath) {
+                if (request.method === 'POST') return json(report);
+                if (request.method === 'PATCH') {
+                    writes.push(await request.json());
                     return held.response;
                 }
-                reads++;
-                if (new URL(request.url).pathname.endsWith('/settings')) {
-                    return writing ? problem('FORBIDDEN', 403) : json(projection);
-                }
-                return json({...list, capabilities: {...list.capabilities, manageSettings: !writing}});
-            }, '/packing/' + id, session, {}, true);
-            await button(wrapper, 'Entity settings').trigger('click');
-            await flushPromises();
-            await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-            await wrapper.get('#frontend-access-defaults').trigger('submit');
-            await flushPromises();
-            await context.queryClient.invalidateQueries({queryKey: packingKeys.editors(session.context, id)});
-            await flushPromises();
-            const deniedReads = reads;
-            try {
-                expect(wrapper.findComponent(PackingSettings).exists()).toBe(false);
-                expect(context.queryClient.getQueriesData({queryKey: packingKeys.editors(session.context, id)})).toEqual([]);
-                expect(context.mayChangeIdentity()).toBe(false);
-            } finally {
-                held.resolve(outcome === 'confirmed' ? json({changed: true}) : problem('PRECONDITION_FAILED', 412));
-                await flushPromises();
+                accessReads++;
+                return writes.length ? problem('FORBIDDEN', 403) : json(editor);
             }
-            expect(context.mayChangeIdentity()).toBe(true);
-            expect(context.queryClient.getQueriesData({queryKey: packingKeys.editors(session.context, id)})).toEqual([]);
-            expect(reads).toBe(deniedReads);
-            expect(writes).toBe(1);
-        });
+            const capabilities = {...list.capabilities, manageSettings: false};
+            return json(writes.length ? {...list, capabilities} : {...list, capabilities, preparedAccess: true});
+        }, '/packing/' + id, session, {}, true);
+        await button(wrapper, 'Entity settings').trigger('click');
+        await flushPromises();
+        await accessUseCell(wrapper.get('#frontend-settings-access'), 'resource.title.edit').setValue('allow');
+        await wrapper.get('[data-permission-review-request]').trigger('click');
+        await flushPromises();
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
+        await vi.waitFor(() => expect(writes).toHaveLength(1));
+        await context.queryClient.refetchQueries({predicate: query => query.queryKey[0] === 'prepared-access'});
+        await flushPromises();
+        const deniedReads = accessReads;
+        try {
+            expect(wrapper.findComponent(PackingSettings).exists()).toBe(false);
+            expect(context.queryClient.getQueriesData({predicate: query => query.queryKey[0] === 'prepared-access'})
+                .every(([, value]) => value === undefined)).toBe(true);
+            expect(context.mayChangeIdentity()).toBe(false);
+        } finally {
+            held.resolve(json({createdGroupIds: []}));
+            await flushPromises();
+        }
+        expect(context.mayChangeIdentity()).toBe(true);
+        expect(context.queryClient.getQueriesData({predicate: query => query.queryKey[0] === 'prepared-access'})
+            .every(([, value]) => value === undefined)).toBe(true);
+        expect(accessReads).toBe(deniedReads);
+        expect(writes).toEqual([{draft: {policies: [{target, changes: [title], editToken: '"edit-retired-access"'}], groups: []},
+            acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
+    });
 
     it.each(['conflict'])(
         'settles a held item PATCH %s without refetching a denied resource', async outcome => {
@@ -2938,89 +3311,90 @@ describe('packing command forms', () => {
         expect(sent).toEqual([{title: ''}, {description: null}]);
     });
 
-    it('locks both Settings tab groups through a metadata write and its dependent read', async () => {
+    it('locks Packing Settings tabs and Access controls through a metadata write and its dependent read', async () => {
         const heldWrite = deferredResponse();
-        const heldSettings = deferredResponse();
+        const heldMetadata = deferredResponse();
         const projection: ListSettingsContract = {...settings, editableFields: ['title'],
-            capabilities: {...settings.capabilities, linkEvent: true, managePermissions: true},
-            access: {defaults, admins: [{profileId: session.activeProfile!.id, name: 'Named administrator', isGuest: false,
-                    mask: 1, editToken: '"edit-tab-admin"'}], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+            capabilities: {...settings.capabilities, linkEvent: true}};
+        const access: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: false}, pairs: [], policies: [], effective: []};
+        const metadata: PackingMetadataContract = {entityType: 'packing', id, values: {title: 'Original'}, editableFields: ['title'],
+            currentEventId: null, archived: false, inheritedArchived: false};
         let writes = 0;
-        let title = 'Original';
-        const {wrapper} = await mounted(PackingSettings, {listId: id}, async request => {
+        let recoveryReads = 0;
+        let confirmed = false;
+        const {wrapper} = await mounted(PackingSettings, {listId: id, preparedAccess: true}, async request => {
             const path = new URL(request.url).pathname;
+            if (path.endsWith('/settings')) return json(projection);
+            if (path.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
+            if (path === `/api/v1/access/packing/${id}`) return json(access);
+            if (path === `/api/v1/access/packing/${id}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+            expect(path).toBe(`/api/v1/packing-lists/${id}/metadata`);
             if (request.method === 'PATCH') {
                 writes++;
-                title = (await request.json()).title;
+                metadata.values.title = (await request.json()).title;
                 return heldWrite.response;
             }
-            if (path.endsWith('/settings')) return writes ? heldSettings.response : json(projection);
-            if (path.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
-            return json({entityType: 'packing', id, values: {title}, editableFields: ['title'],
-                currentEventId: null, archived: false, inheritedArchived: false});
+            expect(request.method).toBe('GET');
+            if (!confirmed) return json(metadata);
+            recoveryReads++;
+            return heldMetadata.response;
         });
+
+        /** Check the ordinary tabs and the independently retained Access chooser under the same live dialog lock. */
+        function expectLocked() {
+            expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') !== undefined)).toBe(true);
+            expect(wrapper.get('[data-permission-search]').attributes('disabled')).toBeDefined();
+            expect(wrapper.get('[data-permission-candidate]').attributes('disabled')).toBeDefined();
+            expect(wrapper.get('#packing-metadata-form fieldset').attributes('disabled')).toBeDefined();
+        }
+
+        await vi.waitFor(() => expect(wrapper.find('[name="title"]').exists()).toBe(true));
         await wrapper.get('[name="title"]').setValue('Submitted title');
         await wrapper.get('#packing-metadata-form').trigger('submit');
         await flushPromises();
         try {
-
-            // The native modal locks every tab, including the hidden Access group's controls.
-            expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') !== undefined)).toBe(true);
-            expect(wrapper.get('#settings-defaults-audience').attributes('disabled')).toBeDefined();
-
-            // Happy DOM matches :disabled only for a direct attribute. These forms
-            // also use native fieldset inheritance; Chromium verifies effective state.
-            expect(wrapper.findAll('button, input, select, textarea')
-                .every(control => control.element.matches(':disabled') || !!control.element.closest('fieldset[disabled]'))).toBe(true);
+            expectLocked();
             await wrapper.get('#frontend-settings-tab-event').trigger('click');
-            await wrapper.get('#frontend-settings-tab-event').trigger('focus');
-            await wrapper.get('#frontend-access-admins-tab').trigger('focus');
+            await wrapper.get('#frontend-settings-tab-access').trigger('focus');
             expect(wrapper.get('#frontend-settings-tab-general').attributes('aria-selected')).toBe('true');
-            expect(wrapper.get('#frontend-access-defaults-tab').attributes('aria-selected')).toBe('true');
-            expect(button(wrapper, 'Add').attributes('disabled')).toBeDefined();
-            const disclosure = wrapper.get('.accordion-button');
-            expect(disclosure.attributes('disabled')).toBeDefined();
-            await disclosure.trigger('click');
-            expect(disclosure.attributes('aria-expanded')).toBe('false');
-            await button(wrapper, 'Add').trigger('click');
-            expect(wrapper.get('.admin-matrix form').isVisible()).toBe(false);
+            expect(recoveryReads).toBe(0);
 
-            heldWrite.resolve(json({entityType: 'packing', id, values: {title}, editableFields: ['title'],
-                currentEventId: null, archived: false, inheritedArchived: false}));
-            await flushPromises();
-            expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') !== undefined)).toBe(true);
-            expect(wrapper.get('#settings-defaults-audience').attributes('disabled')).toBeDefined();
-            expect(wrapper.findAll('button, input, select, textarea')
-                .every(control => control.element.matches(':disabled') || !!control.element.closest('fieldset[disabled]'))).toBe(true);
+            confirmed = true;
+            heldWrite.resolve(json(metadata));
+            await vi.waitFor(() => expect(recoveryReads).toBe(1));
+            expectLocked();
         } finally {
-            heldWrite.resolve(json({entityType: 'packing', id, values: {title}, editableFields: ['title'],
-                currentEventId: null, archived: false, inheritedArchived: false}));
-            heldSettings.resolve(json(projection));
+            confirmed = true;
+            heldWrite.resolve(json(metadata));
+            heldMetadata.resolve(json(metadata));
             await flushPromises();
         }
         expect(writes).toBe(1);
         expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') === undefined)).toBe(true);
-        expect(wrapper.get('#settings-defaults-audience').attributes('disabled')).toBeUndefined();
         await wrapper.get('#frontend-settings-tab-access').trigger('click');
-        await wrapper.get('#frontend-access-admins-tab').trigger('click');
-        expect(wrapper.get('#frontend-access-admins-tab').attributes('aria-selected')).toBe('true');
+        expect(wrapper.get('#frontend-settings-tab-access').attributes('aria-selected')).toBe('true');
+        expect(wrapper.get('[data-permission-search]').attributes('disabled')).toBeUndefined();
     });
 
     it('keeps Settings uncertainty recovery reachable and locks tabs only while its read is pending', async () => {
         const heldRecovery = deferredResponse();
         const projection: ListSettingsContract = {...settings, editableFields: ['title'],
-            capabilities: {...settings.capabilities, linkEvent: true, managePermissions: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+            capabilities: {...settings.capabilities, linkEvent: true}};
+        const access: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: false}, pairs: [], policies: [], effective: []};
         const metadata: PackingMetadataContract = {entityType: 'packing', id,
             values: {title: 'Original'}, editableFields: ['title'], currentEventId: null,
             archived: false, inheritedArchived: false};
         let writes = 0;
         let recovering = false;
-        const {wrapper} = await mounted(PackingSettings, {listId: id}, async request => {
+        const {wrapper} = await mounted(PackingSettings, {listId: id, preparedAccess: true}, async request => {
             const path = new URL(request.url).pathname;
             if (request.method === 'PATCH') { writes++; throw new TypeError('Write response unavailable'); }
             if (path.endsWith('/settings')) return json(projection);
             if (path.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
+            if (path === `/api/v1/access/packing/${id}`) return json(access);
+            if (path === `/api/v1/access/packing/${id}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
             return recovering ? heldRecovery.response : json(metadata);
         });
         await wrapper.get('[name="title"]').setValue('Uncertain title');
@@ -3029,14 +3403,14 @@ describe('packing command forms', () => {
         expect(wrapper.text()).toContain('The result is uncertain');
         expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') === undefined)).toBe(true);
         await wrapper.get('#frontend-settings-tab-access').trigger('click');
-        await wrapper.get('#frontend-access-admins-tab').trigger('click');
-        expect(wrapper.get('#frontend-access-admins-tab').attributes('aria-selected')).toBe('true');
+        expect(wrapper.get('[data-permission-search]').isVisible()).toBe(true);
+        expect(wrapper.get('#frontend-settings-tab-access').attributes('aria-selected')).toBe('true');
 
         recovering = true;
 
         // General's retained editor has its own hidden Refresh. Exercise the
         // dialog footer's user-reachable recovery while Access is selected.
-        const refresh = wrapper.findAll('button').find(control => control.text() === 'Refresh' && control.isVisible());
+        const refresh = wrapper.findAll('button').filter(control => control.text() === 'Refresh' && control.isVisible()).at(-1);
         expect(refresh).toBeDefined();
         await refresh!.trigger('click');
         await flushPromises();
@@ -3054,17 +3428,30 @@ describe('packing command forms', () => {
         expect(button(wrapper, 'Review changes').attributes('disabled')).toBeUndefined();
     });
 
-    it('renders every owner panel and refreshes its settings token after a metadata save', async () => {
+    it('keeps every Packing owner panel navigable and uses the independent Access comparison after metadata save', async () => {
         let projection: ListSettingsContract = {...settings, editableFields: ['title'],
-            capabilities: {...settings.capabilities, editHeader: true, linkEvent: true, managePermissions: true, duplicate: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
+            capabilities: {...settings.capabilities, editHeader: true, linkEvent: true, duplicate: true}};
+        const target = {kind: 'audience', audience: 'participant'} as const;
+        const editToken = '"edit-independent-access"';
+        const pair = {capability: 'resource.title.edit', responsibility: 'use'} as const;
+        const access: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            policies: [{baseline: {target, exists: true, cells: [], editToken}, name: null, memberCount: null}], effective: [],
+            pairs: [{...pair, label: 'Title', help: '', editable: true}]};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'informational', disclosure: 'complete',
+            reviewToken: '"edit-independent-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const reviews: unknown[] = [];
         let title = 'Existing';
-        let token: string | null = null;
-        const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async request => {
+        const {wrapper, context} = await mounted(PackingSettings, {listId: id, preparedAccess: true}, async request => {
             const path = new URL(request.url).pathname;
             if (path.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
             if (path.endsWith('/settings')) return json(projection);
-            if (path.endsWith('/default-permissions')) { token = request.headers.get('If-Match'); return json({changed: false}); }
+            if (path === `/api/v1/access/packing/${id}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+            if (path === `/api/v1/access/packing/${id}`) {
+                if (request.method === 'GET') return json(access);
+                expect(request.method).toBe('POST');
+                reviews.push(await request.json());
+                return json(report);
+            }
             if (request.method === 'PATCH') { title = (await request.json()).title; projection = {...projection, settingsToken: '"edit-after-metadata"'}; }
             return json({entityType: 'packing', id, values: {title}, editableFields: ['title'], currentEventId: null, archived: false, inheritedArchived: false});
         });
@@ -3081,53 +3468,95 @@ describe('packing command forms', () => {
         await wrapper.get('[name="title"]').setValue('Saved title');
         await wrapper.get('#packing-metadata-form').trigger('submit');
         await flushPromises();
+        expect(title).toBe('Saved title');
         await wrapper.get('#frontend-settings-tab-access').trigger('click');
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
+        const panel = wrapper.get('#frontend-settings-access');
+        await accessUseCell(panel, pair.capability).setValue('allow');
+        await panel.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
-        expect(token).toBe('"edit-after-metadata"');
-        projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [], presets: []}};
+        expect(reviews).toEqual([{policies: [{target, changes: [{...pair, value: 'allow'}], editToken}], groups: []}]);
+        await panel.get('[data-permission-review-cancel]').trigger('click');
+        projection = {...settings};
         await context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, id), exact: true});
         await flushPromises();
         expect(wrapper.findAll('[name="title"], [name="description"]')).toHaveLength(0);
-        const tab = wrapper.get('#frontend-access-admins-tab');
-        expect(tab.attributes('role')).toBe('tab');
-        await wrapper.get('#frontend-access-defaults-tab').trigger('keydown', {key: 'ArrowRight'});
-        expect(tab.attributes('aria-selected')).toBe('true');
-        expect(tab.attributes('tabindex')).toBe('0');
-        expect(wrapper.get('#frontend-access-defaults-tab').attributes('tabindex')).toBe('-1');
-        expect(wrapper.get('#frontend-settings-access').attributes('aria-labelledby')).toBe('frontend-settings-tab-access');
+        expect(panel.attributes('role')).toBe('tabpanel');
+        expect(panel.attributes('aria-labelledby')).toBe('frontend-settings-tab-access');
         expect(wrapper.get('#frontend-settings-tab-access').text()).toBe('Access');
-        expect(wrapper.get('#frontend-access-admins').isVisible()).toBe(true);
-        expect(wrapper.get('#frontend-access-defaults').isVisible()).toBe(false);
+        expect(panel.isVisible()).toBe(true);
     });
 
     it('refreshes a pristine properties editor after another settings command advances its token', async () => {
-        const projection = {...settings, editableFields: ['title'] as const,
-            capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
-        let etag = '"before-settings"';
-        let savedToken: string | null = null;
+        const packingPath = `/api/v1/packing-lists/${id}`;
+        const associationPath = `/api/v1/access/packing/${id}/association`;
+        const choice: EventPickerOptionContract = {id: itemId, title: 'Chosen camp', startDate: '2026-10-07', endDate: '2026-10-08',
+            archived: false, description: null, deadlinePassed: false};
+        const projection: ListSettingsContract = {...settings, editableFields: ['title'],
+            capabilities: {...settings.capabilities, linkEvent: true}};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'no-affected-contributions', disclosure: 'complete',
+            reviewToken: '"edit-association-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const draft = {eventId: itemId, expectedEventId: null, editToken: '"edit-association-original"'};
+        const before = '"before-settings"';
+        const after = '"after-settings"';
+        const metadataReads: (string | null)[] = [];
+        const saveAssociation = vi.fn();
+        const saveTitle = vi.fn();
+        let linked = false;
         let title = 'Original';
-        const {wrapper} = await mounted(PackingSettings, {listId: id}, async request => {
-            const path = new URL(request.url).pathname;
-            if (path.endsWith('/settings')) return json(projection);
-            if (path.endsWith('/default-permissions')) { etag = '"after-settings"'; return json({changed: true}); }
-            if (request.method === 'PATCH') { savedToken = request.headers.get('If-Match'); title = (await request.json()).title; }
-            const result = json({entityType: 'packing', id, values: {title}, editableFields: ['title'], currentEventId: null, archived: false, inheritedArchived: false});
-            result.headers.set('ETag', etag);
-            return result;
-        });
-        await wrapper.get('#frontend-settings-tab-access').trigger('click');
-        await wrapper.get('#settings-defaults-participant-EDIT_TITLE').setValue(true);
-        await wrapper.get('#frontend-access-defaults').trigger('submit');
+        const {wrapper} = await mounted(PackingSettings, {listId: id},
+            /** Return a new metadata comparison once the reviewed Event association changes its parent. */
+            async function settingsRequest(request) {
+                const path = new URL(request.url).pathname;
+                if (path === `${packingPath}/settings`) return json({...projection, currentEvent: linked
+                    ? {id: itemId, title: choice.title, startDate: choice.startDate, endDate: choice.endDate, url: null} : null});
+                if (path === '/api/v1/packing-lists/events') return json({items: [choice], selected: linked ? choice : null, nextCursor: null});
+                if (path === associationPath) {
+                    if (request.method === 'GET') return json({connection: {resource: {resourceType: 'packing', resourceId: id},
+                        title: projection.title, ownerName: 'Organizer', event: null}, editToken: draft.editToken});
+                    if (request.method === 'POST') {
+                        expect(await request.json()).toEqual(draft);
+                        return json(report);
+                    }
+                    expect(request.method).toBe('PATCH');
+                    saveAssociation(await request.json());
+                    linked = true;
+                    return json({changed: true, eventId: itemId});
+                }
+                expect(path).toBe(`${packingPath}/metadata`);
+                if (request.method === 'PATCH') {
+                    const patch: BasicEntityMetadataPatchContract = await request.json();
+                    saveTitle(request.headers.get('If-Match'), patch);
+                    title = patch.title ?? title;
+                } else {
+                    expect(request.method).toBe('GET');
+                    metadataReads.push(request.headers.get('If-None-Match'));
+                }
+                const result = json({entityType: 'packing', id, values: {title}, editableFields: ['title'],
+                    currentEventId: linked ? itemId : null, archived: false, inheritedArchived: false});
+                result.headers.set('ETag', linked ? after : before);
+                return result;
+            });
+        const field = wrapper.get<HTMLInputElement>('[name="title"]');
+        expect(field.element.value).toBe('Original');
+        expect(metadataReads).toEqual([null]);
+        await wrapper.get('#frontend-settings-tab-event').trigger('click');
+        const option = '[data-event-id="' + itemId + '"]';
+        await vi.waitFor(() => expect(wrapper.find(option).exists()).toBe(true));
+        await wrapper.get(option).trigger('click');
+        await wrapper.get('#frontend-settings-event form').trigger('submit');
         await flushPromises();
+        expect(saveAssociation).not.toHaveBeenCalled();
+        expect(metadataReads).toEqual([null]);
+        await button(wrapper, 'Save event link').trigger('click');
+        await flushPromises();
+        expect(saveAssociation).toHaveBeenCalledExactlyOnceWith({draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}});
+        expect(metadataReads).toEqual([null, before]);
         await wrapper.get('#frontend-settings-tab-general').trigger('click');
-        await wrapper.get('[name="title"]').setValue('Edited after settings');
+        expect(field.element.value).toBe('Original');
+        await field.setValue('Edited after settings');
         await wrapper.get('#packing-metadata-form').trigger('submit');
         await flushPromises();
-        expect(savedToken).toBe('"after-settings"');
+        expect(saveTitle).toHaveBeenCalledExactlyOnceWith(after, {title: 'Edited after settings'});
     });
     it('keeps a rejected quick-add draft, protects navigation and clears only after confirmation', async () => {
         let current: PackingListViewContract = structuredClone(list);
@@ -3328,28 +3757,200 @@ describe('packing command forms', () => {
         }
     });
 
+    it('keeps Packing Access independent and retires stale Settings before either kind of regrant', async () => {
+        const baseCapabilities = list.capabilities!;
+        let detail: PackingListViewContract = {...list, preparedAccess: true, capabilities: {...baseCapabilities, manageSettings: true}};
+        const initial = {...settings, capabilities: {...settings.capabilities, editHeader: true}};
+        const current = {...settings, capabilities: {...settings.capabilities, duplicate: true}};
+        let settingsReads = 0;
+        let holdSettings = false;
+        const response = deferredResponse();
+        const {wrapper, context} = await mounted(PackingPage, {}, async request => {
+            const path = new URL(request.url).pathname;
+            if (path.endsWith(`/access/packing/${id}`)) return json({
+                resource: {resourceType: 'packing', resourceId: id}, pairs: [], policies: [], effective: [],
+            });
+            if (path.endsWith('/settings')) {
+                settingsReads++;
+                return holdSettings ? response.response : json(initial);
+            }
+            return json(detail);
+        });
+
+        /** Publish a new ordinary detail hint through the mounted resource's existing query. */
+        async function refreshDetail() {
+            await context.queryClient.invalidateQueries({queryKey: packingKeys.detail(session.context, id), exact: true});
+            await flushPromises();
+        }
+
+        await button(wrapper, 'Entity settings').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('#frontend-settings-tab-general').exists()).toBe(true);
+        expect(wrapper.find('#frontend-settings-tab-access').exists()).toBe(true);
+
+        // Dropping both scopes closes the dialog and removes the previous ordinary projection.
+        detail = {...detail, capabilities: {...baseCapabilities, manageSettings: false}};
+        delete detail.preparedAccess;
+        await refreshDetail();
+        expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+        expect(context.queryClient.getQueryData(packingKeys.settings(session.context, id))).toBeUndefined();
+
+        // An isolated Access grant can mount without reading ordinary Settings.
+        detail = {...detail, preparedAccess: true};
+        await refreshDetail();
+        const readsBeforeAccess = settingsReads;
+        await button(wrapper, 'Entity settings').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('#frontend-settings-tab-access').exists()).toBe(true);
+        expect(wrapper.find('#frontend-settings-tab-general').exists()).toBe(false);
+        expect(settingsReads).toBe(readsBeforeAccess);
+
+        holdSettings = true;
+        detail = {...detail, capabilities: {...baseCapabilities, manageSettings: true}};
+        await refreshDetail();
+        await vi.waitFor(() => expect(settingsReads).toBe(readsBeforeAccess + 1));
+        expect(wrapper.find('#frontend-settings-tab-access').exists()).toBe(true);
+        expect(wrapper.find('#frontend-settings-tab-general').exists()).toBe(false);
+        expect(wrapper.find('#frontend-settings-tab-actions').exists()).toBe(false);
+        response.resolve(json(current));
+        await flushPromises();
+        expect(wrapper.find('#frontend-settings-tab-general').exists()).toBe(false);
+        expect(wrapper.find('#frontend-settings-tab-actions').exists()).toBe(true);
+    });
+
+    it('rechecks mounted Packing detail immediately after confirming an Access policy change', async () => {
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const detailPath = `/api/v1/packing-lists/${id}`;
+        const target = {kind: 'personal', profileId: session.activeProfile!.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const share = {capability: 'resource.read', responsibility: 'share', value: 'allow'} as const;
+        const review: NormalizedPermissionChangeReviewContract = {status: 'informational', disclosure: 'complete',
+            reviewToken: '"edit-own-access-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const beforeSaveDetail = deferredResponse();
+        const afterSaveDetail = deferredResponse();
+        const allowed = {...list, preparedAccess: true};
+        const denial = problem('FORBIDDEN', 403);
+        const sent: string[] = [];
+        let holdBeforeSave = false;
+        let olderRead: AbortSignal | undefined;
+        let confirmed = false;
+        const {wrapper, context} = await mounted(PackingPage, {}, async function serveCurrentPacking(request) {
+            const path = new URL(request.url).pathname;
+            sent.push(`${request.method} ${path}`);
+            if (path === `${accessPath}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+            if (path === detailPath) {
+                if (confirmed) return afterSaveDetail.response;
+                if (!holdBeforeSave) return json(allowed);
+                olderRead = request.signal;
+                return beforeSaveDetail.response;
+            }
+            expect(path).toBe(accessPath);
+            if (request.method === 'GET') {
+                const projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+                    pairs: [{...read, label: 'Read resource', help: '', editable: !confirmed}], effective: [],
+                    policies: [{baseline: {target, exists: true,
+                        cells: [{...read, value: confirmed ? 'deny' : 'allow'}, share],
+                        editToken: confirmed ? '"edit-own-access-saved"' : '"edit-own-access"'}, name: 'Organizer', memberCount: null}]};
+                return json(projection);
+            }
+            const draft = {policies: [{target, changes: [{...read, value: 'deny'}], editToken: '"edit-own-access"'}], groups: []};
+            if (request.method === 'POST') {
+                expect(await request.json()).toEqual(draft);
+                return json(review);
+            }
+            expect(request.method).toBe('PATCH');
+            expect(await request.json()).toEqual({draft, acknowledgement: {reviewToken: review.reviewToken, prospectiveGroupIds: []}});
+            confirmed = true;
+            return json({createdGroupIds: []});
+        });
+
+        try {
+            await openDepartureAccess(wrapper);
+            expect(wrapper.text()).toContain('Tent');
+            const readChoice = accessUseCell(wrapper.get('#frontend-settings-access'), read.capability);
+            await readChoice.setValue('deny');
+            await wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushPromises();
+            expect(sent.filter(command => command === `GET ${detailPath}`)).toHaveLength(1);
+
+            // An ordinary poll already owns a request when the user confirms the Access-only drawer's Save.
+            holdBeforeSave = true;
+            void context.queryClient.invalidateQueries({queryKey: packingKeys.detail(session.context, id), exact: true});
+            await vi.waitFor(() => expect(sent.filter(command => command === `GET ${detailPath}`)).toHaveLength(2));
+            expect(olderRead?.aborted).toBe(false);
+            await wrapper.get('[data-permission-review-confirm]').trigger('click');
+
+            // Confirmation requires a causal ordinary read and an independent Access read while the older response is still held.
+            await vi.waitFor(() => expect(sent.filter(command => command === `GET ${detailPath}`)).toHaveLength(3));
+            expect(olderRead?.aborted).toBe(true);
+            expect(wrapper.text()).toContain('Tent');
+            await vi.waitFor(() => expect(sent.filter(command => command === `GET ${accessPath}`)).toHaveLength(2));
+            afterSaveDetail.resolve(denial);
+            await flushPromises();
+            expect(wrapper.text()).toContain(context.messages.value.t('state.forbidden'));
+            expect(wrapper.text()).not.toContain('Tent');
+            beforeSaveDetail.resolve(json(allowed));
+            await flushPromises();
+            expect(wrapper.text()).toContain(context.messages.value.t('state.forbidden'));
+            expect(wrapper.text()).not.toContain('Tent');
+            expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+            expect(sent.filter(command => command === `PATCH ${accessPath}`)).toHaveLength(1);
+            expect(sent.filter(command => command === `GET ${detailPath}/settings`)).toHaveLength(0);
+        } finally {
+            beforeSaveDetail.resolve(json(allowed));
+            afterSaveDetail.resolve(denial);
+        }
+    });
+
     it('requires explicit event draft review before adopting a new parent and settings token', async () => {
-        vi.stubGlobal('confirm', vi.fn(() => true));
         const choice = {id: itemId, title: 'Chosen camp', startDate: '2026-10-07', endDate: '2026-10-08',
             archived: false, description: null, deadlinePassed: false};
         let projection: ListSettingsContract = {...settings, capabilities: {...settings.capabilities, linkEvent: true}};
-        let saved: unknown;
+        let reviewed: unknown;
+        const save = vi.fn();
+        const report = {reviewToken: '"edit-association-review"', prospectiveGroupIds: [], status: 'no-affected-contributions',
+            disclosure: 'complete', accessChanges: [], contributions: [], warnings: []};
         const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async request => {
-            if (new URL(request.url).pathname.endsWith('/events')) return json({items: [choice], selected: null, nextCursor: null});
-            if (request.method === 'PUT') { saved = {body: await request.json(), token: request.headers.get('If-Match')}; return json({changed: true, canView: true}); }
+            const path = new URL(request.url).pathname;
+            if (path.endsWith('/events')) return json({items: [choice], selected: null, nextCursor: null});
+            if (path.endsWith('/association')) {
+                if (request.method === 'POST') { reviewed = await request.json(); return json(report); }
+                if (request.method === 'PATCH') {
+                    save(await request.json());
+                    projection = {...projection, currentEvent: {id: itemId, title: choice.title, startDate: null, endDate: null, url: null}};
+                    return json({changed: true, eventId: itemId});
+                }
+                return json({connection: {resource: {resourceType: 'packing', resourceId: id}, title: 'Equipment', ownerName: 'Organizer',
+                    event: {id: otherId, title: 'Remote camp'}}, editToken: '"edit-remote-connection"'});
+            }
             return json(projection);
         });
         await wrapper.get('[data-event-id="' + itemId + '"]').trigger('click');
         projection = {...projection, settingsToken: '"edit-remote-settings"', currentEvent: {id: otherId, title: 'Remote camp', startDate: null, endDate: null, url: null}};
         context.queryClient.setQueryData(packingKeys.settings(session.context, id), projection);
         await flushPromises();
-        expect(button(wrapper, 'Save event link').attributes('disabled')).toBeDefined();
+        expect(button(wrapper, 'Review access changes').attributes('disabled')).toBeDefined();
         expect(wrapper.text()).toContain('Remote camp');
-        expect(saved).toBeUndefined();
+        expect(save).not.toHaveBeenCalled();
         await button(wrapper, 'Review changes').trigger('click');
         await wrapper.get('#frontend-settings-event form').trigger('submit');
         await flushPromises();
-        expect(saved).toEqual({body: {eventId: itemId, expectedEventId: otherId}, token: '"edit-remote-settings"'});
+        const draft = {eventId: itemId, expectedEventId: otherId, editToken: '"edit-remote-connection"'};
+        expect(reviewed).toEqual(draft);
+        expect(save).not.toHaveBeenCalled();
+
+        // A different visible selection withdraws the previous confirmation.
+        wrapper.findComponent(EventPicker).vm.$emit('update:modelValue', null);
+        await nextTick();
+        expect(wrapper.findAll('button').some(button => button.text() === 'Save event link')).toBe(false);
+        await wrapper.get('[data-event-id="' + itemId + '"]').trigger('click');
+        await wrapper.get('#frontend-settings-event form').trigger('submit');
+        await flushPromises();
+        await button(wrapper, 'Save event link').trigger('click');
+        await flushPromises();
+        expect(save).toHaveBeenCalledExactlyOnceWith({draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}});
+        expect(wrapper.get('[data-event-id="' + itemId + '"]').attributes('aria-pressed')).toBe('true');
+        expect(wrapper.findAll('button').some(button => button.text() === 'Review changes')).toBe(false);
     });
 
     it('retains the same metadata draft while Header authority changes during narrow write-grant loss', async () => {
@@ -3455,147 +4056,270 @@ describe('packing command forms', () => {
         expect(original.element.files?.length).toBe(0);
     });
 
-    it('retains a custom administrator mask through polling and sends it only after conflict review', async () => {
-        let projection: ListSettingsContract = {...settings,
-            capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false, mask: 0, editToken: '"edit-admin-original"'}],
-                permissions: [{key: 'EDIT_TITLE', bit: 1}, {key: 'EDIT_DESC', bit: 2}], presets: []}};
-        let saved: unknown;
-        const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async request => {
-            if (request.method === 'PATCH') { saved = {body: await request.json(), token: request.headers.get('If-Match')}; return json({changed: true}); }
-            return json(projection);
-        });
-        await wrapper.get('#frontend-access-admins-tab').trigger('click');
-        await wrapper.get('.accordion-button').trigger('click');
-        await wrapper.get('#admin-' + otherId + '-EDIT_TITLE').setValue(true);
-        projection = {...projection, settingsToken: '"edit-remote-settings"', access: {...projection.access!, admins: [{profileId: otherId, name: 'Delegate', isGuest: false, mask: 2, editToken: '"edit-remote-settings"'}]}};
-        context.queryClient.setQueryData(packingKeys.settings(session.context, id), projection);
+    it('retains a changed Packing Personal policy during polling until explicit conflict review', async () => {
+        const target = {kind: 'personal', profileId: otherId} as const;
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const description = {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'} as const;
+        const original = {target, exists: true, cells: [], editToken: '"edit-personal-before-poll"'};
+        let projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            pairs: [{capability: title.capability, responsibility: 'use', label: 'Title', help: '', editable: true},
+                {capability: description.capability, responsibility: 'use', label: 'Description', help: '', editable: true}],
+            policies: [{baseline: original, name: 'Delegate', memberCount: null}], effective: []};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'no-affected-contributions', disclosure: 'complete',
+            reviewToken: '"edit-personal-poll-review"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        const reviews: unknown[] = [];
+        const confirmations: unknown[] = [];
+        const {wrapper, context} = await mounted(PackingSettings, {listId: id, preparedAccess: true, preparedSettings: false},
+            async function pollPersonal(request) {
+                const path = new URL(request.url).pathname;
+                const accessPath = `/api/v1/access/packing/${id}`;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') return json(projection);
+                if (request.method === 'POST') {
+                    reviews.push(await request.json());
+                    return json(report);
+                }
+                expect(request.method).toBe('PATCH');
+                confirmations.push(await request.json());
+                projection = {...projection, policies: [{...projection.policies[0]!, baseline: {
+                    ...original, cells: [title, description], editToken: '"edit-personal-after-save"'}}]};
+                return json({createdGroupIds: []});
+            });
+
+        await accessUseCell(wrapper, title.capability).setValue('allow');
+        const editToken = '"edit-personal-after-poll"';
+        projection = {...projection, policies: [{...projection.policies[0]!, baseline: {
+            ...original, cells: [{...title, value: 'deny'}, description], editToken}}]};
+        await context.queryClient.refetchQueries({predicate: query => query.queryKey[0] === 'prepared-access'});
         await flushPromises();
-        expect(button(wrapper, 'Save').attributes('disabled')).toBeDefined();
-        await button(wrapper, 'Review changes').trigger('click');
-        await button(wrapper, 'Save').trigger('click');
+        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
+        expect(reviews).toEqual([]);
+        const choice = wrapper.findAll<HTMLSelectElement>('select').find(control => control.find('option[value="mine"]').exists());
+        await choice!.setValue('mine');
+        const conflictReview = wrapper.findAll('button').find(control => control.text() === 'Review changes'
+            && control.attributes('data-permission-review-request') === undefined
+            && !control.element.closest('[data-permission-inheritance], [data-permission-links]'));
+        await conflictReview!.trigger('click');
+        await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
-        expect(saved).toEqual({body: {mask: 1}, token: '"edit-remote-settings"'});
+        const draft = {policies: [{target, changes: [title], editToken}], groups: []};
+        expect(reviews).toEqual([draft]);
+        expect(confirmations).toEqual([]);
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
+        await flushPromises();
+        expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
+        expect(accessUseCell(wrapper, description.capability).element.value).toBe('allow');
     });
 
-    it('uses one datalist search field and only submits an exact returned administrator choice', async () => {
-        vi.useFakeTimers();
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [], presets: []}};
-        const sent: unknown[] = [];
-        const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async request => {
-            if (new URL(request.url).pathname.endsWith('/profiles')) return json([
-                {profileId: otherId, name: 'Guest Delegate', username: '', isGuest: true},
-            ]);
-            if (request.method === 'POST') { sent.push(await request.json()); return json({changed: true}); }
-            return json(projection);
-        });
-        await wrapper.get('#frontend-access-admins-tab').trigger('click');
-        await button(wrapper, 'Add').trigger('click');
-        const form = wrapper.findAll('form').find(candidate => candidate.find('#profile-search').exists())!;
-        await form.get('#profile-search').setValue('Guest');
+    it('adds only a returned and explicitly selected Packing Personal entry after consequence review', async () => {
+        const target = {kind: 'personal', profileId: otherId} as const;
+        const baseline = {target, exists: false, cells: [], editToken: '"edit-unborn-personal"'};
+        const candidate = {profileId: otherId, name: 'Selected delegate', username: 'selected-delegate', isGuest: false};
+        const report: NormalizedPermissionChangeReviewContract = {status: 'no-affected-contributions', disclosure: 'complete',
+            reviewToken: '"edit-reviewed-personal-add"', prospectiveGroupIds: [], accessChanges: [], contributions: [], warnings: []};
+        let projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: false}, pairs: [], policies: [], effective: []};
+        const searches: unknown[] = [];
+        const selections: unknown[] = [];
+        const reviews: unknown[] = [];
+        const confirmations: unknown[] = [];
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const {wrapper, context} = await mounted(PackingSettings, {listId: id, preparedSettings: false, preparedAccess: true},
+            async function managePersonal(request) {
+                const path = new URL(request.url).pathname;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') {
+                    const selection = request.headers.get('X-Surveyor-Access-Selection');
+                    if (!selection) return json(projection);
+                    selections.push(JSON.parse(selection));
+                    return json(baseline);
+                }
+                const body = await request.json();
+                if (request.method === 'POST') {
+                    if (body.kind === 'candidates') {
+                        searches.push(body);
+                        return json(body.query === 'selected' ? [candidate] : []);
+                    }
+                    reviews.push(body);
+                    return json(report);
+                }
+                expect(request.method).toBe('PATCH');
+                confirmations.push(body);
+                projection = {...projection, policies: [{baseline: {...baseline, exists: true, editToken: '"edit-saved-personal"'},
+                    name: candidate.name, memberCount: null}]};
+                return json({createdGroupIds: []});
+            });
+        const search = wrapper.get<HTMLInputElement>('[data-permission-search]');
+        const selection = wrapper.get<HTMLSelectElement>('[data-permission-candidate]');
 
-        // Begin the actual existing debounce before draining its lazy input
-        // admission. The original option and payload assertions keep their limits.
-        await vi.advanceTimersByTimeAsync(200);
+        /** Use the explicit Add control beside the bounded selection. */
+        function addSelection() {
+            return wrapper.findAll('button').filter(control => control.text() === context.messages.value.t('permissions.accessEditor.addPerson')).at(-1)!;
+        }
+
+        await search.setValue('selected');
+        await vi.waitFor(() => expect(selection.findAll('option')).toHaveLength(2));
+        expect(searches).toEqual([{kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'selected'}]);
+        expect(addSelection().attributes('disabled')).toBeDefined();
+        expect(selections).toEqual([]);
+        expect(reviews).toEqual([]);
+
+        await selection.setValue(otherId);
+        await search.setValue('unmatched');
+        expect(addSelection().attributes('disabled')).toBeDefined();
+        expect(selection.element.value).toBe('');
+        await vi.waitFor(() => expect(searches).toHaveLength(2));
+        await search.setValue('selected');
+        await vi.waitFor(() => expect(selection.findAll('option')).toHaveLength(2));
+        expect(addSelection().attributes('disabled')).toBeDefined();
+        await selection.setValue(otherId);
+        await addSelection().trigger('click');
         await flushPromises();
-        await vi.waitFor(() => expect(form.findAll('datalist option')).toHaveLength(1));
-        expect(form.findAll('input')).toHaveLength(1);
-        expect(form.findAll('select')).toHaveLength(1); // The existing Initial preset selector remains.
-        expect(button(form, 'Add').attributes('disabled')).toBeUndefined();
-        await form.trigger('submit');
-        await flushPromises();
-        expect(wrapper.get('.alert-danger').text()).toBe('Please select a user');
-        expect(sent).toEqual([]);
-        expect(form.get('datalist option').attributes('value')).toBe(otherId);
+        expect(selections).toEqual([{kind: 'policy', target}]);
+        expect(confirmations).toHaveLength(0);
         vi.stubGlobal('confirm', () => false);
         expect(context.mayChangeIdentity()).toBe(false);
-        await form.get('#profile-search').setValue(otherId);
-        expect(button(form, 'Add').attributes('disabled')).toBeUndefined();
-        await form.get('#profile-search').setValue('unmatched');
-        expect(button(form, 'Add').attributes('disabled')).toBeUndefined();
+
+        const draft = {policies: [{profileId: otherId, entry: 'add', changes: [], editToken: baseline.editToken}], groups: []};
+        await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
-        await form.get('#profile-search').setValue(otherId);
-        await form.trigger('submit');
+        expect(reviews).toEqual([draft]);
+        expect(confirmations).toHaveLength(0);
+        await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
-        expect(sent).toEqual([{profileId: otherId, mask: 0}]);
-        expect(form.get<HTMLInputElement>('#profile-search').element.value).toBe('');
+        expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
+        expect(search.element.value).toBe('');
         expect(context.mayChangeIdentity()).toBe(true);
     });
 
     it('recovers profile discovery without submitting and retires only its protected suggestions on denial', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-10-09T12:00:00Z'));
-        const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
-            access: {defaults, admins: [], permissions: [], presets: []}};
+        const projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: false}, pairs: [], policies: [], effective: []};
         const delegate = {profileId: otherId, name: 'Private Delegate', username: 'delegate@example.test', isGuest: false};
-        let outcome: TestProfileDiscoveryOutcome = 'success';
-        let profileReads = 0;
-        let writes = 0;
-        const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async function readProfiles(request) {
-            if (request.method === 'POST') { writes++; return json({changed: true}); }
-            if (!new URL(request.url).pathname.endsWith('/profiles')) return json(projection);
-            profileReads++;
-            if (outcome === 'denied') return problem('FORBIDDEN', 403);
-            if (outcome === 'cooldown') return new Response('{}', {status: 503,
-                headers: {'Content-Type': 'application/json', 'Retry-After': '5', 'X-Surveyor-Context': session.context}});
-            return json([delegate]);
-        });
-        await wrapper.get('#frontend-access-admins-tab').trigger('click');
-        await button(wrapper, 'Add').trigger('click');
-        const form = wrapper.get('[data-entity-section="administrator-add"]');
-        const search = form.get<HTMLInputElement>('#profile-search');
-        await search.setValue('delegate');
-        await vi.advanceTimersByTimeAsync(200);
-        await flushPromises();
-        await search.setValue(delegate.username);
-        expect(form.get('datalist option').attributes('label')).toContain(delegate.name);
+        let outcome: TestProfileDiscoveryOutcome = 'cooldown';
+        const searches: unknown[] = [];
+        const {wrapper, request} = await mounted(PackingSettings, {listId: id, preparedAccess: true, preparedSettings: false},
+            async function readProfiles(request) {
+                const path = new URL(request.url).pathname;
+                const accessPath = `/api/v1/access/packing/${id}`;
+                if (path === `${accessPath}/links` && request.method === 'GET') {
+                    return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                }
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') return json(projection);
+                expect(request.method).toBe('POST');
+                searches.push(await request.json());
+                if (outcome === 'denied') return problem('FORBIDDEN', 403);
+                if (outcome === 'cooldown') return new Response('{}', {status: 503,
+                    headers: {'Content-Type': 'application/json', 'Retry-After': '5', 'X-Surveyor-Context': session.context}});
+                return json([delegate]);
+            });
+        const panel = wrapper.get('#frontend-settings-access');
+        const search = panel.get<HTMLInputElement>('[data-permission-search]');
+        const selection = panel.get<HTMLSelectElement>('[data-permission-candidate]');
 
-        outcome = 'cooldown';
-        await context.queryClient.refetchQueries({queryKey: packingKeys.profilesFamily(session.context, id)});
+        await search.setValue(delegate.username);
+        await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
-        expect(form.get('datalist option').attributes('label')).toContain(delegate.name);
-        expect(form.find('[data-last-successful-refresh]').exists()).toBe(true);
-        expect(form.find('[data-read-retry-at]').exists()).toBe(true);
-        const retry = button(form, context.messages.value.t('common.retry'));
+        expect(panel.find('[data-read-retry-at]').exists()).toBe(true);
+        const retry = button(panel, 'Try again');
         expect(retry.attributes('disabled')).toBeDefined();
-        const beforeRetry = profileReads;
         await retry.trigger('click');
-        expect(profileReads).toBe(beforeRetry);
+        expect(searches).toHaveLength(1);
+        expect(search.element.value).toBe(delegate.username);
+        await search.setValue('');
+        expect(panel.findAll('button').some(control => control.text() === 'Try again')).toBe(false);
+        await search.setValue(delegate.username);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(searches).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(5001);
         outcome = 'success';
-        await retry.trigger('click');
+        await button(panel, 'Try again').trigger('click');
         await flushPromises();
-        expect(profileReads).toBe(beforeRetry + 1);
-        expect(form.find('[data-read-retry-at]').exists()).toBe(false);
-        expect(writes).toBe(0);
+        expect(searches).toHaveLength(2);
+        expect(panel.find('[data-read-retry-at]').exists()).toBe(false);
+        expect(selection.get('option[value="' + otherId + '"]').text()).toContain(delegate.name);
 
+        await selection.setValue(otherId);
         outcome = 'denied';
-        await context.queryClient.refetchQueries({queryKey: packingKeys.profilesFamily(session.context, id)});
+        await search.setValue('Private delegate');
+        await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
-        expect(form.find('datalist option').exists()).toBe(false);
-        expect(wrapper.text()).not.toContain(delegate.name);
-        expect(search.element.value).toBe(delegate.username);
-        expect(context.queryClient.getQueriesData({queryKey: packingKeys.profilesFamily(session.context, id)})
-            .every(([, value]) => value === undefined)).toBe(true);
+        expect(selection.find('option[value="' + otherId + '"]').exists()).toBe(false);
+        expect(selection.element.value).toBe('');
+        expect(panel.text()).not.toContain(delegate.name);
+        expect(search.element.value).toBe('Private delegate');
+        expect(panel.isVisible()).toBe(true);
 
-        // Settings has independent authority; discovery does not close its editor.
-        expect(wrapper.find('#frontend-access-admins-tab').exists()).toBe(true);
-        await form.trigger('submit');
-        await flushPromises();
-        expect(writes).toBe(0);
         outcome = 'success';
-        await button(form, context.messages.value.t('common.retry')).trigger('click');
+        await button(panel, 'Try again').trigger('click');
         await flushPromises();
-        expect(form.get('datalist option').attributes('label')).toContain(delegate.name);
-        expect(writes).toBe(0);
+        expect(selection.get('option[value="' + otherId + '"]').text()).toContain(delegate.name);
+        expect(selection.element.value).toBe('');
+        expect(panel.findAll('button').filter(control => control.text() === 'Add person').at(-1)?.attributes('disabled')).toBeDefined();
+        expect(searches).toEqual([delegate.username, delegate.username, 'Private delegate', 'Private delegate']
+            .map(query => ({kind: 'candidates', purpose: {kind: 'personalAdd'}, query})));
+        expect(request.mock.calls.every(([value]) => ['GET', 'POST'].includes((value as Request).method))).toBe(true);
+    });
+
+    it('withdraws a loaded Packing Group roster and candidates after its confirmed denial', async () => {
+        const target = {kind: 'group', groupId: itemId} as const;
+        const roster = {groupId: itemId, name: 'Named group', members: [{id: otherId, name: 'Protected roster member'}],
+            cells: [], editToken: '"edit-group-roster"', policyEditToken: '"edit-group-policy"'};
+        const candidate = {profileId: id, name: 'Qualified suggestion', username: 'candidate', isGuest: false};
+        const projection: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            pairs: [], effective: [], policies: [{baseline: {target, exists: true, cells: [], editToken: roster.policyEditToken},
+                name: roster.name, memberCount: 1}]};
+        let denied = false;
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const {wrapper} = await mounted(PackingSettings, {listId: id, preparedAccess: true, preparedSettings: false}, async request => {
+            const path = new URL(request.url).pathname;
+            if (path === `${accessPath}/links` && request.method === 'GET') {
+                return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+            }
+            expect(path).toBe(accessPath);
+            if (request.method === 'POST') {
+                expect(await request.json()).toEqual({kind: 'candidates', purpose: {kind: 'group', groupId: itemId, changes: []}, query: 'candidate'});
+                return json([candidate]);
+            }
+            expect(request.method).toBe('GET');
+            const selection = request.headers.get('X-Surveyor-Access-Selection');
+            if (!selection) return json(projection);
+            expect(JSON.parse(selection)).toEqual({kind: 'group', groupId: itemId});
+            return denied ? problem('FORBIDDEN', 403) : json(roster);
+        });
+        await button(wrapper, 'Edit group').trigger('click');
+        await flushPromises();
+        const group = wrapper.get('[data-permission-group]');
+        expect(group.text()).toContain('Protected roster member');
+        await group.get('input[required]').setValue('Retained local name');
+        await wrapper.get('[data-permission-search]').setValue('candidate');
+        await vi.waitFor(() => expect(wrapper.text()).toContain('Qualified suggestion'));
+
+        denied = true;
+        await button(wrapper, 'Edit group').trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Protected roster member');
+        expect(wrapper.text()).not.toContain('Qualified suggestion');
+        expect(wrapper.find('[data-permission-candidate]').exists()).toBe(false);
+        expect(group.attributes('disabled')).toBeDefined();
+        expect(group.find('input[required]').exists()).toBe(false);
+        expect(group.text()).toContain('Retained local name');
     });
 
     it.each([false, true])('initializes only an admitted URL event and drops rejected context before submitting (duplicate: %s)', async duplicate => {
         const choice: EventPickerOptionContract = {id: otherId, title: 'Permitted contextual camp',
             description: null, startDate: '2026-10-07', endDate: '2026-10-08', archived: false, deadlinePassed: false};
-        const formContext: EntityCreationContextContract = {defaults, permissions: [], presets: []};
-        let submitted: PackingCreateInputContract | undefined;
+        let submitted: NormalizedPackingCreateInputContract | undefined;
         const path = duplicate ? `/packing/${id}/duplicate` : '/packing/create';
         const {wrapper, router, request} = await mounted(PackingCreatePage, {}, async function readContext(incoming) {
             const url = new URL(incoming.url);
@@ -3607,7 +4331,7 @@ describe('packing command forms', () => {
             const selectedEvent = url.searchParams.get('eventId') === otherId ? choice : null;
             if (url.pathname.endsWith('/duplicate')) return json({title: 'Copied equipment', description: null, eventId: null,
                 items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-                defaultPermissions: defaults, formContext, selectedEvent});
+                formContext, selectedEvent});
             return json({entry: {kind: 'render'}, context: formContext, selectedEvent});
         }, `${path}?eventId=${otherId}`);
         expect(wrapper.findComponent(EventPicker).props('modelValue')).toBe(otherId);
@@ -3636,7 +4360,7 @@ describe('packing command forms', () => {
             if (new URL(incoming.url).pathname.endsWith('/events')) {
                 return json({items: revoked ? [] : [choice], selected: revoked ? null : choice, nextCursor: null});
             }
-            return json({entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}});
+            return json({entry: {kind: 'render'}, context: formContext});
         }, '/packing/create');
         await wrapper.get('#create-event-button').trigger('click');
         await flushPromises();
@@ -3652,13 +4376,12 @@ describe('packing command forms', () => {
     });
 
     it.each([false])('shows the empty collection error through shared feedback while retaining the creation draft (duplicate: %s)', async duplicate => {
-        const formContext = {defaults, permissions: [], presets: []};
         const path = duplicate ? `/packing/${id}/duplicate` : '/packing/create';
         const {wrapper, request} = await mounted(PackingCreatePage, {}, async function readCreation(request) {
             if (new URL(request.url).pathname.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
             if (new URL(request.url).pathname.endsWith('/duplicate')) return json({title: 'Copied equipment', description: null, eventId: null,
                 items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-                defaultPermissions: defaults, formContext});
+                formContext});
             return json({entry: {kind: 'render'}, context: formContext, selectedEvent: null});
         }, path);
         await wrapper.get('#create-title').setValue('Retained title');
@@ -3687,7 +4410,7 @@ describe('packing command forms', () => {
     ]).filter(row => ['#create-title', '#packing-row-1-title'].includes(row.control)))('identifies invalid pasted creation input in $control without losing rows or the selected file', async ({control, value, field, reason}) => {
         const {wrapper, context, request} = await mounted(PackingCreatePage, {}, async request => {
             if (new URL(request.url).pathname.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
-            return json({entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}, selectedEvent: null});
+            return json({entry: {kind: 'render'}, context: formContext, selectedEvent: null});
         }, '/packing/create');
         await wrapper.get('#create-title').setValue('Weekend equipment');
 
@@ -3721,10 +4444,9 @@ describe('packing command forms', () => {
 
     it('creates a duplicate from ordered rows and current form values, without copying assignments or event links', async () => {
         let submitted: unknown;
-        const duplicate: PackingDuplicateContract = {title: 'Copy equipment', description: 'Shared', eventId: null,
+        const duplicate: NormalizedPackingDuplicateContract = {title: 'Copy equipment', description: 'Shared', eventId: null,
             items: [{title: 'Tent', description: null, maxAssignees: 2, requiredByAll: false},
-            {title: 'Bottle', description: 'Personal', maxAssignees: 1, requiredByAll: true}], defaultPermissions: defaults,
-            formContext: {defaults, permissions: [], presets: []}};
+            {title: 'Bottle', description: 'Personal', maxAssignees: 1, requiredByAll: true}], formContext};
         const {wrapper} = await mounted(PackingCreatePage, {}, async request => {
             const path = new URL(request.url).pathname;
             if (request.method === 'POST') {
@@ -3733,7 +4455,7 @@ describe('packing command forms', () => {
             }
             if (path.endsWith('/duplicate')) return json(duplicate);
             if (path.endsWith('/events')) return json({items: [], nextCursor: null, selected: null});
-            return json({entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}});
+            return json({entry: {kind: 'render'}, context: formContext});
         }, '/packing/' + id + '/duplicate');
         expect(wrapper.findAll('tbody tr')).toHaveLength(2);
         expect(wrapper.findAll<HTMLInputElement>('tbody input[type="checkbox"]').map(input => input.element.checked)).toEqual([false, true]);
@@ -3753,7 +4475,7 @@ describe('packing command forms', () => {
         await wrapper.get('form').trigger('submit');
         await flushPromises();
         expect(submitted).toEqual({title: '  Edited copy  ', description: '  Shared root  ', eventId: null,
-            defaultPermissions: defaults, items: expectedItems});
+            permissions: {policies: formContext.policies, groups: []}, items: expectedItems});
     });
 
     it.each([{status: 403, code: 'FORBIDDEN', key: 'common.notAllowed'},
@@ -3805,8 +4527,7 @@ describe('packing command forms', () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-10-09T12:00:00Z'));
         let unavailable = false;
-        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null,
-            context: {defaults, permissions: [], presets: []}};
+        const entry: NormalizedPermissionCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null, context: formContext};
         const {wrapper, context, request} = await mounted(PackingCreatePage, {}, async function readCreation(): Promise<Response> {
             return unavailable ? new Response('{}', {status: 503, headers: {'Content-Type': 'application/json',
                     'X-Surveyor-Context': session.context, 'Retry-After': '5'}}) : json(entry);
@@ -3837,17 +4558,17 @@ describe('packing command forms', () => {
 
     it('retires denied creation definitions while keeping the local draft and selected file for fresh restoration', async () => {
         let denied = false;
-        let submitted: PackingManagementUiSubmittedDataImage | undefined;
+        let submitted: NormalizedPackingCreateInputContract | undefined;
+        let submittedImage: File | undefined;
         const selectedEvent: EventPickerOptionContract = {id: itemId, title: 'Private associated camp',
             startDate: '2026-10-09T12:00:00Z', endDate: '2026-10-10T12:00:00Z', archived: false,
             description: null, deadlinePassed: false};
-        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent,
-            context: {defaults, permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: [{key: 'EDIT_TITLE', mask: 1}]}};
+        const entry: NormalizedPermissionCreationEntryContract = {entry: {kind: 'render'}, selectedEvent, context: formContext};
         const {wrapper, context, request} = await mounted(PackingCreatePage, {}, async function readCreation(request): Promise<Response> {
             if (request.method === 'POST') {
                 const form = await request.formData();
-                const image = form.get('image') as File;
-                submitted = {data: JSON.parse(String(form.get('data'))), image: image.name, bytes: await image.text()};
+                submitted = JSON.parse(String(form.get('data')));
+                submittedImage = form.get('image') as File;
                 return problem('VALIDATION_FAILED', 400);
             }
             if (new URL(request.url).pathname.endsWith('/events'))
@@ -3860,7 +4581,12 @@ describe('packing command forms', () => {
         expect(wrapper.text()).toContain(selectedEvent.title);
         await wrapper.get('#create-title').setValue('Retained local creation');
         await wrapper.get('tbody input[aria-label="Item 1"]').setValue('Local tent');
-        await wrapper.get('#create-defaults-participant-EDIT_TITLE').setValue(true);
+        const audience = '[data-creation-permission-audience]';
+        const titleUse = '[data-creation-capability="resource.title.edit"][data-creation-responsibility="use"]';
+        const permissionPanel = '[data-creation-permissions] .accordion-header button';
+        await wrapper.get(permissionPanel).trigger('click');
+        await wrapper.get(audience).setValue('participant');
+        await wrapper.get(titleUse).setValue('allow');
         const file = new File(['local image'], 'local.png', {type: 'image/png'});
         const upload = wrapper.get<HTMLInputElement>('#create-header');
         Object.defineProperty(upload.element, 'files', {value: [file]});
@@ -3873,7 +4599,7 @@ describe('packing command forms', () => {
         expect(wrapper.get<HTMLInputElement>('#create-header').element).toBe(upload.element);
         expect(upload.element.files?.[0]?.name).toBe('local.png');
         expect(wrapper.get<HTMLInputElement>('#create-title').element.value).toBe('Retained local creation');
-        expect(wrapper.find('.perm-matrix').exists()).toBe(false);
+        expect(wrapper.find('[data-creation-permissions]').exists()).toBe(false);
         expect(wrapper.findComponent(EventPicker).exists()).toBe(false);
         expect(wrapper.text()).not.toContain(selectedEvent.title);
         expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
@@ -3894,7 +4620,9 @@ describe('packing command forms', () => {
         await flushPromises();
         expect(wrapper.get<HTMLInputElement>('#create-title').element.value).toBe('Retained local creation');
         expect(wrapper.get<HTMLInputElement>('tbody input[aria-label="Item 1"]').element.value).toBe('Local tent');
-        expect(wrapper.get<HTMLInputElement>('#create-defaults-participant-EDIT_TITLE').element.checked).toBe(true);
+        await wrapper.get(permissionPanel).trigger('click');
+        await wrapper.get(audience).setValue('participant');
+        expect(wrapper.get<HTMLSelectElement>(titleUse).element.value).toBe('allow');
         expect(wrapper.get<HTMLInputElement>('#create-header').element).toBe(upload.element);
         expect(upload.element.files?.[0]?.name).toBe('local.png');
         expect(wrapper.get('form > fieldset').attributes('disabled')).toBeUndefined();
@@ -3902,22 +4630,21 @@ describe('packing command forms', () => {
         expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
         await wrapper.get('form').trigger('submit');
         await flushPromises();
-        await vi.waitFor(() => expect(submitted?.image).toBe('local.png'));
+        await vi.waitFor(() => expect(submittedImage?.name).toBe('local.png'));
         expect(request.mock.calls.filter(([request]) => (request as Request).method === 'POST')).toHaveLength(1);
-        expect(submitted?.data.title).toBe('Retained local creation');
-        expect(submitted?.data.defaultPermissions.participant).toBe(1);
-        expect(submitted?.data.eventId).toBe(itemId);
-        expect(submitted?.data.items[0]?.title).toBe('Local tent');
-        expect(submitted?.image).toBe('local.png');
-        expect(submitted?.bytes).toBe('local image');
+        expect(submitted?.title).toBe('Retained local creation');
+        expect(submitted?.permissions.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'participant')?.cells)
+            .toEqual([{...creationTitlePair, value: 'allow'}]);
+        expect(submitted?.eventId).toBe(itemId);
+        expect(submitted?.items[0]?.title).toBe('Local tent');
+        expect(await submittedImage?.text()).toBe('local image');
     });
 
     it('keeps admission Retry separate from Create and retains Create focus through its admission/write handoff', async function ownsCreationInitiator() {
         const retryRead = deferredResponse();
         const submissionRead = deferredResponse();
         const submittedWrite = deferredResponse();
-        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null,
-            context: {defaults, permissions: [], presets: []}};
+        const entry: NormalizedPermissionCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null, context: formContext};
         let reads = 0;
         let writes = 0;
 
@@ -3995,7 +4722,7 @@ describe('packing command forms', () => {
     it.each([[429, false], [503, true]] as const)('recovers HTTP %s submission admission with a timed read-only Retry before a separate Create (duplicate: %s)', async (status, duplicate) => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-10-09T12:00:00Z'));
-        const entry = {entry: {kind: 'render'}, selectedEvent: null, context: {defaults, permissions: [], presets: []}};
+        const entry: NormalizedPermissionCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null, context: formContext};
         let reads = 0;
         let writes = 0;
         const {wrapper, context} = await mounted(PackingCreatePage, {}, async function readSubmissionAdmission(request) {
@@ -4003,7 +4730,7 @@ describe('packing command forms', () => {
             reads++;
             if (reads === 1 && duplicate) return json({title: 'Copied equipment', description: null, eventId: null,
                 items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-                defaultPermissions: defaults, formContext: entry.context, selectedEvent: null});
+                formContext, selectedEvent: null});
             if (reads === 2 || reads === 4) return new Response('{}', {status, headers: {'Content-Type': 'application/json',
                     'Retry-After': '5', 'X-Surveyor-Context': session.context}});
             return json(entry);
@@ -4051,8 +4778,7 @@ describe('packing command forms', () => {
         const admission = deferredResponse();
         let reads = 0;
         let writes = 0;
-        const entry: EntityCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null,
-            context: {defaults, permissions: [], presets: []}};
+        const entry: NormalizedPermissionCreationEntryContract = {entry: {kind: 'render'}, selectedEvent: null, context: formContext};
         const {wrapper, router} = await mounted(PackingCreatePage, {}, async request => {
             if (request.method === 'POST') {
                 writes++;
@@ -4084,9 +4810,8 @@ describe('packing command forms', () => {
     it('retries a failed duplicate admission read without presenting a known denial or submitting a copy', async () => {
         let unavailable = true;
         let denied = false;
-        const duplicate: PackingDuplicateContract = {title: 'Admitted copy', description: null,
-            eventId: null, items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-            defaultPermissions: defaults, formContext: {defaults, permissions: [], presets: []}};
+        const duplicate: NormalizedPackingDuplicateContract = {title: 'Admitted copy', description: null,
+            eventId: null, items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}], formContext};
         const {wrapper, context, request} = await mounted(PackingCreatePage, context => {
             context.queryClient.setDefaultOptions({queries: {retry: false}});
             return {};
@@ -4124,7 +4849,7 @@ describe('packing command forms', () => {
             }
             return json(new URL(request.url).pathname.endsWith('/events')
                 ? {items: [], nextCursor: null, selected: null}
-                : {entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}});
+                : {entry: {kind: 'render'}, context: formContext});
         }, '/packing/create', session, {}, true);
         const destination = '/packing/' + otherId;
         let rejectNavigation = true;
@@ -4162,7 +4887,7 @@ describe('packing command forms', () => {
         const path = '/packing/create';
         const {wrapper, router, request} = await mounted(PackingCreatePage, {}, async incoming =>
             json(new URL(incoming.url).pathname.endsWith('/events') ? {items: [], nextCursor: null, selected: null}
-                : {entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}}),
+                : {entry: {kind: 'render'}, context: formContext}),
             path, session, {initialUrl: path, packingError: 'common.notAllowed'});
         expect(wrapper.find('form').exists()).toBe(false);
         expect(request).not.toHaveBeenCalled();
@@ -4191,9 +4916,8 @@ describe('packing command forms', () => {
                         notice: {kind: 'info', messageKey: 'auth.accountRequired'}}, context: null});
             }
             if (url.pathname.endsWith('/events')) return json({items: [], selected: null, nextCursor: null});
-            return json({title: 'Duplicate draft', description: null, eventId: null, defaultPermissions: defaults,
-                items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}],
-                formContext: {defaults, permissions: [], presets: []}});
+            return json({title: 'Duplicate draft', description: null, eventId: null,
+                items: [{title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false}], formContext});
         }, duplicateUrl, actor);
         await wrapper.get('#create-title').setValue('Submitted duplicate draft');
         const confirm = vi.fn(() => false);
@@ -4215,9 +4939,8 @@ describe('packing command forms', () => {
             const path = new URL(req.url).pathname;
             if (!path.endsWith('/duplicate')) throw new Error('Duplicate navigation must use only its admitted read');
             return json({title: path.includes(otherId) ? 'Second admitted copy' : 'First admitted copy',
-                description: null, eventId: null, defaultPermissions: defaults,
-                items: [{title: 'Bottle', description: null, maxAssignees: 1, requiredByAll: true}],
-                formContext: {defaults, permissions: [], presets: []}});
+                description: null, eventId: null,
+                items: [{title: 'Bottle', description: null, maxAssignees: 1, requiredByAll: true}], formContext});
         }, `/packing/${id}/duplicate`, actor);
         expect(wrapper.get<HTMLInputElement>('#create-title').element.value).toBe('First admitted copy');
         await router.push(`/packing/${otherId}/duplicate`);
@@ -4229,15 +4952,14 @@ describe('packing command forms', () => {
     });
 
     it('starts a usable duplicate only after unknown creation navigation is acknowledged, without replay', async () => {
-        const duplicate: PackingDuplicateContract = {title: 'Copy equipment', description: 'Shared', eventId: null,
-            items: [{title: 'Tent', description: null, maxAssignees: 2, requiredByAll: false}], defaultPermissions: defaults,
-            formContext: {defaults, permissions: [], presets: []}};
+        const duplicate: NormalizedPackingDuplicateContract = {title: 'Copy equipment', description: 'Shared', eventId: null,
+            items: [{title: 'Tent', description: null, maxAssignees: 2, requiredByAll: false}], formContext};
         const {wrapper, router, request} = await mounted(PackingCreatePage, {}, async req => {
             if (req.method === 'POST') throw new TypeError('Response lost');
             const path = new URL(req.url).pathname;
             if (path.endsWith('/duplicate')) return json(duplicate);
             if (path.endsWith('/events')) return json({items: [], nextCursor: null, selected: null});
-            return json({entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}});
+            return json({entry: {kind: 'render'}, context: formContext});
         }, '/packing/create');
         await wrapper.get('#create-title').setValue('Unknown creation');
         await wrapper.get('tbody input').setValue('Sleeping bag');

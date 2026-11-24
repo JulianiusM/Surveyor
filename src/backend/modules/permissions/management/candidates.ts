@@ -25,7 +25,7 @@ function candidateQuery(input: string, limit: number) {
  * branch qualify this existing bounded identity population; actual birth independently locks every selected
  * Profile reference. No guest directory, email output or prospective policy authority is introduced.
  */
-export function searchPermissionCreationProfileCandidates(session: SessionLike, input: string,
+export function searchPermissionCreationProfileCandidates(session: SessionLike | ApiSessionAdmissionEvidence, input: string,
     limit = 10): Promise<EntityAdministratorProfileOptionsContract> {
     const {query, maximum} = candidateQuery(input, limit);
     return withPermissionActorRead(session, async (manager, recipient) => {

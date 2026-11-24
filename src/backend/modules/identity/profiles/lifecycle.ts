@@ -438,9 +438,9 @@ function withReviewedProfileMigration<Result>(token: string, input: ApiSessionAd
  * A source read can outlive the capability while the row is held, so recheck expiry before returning.
  */
 export function reviewProfileMigration<Result>(token: string, admission: ApiSessionAdmissionEvidence,
-    review: ProfileMigrationReviewAction<Result>): Promise<Result> {
-    return withReviewedProfileMigration(token, admission, async function prepareReview(manager, facts, profile) {
-        const result = await review(manager, facts);
+    review: ReviewedProfileMigrationAction<Result>): Promise<Result> {
+    return withReviewedProfileMigration(token, admission, async function prepareReview(manager, facts, profile, previousOwner, recipient) {
+        const result = await review(manager, facts, profile, previousOwner, recipient);
         requireCurrentMigrationToken(profile, token);
         return result;
     });

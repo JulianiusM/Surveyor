@@ -721,7 +721,8 @@ async function runCompleteExecution(options, selection, environment, execution, 
             // Without independently declared targets, preserve the old resetter
             // serialization even if dotenv would otherwise select the same schema.
             if (!targets) await Promise.allSettled(integration);
-            results.push(...await runBrowserLayer(options, 'e2e', selection, safeEnvironment, execution, reportDirectory));
+            const systemEnvironment = runtimeEnvironment(safeEnvironment, reportDirectory, 'e2e', execution);
+            results.push(...await runBrowserLayer(options, 'e2e', selection, systemEnvironment, execution, reportDirectory));
             if (advisoryLayers.has('documentation-browser')) await runAdvisoryMode('--browser', reportRoot, safeEnvironment, execution);
 
             // Source-serving Vite must not share live transform/cache writers with

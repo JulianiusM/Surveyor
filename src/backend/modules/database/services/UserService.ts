@@ -953,6 +953,7 @@ function permissionOverviewExpressions(manager: EntityManager, permissions: Perm
     const host = manager.createQueryBuilder();
     const expressions: OverviewSource['expressions'] = [];
     for (const type of OVERVIEW_TYPES) {
+        if (type === ENTITIES.SURVEY) continue;
         expressions.push({alias: `overviewRead_${type}`, query: composedSubquery(host, permissions.read[type], `read_${type}`)});
         expressions.push({alias: `overviewDescription_${type}`, query: composedSubquery(host, permissions.description[type], `description_${type}`)});
     }
@@ -975,10 +976,11 @@ function overviewMembershipQuery(manager: EntityManager, profileId: string, coll
  */
 function overviewRootQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType, input: OverviewQuery,
     permissions?: PermissionOverviewRelations): SelectQueryBuilder<BaseEntity> {
-    const query = permissions ? createPermissionOverviewMembershipQuery(manager, profileId, collection, type)
+    const normalized = type === ENTITIES.SURVEY ? undefined : permissions;
+    const query = normalized ? createPermissionOverviewMembershipQuery(manager, profileId, collection, type)
         : overviewMembershipQuery(manager, profileId, collection, type);
     const alias = query.alias;
-    if (permissions) {
+    if (normalized) {
 
         // Eligibility is not permission. This inner relation removes denied roots before any searchable predicate.
         query.innerJoin(`overviewRead_${type}`, 'overviewRead', `overviewRead.id = ${alias}.id`)
@@ -993,7 +995,7 @@ function overviewRootQuery(manager: EntityManager, profileId: string, collection
         .addSelect('overviewPreference.visibility', 'visibility')
         .setParameters({overviewCardType: type, overviewActor: profileId});
     addOverviewArchiveProjection(query, type, permissions ? 'overviewRead_event' : undefined);
-    addOverviewMatchProjection(query, type, input, !!permissions);
+    addOverviewMatchProjection(query, type, input, !!normalized);
     return query;
 }
 
@@ -1032,7 +1034,8 @@ function overviewSearchPattern(text: string): string {
  */
 async function readOverviewAccessEntries(manager: EntityManager, profileId: string, input: OverviewQuery,
     permissions: PermissionOverviewRelations, page: number): Promise<Pick<OverviewReadResult, 'accessEntries' | 'accessPagination'>> {
-    const types = input.type === 'all' ? OVERVIEW_TYPES : [input.type];
+    const types = (input.type === 'all' ? OVERVIEW_TYPES : [input.type]).filter(type => type !== ENTITIES.SURVEY);
+    if (!types.length) return {};
     const parameters: ObjectLiteral = {};
     const branches: string[] = [];
     for (const type of types) {
@@ -1214,7 +1217,7 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
             .addSelect('display.header_img', 'headerImg')
             .addSelect('display.owner_id', 'ownerId')
             .where({id: In(ids)});
-        if (permissions) {
+        if (permissions && type !== ENTITIES.SURVEY) {
             displayQuery.leftJoin(composedSubquery(displayQuery, permissions.description[type], 'displayDescription'), 'descriptionRead',
                 'descriptionRead.id = display.id')
                 .addSelect('CASE WHEN descriptionRead.id IS NOT NULL THEN display.description ELSE NULL END', 'description')
@@ -1231,7 +1234,7 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
         const display = fields.get(archiveKey(row));
         if (display) {
             const card = overviewCard({...row, ...display}, visibility);
-            if (permissions && Number(display.descriptionAllowed) !== 1) delete card.description;
+            if (permissions && row.type !== ENTITIES.SURVEY && Number(display.descriptionAllowed) !== 1) delete card.description;
             cards.push(card);
         } else if (permissions) throw new RootIdentityScopeError();
     }
@@ -1476,6 +1479,14 @@ export async function isOverviewMember(profileId: string, ref: ArchiveReference,
     const participation = participationQueries[ref.type](profileId, manager);
     participation.andWhere({id: Equal(ref.id)});
     return participation.getExists();
+}
+
+/** Test this exact root against the same normalized membership rules used by Overview discovery. */
+export async function isPermissionOverviewMember(manager: EntityManager, profileId: string, ref: ArchiveReference): Promise<boolean> {
+    const managed = createPermissionOverviewMembershipQuery(manager, profileId, 'owner', ref.type);
+    if (await managed.andWhere({id: Equal(ref.id)}).getExists()) return true;
+    const participating = createPermissionOverviewMembershipQuery(manager, profileId, 'participant', ref.type);
+    return participating.andWhere({id: Equal(ref.id)}).getExists();
 }
 
 /**

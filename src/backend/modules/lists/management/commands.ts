@@ -9,13 +9,15 @@
 
 import type {ListAssignmentResultContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {ListType} from '../../../../types/server/ListTypes';
 import type {PermissionWriteOptions, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
+import {requireApiProfileId} from '../../api/session';
 import {getLockedListAssignment} from '../../database/services/ListService';
-import {capturePermissionAdministrationSession, permissionAuthorityReadContext, withPermissionAuthority} from '../../permissions/management/administration';
+import {permissionAuthorityReadContext, withPermissionOperationAuthority} from '../../permissions/management/administration';
 import {applyListMembership} from '../membership';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';
 
@@ -27,14 +29,14 @@ import {permissionOperationAllowed} from '../../permissions/reading/reading';
  * possible. Missing/denied/full items retain existing Problems, and a denied Leave changes no assignment.
  */
 export function setPermissionListSelfAssignment<Type extends ListType>(type: Type, listId: string, itemId: string,
-    assigned: boolean, session: SessionLike, prepare?: ApiCommandPreparation<ListAssignmentResultContract>,
+    assigned: boolean, session: SessionLike | ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<ListAssignmentResultContract>,
     options?: PermissionWriteOptions): Promise<ListAssignmentResultContract> {
     if (type !== 'packing' && type !== 'drivers' || !isUuidIdentity(itemId) || typeof assigned !== 'boolean') {
         throw new ApiProblem('VALIDATION_FAILED');
     }
+    requireApiProfileId('sessionId' in session ? session.identity : session);
     const itemKey = uuidKey(itemId);
-    const actor = capturePermissionAdministrationSession(session);
-    return withPermissionAuthority({resourceType: type, resourceId: listId}, actor, [], async (manager, context) => {
+    return withPermissionOperationAuthority({resourceType: type, resourceId: listId}, session, [], async (manager, context) => {
 
         // Convert only the already complete held authority into the same finite action context used by prepared views.
         const read = permissionAuthorityReadContext(context);

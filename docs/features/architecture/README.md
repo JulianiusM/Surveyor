@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; architecture reviewers
 owner: architecture maintainers
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-ci-repair
-verification-scope: structural; source-derived diagram publication and canonical navigation; no live deployment or database verification
+verification-scope: source-derived normalized permission diagrams and canonical navigation checked
 source-anchors: docs/features/architecture/DIAGRAMS.md; docs/ARCHITECTURE.md; src/backend/; src/frontend/; contracts/api/v1/; package.json
 next-review: architecture-or-delivery-change
 -->
@@ -20,7 +20,7 @@ Use the [Architecture guide](../../ARCHITECTURE.md), [Database guide](../../DATA
 | View | Diagrams |
 |---|---|
 | [System and component structure](DIAGRAMS.md#system-and-component-structure) | [System context](DIAGRAMS.md#system-context); [Containers and runtime dependencies](DIAGRAMS.md#containers-and-runtime-dependencies); [Backend components and responsibility boundaries](DIAGRAMS.md#backend-components-and-responsibility-boundaries); [Whole application feature map](DIAGRAMS.md#whole-application-feature-map); [Browser and SSR component architecture](DIAGRAMS.md#browser-and-ssr-component-architecture); [Source package dependencies and shared contracts](DIAGRAMS.md#source-package-dependencies-and-shared-contracts) |
-| [Data model](DIAGRAMS.md#data-model) | [Whole database with 38 tables and 66 foreign keys](DIAGRAMS.md#whole-database-with-38-tables-and-66-foreign-keys); [Identity and access data](DIAGRAMS.md#identity-and-access-data); [Event attendance and finance](DIAGRAMS.md#event-attendance-and-finance); [Packing and drivers lists with surveys](DIAGRAMS.md#packing-and-drivers-lists-with-surveys); [Activity planning data](DIAGRAMS.md#activity-planning-data); [Application references beyond foreign keys](DIAGRAMS.md#application-references-beyond-foreign-keys); [ORM class inheritance](DIAGRAMS.md#orm-class-inheritance) |
+| [Data model](DIAGRAMS.md#data-model) | [Whole database with 45 tables and 70 foreign keys](DIAGRAMS.md#whole-database-with-45-tables-and-70-foreign-keys); [Identity and access data](DIAGRAMS.md#identity-and-access-data); [Event attendance and finance](DIAGRAMS.md#event-attendance-and-finance); [Packing and drivers lists with surveys](DIAGRAMS.md#packing-and-drivers-lists-with-surveys); [Activity planning data](DIAGRAMS.md#activity-planning-data); [Application references beyond foreign keys](DIAGRAMS.md#application-references-beyond-foreign-keys); [ORM class inheritance](DIAGRAMS.md#orm-class-inheritance) |
 | [Request and identity boundaries](DIAGRAMS.md#request-and-identity-boundaries) | [SSR document rendering and browser reads](DIAGRAMS.md#ssr-document-rendering-and-browser-reads); [Protected command and completion boundaries](DIAGRAMS.md#protected-command-and-completion-boundaries); [Ordinary identity completion and external delivery](DIAGRAMS.md#ordinary-identity-completion-and-external-delivery); [Trust boundaries and private data flow](DIAGRAMS.md#trust-boundaries-and-private-data-flow) |
 | [Activity workflows](DIAGRAMS.md#activity-workflows) | [Activity recommendation generation](DIAGRAMS.md#activity-recommendation-generation); [Activity recommendation review and application](DIAGRAMS.md#activity-recommendation-review-and-application); [Activity generation job states](DIAGRAMS.md#activity-generation-job-states); [Persisted recommendation status and workspace handling](DIAGRAMS.md#persisted-recommendation-status-and-workspace-handling) |
 | Current identity and attendance operations | [Profile capability issuance and transfer](DIAGRAMS.md#profile-capability-issuance-and-transfer); [Local and provider logout completion](DIAGRAMS.md#local-and-provider-logout-completion); [Event registration capacity and token consumption](DIAGRAMS.md#event-registration-capacity-and-token-consumption) |

@@ -9,18 +9,15 @@
 
 import type {
     BasicEntityMetadataPatchContract,
-    EntityAdministratorInputContract,
-    EntityCreationEntryContract,
+    NormalizedPermissionCreationEntryContract,
     EntityCreationResultContract,
-    EntityEventChangeInputContract,
     EntityResourceEntryContract,
     GuestRegistrationInputContract,
     ListSettingsContract,
-    PackingCreateInputContract,
-    PackingDuplicateContract,
+    NormalizedPackingCreateInputContract,
+    NormalizedPackingDuplicateContract,
     PackingItemPatchContract,
     PackingNewItemContract,
-    PermissionDefaultsPatchContract,
 } from '../../../types/shared/ApiSchemas';
 import type {PackingApiList as List, PackingApiMetadata as Metadata, PackingApiAssignment as Assignment} from '../../../types/browser/FrontendListTypes';
 
@@ -37,21 +34,15 @@ import {
 } from '../../../../.generated/api/v1/browser/validateBasicEntityMetadataPatch.mjs';
 import {validateListAssignmentResult} from '../../../../.generated/api/v1/browser/validateListAssignmentResult.mjs';
 import {validateListSettings} from '../../../../.generated/api/v1/browser/validateListSettings.mjs';
-import {validatePackingDuplicate} from '../../../../.generated/api/v1/browser/validatePackingDuplicate.mjs';
-import {validatePackingCreateInput} from '../../../../.generated/api/v1/browser/validatePackingCreateInput.mjs';
+import {validateNormalizedPackingDuplicate} from '../../../../.generated/api/v1/browser/validateNormalizedPackingDuplicate.mjs';
+import {validateNormalizedPackingCreateInput} from '../../../../.generated/api/v1/browser/validateNormalizedPackingCreateInput.mjs';
 import {validateEntityCreationResult} from '../../../../.generated/api/v1/browser/validateEntityCreationResult.mjs';
 import {validatePackingNewItem} from '../../../../.generated/api/v1/browser/validatePackingNewItem.mjs';
 import {validatePackingItemPatch} from '../../../../.generated/api/v1/browser/validatePackingItemPatch.mjs';
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateEventPickerOptions} from '../../../../.generated/api/v1/browser/validateEventPickerOptions.mjs';
-import {
-    validateEntityEventChangeResult,
-} from '../../../../.generated/api/v1/browser/validateEntityEventChangeResult.mjs';
-import {
-    validateEntityAdministratorProfileOptions,
-} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
-import {validateEntityCreationEntry} from '../../../../.generated/api/v1/browser/validateEntityCreationEntry.mjs';
+import {validateNormalizedPermissionCreationEntry} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionCreationEntry.mjs';
 import {validateEntityResourceEntry} from '../../../../.generated/api/v1/browser/validateEntityResourceEntry.mjs';
 import type {EntityEntryRetirementSource} from '../../../types/browser/FrontendEntityTypes';
 
@@ -199,7 +190,7 @@ export class PackingApi {
      * and bounded return-destination policy to the server, independently of any duplicated source values.
      */
     async createEntry(scope: FrontendRequestScope, signal?: AbortSignal,
-        returnTo?: string, eventId?: string): Promise<EntityCreationEntryContract> {
+        returnTo?: string, eventId?: string): Promise<NormalizedPermissionCreationEntryContract> {
         const transport = this.transport;
 
         /**
@@ -212,7 +203,8 @@ export class PackingApi {
                 params: {query: {returnTo, eventId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson('packing/create-entry/' + (returnTo ?? '') + '/' + (eventId ?? ''), scope, readCreationEntry, 'getPackingCreateEntry', validateEntityCreationEntry, signal)).data;
+        return (await transport.readJson('packing/create-entry/' + (returnTo ?? '') + '/' + (eventId ?? ''), scope, readCreationEntry,
+            'getPackingCreateEntry', validateNormalizedPermissionCreationEntry, signal)).data;
     }
 
     /**
@@ -245,7 +237,7 @@ export class PackingApi {
      * creation or destination linkage, which the separate entry and creation commands must still establish.
      */
     async duplicate(listId: string, scope: FrontendRequestScope, signal?: AbortSignal,
-        eventId?: string): Promise<PackingDuplicateContract> {
+        eventId?: string): Promise<NormalizedPackingDuplicateContract> {
         const transport = this.transport;
 
         /**
@@ -258,7 +250,7 @@ export class PackingApi {
                 params: {path: {listId}, query: {eventId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson(`packing/${listId}/duplicate/${eventId ?? ''}`, scope, readDuplicate, 'getPackingDuplicate', validatePackingDuplicate, signal)).data;
+        return (await transport.readJson(`packing/${listId}/duplicate/${eventId ?? ''}`, scope, readDuplicate, 'getPackingDuplicate', validateNormalizedPackingDuplicate, signal)).data;
     }
 
     /**
@@ -267,13 +259,13 @@ export class PackingApi {
      * to visible draft row numbers when blank rows were omitted. The image stays a separate upload part and
      * uncertain delivery never proves absence or authorizes automatically replaying this non-idempotent creation.
      */
-    async createPacking(input: PackingCreateInputContract, image: File | null,
+    async createPacking(input: NormalizedPackingCreateInputContract, image: File | null,
         scope: FrontendRequestScope, itemRows?: readonly number[]): Promise<EntityCreationResultContract> {
 
         // Validate machine data before adapting it to the established multipart envelope.
         // The image is a separate part rather than a second handwritten creation schema.
-        if (!validatePackingCreateInput(input)) {
-            throw generatedInputError(validatePackingCreateInput.errors, path => packingInputField(path, itemRows));
+        if (!validateNormalizedPackingCreateInput(input)) {
+            throw generatedInputError(validateNormalizedPackingCreateInput.errors, path => packingInputField(path, itemRows));
         }
 
         const form = createMultipartForm(input, image);
@@ -369,88 +361,6 @@ export class PackingApi {
             });
         }
         return (await transport.readJson(`packing/events/${JSON.stringify(query)}`, scope, readEventOptions, 'searchPackingEvents', validateEventPickerOptions, signal)).data;
-    }
-
-    /**
-     * Apply the supplied Event-change input to listId against the settings token the caller reviewed.
-     * Send If-Match and captured actor headers, then validate the association-change result before returning it.
-     * The existing server association owner rechecks source/destination eligibility; picker discovery alone
-     * cannot authorize this write and the adapter never substitutes a more recent comparison token.
-     */
-    async linkEvent(listId: string, input: EntityEventChangeInputContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('changePackingEvent', await this.transport.client.PUT('/packing-lists/{listId}/event', {
-            params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateEntityEventChangeResult, scope).data;
-    }
-
-    /**
-     * Replace the selected list's default-permission mask fields with defaults under reviewed token/scope.
-     * Send the generated body and If-Match once, returning a validated mutation acknowledgement. The server owns
-     * allowed mask bits, field/method grants and conflict checks; these defaults describe later feature behavior
-     * and do not independently grant the acting browser a command or settings admission.
-     */
-    async setDefaults(listId: string, defaults: PermissionDefaultsPatchContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updatePackingDefaults', await this.transport.client.PUT('/packing-lists/{listId}/default-permissions', {
-            params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: defaults, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Search admitted account-Profile choices for listId using q, captured actor scope and optional signal.
-     * Keep list and query in the transport read family and validate the generated Profile-option response.
-     * The server owns management discovery and filtering; displayed usernames/Profile IDs are assignment choices,
-     * not a request to switch the current actor, and cancellation/recovery remain attached to this read.
-     */
-    async profiles(listId: string, q: string, scope: FrontendRequestScope, signal?: AbortSignal) {
-        const transport = this.transport;
-
-        /**
-         * Dispatch the enclosing list-scoped Profile search with its exact q query and captured headers.
-         * Carry cancellation and no-store; the enclosing method validates the option projection and the mounted picker
-         * controls publication, so this callback cannot promote a search result into identity or administrator state.
-         */
-        function readProfileOptions() {
-            return transport.client.GET('/packing-lists/{listId}/profiles', {
-                params: {path: {listId}, query: {q}, header: transport.headers(scope)}, signal, cache: 'no-store',
-            });
-        }
-        return (await transport.readJson(`packing/${listId}/profiles/${q}`, scope, readProfileOptions, 'searchPackingProfiles', validateEntityAdministratorProfileOptions, signal)).data;
-    }
-
-    /**
-     * Add the administrator described by input to listId under the reviewed settings token and actor scope.
-     * Send one generated command body with If-Match and return its validated acknowledgement. Profile admission,
-     * mask validity and management permission stay server-owned; search visibility does not establish any grant,
-     * and uncertain completion does not authorize automatically replaying administrator creation.
-     */
-    async addAdmin(listId: string, input: EntityAdministratorInputContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('addPackingAdmin', await this.transport.client.POST('/packing-lists/{listId}/admins', {
-            params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Set profileId's administrator mask on listId using the caller's reviewed token and captured scope.
-     * Return a validated mutation receipt after one PATCH with If-Match; the server enforces mask/grant/conflict
-     * rules. This edits the selected administrator record and neither selects the acting Profile nor refreshes
-     * an old draft's comparison evidence after concurrent settings changes.
-     */
-    async updateAdmin(listId: string, profileId: string, mask: number, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updatePackingAdmin', await this.transport.client.PATCH('/packing-lists/{listId}/admins/{profileId}', {
-            params: {path: {listId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: {mask}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Remove profileId's administrator membership from listId under the reviewed token and actor scope.
-     * Send If-Match and validate the acknowledgement; server policy determines whether this actor may remove
-     * that membership. No local permission recalculation or Profile switch occurs here, and the mounted owner
-     * refreshes admitted settings only through the existing command result/recovery lifecycle.
-     */
-    async removeAdmin(listId: string, profileId: string, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('deletePackingAdmin', await this.transport.client.DELETE('/packing-lists/{listId}/admins/{profileId}', {
-            params: {path: {listId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
     }
 
     /**
@@ -580,7 +490,7 @@ function packingInputField(path: string, itemRows?: readonly number[]): Frontend
     if (label) return {label, ...(item ? {row: {label: 'packing.item', number: itemRows?.[Number(item[1])] ?? Number(item[1]) + 1}} : {})};
     if (path === '/items') return {label: 'packing.itemsToPack'};
     if (path === '/eventId') return {label: 'eventPicker.currentEvent'};
-    if (path.startsWith('/defaultPermissions')) return {label: 'packing.groupPermissions'};
+    if (path.startsWith('/permissions')) return {label: 'packing.access'};
     return undefined;
 }
 

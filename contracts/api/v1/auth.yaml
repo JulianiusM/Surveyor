@@ -293,13 +293,13 @@ paths:
     post:
       operationId: executeIdentityProfileMigration
       x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
-      summary: Execute the existing profile transfer
+      summary: Confirm the reviewed profile transfer through its existing identity operation
       parameters: *workflowHeaders
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "./auth.yaml#/schemas/TokenInput"}
+            schema: {$ref: './profiles.yaml#/schemas/ReviewedProfileMigrationInput'}
       responses: &workflowResponses
         '200':
           description: Existing workflow completed; identity display refresh is separate

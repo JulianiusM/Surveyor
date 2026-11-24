@@ -16,9 +16,8 @@ import type {
     NormalizedPermissionParticipantContributionsContract,
     NormalizedPermissionPairContract, NormalizedPermissionReviewContextContract, NormalizedPermissionReviewContributionContentContract,
     NormalizedPermissionReviewItemRemedyContract, NormalizedPermissionReviewRegistrationRemedyContract, NormalizedPermissionReviewInvoiceRemedyContract,
-    MutationResultContract, ListAssignmentResultContract, ProfileWorkflowCompletionContract,
+    ApiOperationMap, MutationResultContract, ListAssignmentResultContract, ProfileMigrationPreviewOutcomeContract,
 } from '../shared/ApiSchemas';
-import type {ProfileWorkflowPresentation} from '../shared/IdentityPresentationTypes';
 import type {FrontendMetadataSnapshot, FrontendRequestScope, FrontendValueGetter} from './FrontendUiTypes';
 import type {MetadataDraft} from '../../frontend/composables/entity/metadataDraft';
 import type {useCommand} from '../../frontend/composables/commands/command';
@@ -45,7 +44,7 @@ export type PermissionCreationCollector<Result> = (settings: NormalizedPermissio
 
 /** Compose the admitted initial context with the same root/collection eligibility, destination and single creation command. */
 export interface PermissionCreationSource<Result> extends FrontendCreationOptions<Result> {
-    context: NormalizedPermissionCreationContextContract;
+    context?: NormalizedPermissionCreationContextContract;
     eventId(): string | null;
     collect: PermissionCreationCollector<Result>;
     /** Actual admitted full-account creation lookup; the single creation command owns its read lifetime. */
@@ -87,11 +86,12 @@ export type PermissionCreationLabels = Pick<PermissionAccessEditorLabels, 'polic
 /** The prepared caller owns root/collection/File and command lifetime; this panel edits only its actual audience/association draft. */
 export interface PermissionCreationEditorProps {
     state: UnwrapNestedRefs<PermissionCreationDrafts>;
-    labels: PermissionCreationLabels;
+    labels?: PermissionCreationLabels;
     connected: boolean;
     blocked: boolean;
     identity?: PermissionCreationIdentityController;
-    identityLabels?: PermissionAccessMaintenanceLabels;
+    identityLabels?: Pick<PermissionAccessMaintenanceLabels, 'addPerson' | 'search' | 'selectPerson' | 'group'
+        | 'createGroup' | 'name' | 'addMember' | 'removeMember' | 'cancel'>;
 }
 
 /** Each exact tuple is one scalar field in the existing metadata draft, including explicit Inherit. */
@@ -137,10 +137,16 @@ export interface PermissionConsequenceReview {
 /** Resolve the ordinary route of an admitted resource projected by a review or contribution reader. */
 export type PermissionContributionOpenUrl = (resource: NonNullable<NormalizedPermissionReviewContextContract['resource']>) => string;
 
-/** The host presents the applicable catalogue label and normal Open destination for admitted review contexts. */
+/** Resolve the host's normal Open destination for independently admitted review contexts. */
 export interface PermissionConsequencePresentation {
-    capabilityLabel(pair: NormalizedPermissionPairContract): string;
     openUrl: PermissionContributionOpenUrl;
+}
+
+/** A localized capability caption and help, optionally scoped to an independently disclosed resource. */
+export interface PermissionCapabilityTextProps {
+    capability: NormalizedPermissionPairContract['capability'];
+    responsibilityLabel: string;
+    resourceType?: NormalizedPermissionResourceContract['resourceType'];
 }
 
 /** Render the server's admitted facts without repeating its authorization or exposing comparison material. */
@@ -150,24 +156,17 @@ export interface PermissionChangeReviewProps {
     effectiveLabels: PermissionAccessEditorLabels['effective'];
     responsibilityLabels: PermissionAccessEditorLabels['responsibilities'];
     audienceLabels?: Pick<PermissionAccessEditorLabels, 'audiences' | 'values'>;
+    audienceResourceType?: NormalizedPermissionResourceContract['resourceType'];
     informational?: boolean;
     mixedPersonal?: boolean;
 }
 
-/** Bind the mounted Profile workflow to the prepared transport and shared consequence presentation. */
-export interface ProfileTransferReviewOperations extends Pick<PermissionChangeReviewProps, 'presentation' | 'effectiveLabels' | 'responsibilityLabels'> {
-    review(token: string, scope: FrontendRequestScope, signal: AbortSignal): Promise<NormalizedPermissionChangeReviewContract>;
-    confirm(token: string, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
-        scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract>;
+/** Keep the admitted identity and review private to the exact current Profile workflow visit and submitted token. */
+export interface ProfileTransferPreviewVisit {
+    input: string;
+    scope: FrontendRequestScope;
+    outcome: ProfileMigrationPreviewOutcomeContract;
 }
-
-/** A prepared host supplies the approved review operations when the corresponding routes are adopted. */
-export interface ProfileWorkflowPermissionProps {
-    transferReview?: ProfileTransferReviewOperations;
-}
-
-/** The mounted reviewed branch holds the submitted token locally and obtains details only from the admitted report. */
-export type PreparedProfileWorkflowPresentation = ProfileWorkflowPresentation | {kind: 'transfer-review'};
 
 /** Render admitted source evidence, optionally offering the current own proof action in a self-view. */
 export interface PermissionContributionDetailsProps {
@@ -206,9 +205,17 @@ export interface PermissionItemRemedyOperations {
         Promise<MutationResultContract | ListAssignmentResultContract>;
     inspect(input: NormalizedPermissionReviewItemRemedyContract, scope: FrontendRequestScope): Promise<boolean>;
     registration?: PermissionRegistrationRemedyOperations;
-    /** Open the Finance host's original exact-invoice confirmation. The Access command never submits it. */
-    openFinanceReview?: (input: NormalizedPermissionReviewInvoiceRemedyContract, scope: FrontendRequestScope) => void;
+    finance?: PermissionFinanceReviewOperations;
 }
+
+/** Offer an exact current invoice through its independently admitted Finance source and native confirmation. */
+export interface PermissionFinanceReviewOperations {
+    canOpenFinanceReview(input: NormalizedPermissionReviewInvoiceRemedyContract): boolean;
+    openFinanceReview(input: NormalizedPermissionReviewInvoiceRemedyContract, scope: FrontendRequestScope, onSaved: PermissionFinanceReviewSaved): void;
+}
+
+/** The initiating Access review may renew after the independent Finance operation confirms. */
+export type PermissionFinanceReviewSaved = () => void;
 
 /** Registration cancellation uses its own reviewed Event command and post-uncertainty exact current-state read. */
 export interface PermissionRegistrationRemedyOperations {
@@ -290,4 +297,21 @@ export interface PermissionAccessEditorProps {
     read(scope: FrontendRequestScope): Promise<NormalizedPermissionAccessEditorContract>;
     maintenance?: PermissionAccessMaintenanceOperations;
     maintenanceLabels?: PermissionAccessMaintenanceLabels;
+
+    /** The mounted host's resource for the private generic-link management transport. */
+    linkResource?: PreparedAccessResource;
 }
+
+/** Adopt the optional Event source selection inside an admitted Access view. */
+export interface PreparedPermissionInheritanceProps {
+    resource: ApiOperationMap['getResourceInheritance']['parameters']['path'];
+    pairs: readonly NormalizedPermissionAccessEditorContract['pairs'][number][];
+    labels: PermissionAccessEditorLabels;
+    presentation: PermissionConsequencePresentation;
+    blocked: boolean;
+    refreshAccess(): Promise<void>;
+}
+
+export type PreparedPermissionInheritanceValues = Record<string, boolean>;
+export type PreparedPermissionInheritanceDraft = MetadataDraft<PreparedPermissionInheritanceValues,
+    FrontendMetadataSnapshot<PreparedPermissionInheritanceValues>>;

@@ -41,7 +41,7 @@
     "personalBody": ["Nur in diesem Browser gespeichert.", "Keine Übertragung auf andere Geräte.", "Ändert keine Zusagen."],
     "personalFoot": ["Beim Löschen von Browserdaten", "können die Häkchen verloren gehen."],
     "sharedHeading": "Gemeinsame Zusagen",
-    "sharedBody": ["Wer den Gegenstand mitbringt,", "wird mit der Gruppe geteilt.", "Namen und Zahlen aktualisieren sich", "für alle mit Zugriff auf die Liste."],
+    "sharedBody": ["Die Zahl zeigt die Zusagen.", "Deine eigene Zusage bleibt sichtbar.", "Andere Namen siehst du mit", "Leserechten für Teilnehmende."],
     "sharedFoot": ["Ein Häkchen bei „{{packed}}“", "übernimmt keinen Gegenstand."],
     "foot": "Zeilen für {{everyone}} erzeugen keine individuellen Zusagen."
   }

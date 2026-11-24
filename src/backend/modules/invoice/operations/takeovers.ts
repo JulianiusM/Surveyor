@@ -28,7 +28,7 @@ import type {EventInvoicePool} from '../../database/entities/event/EventInvoiceP
 import * as invoiceService from '../../database/services/EventInvoiceService';
 import {APIError} from '../../lib/errors';
 import {requireLockedPool, assertLockedParticipant, savePoolChange, withInvoicePoolOperation} from './state';
-import type {InvoiceTakeoverChange, InvoiceTakeoverSaveResult, InvoiceManagementContext} from '../../../../types/server/InvoicePoolTypes';
+import type {InvoiceTakeoverChange, InvoiceTakeoverSaveResult, InvoicePoolAuthority} from '../../../../types/server/InvoicePoolTypes';
 
 /**
  * Save one payer's desired beneficiary set using the existing locked pool operation owner.
@@ -36,10 +36,10 @@ import type {InvoiceTakeoverChange, InvoiceTakeoverSaveResult, InvoiceManagement
  * pool and cannot take another payer's beneficiary. Validate every endpoint and one-level coverage,
  * then persist minimal removals/additions and advance revision only for a real diff. Return numeric
  * changes and whether planning applies immediately outside CLOSED; no applied shares or notifications
- * are changed here. Optional management context retains current Event/actor admission under the shared fence.
+ * are changed here. Supplied authority rechecks the current Event and actor under the shared fence.
  */
 export async function savePoolTakeovers(poolId: string, payerRegistrationId: number, beneficiaryIds: number[],
-    allowReassign: boolean, management?: InvoiceManagementContext): Promise<InvoiceTakeoverSaveResult> {
+    allowReassign: boolean, authority?: InvoicePoolAuthority): Promise<InvoiceTakeoverSaveResult> {
 
     /**
      * Evaluate and persist the requested coverage mapping while DBAL holds the selected pool's lock.
@@ -105,6 +105,6 @@ export async function savePoolTakeovers(poolId: string, payerRegistrationId: num
         return {added, removed, applied: pool.status !== 'CLOSED'};
     }
 
-    // Reuse the existing DBAL lock/transaction and optional locked Event-management admission for this intent.
-    return withInvoicePoolOperation(poolId, updateLocked, management);
+    // Reuse the existing DBAL lock/transaction and locked audience admission for this intent.
+    return withInvoicePoolOperation(poolId, updateLocked, authority);
 }

@@ -90,7 +90,7 @@ export async function prepareActivityReadView(manager: EntityManager, context: P
         slots: viewSlots, window, weeks: civilDateWeeks(window.startDate, window.endDate),
         ...(Object.hasOwn(content, 'textFields') ? {textFields: content.textFields?.map(field => ({...field}))} : {}),
         participants: summary.filter(person => visibleKeys.has(person.participantKey))
-            .map(person => presentActivityParticipant(person, source.attendanceReadable)),
+            .map(person => presentActivityParticipant(person, source.eventAccess?.attendance ?? true)),
         ...(content.requirementProgress ? {requirementProgress: {assignedShifts: content.requirementProgress.assignedShifts,
             requiredShifts: content.requirementProgress.requiredShifts, remainingShifts: content.requirementProgress.remainingShifts,
             complete: content.requirementProgress.remainingShifts === 0}} : {}),

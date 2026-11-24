@@ -4,10 +4,10 @@ documentation-metadata
 audience: Aktivitätsteilnehmer; Aktivitätsorganisatoren
 owner: activity-plan maintainers
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: German duration, selected calendar/print windows, read-only requirement pages and explicit saved-move wording reconciled independently with current source and visible labels; prior assignment guidance and stable heading anchors retained. No article figures or new full-article browser verification claimed.
-source-anchors: docs/user-guide/en/ACTIVITY_PLANS.md; src/common/locales/de.json; src/frontend/features/activity/; src/frontend/components/entity/EntitySettingsDialog.vue; src/frontend/features/activity/recommendations/ActivityRecommendations.vue; src/frontend/features/activity/recommendations/recommendationDraft.ts; src/common/locales/; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/; src/backend/controller/helpController.ts; src/backend/modules/settings.ts; src/backend/views/activity/export/schedule.pug; src/common/lib/civilDate.ts; src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts
+verification-scope: canonical Access, page admission, protected information and feature-specific actions checked against current source and locale labels
+source-anchors: docs/user-guide/en/ACTIVITY_PLANS.md; src/common/locales/de.json; src/frontend/features/activity/; src/frontend/components/entity/EntitySettingsDialog.vue; src/frontend/features/activity/recommendations/ActivityRecommendations.vue; src/frontend/features/activity/recommendations/recommendationDraft.ts; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/controller/helpController.ts; src/backend/modules/settings.ts; src/backend/views/activity/export/schedule.pug; src/common/lib/civilDate.ts; src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/activity/management/requirements.ts; src/backend/modules/activity/management/selfAssignment.ts; src/backend/modules/activity/reading/reading.ts
 heading-anchors: 1:activity-plans; 2:choose-your-task; 3:i-am-participating; 3:i-am-organizing; 2:before-you-begin; 2:participate-in-an-activity-plan; 3:find-a-slot; 3:join-a-whole-slot; 3:take-a-named-role; 3:leave-a-slot-or-role; 3:understand-assignment-warnings; 3:use-shared-text-fields; 2:organize-an-activity-plan; 3:create-an-activity-plan; 3:understand-the-tabs; 3:change-plan-properties; 3:link-change-or-remove-an-event; 3:add-and-edit-slots; 4:add-a-slot-after-creation; 4:edit-a-slot; 3:add-named-roles-to-a-slot; 3:manage-role-assignments; 3:review-participants; 3:configure-basic-assignment-rules; 3:change-permissions-and-administrators; 3:export-the-schedule; 2:advanced-requirements-and-assignment-recommendations; 3:set-participant-requirements; 4:understand-which-requirement-wins; 3:check-requirement-coverage; 3:generate-assignment-suggestions; 3:review-generated-suggestions; 3:stage-a-manual-assignment-change; 3:save-and-apply-the-review; 3:advanced-limitations; 2:archive-or-restore-a-plan; 2:troubleshooting; 3:i-see-registration-required; 3:join-or-take-is-unavailable; 3:a-slot-does-not-appear-under-open-slots; 3:i-joined-the-wrong-profile; 3:i-cannot-edit-slots-roles-participants-rules-settings-or-exports; 3:my-changes-in-rules-and-auto-assign-were-lost; 3:auto-generate-is-disabled; 3:requirement-coverage-says-the-configuration-is-incomplete; 3:recommendation-generation-became-stale-or-failed; 3:a-participant-still-needs-shifts-after-generation; 3:an-approved-change-was-not-applied; 2:related-guides
 next-review: activity-plan-visible-UI-or-behavior-change
 -->
@@ -45,7 +45,7 @@ Mit Aktivitätsplänen organisieren Sie zum Beispiel Gruppenaktivitäten, Vortr�
 
 Der Name im Benutzermenü bezeichnet Ihr aktives Profil. Teilnahme, Eigentümerschaft und Zuweisungen gehören zu diesem Profil. Unter [Erste Schritte](GETTING_STARTED.md#understand-accounts-and-profiles) erfahren Sie, wie Sie das Profil wechseln oder einen Gastzugang wiederherstellen.
 
-Ein Plan kann unabhängig sein oder einer Veranstaltung zugeordnet werden. Bei einem verknüpften Plan benötigen Sie normalerweise eine Anmeldung zu dieser Veranstaltung, bevor Sie Zeitfenstern beitreten können. Ein Organisator kann stattdessen **Aktivitäten für Personen ohne Veranstaltungsteilnahme erlauben** aktivieren. Unter Umständen dürfen Sie einen verknüpften Plan ansehen, aber nicht beitreten. Dann zeigt der Ablaufplan **Anmeldung erforderlich** und einen erklärenden Hinweis oberhalb der Filter.
+Ein Plan kann unabhängig sein oder einer Veranstaltung zugeordnet werden. Öffnen und Beitreten sind getrennt freigegeben. Eine Anmeldung kann die Freigabe für Teilnehmende wirksam machen. Der Organisator entscheidet, wer Zeitfenster übernehmen oder verlassen darf.
 
 Ihre sichtbaren Aktionen richten sich nach den Freigabeeinstellungen des Plans. [Berechtigungen und Freigaben](PERMISSIONS.md) erklärt Zielgruppenberechtigungen und den Zugriff beauftragter Organisatoren.
 
@@ -108,6 +108,8 @@ Es gibt zwei unterschiedliche Aktionen **Verlassen**:
 
 Nach dem unter **Verbindliche Frist** gesetzten Zeitpunkt können Teilnehmer Zeitfenstern und Rollen nicht mehr selbst beitreten oder sie verlassen. Ein Organisator mit Berechtigung zur Zuweisungsverwaltung kann weiterhin notwendige Korrekturen vornehmen.
 
+Wenn Ihre aktuellen Berechtigungen oder die Frist ein Verlassen verhindern, wird **Verlassen** ausgeblendet. Ihre Zuweisung bleibt sichtbar. Bitten Sie den Organisator um Hilfe, wenn Sie die Zuweisung ändern müssen.
+
 ### Zuweisungswarnungen verstehen
 
 Surveyor kann vor einem Beitritt oder einer Rollenübernahme warnen. Der Dialog **Zuweisungswarnungen** kann unter anderem auf Folgendes hinweisen:
@@ -146,7 +148,7 @@ Das Erstellen setzt ein angemeldetes vollständiges Benutzerkonto voraus. Das ak
    - **Beschreibung (optional)** — bis zu 16.000 Zeichen.
    - **Kopfbild (optional)** — JPEG, PNG oder GIF, bis 10 MiB.
    - **Veranstaltung zuordnen (optional)** — verbindet Anmeldung, Anwesenheit, Teilnehmer und erweiterte Zuweisungsfunktionen mit einer Veranstaltung.
-4. Öffnen Sie **Gruppenberechtigungen** und prüfen Sie, wer den Plan ansehen, teilnehmen, bearbeiten, verwalten oder exportieren darf. Siehe [Berechtigungen und Freigaben](PERMISSIONS.md).
+4. Öffnen Sie **Zugriff** und prüfen Sie, wer den Plan ansehen, teilnehmen, bearbeiten, verwalten oder exportieren darf. Siehe [Berechtigungen und Freigaben](PERMISSIONS.md).
 5. Fügen Sie nach Auswahl des Datumsbereichs mindestens ein anfängliches Zeitfenster im Kalender hinzu:
    - Wählen Sie beim richtigen Tag **+ Aktivität**.
    - Geben Sie den **Titel** ein.
@@ -167,7 +169,7 @@ Registerkarten erscheinen nur, wenn sie für den Plan und Ihren Zugriff zutreffe
 | Registerkarte | Zweck | Wann sie erscheint |
 |---|---|---|
 | **Zeitplan** | Zeitfenster ansehen, beitreten oder verlassen sowie Zeitfenster verwalten. | Immer. |
-| **Teilnehmende** | Angaben zu Zuweisungen, Anforderungen, Anwesenheit und Rollen prüfen. | Wenn Teilnehmerdaten vorliegen und Sie **Zugriff auf Teilnehmer** haben. |
+| **Teilnehmende** | Angaben zu Zuweisungen, Anforderungen, Anwesenheit und Rollen prüfen. | Wenn Teilnehmerdaten vorliegen und Sie Leserechte für Teilnehmerinformationen haben. |
 | **Regeln & automatische Zuweisung** | Veranstaltungsbezogene Zuweisungsregeln festlegen und mit entsprechender Berechtigung Zuweisungsvorschläge bearbeiten. | Bei einem verknüpften Plan für Organisatoren mit Regel- oder Zuweisungsverwaltung. |
 
 Die Planbeschreibung steht oberhalb von **Gemeinsame Textfelder**. Zum Ändern öffnen Sie **Entitätseinstellungen** im Kopf. Der Dialog zeigt ausschließlich die für Ihr aktives Profil verfügbaren Einstellungen und Aktionen.
@@ -192,9 +194,9 @@ Verwenden Sie beim Erstellen **Veranstaltung zuordnen (optional)**. Für einen v
 
 1. Öffnen Sie **Entitätseinstellungen** → **Verknüpfte Veranstaltung**.
 2. Suchen und wählen Sie eine Veranstaltung, oder wählen Sie **Keine Veranstaltung** für einen eigenständigen Plan.
-3. Prüfen Sie die Auswirkungen auf Zugang und Archivierung, wählen Sie **Veranstaltungsverknüpfung speichern** und bestätigen Sie.
+3. Prüfen Sie die Zugriffsänderungen und die Auswirkung auf die Archivierung. Speichern Sie anschließend die Verknüpfung.
 
-Eine Änderung erfordert **Metadaten bearbeiten** auf dem Plan. Die Auswahl einer Veranstaltung verlangt zusätzlich **Zuweisungen verwalten** auf dieser Veranstaltung. Vergangene Veranstaltungen, solche mit abgelaufener Anmeldefrist und archivierte Veranstaltungen sind bei entsprechender Berechtigung auswählbar. [Eine Veranstaltung auswählen](EVENTS.md#choose-an-event) erklärt die gemeinsame Suche und ihre Filter.
+Ihr Profil benötigt Berechtigungen für Verknüpfungen des Plans und der ausgewählten Veranstaltung. Vergangene Veranstaltungen, solche mit abgelaufener Anmeldefrist und archivierte Veranstaltungen sind bei entsprechender Berechtigung auswählbar. [Eine Veranstaltung auswählen](EVENTS.md#choose-an-event) erklärt die gemeinsame Suche und ihre Filter.
 
 Aktivitätspläne derselben Veranstaltung teilen automatisch ihre Überschneidungsprüfungen. Das Verknüpfen, Ändern oder Entfernen der Veranstaltung ändert sofort, welche Pläne gemeinsam geprüft werden. Archivierte oder persönlich ausgeblendete Pläne tragen weiterhin ihre gespeicherten Verpflichtungen bei.
 
@@ -266,7 +268,7 @@ Die Spalten zeigen **Person**, **Zuweisungen**, **Anforderung**, **Anwesenheit**
 
 Bei einem Plan oberhalb der Höchstdauer beziehen sich Zuweisungszahlen und Rollen auf den ausgewählten Kalenderzeitraum. **Anforderung** zeigt einen Strich; Fortschrittsfilter stehen erst wieder zur Verfügung, wenn der Plan die Grenze einhält. Die Teilnehmeransicht bleibt verfügbar.
 
-Anwesenheits- und Anforderungsangaben sind vor allem bei einem einer Veranstaltung zugeordneten Plan sinnvoll. Behandeln Sie diese Ansicht als Teilnehmerinformationen und geben Sie **Zugriff auf Teilnehmer** nur Personen, die sie sehen sollen.
+Anwesenheits- und Anforderungsangaben sind vor allem bei einem einer Veranstaltung zugeordneten Plan sinnvoll. Behandeln Sie diese Ansicht als Teilnehmerinformationen und geben Sie Leserechte für Teilnehmerinformationen nur den Personen, die diese benötigen.
 
 ### Grundlegende Zuweisungsregeln festlegen
 
@@ -280,15 +282,15 @@ Bei einem verknüpften Plan können berechtigte Organisatoren **Regeln & automat
 
 Wählen Sie vor dem Verlassen der Registerkarte **Einstellungen speichern** oder **Anforderungseinstellungen speichern**. Für einen Pflichtteilnahmeplan fahren Sie mit [Teilnahmeanforderungen festlegen](#set-participant-requirements), [Abdeckung prüfen](#check-requirement-coverage) und [Zuweisungsvorschläge erzeugen](#generate-assignment-suggestions) fort.
 
-### Berechtigungen und Administratoren ändern
+### Freigaben ändern
 
-Öffnen Sie **Entitätseinstellungen** und wählen Sie **Zugriff**, um **Gruppenberechtigungen** und beauftragte Administratoren zu bearbeiten. Dieser Bereich erscheint nur mit **Berechtigungen verwalten**. Die Zuweisungsregeln des Plans bleiben unter **Regeln & automatische Zuweisung**.
+Öffnen Sie **Entitätseinstellungen** → **Zugriff**, um eine Freigabe für eine Gruppe, Zielgruppe oder Person zu prüfen und zu speichern. Unter **Regeln & automatische Zuweisung** ändern Sie die Zuweisungsregeln.
 
-Der Eigentümer behält immer vollständigen Zugriff. Ein beauftragter Organisator benötigt die konkreten Rechte für seine Aufgaben. Ein Eintrag als Administrator gewährt nicht automatisch jede Fähigkeit. Siehe [Berechtigungen und Freigaben](PERMISSIONS.md#delegate-a-limited-organizer).
+Prüfen Sie für jede organisatorische Aufgabe die nötigen Informationen und Aktionen. Eigene Teilnahme, die Verwaltung fremder Zuweisungen und die angebotenen Rollen benötigen beispielsweise getrennte Rechte. Siehe [Berechtigungen und Freigaben](PERMISSIONS.md#delegate-a-limited-organizer).
 
 ### Den Ablaufplan exportieren
 
-Mit **Daten exportieren**:
+Mit der entsprechenden Berechtigung können Sie den Plan aus den Einstellungen exportieren.
 
 1. Öffnen Sie **Entitätseinstellungen**.
 2. Wählen Sie **Zeitplan exportieren**.
@@ -309,7 +311,7 @@ Der erweiterte Ablauf ist nur für einen einer Veranstaltung zugeordneten Aktivi
 2. **Abdeckung prüfen**.
 3. **Vorschläge erstellen und anwenden**.
 
-Ein beauftragter Organisator benötigt **Anforderungen verwalten** für die ersten beiden und **Zuweisungen verwalten** für den dritten Schritt. Geben Sie zusätzlich **Zugriff auf Teilnehmer**, wenn diese Person Teilnehmernamen und detaillierten Teilnehmerstatus sehen muss. Diese Berechtigungen addieren sich; siehe [Berechtigungen und Freigaben](PERMISSIONS.md).
+Anforderungen und Abdeckung benötigen das Recht zur Anforderungsverwaltung. Bei einem verknüpften Plan benötigt der Organisator auch Zugriff auf Teilnehmer- und Anwesenheitsdaten. Für das Erstellen und Anwenden von Vorschlägen braucht er das separate Recht, fremde Zuweisungen zu koordinieren. Siehe [Berechtigungen und Freigaben](PERMISSIONS.md).
 
 Schließen Sie vor automatischen Vorschlägen die Veranstaltungsanmeldungen und Anwesenheitsdaten ab, fügen Sie Zeitfenster und Kapazitäten hinzu, setzen Sie verlässliche Uhrzeiten und ergänzen Sie benannte Rollen. Die automatische Erzeugung verwendet den gespeicherten Plan und die gespeicherten Anforderungen, keine ungespeicherten Entwurfswerte.
 
@@ -443,7 +445,7 @@ Beachten Sie diese Grenzen:
 
 ## Einen Plan archivieren oder wiederherstellen
 
-Eigentümer und Organisatoren mit **Metadaten bearbeiten** können **Entitätseinstellungen** → **Aktionen** → **Archivierung** öffnen und **Für alle archivieren** oder **Für alle wiederherstellen** verwenden. Die Archivierung erhält Zeitfenster, Rollen, Zuweisungen, Anforderungen, Bilder und bestehende Berechtigungen. Normale erlaubte Aktionen bleiben verfügbar. Die gewöhnliche Planansicht zeigt gegebenenfalls nur **Dieser Eintrag ist archiviert.**.
+Wenn Sie die Archivierung verwalten dürfen, können Sie **Entitätseinstellungen** → **Aktionen** → **Archivierung** öffnen und **Für alle archivieren** oder **Für alle wiederherstellen** verwenden. Die Archivierung erhält Zeitfenster, Rollen, Zuweisungen, Anforderungen, Bilder und bestehende Berechtigungen. Normale erlaubte Aktionen bleiben verfügbar. Die gewöhnliche Planansicht zeigt gegebenenfalls nur **Dieser Eintrag ist archiviert.**.
 
 Ein eigenständiger Plan kann nach seinem einschließlich gerechneten Enddatum und der für die Website eingestellten Verzögerung automatisch archiviert werden. Die Wiederherstellung pausiert die automatische Archivierung, bis Sie **Automatische Archivierung fortsetzen** wählen. **Automatische Archivierung pausieren** ist auch schon vor der Archivierung verfügbar.
 
@@ -453,9 +455,9 @@ Archivierte Pläne finden Sie unter **Archiviert und ausgeblendet** in [Ihrer Ü
 
 ## Problemlösung
 
-### Ich sehe Anmeldung erforderlich
+### Ich sehe Teilnahme nicht verfügbar
 
-Der Plan ist mit einer Veranstaltung verknüpft, und das aktive Profil ist nicht dafür angemeldet. Melden Sie dasselbe Profil an, wechseln Sie zum angemeldeten Profil oder fragen Sie den Organisator, ob externe Teilnahme freigegeben werden soll.
+Prüfen Sie, welches Profil aktiv ist und ob es Zeitfenster übernehmen oder verlassen darf. Eine Anmeldung kann die Freigabe für Teilnehmende wirksam machen. Bitten Sie den Organisator, den Seitenzugang und das Recht für die eigene Teilnahme zu prüfen.
 
 ### Mitmachen oder Übernehmen ist nicht verfügbar
 
@@ -464,7 +466,7 @@ Prüfen Sie, ob:
 - das Zeitfenster voll und Überbelegung deaktiviert ist;
 - die Bindungsfrist des Plans abgelaufen ist;
 - Ihrem aktiven Profil Planzugang oder die nötige Teilnahmeberechtigung fehlt;
-- ein verknüpfter Plan eine Veranstaltungsanmeldung verlangt; oder
+- der Plan **Teilnehmenden** das Übernehmen von Zeitfenstern erlaubt und Ihr aktives Profil bei der verknüpften Veranstaltung nicht angemeldet ist; oder
 - die benannte Rolle bereits von einem anderen Teilnehmer besetzt ist.
 
 ### Ein Zeitfenster erscheint nicht unter Offene Aktivitäten
@@ -485,7 +487,7 @@ Verwenden Sie je nach Abschnitt **Einstellungen speichern**, **Anforderungseinst
 
 ### Automatisch erstellen ist deaktiviert
 
-Der Plan muss mit einer Veranstaltung verknüpft sein, **Zuweisungsmodus** muss auf **Erforderlich** stehen und Ihr Profil benötigt **Zuweisungen verwalten**. Der Plan muss außerdem die aktuelle Höchstdauer der Website einhalten. Speichern Sie vor der Erzeugung eine vollständige Anforderungstabelle. Bei einem längeren Plan bleiben gespeicherte Werte seitenweise lesbar und die manuelle Prüfung verfügbar.
+Der Plan muss mit einer Veranstaltung verknüpft sein, **Zuweisungsmodus** muss auf **Erforderlich** stehen und Sie benötigen das Recht, fremde Zuweisungen zu koordinieren. Der Plan muss außerdem die aktuelle Höchstdauer der Website einhalten. Speichern Sie vor der Erzeugung eine vollständige Anforderungstabelle. Bei einem längeren Plan bleiben gespeicherte Werte seitenweise lesbar und die manuelle Prüfung verfügbar.
 
 ### Die Abdeckungsprüfung meldet eine unvollständige Konfiguration
 

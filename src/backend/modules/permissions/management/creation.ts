@@ -15,6 +15,7 @@ import type {EntityCreationResultContract, NormalizedPermissionCreationContextCo
 import {contractValidator} from '../../api/contracts';
 import {requireCurrentApiSession} from '../../api/session';
 import {APIError} from '../../lib/errors';
+import settings from '../../settings';
 import {generateUniqueId} from '../../lib/identity/generation';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
@@ -23,7 +24,8 @@ import {withEventTransaction} from '../../database/services/EventService';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import * as storage from '../../database/services/PermissionStorageService';
 import {ensurePermissionPolicy} from '../../database/services/EntityAdminService';
-import {getEventPermissionOperationPairs, getPermissionCapability, getPermissionPairs} from '../catalogue/catalogue';
+import {getPermissionPairs} from '../catalogue/catalogue';
+import {permissionPairPresentation} from '../catalogue/presentation';
 import {createPermissionCreationDefaults, createPermissionInheritanceDefaults} from '../catalogue/defaults';
 import {PERMISSION_LOCAL_VALUES} from '../catalogue/values';
 import {compilePermissionPolicy} from '../evaluation/compilation';
@@ -36,14 +38,14 @@ import {assertPermissionGroupName, mergePermissionPolicy} from './policies';
 export function permissionCreationContext(resourceType: PermissionCreationResourceType): NormalizedPermissionCreationContextContract {
     const defaults = createPermissionCreationDefaults(resourceType);
     const inheritance = resourceType === 'event' ? null : createPermissionInheritanceDefaults(resourceType);
-    const pairs = resourceType === 'event' ? getEventPermissionOperationPairs() : getPermissionPairs(resourceType);
+    const pairs = getPermissionPairs(resourceType);
     return {resourceType, completeness: defaults.completeness,
+        ...(resourceType === 'activity' ? {maxDurationDays: settings.value.activityMaxDurationDays} : {}),
         policies: defaults.policies.map(policy => ({target: {...policy.target}, cells: policy.cells.map(cell => ({...cell}))})),
         unresolved: defaults.unresolved.map(pair => ({...pair})),
         optionalPairs: inheritance?.optionalPairs.map(pair => ({...pair})) ?? [],
         mandatoryPairs: inheritance?.mandatoryPairs.map(pair => ({...pair})) ?? [],
-        pairs: pairs.map(pair => ({...pair, label: getPermissionCapability(pair.capability).label,
-            help: getPermissionCapability(pair.capability).help, editable: true}))};
+        pairs: pairs.map(pair => ({...permissionPairPresentation(resourceType, pair), editable: true}))};
 }
 
 /** Admit symbolic catalogue cells and detach the actual sparse initial settings before any asynchronous lock wait. */

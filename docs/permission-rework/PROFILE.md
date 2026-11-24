@@ -4,15 +4,40 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-19
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current Event permission preparation and Personal notification scope; remaining performance and conversion authority
+verification-scope: CT1 release-source adoption, PV1 and AL1 presentation, preserved Event and Finance scope, and MC3 startup deferral
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
 ## Current authorized work
+
+The [CT1 release-source approval](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23)
+governs adoption on the single release target. Complete approved workflow conformance without an interim
+application or parallel build and contract infrastructure. Preserve native Event and Finance workflows and the
+approved interim Finance boundaries. Both redesigns remain deferred.
+The [Event presentation clarification](AUTHORIZATION.md#operative-amendment-event-organizer-list-pt1-and-ev1--2026-11-24)
+preserves the administration list and its qualified Duplicate and Delete actions. The participant cards omit both.
+
+The [HG1 documentation amendment](AUTHORIZATION.md#operative-amendment-hg1-permission-documentation-reconciliation--2026-11-24)
+covers the existing guides and English and German Help for this release source.
+
+The [PC1 and AC2 presentation amendment](AUTHORIZATION.md#operative-amendment-pc1-permission-wording-and-ac2-assignment-feedback--2026-11-24)
+covers localized permission wording and feedback. The
+[PV1 and AL1 amendment](AUTHORIZATION.md#operative-amendment-pv1-editor-choices-and-al1-action-availability--2026-11-24)
+settles editor choice visibility and distinguishes unavailable actions from unmet prerequisites. Keep Event and Finance
+visibility under their existing rules, and policy identities and command authority independent of display.
+
+The [MC3 startup deferral](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
+stops startup migration design and implementation until the maintainer expressly reopens it. TypeORM owns
+migration application and tracking. MC1's abort-consistency requirement remains applicable when migration work is
+reopened. Continue CT1 release-source work under its own authority.
+
+The [GC1 anonymous resource entry amendment](AUTHORIZATION.md#operative-amendment-gc1-anonymous-resource-entry--2026-11-23)
+routes an unauthenticated visitor to the shared identity flow after a conclusive public Read denial. Apply it to
+direct and browser page entry without coupling the handoff to an Event deadline token.
 
 The [verified legacy orphan cleanup amendment](AUTHORIZATION.md#operative-amendment-verified-legacy-orphan-cleanup--2026-11-19)
 defines O1's exception to original-row retention. With writers stopped, cleanup applies only to rows in the two
@@ -67,7 +92,7 @@ The [reconciliation implementation amendment](AUTHORIZATION.md#operative-amendme
 owns the current concrete P6–P9 implementation, P10 code preparation and applicable P11 verification scope, with
 three prospective verification and three prospective performance opportunities. Preserve its unresolved inputs,
 dependencies and installed-cutover exclusions. Present all important questions/decisions in the final answer;
-the later explicit presentation direction supersedes the earlier summary-only exception below within this task.
+the later explicit presentation direction supersedes the earlier summary-only exception within this task.
 
 The [permission improvement amendment](AUTHORIZATION.md#operative-amendment-permission-performance-improvement-implementation--2026-11-17)
 owns the eight-step implementation and its narrow execution scope. The [plan](IMPLEMENTATION_PLAN.md) owns current
@@ -207,20 +232,24 @@ scope and read both policies. Preserve unrelated changes and report conflicts/vi
 
 ## Documentation, questions and retirement
 
+Apply the [final decision-cluster rule](../policies/DEVELOPMENT_POLICY.md#decision-clusters-contain-only-actual-decisions-2026-11-23).
+The archived cluster rule identified in [Authorization](AUTHORIZATION.md#baseline-and-input-identities) specifies
+three to five genuine requests for a new conceptual cluster. It does not supply requests for an implementation
+review or authorize filler.
+
 The profile contains current scoped instructions only. The plan contains intended phases and brief current status;
 status/reference files describe present contracts. Useful decisions, failures, review conclusions and measurements
 are consolidated only in [HISTORY](history/HISTORY.md); incidental raw reports remain ignored artifacts. Preserve
 original authority, useful provenance and withdrawn acceptance without publishing a new ledger for each pass/run.
 Canonical production guides remain the applicable live reference; this staging directory is not runtime Help.
 
-The maintainer's scoped summary-only presentation direction remains: summarize work and significant decisions in
-the final answer without repeating the whole saved plan. Every outstanding question still belongs completely in
-the final answer, with individual required explanations and independent/root review under the general policies.
+Present the current plan and all outstanding questions under the general policies. The historical summary-only
+exception does not govern this task. Apply the required individual explanations and independent/root review.
 A genuine concept conflict is not resolved by directory order, a newer phrase, a passing check or silence.
 
 P10 must preserve needed values, original identity/lineage and recoverable source facts before legacy retirement.
 Refuse unresolved transitions and destructive changes outside the approved scope. Never reset installed/shared
 databases, rewrite applied records,
-discard unknown/item evidence, restore an old backup over later writes or deploy under this task. Later activation,
-P11 guide publication and profile retirement require their actual scoped authority. Classify unique material before
-any approved retirement; this task does not retire the profile or create a documentation delivery gate.
+discard unknown/item evidence, restore an old backup over later writes or deploy under this task. Installed
+activation, publication outside the HG1 source reconciliation and profile retirement require their own authority.
+Classify unique material before any approved retirement.

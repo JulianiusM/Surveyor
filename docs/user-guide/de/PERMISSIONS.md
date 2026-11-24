@@ -1,294 +1,188 @@
 # Berechtigungen und Freigaben
 <!--
 documentation-metadata
-audience: Organisatoren; erfahrene Administratoren
+audience: Organisatoren; Verantwortliche für die Freigabe von Veranstaltungen, Aktivitätenplänen, Packlisten oder Fahrtenlisten
 owner: permission-system maintainers
 status: current
-last-verified: 2026-10-23
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: Creation and duplication permission instructions reconciled with the shared collapsed disclosure and exact localized labels; existing task guidance, anchors and image bytes retained. Source review only; no new full-article browser verification claimed.
-source-anchors: src/backend/modules/lib/permissions.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/defaults.ts; src/backend/modules/permissions/legacy/administrators.ts; src/backend/modules/permissions/legacy/declarations.ts; src/backend/middleware/permissionMiddleware.ts; src/common/locales/de.json; src/frontend/features/identity/IdentityPage.vue; src/frontend/features/overview/OverviewPage.vue; src/frontend/components/entity/EntityAccessEditor.vue; src/frontend/components/permissions/AudiencePermissions.vue; src/common/locales/; src/frontend/components/permissions/CreationPermissions.vue; src/frontend/; src/backend/controller/helpController.ts
-heading-anchors: 1:permissions-and-sharing; 2:choose-a-common-setup; 2:four-rules-to-remember; 3:example-of-cumulative-grants; 2:who-receives-each-grant; 2:open-the-permission-controls; 3:while-creating-an-item; 3:after-creation; 2:configure-group-permissions; 2:add-or-change-a-named-administrator; 2:sharing-recipes; 3:normal-open-collaboration; 3:full-account-profiles-only; 3:registered-event-participants-only; 3:read-only-participation; 3:let-participants-add-entries-without-managing-everybody; 3:delegate-a-limited-organizer; 3:delegate-property-or-event-link-editing; 3:delegate-complete-control; 2:permission-label-reference; 2:preset-reference; 3:initial-selections; 2:parent-and-child-permissions; 2:page-access-is-not-the-same-as-an-action-permission; 2:troubleshooting; 3:a-permission-remains-after-i-cleared-it; 3:a-full-account-user-receives-a-guest-permission; 3:a-participant-cannot-use-an-action-on-a-linked-list-or-plan; 3:an-event-organizer-cannot-open-the-administration-dashboard; 3:an-administrator-appears-but-cannot-do-anything; 3:i-cannot-find-a-guest-in-add-administrator
+verification-scope: Shared Access and creation controls, current permission behavior, and restored Help fragments reviewed against release source.
+source-anchors: src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/components/entity/PermissionAccessEditor.vue; src/frontend/components/entity/EntitySettingsDialog.vue; src/frontend/components/entity/usePreparedAccessSettings.ts; src/backend/modules/permissions/catalogue/catalogue.ts; src/backend/modules/permissions/delivery/access.ts; src/backend/modules/invoice/authority.ts; src/common/locales/de.json; src/backend/controller/helpController.ts
+heading-anchors: 1:permissions-and-sharing; 2:open-the-permission-controls; 3:while-creating-an-item; 3:after-creation; 2:configure-group-permissions; 2:add-or-change-a-named-administrator; 2:who-receives-each-grant; 2:four-rules-to-remember; 3:example-of-cumulative-grants; 2:choose-a-common-setup; 2:sharing-recipes; 3:normal-open-collaboration; 3:full-account-profiles-only; 3:registered-event-participants-only; 3:read-only-participation; 3:let-participants-add-entries-without-managing-everybody; 3:delegate-a-limited-organizer; 3:delegate-property-or-event-link-editing; 3:delegate-complete-control; 2:permission-label-reference; 2:preset-reference; 3:initial-selections; 2:parent-and-child-permissions; 2:page-access-is-not-the-same-as-an-action-permission; 2:troubleshooting; 3:a-permission-remains-after-i-cleared-it; 3:permissions-that-seem-to-remain-enabled; 3:a-full-account-user-receives-a-guest-permission; 3:a-participant-cannot-use-an-action-on-a-linked-list-or-plan; 3:an-event-organizer-cannot-open-the-administration-dashboard; 3:an-administrator-appears-but-cannot-do-anything; 3:i-cannot-find-a-guest-in-add-administrator
 next-review: permission-or-entity-settings-behavior-change
 -->
 
-Mit Berechtigungen legst du fest, welche Aktionen Personen in einer **Veranstaltung**, einem **Aktivitätenplan**, einer **Packliste** oder einer **Fahrtenliste** ausführen dürfen. Beginne mit einer typischen Freigabe, teste sie mit einem Profil ohne Eigentümerrechte und nutze die Referenzabschnitte für feinere Einstellungen.
+Unter **Zugriff** legst du fest, wer eine Veranstaltung, einen Aktivitätenplan, eine Packliste oder eine Fahrtenliste öffnen darf und welche Aktionen dort möglich sind.
 
-> **Umfragen sind anders.** Sie verwenden dieses Berechtigungssystem absichtlich nicht. Einladung, Gastzugang, Abstimmung und zusätzliche Kombinationen beschreibt [Umfragen](SURVEYS.md).
+> **Umfragen haben eigene Regeln für Zugriff und Teilnahme.** Einladungen, Gastzugang und Abstimmungen erklärt die Anleitung [Umfragen](SURVEYS.md).
 
-## Eine übliche Einstellung wählen
+## Zugriff öffnen
 
-| Ziel | Empfohlene Einstellung |
-|---|---|
-| Den gewöhnlichen offenen Ausgangspunkt behalten | **Öffentlich** auf **Standardfreigabe** lassen. Nur zusätzlich benötigte Teilnehmeraktionen freigeben. |
-| Eine Aktion nur vollständigen Kontoprofilen erlauben | Diese Aktion bei **Öffentlich** und **Gast** entfernen, dann bei **Angemeldet** auswählen. |
-| Einen verknüpften Plan oder eine Liste auf angemeldete Veranstaltungsteilnehmer begrenzen | Mit der Veranstaltung verknüpfen. Die Aktion bei **Öffentlich**, **Gast** und **Angemeldet** entfernen; bei **Teilnehmer** **Zugriff auf Ansicht** und die nötigen Aktionen auswählen. |
-| Einer Person begrenzte Organisatorrechte geben | Sie unter **Administratoren** hinzufügen und nur die für ihre Aufgabe benötigten Rechte wählen. |
-| Einer Person vollständige Kontrolle geben | Sie unter **Administratoren** hinzufügen und **Administrator** wählen. Bei Veranstaltungen enthält dies den Zugang zur Verwaltungsübersicht. |
-| Jemandem eine Fähigkeit entziehen | Sie aus jeder passenden Zielgruppen- und Einzelzuweisung entfernen. Es gibt keine Verweigerungsregel, die andere Freigaben aufhebt. |
+Aktivitätenpläne, Packlisten und Fahrtenlisten zeigen ihre eigenen Berechtigungen sowie die allgemeinen Berechtigungen, die sie verwenden. Nach dem Erstellen zeigen diese Editoren einsehbare Einstellungen ohne Änderungsrecht als Werte. Bei Veranstaltungen bleiben die vollständige Liste und die bisherigen Bedienelemente erhalten.
 
-Die folgenden Abschnitte erklären Wirkung und Anwendung dieser Einstellungen.
+### Beim Erstellen oder Duplizieren
 
-## Vier wichtige Regeln
+1. Klappe im Formular **Zugriff** auf. Wähle in der Liste **Zugriff** eine Zielgruppe aus.
+2. Öffne **Nutzen**, um festzulegen, was diese Zielgruppe tun darf. Wähle für jede Berechtigung, die du ändern willst, **Erlaubt**, **Verweigern** oder **Erben**.
+3. Sende das Formular ab, um den neuen Eintrag und seine Berechtigungen gemeinsam zu speichern. Beim Zuklappen bleibt dein Entwurf erhalten. Prüfe vor dem Teilen einer Kopie die Einstellungen für den neuen Eintrag.
 
-1. **Freigaben werden addiert.** Öffentlich, Gast, Angemeldet, Teilnehmer und individuelle Administratorrechte wirken gemeinsam. Eine speziellere Freigabe ersetzt keine allgemeinere.
-2. **Ein Profil kann mehreren Gruppen entsprechen.** Ein für eine Veranstaltung angemeldetes Profil eines vollständigen Kontos kann gleichzeitig Öffentlich, Gast, Angemeldet, Teilnehmer und eine individuelle Freigabe erhalten.
-3. **Der Eigentümer hat immer alle Rechte.** Gruppen- und Einzelzuweisungen können seinen Zugriff nicht einschränken.
-4. **Eine Voreinstellung ersetzt die aktuelle Auswahl einer Gruppe oder eines Administrators.** Wähle zuerst die Voreinstellung und passe danach einzelne Kontrollkästchen an. **Alle** (Hinweis **Alle auswählen**) wählt jedes Recht; **Keine** (Hinweis **Auswahl aufheben**) entfernt alle Rechte dieses Abschnitts.
-
-### Beispiel addierter Freigaben
-
-Angenommen, **Öffentlich** hat **Zugriff auf Ansicht**, **Angemeldet** hat **Gegenstände hinzufügen**, und Alex erhält individuell **Gegenstände löschen**. Verwendet Alex ein Profil eines vollständigen Kontos, gelten alle drei Rechte: Ansicht, Hinzufügen und Löschen.
-
-Das Entfernen des Löschrechts aus Alex’ individueller Zuweisung reicht nicht, wenn er es außerdem über Öffentlich, Gast, Angemeldet oder Teilnehmer erhält. Prüfe bei scheinbar fortbestehenden Rechten jede passende Quelle.
-
-## Wer welche Freigabe erhält
-
-| Quelle | Empfänger |
-|---|---|
-| **Öffentlich** | Alle, einschließlich Gäste, vollständiger Kontoprofile, Teilnehmer und individueller Administratoren. Diese Rechte gelten zusätzlich zu deren anderen Rechten. |
-| **Gast** | Jedes aktive Profil, sowohl Gastprofile **als auch Profile vollständiger Konten**. Gemeint ist eine breite Freigabe für „mit einem Profil eingetreten“, keine reine Gast-Abgrenzung. |
-| **Angemeldet** | Ein aktives Profil eines vollständigen Kontos. Ein reines Gastprofil erhält diese Freigabe nicht. |
-| **Teilnehmer** | Ein für die betreffende Veranstaltung angemeldetes aktives Profil. Bei verknüpften Aktivitätenplänen, Pack- und Fahrtenlisten zählt die Anmeldung zur verknüpften Veranstaltung. |
-| **Individueller Administrator** | Das gewählte Profil erhält seine gespeicherten Einzelrechte zusätzlich zu allen passenden Zielgruppenrechten. Die Auswahl sucht Profile vollständiger Konten. |
-| **Eigentümer** | Das aktive Eigentümerprofil erhält automatisch alle Rechte. |
-
-Entscheidend ist das **aktive Profil**. Nach einem Profilwechsel können sich die Rechte eines vollständigen Kontos ändern, weil Eigentümerschaft, Veranstaltungsanmeldung und Einzelzuweisungen zu Profilen gehören, nicht zum Konto insgesamt.
-
-## Berechtigungssteuerung öffnen
-
-**Metadaten bearbeiten** erlaubt auch **Für alle archivieren**, **Für alle wiederherstellen** und die Archivierungsautomatik von Veranstaltungen und eigenständigen Aktivitätenplänen. Dasselbe Recht erlaubt manuelle Archivierung und Wiederherstellung von Aktivitätenplänen, Pack- und Fahrtenlisten. **Zugriff auf Verwaltung** oder eine Administratorzuweisung allein reichen nicht. Wer nur einen Untereintrag organisiert, kann eine archivierte Veranstaltung nicht überstimmen oder ohne Veranstaltungsrechte wiederherstellen. Bei Umfragen bleibt gemeinsame Archivierung dem Eigentümer vorbehalten.
-
-Persönliches **Für mich ausblenden**, **Für mich einblenden** und **Standardsichtbarkeit verwenden** setzt Teilnahme oder Verwaltungszuordnung in der Übersicht des aktiven Profils voraus. Es ändert keine Rechte und keinen fremden Archivierungszustand. Siehe [Deine Übersicht](DASHBOARD.md#hide-or-show-an-item-only-for-yourself).
-
-### Beim Erstellen eines Eintrags
-
-Erstellungsformulare für Veranstaltungen, Aktivitätenpläne, Pack- und Fahrtenlisten enthalten den zunächst eingeklappten Abschnitt **Gruppenberechtigungen**. Öffne ihn, um die **Zielgruppe der Berechtigungen** zu wählen und **Voreinstellungen** oder einzelne Kontrollkästchen zu verwenden. Beim Zuklappen bleiben deine Änderungen erhalten und werden beim Erstellen übernommen.
-
-Umfragen zeigen diese Matrix nicht.
+Mit **Profile suchen**, **Profil auswählen** und **Person hinzufügen** kannst du ein Profil aus einem vollständigen Konto einbeziehen. Mit **Gruppe erstellen**, **Name** und **Mitglied hinzufügen** kannst du schon vor dem Erstellen eine Gruppe vorbereiten.
 
 ### Nach dem Erstellen
 
-Zum Anzeigen und Verwenden brauchst du **Berechtigungen verwalten**. Öffne den Eintrag, wähle in der Kopfzeile **Entitätseinstellungen** und anschließend **Zugriff**.
+1. Öffne den Eintrag und wähle **Entitätseinstellungen** → **Zugriff**.
+2. Wähle in der Liste **Zugriff** eine Zielgruppe, eine Person oder eine Gruppe aus. Ändere die verfügbaren Werte unter **Lokale Einstellung**.
+3. Wähle **Änderungen prüfen**, prüfe die Auswirkungen und wähle dann **Speichern**. Wenn sich die Einstellungen inzwischen geändert haben, löse den Konflikt und prüfe deine Änderungen erneut.
 
-Bei Veranstaltungen stehen diese Bedienelemente auf der normalen Veranstaltungsseite ohne **Zugriff auf Verwaltung** bereit. Die Verwaltungsübersicht bietet denselben Dialog, benötigt zum Betreten jedoch weiterhin dieses Zugriffsrecht. Regeln für Aktivitätenzuweisungen bleiben unter **Regeln & automatische Zuweisung**.
+Wenn in deiner Übersicht beim Eintrag **Zugriffseinstellungen öffnen** angeboten wird, kannst du dort die verfügbaren Berechtigungen verwalten, auch wenn du den Inhalt nicht öffnen kannst.
 
-Unter **Zugriff**:
+## Eine Zielgruppe einstellen
 
-- **Gruppenberechtigungen** ändert Rechte für Teilnehmer, Gast, Angemeldet und Öffentlich.
-- **Administratoren** ändert Rechte namentlich ausgewählter Profile vollständiger Konten.
+Wähle unter **Zugriff** eine Zielgruppe aus und ändere die Berechtigung im passenden Abschnitt, meist unter **Nutzen**.
 
-Wähle nach Gruppenänderungen **Berechtigungen aktualisieren** und nach Änderungen eines Administrators **Speichern**.
+| Auswahl | Bedeutung für die ausgewählte Einstellung |
+|---|---|
+| **Erlaubt** | Diese Einstellung gewährt die Berechtigung. |
+| **Verweigern** | Diese Einstellung verweigert die Berechtigung ausdrücklich. |
+| **Erben** | Andere zutreffende Einstellungen entscheiden über die Berechtigung. |
 
-## Gruppenberechtigungen einstellen
+**Lokale Einstellung** zeigt den Wert für die ausgewählte Zielgruppe, Person oder Gruppe. **Ihre wirksame Berechtigung** zeigt das Ergebnis für dein aktives Profil unter Berücksichtigung aller passenden Einstellungen. Die beiden Werte können sich unterscheiden.
 
-1. Öffne **Entitätseinstellungen** → **Zugriff** → **Gruppenberechtigungen**.
-2. Wähle bei **Zielgruppe der Berechtigungen** Teilnehmer, Gast, Angemeldet oder Öffentlich. Nur deren Bearbeitung wird angezeigt.
-3. Wähle eine Voreinstellung, **Alle**, **Keine** oder einzelne Rechte.
-4. Wähle **Berechtigungen aktualisieren**.
-5. Teste mit einem Profil der beabsichtigten Art.
+Beim Wechsel zwischen Zielgruppen, Personen und Gruppen bleiben ungespeicherte Änderungen erhalten. Mit **Änderungen prüfen** siehst du vor dem Speichern die Auswirkungen deines Entwurfs. Änderungen an einer Zielgruppe lassen gespeicherte Anmeldungen, Zuordnungen und Rechnungen bestehen.
 
-Beim Zielgruppenwechsel bleibt jede ungespeicherte Auswahl erhalten. **Berechtigungen aktualisieren** speichert alle vier Zielgruppen gemeinsam, einschließlich vollständig geleerter Gruppen. Die Rechte sind nach Zweck gruppiert; unter **Voreinstellungen** findest du Ausgangskombinationen. Da Freigaben addiert werden, zieht die Änderung einer Zielgruppe niemals Rechte anderer Zielgruppen ab.
+## Rechte für eine Person oder Gruppe festlegen
 
-## Einen Administrator hinzufügen oder ändern
+Wähle **Person hinzufügen**, gib einen Suchbegriff unter **Profile suchen** ein, wähle das gewünschte Profil unter **Profil auswählen** und wähle unter der Trefferliste **Person hinzufügen**. Lege die Berechtigungen fest und wähle **Änderungen prüfen** und dann **Speichern**. Wähle für eine vorhandene Person ihren Namen in der Liste **Zugriff**. **Wirksame Berechtigungen für dieses Profil** zeigt die Ergebnisse, die du einsehen darfst.
 
-1. Öffne **Entitätseinstellungen** → **Zugriff** → **Administratoren** und wähle **Hinzufügen**.
-2. Suche im Dialogbereich **Administrator hinzufügen** unter **Nutzer (Name oder E-Mail)** und wähle das gewünschte Profil.
-3. Wähle eine **Anfängliche Voreinstellung** oder belasse **Keine**.
-4. Wähle **Hinzufügen**.
-5. Klappe den neuen Administrator auf, ändere die Kontrollkästchen und wähle **Speichern**.
+Wenn mehrere Personen dieselben Berechtigungen erhalten sollen, nutze **Gruppe erstellen** und **Mitglied hinzufügen**. Gib der Gruppe einen Namen und lege ihre Berechtigungen fest. Mit **Person entfernen** entfernst du die Einstellungen für diese Person. Mit **Mitglied entfernen** nimmst du sie aus einer Gruppe. Prüfe die Auswirkungen, denn weitere Einstellungen können weiterhin gelten.
 
-**Entfernen** löscht die individuelle Administratorzuweisung. Rechte aus Öffentlich, Gast, Angemeldet oder Teilnehmer bleiben bestehen.
+## Für wen gilt welche Einstellung?
 
-Die anfängliche Einstellung **Keine** erzeugt eine Administratorzuweisung ohne eigene Fähigkeiten. Der Eintrag kann trotzdem unter **Verwaltbare Einträge** dieses Profils erscheinen, weil die Zuordnung existiert. Aktionen bleiben gesperrt, bis eine andere passende Freigabe sie erlaubt.
+| Eintrag unter **Zugriff** | Für wen er gilt |
+|---|---|
+| **Alle** | Alle Besucher, auch ohne Profil. |
+| **Personen mit einem Profil** | Personen mit einem Gastprofil oder mit einem Profil aus einem vollständigen Konto. |
+| **Gäste** | Personen mit einem Gastprofil. |
+| **Personen mit einem Konto** | Personen mit einem Profil aus einem vollständigen Konto. |
+| **Teilnehmende** | Profile mit der passenden Veranstaltungsanmeldung. Bei einem verknüpften Plan oder einer Liste kann die Anmeldung für die verknüpfte Veranstaltung maßgeblich sein. |
+| Eine Person oder Gruppe mit Namen | Das ausgewählte Profil oder die tatsächlichen Mitglieder der Gruppe. |
+
+Maßgeblich ist das aktive Profil. Ein anderes Profil kann auch im selben Konto andere Rechte haben, etwa als verantwortliches Profil, Gruppenmitglied oder angemeldeter Teilnehmer.
+
+## Wie das wirksame Ergebnis entsteht
+
+1. Eine konkretere ausdrückliche Einstellung hat in der Regel Vorrang vor einer allgemeinen. Die Einstellung für eine Person kann also Vorrang vor einer Zielgruppeneinstellung haben.
+2. Widersprechen sich zwei zutreffende Gruppen im selben Eintrag, gilt auf dieser Ebene **Verweigern**. Bei verknüpften Einträgen können auch Einstellungen der Veranstaltung gelten.
+3. **Erben** lässt andere Quellen wirksam. Wenn keine zutreffende Einstellung die Berechtigung gewährt, ist sie nicht verfügbar. Wechselst du von **Verweigern** zu **Erben**, kann eine andere Einstellung den Zugriff wieder erlauben.
+4. Das verantwortliche Profil behält seinen geschützten Zugriff. Freigaben übertragen die Verantwortung für den Eintrag nicht.
+
+### Beispiel für den Vorrang einer persönlichen Einstellung
+
+Du erlaubst Personen mit einem Profil, eine Packliste zu öffnen. Für Alex wählst du bei **Eintrag öffnen** unter **Nutzen** den Wert **Verweigern**. Mit diesem Profil kann Alex die Liste nicht öffnen. Haben **Alle** weiterhin **Eintrag öffnen**, bleibt der Eintrag ohne Profil öffentlich zugänglich. Um diesen Zugriff einzuschränken, ändere die Einstellung für **Alle**.
+
+## Eine passende Freigabe wählen
+
+| Ziel | Anleitung |
+|---|---|
+| Einen Eintrag öffentlich zugänglich machen | [Offene Zusammenarbeit](#normal-open-collaboration) |
+| Ein Profil aus einem vollständigen Konto voraussetzen | [Nur Profile vollständiger Konten](#full-account-profiles-only) |
+| Einen verknüpften Eintrag für angemeldete Personen freigeben | [Angemeldete Teilnehmende](#registered-event-participants-only) |
+| Eine bestimmte Aufgabe übertragen | [Aufgaben einzeln übertragen](#delegate-a-limited-organizer) |
 
 ## Beispiele für Freigaben
 
-### Gewöhnliche offene Zusammenarbeit
+### Offene Zusammenarbeit
 
-Verwende anfänglich **Öffentlich: Standardfreigabe**. Sie enthält **Zugriff auf Anmeldung**, **Zugriff auf Ansicht**, **Zugriff auf Erstellung** und **Zugriff auf Gegenstände**.
-
-Damit werden **keine** Bearbeitung, Gegenstandserstellung, Zuweisungsverwaltung, Berechtigungsverwaltung, Exporte oder Duplikate erlaubt. Ergänze nur tatsächlich benötigte Aktionsrechte.
-
-**Zugriff auf Erstellung** ersetzt die üblichen Erstellungsvoraussetzungen nicht. Ein neuer übergeordneter Eintrag verlangt weiterhin ein angemeldetes vollständiges Konto und gegebenenfalls funktionsspezifische Voraussetzungen.
+Wähle für **Alle** unter **Nutzen** bei **Eintrag öffnen** den Wert **Erlaubt**, wenn auch Personen ohne Profil den Eintrag öffnen sollen. Erlaube Aktionen, für die ein Profil nötig ist, in der vorgesehenen Zielgruppe. Prüfe die Freigabe mit einem Profil ohne geschützten Zugriff.
 
 ### Nur Profile vollständiger Konten
 
-So erlaubst du eine Aktion nur vollständigen Konten:
+Wähle für **Personen mit einem Konto** bei **Eintrag öffnen** unter **Nutzen** den Wert **Erlaubt**. Wähle **Verweigern** für **Alle**, um öffentlichen Zugriff zu sperren, und für **Gäste**, um den Zugriff auf Ebene der Gastzielgruppe zu sperren. Prüfe dann konkretere und geerbte Einstellungen, über die Gäste den Eintrag noch öffnen könnten. Teste den Zugriff ohne Anmeldung, mit einem Gastprofil und mit einem Profil aus einem vollständigen Konto.
 
-1. Entferne das Recht unter **Öffentlich**.
-2. Entferne es auch unter **Gast**, weil vollständige Kontoprofile diese Freigabe ebenfalls erhalten.
-3. Wähle es unter **Angemeldet**.
-4. Prüfe Teilnehmer und Einzelzuweisungen auf ungewollte weitere Freigaben desselben Rechts.
+### Angemeldete Teilnehmende
 
-### Nur angemeldete Veranstaltungsteilnehmer
-
-Für einen verknüpften Aktivitätenplan, eine Pack- oder Fahrtenliste:
-
-1. Entferne die betreffenden Rechte aus Öffentlich, Gast und Angemeldet.
-2. Wähle unter **Teilnehmer** **Zugriff auf Ansicht** und benötigte Aktionen.
-3. Ergänze **Zugriff auf Teilnehmer** nur, wenn Namen oder Teilnehmer- beziehungsweise Zusagelisten sichtbar sein sollen.
-
-Ein angemeldeter Teilnehmer kann die verknüpfte Ressource über die Veranstaltungsbeziehung betreten. **Zugriff auf Ansicht** bleibt wichtig, weil mehrere Selbstbedienungsaktionen dieses Recht prüfen.
-
-Nichtteilnehmer können die verknüpfte Ressource nur mit effektivem **Zugriff auf Ansicht** betreten.
+Verknüpfe den Plan oder die Liste mit der Veranstaltung. Wähle für **Teilnehmende** bei **Eintrag öffnen** unter **Nutzen** den Wert **Erlaubt**. Prüfe, ob allgemeinere Zielgruppen oder andere zutreffende Einstellungen den Zugriff ebenfalls erlauben. Teste den Eintrag mit einem angemeldeten und einem dafür nicht angemeldeten Profil.
 
 ### Teilnahme mit Lesezugriff
 
-Gib der Zielgruppe **Zugriff auf Ansicht**, ohne Bearbeitungs-, Gegenstands-, Verwaltungs-, Daten- oder Administrationsrechte hinzuzufügen. Ergänze **Zugriff auf Teilnehmer** oder **Zugriff auf Gegenstände** nur, wenn diese Listen sichtbar sein sollen.
+Erlaube **Eintrag öffnen** für die gewünschte Zielgruppe und prüfe einzeln, welche Informationen du zusätzlich freigeben willst. Prüfe für dieselben Personen die Rechte zum Mitwirken, Hinzufügen, Bearbeiten oder Entfernen. Andere Einstellungen für eine Person oder Gruppe können diese Aktionen weiterhin erlauben.
 
-Bei einem unverknüpften Aktivitätenplan oder einer unverknüpften Pack- oder Fahrtenliste sind Berechtigungen vor allem Aktionsfreigaben, kein allgemeiner Datenschutzschalter für die Seite. Jemand mit der URL kann möglicherweise ein aktives Profil erhalten und die Seite öffnen, obwohl alle Gruppenrechte leer sind; geschützte Aktionen bleiben gesperrt. Behandle den Link vertraulich, wenn bereits der Seiteninhalt eingeschränkt werden muss.
+### Teilnehmende dürfen Einträge hinzufügen
 
-### Teilnehmer Einträge hinzufügen lassen, ohne alle zu verwalten
+Wenn der Eintrag **Einträge hinzufügen** anbietet, erlaube **Eintrag öffnen** und **Einträge hinzufügen** unter **Nutzen** für die gewünschte Zielgruppe. Bearbeiten und Koordinieren kannst du bei Bedarf gesondert erlauben. Zum Hinzufügen wird ein Profil benötigt.
 
-Erteile der gewünschten Zielgruppe:
+### Aufgaben einzeln übertragen
 
-- **Zugriff auf Ansicht** für die gemeinsame Seite und eigene Teilnahmeaktionen.
-- **Gegenstände hinzufügen** für Aktivitätenzeitfenster, Packgegenstände oder Fahrerzeilen.
+Erlaube für die Person **Eintrag öffnen** und nur die Aktionen und Informationen, die sie für ihre Aufgabe braucht. Für den Zugang zur **Veranstaltungsverwaltung** ist zum Beispiel **Zuweisungen anderer verwalten** maßgeblich. Für Daten zu Teilnehmenden, Anwesenheit, Kontakten und Ernährung gelten jeweils eigene Berechtigungen. **Veranstaltung konfigurieren** kann auch den Organisatorzugriff auf die Finanzen der Veranstaltung erlauben. Lies dazu [Rechnungspools](INVOICE_POOLS.md), bevor du diese Aufgabe überträgst.
 
-Vergib **Zuweisungen verwalten** nicht allein für das Beitreten oder Verlassen eigener Zuweisungen. Dieses Recht erlaubt mächtigere Zuweisungs- und Rollenverwaltung.
+### Bearbeiten oder Verknüpfen übertragen
 
-### Einen eingeschränkten Organisator benennen
+Für Titeländerungen erlaube **Titel bearbeiten** und **Eintrag öffnen** unter **Nutzen**. Wer die allgemeine Beschreibung bearbeiten soll, braucht auch die gesonderte Berechtigung, diese Beschreibung zu lesen.
 
-Füge ihn unter **Administratoren** hinzu und wähle nur benötigte Rechte. Übliche Kombinationen sind:
+Zum Verknüpfen nutze **Verknüpfungen mit Veranstaltungen sehen** und **Verknüpfungen mit Veranstaltungen verwalten**. Plan oder Liste und Veranstaltung haben jeweils eigene Voraussetzungen für die konkrete Änderung. Öffne **Verknüpfte Veranstaltung**, wähle die Veranstaltung aus, wähle **Berechtigungsänderungen prüfen** und dann **Veranstaltungsverknüpfung speichern**. Die Auswahl erklärt [Eine Veranstaltung auswählen](EVENTS.md#choose-an-event).
 
-- **Alle Bearbeitungsrechte** für übergeordnete Details.
-- **Alle Gegenstandsrechte** zum Hinzufügen, Bearbeiten, Sortieren und Löschen untergeordneter Einträge.
-- **Zuweisungen verwalten** für fremde Zusagen oder Rollen.
-- **Anmeldungen verwalten** für Veranstaltungsanmeldungen.
-- **Berechtigungen verwalten** für Freigaben und Administratoren.
-- **Zugriff auf Verwaltung** zum Betreten der Veranstaltungsverwaltung.
+### Mehrere Zuständigkeiten sicher übertragen
 
-Ein Berechtigungsverwalter einer Veranstaltung braucht **Berechtigungen verwalten**. Das öffnet die Berechtigungssteuerung in **Entitätseinstellungen** auf der Veranstaltungsseite. Ergänze **Zugriff auf Verwaltung** nur, wenn er auch die Verwaltungsübersicht betreten muss.
+Gehe von den Aufgaben der Person aus. Erlaube **Nutzen** für diese Aufgaben. Wenn die Person auch Berechtigungen anderer ändern soll, gib ihr gezielt die nötige Verwaltungsberechtigung. Das verantwortliche Profil behält seinen geschützten Zugriff und die ihm vorbehaltenen Aktionen.
 
-### Eigenschaften oder Veranstaltungsverknüpfungen delegieren
+## Nutzen, Teilen, Ernennen und Weitergeben
 
-**Entitätseinstellungen** zeigt nur erlaubte Felder und Aktionen. Gib einem reinen Titelbearbeiter **Titel bearbeiten**, einem Beschreibungsbearbeiter **Beschreibung bearbeiten**. Ein Veranstaltungsbearbeiter mit ausschließlich **Anforderungen verwalten** sieht die Ernährungseinstellungen. Die Berechtigung **Zugriff auf Verwaltung** ist für den Dialog allein nicht erforderlich.
-
-Das Ändern oder Entfernen der Veranstaltung eines Aktivitätenplans, einer Pack- oder Fahrtenliste verlangt **Metadaten bearbeiten** auf dieser Ressource. Für ein neues Ziel brauchst du zusätzlich **Zuweisungen verwalten** auf der Zielveranstaltung. Vergangene, nach Anmeldeschluss liegende und archivierte Veranstaltungen bleiben unter denselben Rechten auswählbar. Eine bloße Administratorzuweisung ohne benötigtes Recht reicht nicht.
-
-Nach einem Verknüpfungswechsel richten sich Teilnehmerrechte nach der neuen Veranstaltung. Bestehende Datensätze und Einzelrechte bleiben, aber ein Profil mit Zugriff ausschließlich über die alte Veranstaltung kann ihn verlieren. Prüfe die neue Freigabegrenze vor **Veranstaltungsverknüpfung speichern**. Auswahl und Filter erklärt [Eine Veranstaltung auswählen](EVENTS.md#choose-an-event).
-
-### Vollständige Kontrolle delegieren
-
-Wähle für den benannten Administrator **Administrator**. Dies gewährt alle verfügbaren Berechtigungen, überträgt aber nicht das Eigentum. Dem Eigentümer vorbehaltene Aktionen, etwa das endgültige Löschen des Eintrags, bleiben ihm vorbehalten.
-
-## Referenz der Berechtigungsbezeichnungen
-
-Wähle mit diesen Beschriftungen die Aktionen aus, die eine Person ausführen darf. Die Funktionsanleitungen zeigen, wo die Aktionen erscheinen.
-
-| Beschriftung | Erlaubt |
+| Abschnitt | Was eine Erlaubnis ermöglicht |
 |---|---|
-| **Titel bearbeiten** | Titel einer Veranstaltung, eines Plans oder einer Liste ändern. |
-| **Beschreibung bearbeiten** | Beschreibung einer Veranstaltung, eines Plans oder einer Liste ändern. |
-| **Kapazität bearbeiten** | Veranstaltungskapazität oder unterstützte Gegenstandskapazität ändern. |
-| **Metadaten bearbeiten** | Weitere Einstellungen wie Daten, Ort, Kopfzeilenbild oder Veranstaltungsverknüpfung ändern. Die Zielauswahl verlangt dort zusätzlich Zuweisungen verwalten. |
-| **Gegenstände hinzufügen** | Aktivitätenzeitfenster, Packgegenstände oder Fahrerzeilen hinzufügen. |
-| **Gegenstände bearbeiten** | Zeitfenster oder Listeneinträge sortieren und deren unterstützte Bearbeitungen erlauben. |
-| **Gegenstandsbeschreibung bearbeiten** | Beschreibungen von Zeitfenstern oder Listeneinträgen ohne umfassendes Bearbeitungsrecht ändern. |
-| **Gegenstandsmetadaten bearbeiten** | Unterstützte Einstellungen einzelner Einträge, derzeit Aktivitätenzeitfenster, ohne umfassendes Bearbeitungsrecht ändern. |
-| **Gegenstände löschen** | Zeitfenster oder Listeneinträge löschen. |
-| **Zuweisungen verwalten** | Fremde Zuweisungen oder Rollen verwalten. Eigene Teilnahmeaktionen benötigen gegebenenfalls nur Zugriff auf Ansicht. |
-| **Anforderungen verwalten** | Veranstaltungsanforderungen sowie Anforderungen, Regeln und gemeinsame Felddefinitionen von Aktivitätenplänen verwalten. |
-| **Anmeldungen verwalten** | Veranstaltungsanmeldelinks und Teilnehmeranmeldungen verwalten. |
-| **Berechtigungen verwalten** | Gruppenberechtigungen und Administratoren öffnen und ändern. |
-| **Daten exportieren** | Unterstützte Daten exportieren. Teilnehmerexport von Veranstaltungen verlangt zusätzlich Zugriff auf Teilnehmer. |
-| **Daten duplizieren** | Das Duplizierungsformular öffnen. Die Erstellung abzuschließen erfordert weiterhin ein vollständiges Konto. |
-| **Zugriff auf Anmeldung** | Für eine Veranstaltung anmelden. |
-| **Zugriff auf Ansicht** | Als Nichtteilnehmer einen verknüpften Plan oder eine Liste betreten und die durch deren Freigaben erlaubten gemeinsamen Aktionen verwenden. |
-| **Zugriff auf Erstellung** | Bestandteil der Standard-Zugriffsvoreinstellungen. Neue Veranstaltungen, Pläne oder Listen erfordern weiterhin ein vollständiges Konto und die in ihrer Anleitung genannten Rechte. |
-| **Zugriff auf Verwaltung** | Die Verwaltungsübersicht einer Veranstaltung öffnen. Gewährt nicht alle Verwaltungsrechte. |
-| **Zugriff auf Teilnehmer** | Teilnehmer- oder Zusagennamen und Listen sehen, soweit verfügbar. |
-| **Zugriff auf Gegenstände** | Die verknüpften Aktivitätenpläne, Pack- und Fahrtenlisten einer Veranstaltung sehen. |
+| **Nutzen** | Die Aktion ausführen oder die Informationen lesen, wenn die weiteren Voraussetzungen erfüllt sind. |
+| **Teilen** | Für dieselbe Berechtigung den Wert von **Nutzen** für andere ändern. |
+| **Ernennen** | Für dieselbe Berechtigung den Wert von **Teilen** für andere ändern. |
+| **Weitergeben** | Für dieselbe Berechtigung den Wert von **Ernennen** ändern und, soweit erlaubt, **Weitergeben** gewähren. |
 
-Wenn du dich beim Absenden einer Kopie anmelden musst, kehrst du nach der Anmeldung zum selben
-Duplizierungsformular zurück. Prüfe dessen Werte, bevor du es erneut absendest.
+Wer nicht für den Eintrag verantwortlich ist, benötigt zum Ändern einer Berechtigung für andere das eigene wirksame **Nutzen** und die dazugehörige Verwaltungsberechtigung. Andere Berechtigungen bleiben davon unabhängig.
 
-## Referenz der Voreinstellungen
-
-Eine Voreinstellung ersetzt die aktuellen Kontrollkästchen genau dieser Zielgruppe oder dieses Administrators.
-
-| Voreinstellung | Ausgewählte Rechte |
-|---|---|
-| **Alle Bearbeitungsrechte** | Titel, Beschreibung, Kapazität und Metadaten bearbeiten |
-| **Alle Gegenstandsrechte** | Gegenstände hinzufügen, bearbeiten, beschreiben, Metadaten bearbeiten und löschen |
-| **Alle Verwaltungsrechte** | Zuweisungen, Anforderungen, Anmeldungen und Berechtigungen verwalten |
-| **Alle Datenrechte** | Daten exportieren und duplizieren |
-| **Alle Zugriffsrechte** | Zugriff auf Anmeldung, Erstellung, Ansicht, Verwaltung, Teilnehmer und Gegenstände |
-| **Administrator** | Titel, Beschreibung, Kapazität und Metadaten bearbeiten; Gegenstände hinzufügen, bearbeiten, beschreiben, Metadaten bearbeiten und löschen; Zuweisungen, Anforderungen, Anmeldungen und Berechtigungen verwalten; Daten exportieren und duplizieren; Zugriff auf Anmeldung, Erstellung, Ansicht, Verwaltung, Teilnehmer und Gegenstände |
-| **Standardfreigabe** | Zugriff auf Anmeldung, Ansicht, Erstellung und Gegenstände |
+## Startwerte
 
 ### Anfängliche Auswahl
 
-| Eintragstyp | Anfängliche Gruppenrechte |
-|---|---|
-| Veranstaltung | **Öffentlich: Standardfreigabe**; **Teilnehmer: Zugriff auf Teilnehmer**; Gast und Angemeldet ohne zusätzliche Auswahl. |
-| Aktivitätenplan | **Öffentlich: Standardfreigabe**; alle anderen Zielgruppen ohne zusätzliche Auswahl. |
-| Packliste | **Öffentlich: Standardfreigabe**; alle anderen Zielgruppen ohne zusätzliche Auswahl. |
-| Fahrtenliste | **Öffentlich: Standardfreigabe**; alle anderen Zielgruppen ohne zusätzliche Auswahl. |
-| Umfrage | Keine allgemeine Berechtigungsmatrix; eigenes Teilnahmemodell. |
+Beim Erstellen zeigt **Zugriff** die verfügbaren Startwerte. Wenn **Kein Startwert** angezeigt wird, kannst du selbst einen Wert festlegen. Mit **Erben** überlässt du die Entscheidung ausdrücklich anderen zutreffenden Einstellungen. Auch eine Kopie beginnt mit den Einstellungen für einen neuen Eintrag. Prüfe diese vor dem Teilen.
 
-**Standardfreigabe** enthält **Zugriff auf Gegenstände** ebenso wie **Zugriff auf Anmeldung**, **Zugriff auf Ansicht** und **Zugriff auf Erstellung**.
+## Berechtigungen aus einer verknüpften Veranstaltung
 
-## Rechte übergeordneter und untergeordneter Einträge
+Ein Aktivitätenplan, eine Packliste oder eine Fahrtenliste kann ausgewählte Berechtigungen aus der verknüpften Veranstaltung übernehmen. Öffne **Vom ausgewählten Event geerbte Berechtigungen**, um die Auswahl zu sehen. Bestimmte Verknüpfungsberechtigungen werden automatisch übernommen, wenn das aktive Profil sie in der Veranstaltung hat. Einstellungen der Veranstaltung, Einstellungen des Eintrags und die Veranstaltungsanmeldung können das wirksame Ergebnis beeinflussen.
 
-Aktivitätenzeitfenster, Packgegenstände und Fahrerzeilen gehören zu einem Plan oder einer Liste. Rechte auf dem Plan oder der Liste können Aktionen auf deren Einträgen erlauben. Einzelne Einträge können zusätzliche Rechte haben.
+Eine neue oder entfernte Verknüpfung kann ändern, wer über die Veranstaltung Zugriff erhält. Prüfe die Auswirkungen vor dem Bestätigen. Für den normalen Zugriff auf einen verknüpften Eintrag ist weiterhin dessen eigenes wirksames **Eintrag öffnen** maßgeblich.
 
-Typische Rechte des übergeordneten Eintrags:
+## Eintrag öffnen und Aktionen ausführen
 
-- **Gegenstände bearbeiten** erlaubt mehrere unterstützte Bearbeitungen und das Sortieren.
-- **Gegenstandsbeschreibung bearbeiten** erlaubt die Bearbeitung von Beschreibungen.
-- **Gegenstandsmetadaten bearbeiten** erlaubt unterstützte Einstellungen, derzeit von Aktivitätenzeitfenstern.
-- **Gegenstände löschen** kann das Löschen von Untereinträgen erlauben.
-- **Zuweisungen verwalten** kann deren Zuweisungsverwaltung erlauben.
+Mit **Eintrag öffnen** lässt sich der Eintrag öffnen. Viele Aktionen setzen zusätzlich eine eigene Berechtigung, ein Profil oder beispielsweise eine Anmeldung oder Zuordnung voraus. Für Beschreibungen, Angaben zu Teilnehmenden und Exportinhalte gelten getrennte Berechtigungen. Wer nicht eingeloggt ist und den Eintrag nicht öffnen darf, kann zur Anmeldung oder zum Gastzugang weitergeleitet werden. Anschließend braucht das aktive Profil die passenden Berechtigungen.
 
-Die verfügbaren Aktionen hängen von der Funktion und den Rechten des Eintrags ab. Ein Recht auf dem Plan oder der Liste erlaubt nicht immer dieselbe Aktion auf jedem Eintrag. Prüfe die Wirkung eng delegierter Rollen anhand der Funktionsanleitung und sichtbarer Bedienelemente.
-
-## Seitenzugang und Aktionsrecht sind verschieden
-
-Die meisten gemeinsamen Funktionsseiten stellen zunächst ein aktives Profil sicher. Besucher ohne Profil gelangen zur Gasteinstiegsseite.
-
-Für einen veranstaltungsgebundenen Aktivitätenplan, eine Pack- oder Fahrtenliste gilt:
-
-- Angemeldete Veranstaltungsteilnehmer dürfen eintreten.
-- Nichtteilnehmer brauchen effektiv **Zugriff auf Ansicht**.
-- Andernfalls meldet Surveyor, dass eine Veranstaltungsanmeldung erforderlich ist.
-
-Bei unverknüpften Plänen oder Listen kann ein aktives Profil die Seite im Allgemeinen auch ohne ausgewähltes Ansichtsrecht öffnen. Einzelne Aktionen erfordern weiterhin ihre jeweiligen Rechte. **Keine** garantiert deshalb nicht, dass die Seite unzugänglich ist.
+Wer einen Eintrag archivieren darf, kann deshalb noch nicht die Veranstaltung wiederherstellen, durch die er archiviert ist. **Für mich ausblenden** und **Für mich einblenden** wirken nur in deiner Übersicht. Siehe [Deine Übersicht](DASHBOARD.md#hide-or-show-an-item-only-for-yourself).
 
 ## Probleme lösen
 
-### Ein entferntes Recht bleibt wirksam
+### Der Zugriff bleibt trotz Erben bestehen
 
-Das aktive Profil erhält dasselbe Recht vermutlich aus einer anderen Quelle. Prüfe zuerst Öffentlich, dann Gast, Angemeldet, Teilnehmer und die individuelle Administratorzuweisung. Prüfe auch, ob das Profil Eigentümer ist.
+**Erben** entfernt die ausdrückliche Entscheidung an dieser Stelle. Eine andere Zielgruppe, Gruppe, persönliche oder geerbte Einstellung kann den Zugriff weiter erlauben. Prüfe dazu die wirksame Berechtigung.
 
-### Ein vollständiges Konto erhält ein Gastrecht
+### Die Quelle des verbleibenden Zugriffs finden
 
-So funktioniert das aktuelle Zielgruppenmodell: Gast gilt für jedes aktive Gast- oder vollständige Kontoprofil. Entferne das Recht aus Gast, wenn ausschließlich angemeldete vollständige Kontoprofile es erhalten sollen.
+Prüfe zuerst das aktive Profil. Vergleiche unter **Zugriff** die **Lokale Einstellung** mit **Ihre wirksame Berechtigung**. Nutze für eine ausgewählte Person **Wirksame Berechtigungen für dieses Profil**, wenn die Aktion verfügbar ist. Prüfe ihre Zielgruppen, Gruppen und die verknüpfte Veranstaltung. Wenn es um öffentlichen Zugriff geht, prüfe **Alle** und öffne den Link in einem Browser ohne Anmeldung.
 
-### Ein Teilnehmer kann eine Aktion auf einer verknüpften Liste oder einem Plan nicht verwenden
+### Ein Profil aus einem vollständigen Konto scheint ein Gastrecht zu haben
 
-Prüfe alle Punkte:
+**Gäste** gilt für Gastprofile. Prüfe **Personen mit einem Profil** und **Alle**, denn beide gelten auch für Profile aus vollständigen Konten. Prüfe anschließend konkretere Einstellungen.
 
-- Das richtige Profil ist aktiv.
-- Dieses Profil ist für die verknüpfte Veranstaltung angemeldet.
-- Teilnehmer hat **Zugriff auf Ansicht**.
-- Teilnehmer hat das benötigte Aktionsrecht.
-- Keine weitere Regel wie Kapazität oder Frist verhindert die Aktion.
+### Eine Aktion in einer verknüpften Liste oder einem Plan ist nicht verfügbar
 
-### Ein Veranstaltungsorganisator kann die Verwaltungsübersicht nicht öffnen
+Prüfe, ob das aktive Profil für die verknüpfte Veranstaltung angemeldet ist. Prüfe **Eintrag öffnen** und die gewünschte Aktion im Plan oder in der Liste. Wenn die Freigabe aus der Veranstaltung kommen soll, prüfe die Auswahl für die aktuelle Verknüpfung und konkretere Einstellungen.
 
-Erteile **Zugriff auf Verwaltung**. Ergänze die innerhalb der Verwaltung benötigten Rechte, etwa Berechtigungen verwalten, Anmeldungen verwalten oder Zugriff auf Teilnehmer.
+### Ein Organisator kann die Veranstaltungsverwaltung nicht öffnen
 
-Eigenschaften und Rechte können stattdessen mit den jeweiligen Aktionsrechten über **Entitätseinstellungen** auf der normalen Veranstaltungsseite geändert werden. Fehlt der Dialog oder ein Feld, prüfe das entsprechende Recht des aktiven Profils, statt nur Zugang zur Verwaltungsübersicht zu gewähren.
+Prüfe **Eintrag öffnen** und **Zuweisungen anderer verwalten** unter **Nutzen**. Die Rechte zum Ändern von Freigaben oder Veranstaltungseigenschaften sind vom Zugang zur Verwaltung getrennt.
 
-### Ein Administrator erscheint, kann aber nichts tun
+### Eine Person steht unter Zugriff, kann die Aufgabe aber nicht ausführen
 
-Die Zuordnung wurde möglicherweise mit **Keine** angelegt, oder ihre Rechte decken die Aktion nicht ab. Klappe den Administrator auf, wähle die nötigen Rechte und speichere.
+Die Auswahl einer Person oder die Gruppenmitgliedschaft legt noch keine Berechtigung fest. Prüfe die wirksame Berechtigung für die Aktion, den nötigen Zugriff auf den Eintrag oder die Informationen und weitere Voraussetzungen wie eine Anmeldung.
 
-### Ein Gast fehlt bei Administrator hinzufügen
+### Ein Gast fehlt in der Profilsuche
 
-Die Auswahl sucht nur Profile vollständiger Konten. Verwende für Gastprofile Zielgruppenrechte.
+**Profile suchen** findet Profile aus vollständigen Konten. Wenn das Gastprofil bereits unter **Zugriff** angezeigt wird und du die nötigen Rechte hast, kannst du die vorhandenen Einstellungen bearbeiten. Für Gastprofile im Allgemeinen nutze **Gäste**. Wenn der Abschnitt **Berechtigungslinks** verfügbar ist, kannst du bestimmte Berechtigungen anbieten. Empfänger können sie prüfen und mit dem vorgesehenen Profil ausdrücklich annehmen.
 
 ---
 
@@ -300,4 +194,4 @@ Die Auswahl sucht nur Profile vollständiger Konten. Verwende für Gastprofile Z
 - [Aktivitätenpläne](ACTIVITY_PLANS.md)
 - [Packlisten](PACKING_LISTS.md)
 - [Fahrtenlisten](DRIVERS_LISTS.md)
-- [Umfragen](SURVEYS.md) — eigenes Zugangs- und Teilnahmemodell
+- [Umfragen](SURVEYS.md)

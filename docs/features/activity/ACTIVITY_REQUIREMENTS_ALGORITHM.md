@@ -4,16 +4,16 @@ documentation-metadata
 audience: maintainers; advanced activity-plan contributors
 owner: activity-plan maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: requirement analysis and locked commands reconciled to the existing feature owner under the current layer boundary; original algorithms, identity, queue and DBAL decisions retained
+verification-scope: current requirement and recommendation admission and warning disclosure; original algorithms, queue and persistence retained
 source-anchors: src/types/server/ActivityTypes.d.ts; src/backend/modules/database/services/ActivityService.ts; tests/unit/activity-linked-recommendations.spec.ts; tests/integration/activity-plan-interlinking.spec.ts; tests/e2e/frontend-activity-advanced.spec.ts; src/common/activity/requirements.ts; src/backend/modules/activity/participation/availability.ts; src/backend/modules/activity/allocation/fairAssignment.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/activity/recommendations/recommendationJobs.ts; src/backend/modules/database/services/ActivityRequirementService.ts; src/backend/modules/database/services/ActivityRecommendationService.ts; src/backend/controller/activityController.ts; tests/unit/activity-requirements.spec.ts; tests/unit/activity-auto-assignment.spec.ts; tests/unit/activity-recommendation-jobs.spec.ts; tests/integration/activity-workflows.spec.ts; src/frontend/features/activity/; src/backend/routes/api/v1/activity.ts
 next-review: implementation-change,D14
 -->
 
 This is the canonical technical reference for advanced activity-plan requirements, coverage, and assignment recommendations. The in-app [Activity Plans guide](../../user-guide/en/ACTIVITY_PLANS.md) explains the organizer workflow and visible controls; this document owns the calculation and persistence semantics so they are not duplicated across user documentation.
 
-The advanced workflow applies only to an activity plan linked to an event. Requirement configuration is protected by **Manage Requirements**. Recommendation generation and review are protected separately by **Manage Assignments**.
+The advanced workspace applies to a plan linked to an Event. Requirements use **Manage participation requirements** and the current plan's participant access, with the linked Event's participant and attendance information qualified separately. The recommendation workspace uses ordinary plan Read and **Manage other people's assignments**. Opening that workspace does not grant access to every candidate, attendance detail, or foreign warning.
 
 ## System boundaries
 
@@ -22,14 +22,14 @@ The implementation has four cooperating layers:
 1. `requirements.ts` calculates participant requirements, live coverage, hypothetical open-role coverage, and baseline suggestions.
 2. `fairAssignment.ts` proposes fair default-role assignments and permitted reassignments.
 3. `recommendationJobs.ts` runs the bounded, coalescing queue and rejects stale results; the existing `autoAssignment.ts` supplies generation/context and guarded persistence callbacks.
-4. The existing `autoAssignment.ts` owns requirement analysis, baseline preparation and locked requirement commands; `recommendations.ts` validates and coordinates review/application and warning operations. Database services own the queries, transactions and writes that preserve review, rejection and audit history.
+4. `autoAssignment.ts` owns requirement analysis and the shared calculation and persistence callbacks. `management/requirements.ts` and `management/recommendations.ts` admit the current actor and call the existing requirement and recommendation owners. Database services own queries and writes for saved assignments, decisions and results.
 
 The controller retains request admission, form decoding and result presentation, and delegates business work to these modules. Shared context lives in
 `autoAssignment.ts`; pure normalization/warning calculations live in `availability.ts` below both business owners.
 None of those modules imports the controller. The maintainer's further 2026-10-26 instruction consolidates the earlier
 six business extraction modules into these existing owners, preserving the calculations and queue lifecycle.
 
-Backend UUID identity uses the existing `lib/util.ts` owner. Warning contexts preserve loaded references;
+Backend UUID identity uses the shared `src/common/lib/uuid.ts` owner. Warning contexts preserve loaded references;
 `buildPlanRecommendationContext` makes canonical plain copies for allocation and fingerprinting. Profile dictionary
 keys and requirement participant/override/target references share canonical profile identity. The common requirements
 module remains browser-safe without importing backend utilities.
@@ -200,11 +200,11 @@ Approved assignment recommendations are treated as locked input while replaceabl
 
 The saved event relationship is the single source of truth for collision scope. Every activity plan attached to that event contributes commitments, including archived plans and plans omitted from a viewer's personal overview. Standalone plans and plans belonging to a different event stay outside that scope. No extra relationship table or schema migration is required.
 
-The controller assembles sibling assignments and active Pending/Approved recommendation targets from batched DBAL queries. Rejected rows and Applied audit history do not reserve proposal targets; the actual assignments created by application continue to count as commitments. An Unassign proposal never releases its actual assignment until it commits. A foreign Reassign proposal reserves its target while its source remains assigned.
+The recommendation context assembles sibling assignments and active Pending/Approved recommendation targets from batched DBAL queries. Rejected rows and Applied audit history do not reserve proposal targets; the actual assignments created by application continue to count as commitments. An Unassign proposal never releases its actual assignment until it commits. A foreign Reassign proposal reserves its target while its source remains assigned.
 
 Foreign commitments affect availability only. They never change the current plan's participant target, role requirement, assigned-shift count, capacity usage, temporal anchors, or repair source choices. Retained local manual targets and reviewed moves also reserve their targets while their actual sources remain committed.
 
-Collision detection reuses the shared same-day timebox rule: complete parseable start/end times must overlap, and touching endpoints are allowed. Preview, participant signup, allocation and recommendation application use this one calculation. The controller classifies exceptions and filters disclosure through the existing permission engine: foreign details require both Access View and Access Participants on that plan. A generic overlap warning remains when those details cannot be disclosed.
+Collision detection reuses the shared same-day timebox rule: complete parseable start/end times must overlap, and touching endpoints are allowed. Preview, participant signup, allocation and recommendation application use this one calculation. Current warning projection checks ordinary entry and the permitted participant projection on the referenced plan before showing foreign detail. The shared calculation still considers foreign commitments when projection leaves only a generic overlap warning.
 
 ## Automatic allocation
 

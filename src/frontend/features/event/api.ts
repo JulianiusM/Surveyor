@@ -1,7 +1,7 @@
 /**
  * Owns the Event browser HTTP boundary across creation, summary, registration, roster, links and attached resources.
  * Each independently admitted section uses its actual generated contract and validator rather than deriving sibling
- * access from a visible summary. Metadata/header/admin operations carry reviewed comparison evidence where declared;
+ * access from a visible summary. Metadata, header and attendance carry reviewed comparison evidence where declared;
  * registration and child lifecycle commands preserve their existing command semantics. The application transport
  * owns captured actor admission and error/recovery classification, while mounted sections retain drafts, token
  * context, explicit actions and current-route publication.
@@ -9,17 +9,15 @@
 
 
 import type {
-    EntityAdministratorInputContract,
     EventCreateEntryContract,
-    EventCreateInputContract,
+    NormalizedEventCreateInputContract,
     EventCreatedContract,
     EventCreatedRegistrationLinkContract,
-    EventDuplicateContract,
+    NormalizedEventDuplicateContract,
     EventMetadataPatchContract,
     EventParticipantsContract,
     EventRegistrationDateBaselineContract,
     EventRegistrationDatesContract,
-    EventRegistrationInputContract,
     EventRegistrationLinkInputContract,
     EventRegistrationLinksContract,
     EventRegistrationReviewCommandContract,
@@ -31,7 +29,7 @@ import type {
     GuestRegistrationInputContract,
     MutationResultContract,
     NormalizedPermissionChangeReviewContract,
-    PermissionDefaultsPatchContract,
+    NormalizedPermissionParticipantContributionsContract,
     PreparedEventRegistrationLinksContract,
 } from '../../../types/shared/ApiSchemas';
 import type {FrontendEventMetadata as Metadata, FrontendEventChildType} from '../../../types/browser/FrontendEventTypes';
@@ -52,20 +50,17 @@ import {validateEventRegistrationDateBaseline} from '../../../../.generated/api/
 import {validateEventRegistrationReviewCommand} from '../../../../.generated/api/v1/browser/validateEventRegistrationReviewCommand.mjs';
 import {validateEventRegistrationReviewedInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationReviewedInput.mjs';
 import {validateNormalizedPermissionChangeReview} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionChangeReview.mjs';
-import {validateEventRegistrationInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
+import {validateNormalizedPermissionParticipantContributions} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionParticipantContributions.mjs';
 import {createMultipartForm, generatedInputError} from '../../app/transport/transport';
 import {validateEventCreateEntry} from '../../../../.generated/api/v1/browser/validateEventCreateEntry.mjs';
-import {validateEventCreateInput} from '../../../../.generated/api/v1/browser/validateEventCreateInput.mjs';
+import {validateNormalizedEventCreateInput} from '../../../../.generated/api/v1/browser/validateNormalizedEventCreateInput.mjs';
 import {validateEventCreated} from '../../../../.generated/api/v1/browser/validateEventCreated.mjs';
-import {validateEventDuplicate} from '../../../../.generated/api/v1/browser/validateEventDuplicate.mjs';
+import {validateNormalizedEventDuplicate} from '../../../../.generated/api/v1/browser/validateNormalizedEventDuplicate.mjs';
 import {validateEventMetadata} from '../../../../.generated/api/v1/browser/validateEventMetadata.mjs';
 import {validateEventMetadataPatch} from '../../../../.generated/api/v1/browser/validateEventMetadataPatch.mjs';
 import {validateEventResourceEntry} from '../../../../.generated/api/v1/browser/validateEventResourceEntry.mjs';
 import {validateEventSettings} from '../../../../.generated/api/v1/browser/validateEventSettings.mjs';
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
-import {
-    validateEntityAdministratorProfileOptions,
-} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateEventView} from '../../../../.generated/api/v1/browser/validateEventView.mjs';
 import {validateEventParticipants} from '../../../../.generated/api/v1/browser/validateEventParticipants.mjs';
 import {validateEventRegistrationLinks} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinks.mjs';
@@ -186,9 +181,9 @@ export class EventApi {
      * creation receipt without changing the established form-shaped parsing order. File and business admission
      * stay server-owned; loss of the response cannot prove absence or authorize a second creation POST.
      */
-    async createEvent(input: EventCreateInputContract, image: File | null,
+    async createEvent(input: NormalizedEventCreateInputContract, image: File | null,
         scope: FrontendRequestScope): Promise<EventCreatedContract> {
-        if (!validateEventCreateInput(input)) throw generatedInputError(validateEventCreateInput.errors, eventInputField);
+        if (!validateNormalizedEventCreateInput(input)) throw generatedInputError(validateNormalizedEventCreateInput.errors, eventInputField);
 
         // Only structurally valid machine data reaches the established JSON-plus-image multipart envelope.
         const form = createMultipartForm(input, image);
@@ -229,7 +224,7 @@ export class EventApi {
      * header bytes into a new resource. Copied content grants no creation authority: the creation-entry and
      * explicit multipart creation operation retain account admission and their own server-side constraints.
      */
-    async duplicate(eventId: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<EventDuplicateContract> {
+    async duplicate(eventId: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<NormalizedEventDuplicateContract> {
         const transport = this.transport;
 
         /**
@@ -242,77 +237,7 @@ export class EventApi {
                 params: {path: {eventId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson(`event/${eventId}/duplicate`, scope, readDuplicate, 'getEventDuplicate', validateEventDuplicate, signal)).data;
-    }
-
-    /**
-     * Replace the selected Event's default-permission mask fields with defaults under reviewed token/scope.
-     * Send the generated body and If-Match once, returning a validated mutation acknowledgement. The server owns
-     * allowed mask bits, field/method grants and conflict checks; these defaults describe later feature behavior
-     * and do not independently grant the acting browser a command or settings admission.
-     */
-    async setDefaults(eventId: string, defaults: PermissionDefaultsPatchContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateEventDefaults', await this.transport.client.PUT('/events/{eventId}/default-permissions', {
-            params: {path: {eventId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: defaults, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Search admitted account-Profile choices for eventId using q, captured actor scope and optional signal.
-     * Keep Event and query in the transport read family and validate the generated Profile-option response.
-     * The server owns management discovery and filtering; displayed usernames/Profile IDs are assignment choices,
-     * not a request to switch the current actor, and cancellation/recovery remain attached to this read.
-     */
-    async profiles(eventId: string, q: string, scope: FrontendRequestScope, signal?: AbortSignal) {
-        const transport = this.transport;
-
-        /**
-         * Dispatch the enclosing Event-scoped Profile search with its exact q query and captured headers.
-         * Carry cancellation and no-store; the enclosing method validates the option projection and the mounted picker
-         * controls publication, so this callback cannot promote a search result into identity or administrator state.
-         */
-        function readProfileOptions() {
-            return transport.client.GET('/events/{eventId}/profiles', {
-                params: {path: {eventId}, query: {q}, header: transport.headers(scope)}, signal, cache: 'no-store',
-            });
-        }
-        return (await transport.readJson(`event/${eventId}/profiles/${q}`, scope, readProfileOptions, 'searchEventProfiles', validateEntityAdministratorProfileOptions, signal)).data;
-    }
-
-    /**
-     * Add the administrator described by input to eventId under the reviewed settings token and actor scope.
-     * Send one generated command body with If-Match and return its validated acknowledgement. Profile admission,
-     * mask validity and management permission stay server-owned; search visibility does not establish any grant,
-     * and uncertain completion does not authorize automatically replaying administrator creation.
-     */
-    async addAdmin(eventId: string, input: EntityAdministratorInputContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('addEventAdmin', await this.transport.client.POST('/events/{eventId}/admins', {
-            params: {path: {eventId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Set profileId's administrator mask on eventId using the caller's reviewed token and captured scope.
-     * Return a validated mutation receipt after one PATCH with If-Match; the server enforces mask/grant/conflict
-     * rules. This edits the selected administrator record and neither selects the acting Profile nor refreshes
-     * an old draft's comparison evidence after concurrent settings changes.
-     */
-    async updateAdmin(eventId: string, profileId: string, mask: number, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateEventAdmin', await this.transport.client.PATCH('/events/{eventId}/admins/{profileId}', {
-            params: {path: {eventId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: {mask}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Remove profileId's administrator membership from eventId under the reviewed token and actor scope.
-     * Send If-Match and validate the acknowledgement; server policy determines whether this actor may remove
-     * that membership. No local permission recalculation or Profile switch occurs here, and the mounted owner
-     * refreshes admitted settings only through the existing command result/recovery lifecycle.
-     */
-    async removeAdmin(eventId: string, profileId: string, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('deleteEventAdmin', await this.transport.client.DELETE('/events/{eventId}/admins/{profileId}', {
-            params: {path: {eventId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
+        return (await transport.readJson(`event/${eventId}/duplicate`, scope, readDuplicate, 'getEventDuplicate', validateNormalizedEventDuplicate, signal)).data;
     }
 
     /**
@@ -437,6 +362,21 @@ export class EventApi {
         return (await transport.readJson(`event/${eventId}/participants`, scope, readProjection, 'getEventParticipants', validateEventParticipants, signal)).data;
     }
 
+    /** Load one admitted registration's limited contribution view through the captured browser scope. */
+    async participantContributions(eventId: string, registrationId: string, scope: FrontendRequestScope,
+        signal: AbortSignal): Promise<NormalizedPermissionParticipantContributionsContract> {
+        const transport = this.transport;
+
+        /** Keep the exact Event and registration identity in the qualified request and cancellation lifetime. */
+        function readProjection() {
+            return transport.client.GET('/events/{eventId}/registrations/{registrationId}/contributions', {
+                params: {path: {eventId, registrationId}, header: transport.headers(scope)}, signal, cache: 'no-store',
+            });
+        }
+        return (await transport.readJson(`event/${eventId}/registrations/${registrationId}/contributions`, scope, readProjection,
+            'getPreparedEventParticipantContributions', validateNormalizedPermissionParticipantContributions, signal)).data;
+    }
+
     /**
      * Read eventId's independently admitted registration-link roster under captured scope and optional signal.
      * Validate the generated links projection, leaving token disclosure and current management admission to the
@@ -485,37 +425,6 @@ export class EventApi {
             });
         }
         return (await transport.readJson(`event/${eventId}/things-to-do/${admin}`, scope, readProjection, 'getEventThingsToDo', validateEventThingsToDo, signal)).data;
-    }
-
-    /**
-     * Save this actor's Event registration for eventId from the supplied generated registration input.
-     * Validate structure before PUT and retain captured actor/CSRF evidence through response classification.
-     * The server owns dates, capacity, deadline and bypass-use rules; return only the validated acknowledgement
-     * while the shared command owner retains drafts and resolves uncertainty without replaying registration.
-     */
-    async saveRegistration(eventId: string, input: EventRegistrationInputContract, scope: FrontendRequestScope): Promise<MutationResultContract> {
-        if (!validateEventRegistrationInput(input)) throw generatedInputError(validateEventRegistrationInput.errors, () => undefined);
-
-        // The captured actor/CSRF headers remain identical through response classification.
-        const result = await this.transport.client.PUT('/events/{eventId}/registration', {
-            params: {path: {eventId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
-        });
-        return this.transport.read('saveEventRegistration', result, validateMutationResult, scope).data;
-    }
-
-    /**
-     * Cancel this actor's registration for eventId once under the captured actor scope.
-     * Send the existing DELETE and validate its mutation acknowledgement; cancellation uses its own participant
-     * admission rather than assuming registration-write permission. The mounted command owner reconciles the
-     * summary/registration dependencies and uncertainty instead of the adapter removing displayed state optimistically.
-     */
-    async cancelRegistration(eventId: string, scope: FrontendRequestScope): Promise<MutationResultContract> {
-
-        // The captured actor/CSRF headers remain identical through response classification.
-        const result = await this.transport.client.DELETE('/events/{eventId}/registration', {
-            params: {path: {eventId}, header: this.transport.headers(scope)}, cache: 'no-store',
-        });
-        return this.transport.read('cancelEventRegistration', result, validateMutationResult, scope).data;
     }
 
     /** Read the exact proposed action's qualified review through the prepared Event transport. */
@@ -569,37 +478,6 @@ export class EventApi {
         this.transport.requireComparison(result.etag === result.data.editToken && String(result.data.registrationId) === registrationId
             ? result.etag : undefined);
         return result.data;
-    }
-
-    /**
-     * Update registrationId's attendance dates within eventId using the supplied generated date input.
-     * Reject malformed dates structurally before PATCH and preserve captured actor evidence through result
-     * validation; server roster-management permission and actual attendance rules remain authoritative.
-     * Return a mutation receipt without treating the selected registration as the acting Profile or changing UI itself.
-     */
-    async updateRegistrationDates(eventId: string, registrationId: string, input: EventRegistrationDatesContract, scope: FrontendRequestScope): Promise<MutationResultContract> {
-        if (!validateEventRegistrationDates(input)) throw generatedInputError(validateEventRegistrationDates.errors, () => undefined);
-
-        // The captured actor/CSRF headers remain identical through response classification.
-        const result = await this.transport.client.PATCH('/events/{eventId}/registrations/{registrationId}', {
-            params: {path: {eventId, registrationId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
-        });
-        return this.transport.read('updateEventRegistrationDates', result, validateMutationResult, scope).data;
-    }
-
-    /**
-     * Remove the explicit registrationId from eventId under captured actor scope and validate the receipt.
-     * This roster-management DELETE is distinct from cancelling the actor's own registration; the server owns
-     * target identity and removal permission. Dependent roster/summary refresh and uncertain-result handling
-     * belong to the mounted command owner, which must not infer success from a lost response.
-     */
-    async removeRegistration(eventId: string, registrationId: string, scope: FrontendRequestScope): Promise<MutationResultContract> {
-
-        // The captured actor/CSRF headers remain identical through response classification.
-        const result = await this.transport.client.DELETE('/events/{eventId}/registrations/{registrationId}', {
-            params: {path: {eventId, registrationId}, header: this.transport.headers(scope)}, cache: 'no-store',
-        });
-        return this.transport.read('removeEventRegistration', result, validateMutationResult, scope).data;
     }
 
     /**
@@ -696,15 +574,13 @@ export class EventApi {
     }
 
     /**
-     * Delete entityId of the finite child entityType only within eventId and the selected admin/detail intent.
-     * Send captured actor evidence and validate the mutation receipt; server ownership/linkage checks and the
-     * existing feature deletion/file-cleanup owner determine the actual effect. The mounted Event command
-     * owner settles uncertainty and card refresh rather than treating the visible card as deletion authority.
+     * Delete the exact child from its organizer list and validate the existing mutation receipt.
+     * The server checks the captured Event relationship and child ownership before its feature writer runs.
      */
     async deleteChild(eventId: string, entityType: FrontendEventChildType, entityId: string,
-        scope: FrontendRequestScope, admin = false): Promise<MutationResultContract> {
+        scope: FrontendRequestScope): Promise<MutationResultContract> {
         const result = await this.transport.client.DELETE('/events/{eventId}/things-to-do/{entityType}/{entityId}', {
-            params: {path: {eventId, entityType, entityId}, query: {view: admin ? 'admin' : 'detail'},
+            params: {path: {eventId, entityType, entityId}, query: {view: 'admin'},
                 header: this.transport.headers(scope)}, cache: 'no-store',
         });
         return this.transport.read('deleteEventChild', result, validateMutationResult, scope).data;
@@ -739,7 +615,7 @@ function eventInputField(path: string): FrontendInputField | undefined {
             : field === 'endDate' ? 'event.endDateLabel' : field === 'maxParticipants' ? 'event.maxParticipantsLabel'
                 : field === 'bindingDeadline' ? 'event.deadlineLabel' : field === 'deadlineTz' ? 'event.timezone' : undefined;
     if (label) return {label};
-    if (path.startsWith('/defaultPermissions')) return {label: 'packing.groupPermissions'};
+    if (path.startsWith('/permissions')) return {label: 'packing.access'};
     return undefined;
 }
 

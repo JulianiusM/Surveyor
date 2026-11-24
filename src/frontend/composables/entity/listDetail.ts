@@ -10,14 +10,17 @@
 
 
 import type {ProblemContract} from '../../../types/shared/ApiSchemas';
-import {computed, onBeforeUnmount, shallowRef, watch} from 'vue';
+import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useQuery, type QueryFunctionContext} from '@tanstack/vue-query';
-import type {FrontendListCommandSource, FrontendListSettingsRetirement, FrontendListSettingsRetirementSource, FrontendListSource} from '../../../types/browser/FrontendListTypes';
+import type {FrontendListCommandSource, FrontendListSettingsAdmissionSource, FrontendListSettingsRetirement,
+    FrontendListSettingsRetirementSource, FrontendListSource} from '../../../types/browser/FrontendListTypes';
+import type {FrontendEditorEmits} from '../../../types/browser/FrontendComponentTypes';
 import type {FrontendCommandDraft, FrontendPlainMessageKey, FrontendRead} from '../../../types/browser/FrontendUiTypes';
 
+import {sameUuid} from '../../../common/lib/uuid';
 import {refreshInterval, useActionState, useFrontend} from '../../app/context';
 import {belongsToQueryFamily} from '../../app/queries/queryKeys';
-import {evictQueryFamilies, refetchFreshQuery, useQueryAdmission, useQuerySnapshotRetention} from '../../app/queries/queryCache';
+import {evictQueryFamilies, refetchFreshQuery, retireQueryFamily, useQueryAdmission, useQuerySnapshotRetention} from '../../app/queries/queryCache';
 import {isReadDenial} from '../../app/transport/transport';
 import {ObsoleteRequestError} from '../../app/transport/errors';
 import {useCommand} from '../commands/command';
@@ -136,6 +139,31 @@ export function useListDetail<T>(source: FrontendListSource<T>) {
     isActive: () => active};
 }
 
+/** Use the current detail's two independent grants to open, retain or retire the Settings drawer. */
+export function useListSettingsAdmission(source: FrontendListSettingsAdmissionSource) {
+    const context = useFrontend();
+    const open = ref(false);
+    const detail = computed(() => sameUuid(source.detail.value?.id, source.resourceId.value) ? source.detail.value : null);
+    const access = computed(() => detail.value?.preparedAccess === true);
+    const ordinary = computed(() => detail.value?.capabilities?.manageSettings === true);
+    const available = computed(() => access.value || ordinary.value);
+
+    /** An actual same-resource withdrawal retires warm ordinary reads before a later grant can reopen the drawer. */
+    watch(available, allowed => {
+        if (allowed) return;
+        open.value = false;
+        if (!detail.value) return;
+
+        // Route changes and detail denial have their own cleanup. A manual close never changes the current hints.
+        const actor = context.session.value?.context;
+        const id = source.resourceId.value;
+        const retired = new ObsoleteRequestError();
+        void retireQueryFamily(context.queryClient, source.keys.settings(actor, id), retired);
+        void retireQueryFamily(context.queryClient, source.keys.metadata(actor, id), retired);
+    }, {flush: 'sync'});
+    return {open, available, access, ordinary};
+}
+
 /**
  * Create a shared Settings-denial cleanup operation from the feature's live active predicate and fresh-detail reader.
  * Retire only caller-selected editor families before attempting independent detail recovery.
@@ -226,6 +254,20 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
         }
     }
 
+    /** Replace older detail reads after a confirmed Access Save without reconciling unrelated page commands. */
+    async function refreshSettingsSaved(cause: FrontendEditorEmits['saved'][0]): Promise<void> {
+        if (cause !== 'access') {
+            await refresh();
+            return;
+        }
+        try {
+            await refreshAfterCommand();
+        } catch {
+
+            // The detail query owns current denial or read failure. This notification follows a confirmed write.
+        }
+    }
+
     /**
      * Read the current authoritative collection and require its successful reconciliation before asking explicit unknown-result acknowledgement.
      * Use the supplied localized confirmation key only when no current source error remains.
@@ -253,7 +295,7 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
         command.setError('packing.inlineMetadataDenied', 'transient');
     }
 
-    return {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, reviewUnknownCreation, denyInlineEdit};
+    return {command, blocked, readAction, retryAt, refresh, refreshSettingsSaved, retireSettingsAccess, reviewUnknownCreation, denyInlineEdit};
 }
 
 /**

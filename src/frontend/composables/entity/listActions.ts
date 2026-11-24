@@ -8,6 +8,8 @@
  */
 
 import {useFrontend} from '../../app/context';
+import {listCapacityState} from '../../../common/lib/listCapacity';
+import {sameUuid} from '../../../common/lib/uuid';
 import type {Ref} from 'vue';
 import type {FrontendListActionItem, FrontendListActionSource, FrontendListPendingControl} from '../../../types/browser/FrontendListTypes';
 import type {FrontendPlainMessageKey, FrontendAsyncOperation, FrontendScopedOperation, FrontendValueGetter, FrontendVoidCallback} from '../../../types/browser/FrontendUiTypes';
@@ -39,16 +41,6 @@ export async function presentAction<Selection, Result>(selection: Ref<Selection 
  */
 export function useListActions(source: FrontendListActionSource) {
     const {messages} = useFrontend();
-
-    /**
-     * Require this feature's existing command action availability and optional current context eligibility.
-     * An absent additional getter defaults true, leaving shared command admission in force.
-     * This check precedes confirmation/presentation ownership so blocked siblings cannot overwrite an
-     * active initiator; actual resource permission remains enforced by feature/server operations.
-     */
-    function mayAct(): boolean {
-        return source.command.action.isAvailable() && (source.available?.() ?? true);
-    }
 
     /**
      * Run one supplied scoped list operation under the selected initiating control and feature success key.
@@ -84,13 +76,20 @@ export function useListActions(source: FrontendListActionSource) {
      * server identity/capacity plus command rejection/uncertainty remain authoritative.
      */
     async function assign(item: FrontendListActionItem): Promise<void> {
-        if (!mayAct()) return;
+        if (!source.command.action.isAvailable()) return;
+        const list = source.current();
+        if (!list?.capabilities?.selfAssign || list.blockedActions?.selfAssign) return;
 
-        // Read the admitted row when dispatch runs; no local membership or count
-        // is optimistically changed while its saved refresh remains outstanding.
-        await perform({kind: 'assign', id: item.id},
-            scope => source.assign(item.id, !item.selfAssigned, scope),
-            () => item.selfAssigned ? source.messages.unassigned : source.messages.assigned);
+        // An intent from an older row cannot reverse a later saved membership or take a now-unavailable place.
+        const current = list.items.find(row => sameUuid(row.id, item.id));
+        if (!current || current.selfAssigned !== item.selfAssigned) return;
+        const assigned = !current.selfAssigned;
+        if (assigned && (('requiredByAll' in current && current.requiredByAll)
+            || listCapacityState(current.assignedCount, current.maxAssignees).full)) return;
+
+        await perform({kind: 'assign', id: current.id},
+            scope => source.assign(current.id, assigned, scope),
+            () => assigned ? source.messages.assigned : source.messages.unassigned);
     }
 
     /**
@@ -103,8 +102,11 @@ export function useListActions(source: FrontendListActionSource) {
 
         // A blocked sibling cannot open confirmation or overwrite the active
         // initiator. Canceling confirmation leaves every control and draft intact.
-        if (!mayAct() || !window.confirm(messages.value.t(source.messages.confirmDelete))) return;
-        await perform({kind: 'delete', id: item.id}, scope => source.removeItem(item.id, scope), () => source.messages.deleted);
+        if (!source.command.action.isAvailable()) return;
+        const current = source.current()?.items.find(row => sameUuid(row.id, item.id));
+        if (!current?.capabilities?.removeItem || current.blockedActions?.removeItem
+            || !window.confirm(messages.value.t(source.messages.confirmDelete))) return;
+        await perform({kind: 'delete', id: current.id}, scope => source.removeItem(current.id, scope), () => source.messages.deleted);
     }
 
     /**
@@ -114,10 +116,12 @@ export function useListActions(source: FrontendListActionSource) {
      * feature/API, and a lost response follows the shared command's uncertainty recovery.
      */
     async function removeAssignment(assignmentId: string): Promise<void> {
-        if (!mayAct()) return;
+        if (!source.command.action.isAvailable()) return;
 
-        // Scope/grants stay in the feature operation. This shared owner neither
-        // selects another profile nor adds a new confirmation or retry behavior.
+        // Only a still-visible, independently allowed handle can initiate removal.
+        const current = source.current()?.items.some(item => item.capabilities?.removeAssignments
+            && item.assignees?.some(assignee => assignee.assignmentId === assignmentId));
+        if (!current) return;
         await perform({kind: 'assignment', id: assignmentId},
             scope => source.removeAssignment(assignmentId, scope), () => 'common.removed');
     }
@@ -129,7 +133,9 @@ export function useListActions(source: FrontendListActionSource) {
      * the existing scoped operation; rejected or unknown delivery preserves input and never replays creation.
      */
     async function addItem(): Promise<void> {
-        if (!mayAct()) return;
+        if (!source.command.action.isAvailable()) return;
+        const current = source.current();
+        if (!current?.capabilities?.addItem || current.blockedActions?.addItem) return;
 
         // The feature reads its live title/description/capacity only inside the
         // existing command scope. Confirmation resets before the initiator retires.

@@ -6,36 +6,7 @@
  */
 
 import {onBeforeUnmount, reactive} from 'vue';
-
-/**
- * Copy the supplied text through the browser's clipboard API when it exists.
- * If the API is absent, temporarily select a hidden textarea, invoke the legacy copy command, and remove it
- * while restoring a still-connected prior invoker even on failure. Clipboard rejection or an unsuccessful
- * legacy command rejects this promise; a failed modern API call is not automatically retried through the fallback.
- */
-export async function copyEventText(value: string): Promise<void> {
-
-    // Prefer the browser API when available; permission/delivery rejection stays with that one attempted copy.
-    if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-        return;
-    }
-
-    // Restore the invoker after the temporary selection, including a failed copy.
-    const previous = document.activeElement;
-    const input = document.createElement('textarea');
-    input.value = value;
-    input.style.position = 'fixed';
-    input.style.opacity = '0';
-    document.body.append(input);
-    try {
-        input.select();
-        if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
-    } finally {
-        input.remove();
-        if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll: true});
-    }
-}
+import {copyClipboardText} from '../../../app/clipboard';
 
 /**
  * Create one mounted Event view's reactive set of pending Copy buttons and local cooldown timers.
@@ -60,7 +31,7 @@ export function useEventClipboard() {
         if (!active || pending.has(key)) return;
         const admittedGeneration = generation;
         pending.add(key);
-        try { await copyEventText(value); }
+        try { await copyClipboardText(value); }
         catch { /* Copy does not turn clipboard rejection into a business result. */ }
         finally {
 

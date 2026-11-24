@@ -13,11 +13,6 @@ const emit = defineEmits<EventRegistrationReviewDialogEmits>();
 const {messages} = useFrontend();
 const presentation: PermissionConsequencePresentation = {
 
-    /** Display the authorized capability using its existing human vocabulary. */
-    capabilityLabel(pair) {
-        return pair.capability.replaceAll('.', ' ').replace(/(^| )\p{L}/gu, initial => initial.toUpperCase());
-    },
-
     /** Follow the ordinary resource path only when the shared report grants Open. */
     openUrl(resource) { return `/${resource.resourceType}/${resource.resourceId}`; },
 };

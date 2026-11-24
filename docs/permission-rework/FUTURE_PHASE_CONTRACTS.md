@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission implementation agents; concept agent; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: live P3-P11 obligations retained outside the concise entry plan; approved D1/D2/G1 representation and ordinary TTL scope routed to reconciled handoff; no later activation
+verification-scope: current P3-P11 requirements, with P10 startup work deferred under MC3
 source-anchors: docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/CONVERSION_BASELINE.md; docs/permission-rework/CALLER_INVENTORY.md; docs/permission-rework/DOMAIN_OPERATIONS.md
 next-review: authorized-phase-adoption-or-concept-amendment
 -->
@@ -189,8 +189,9 @@ checks the current holder and applicable link and registration guards. A linked 
 independent of Event ownership when removal would destroy that child. Preserve unresolved dependencies for their
 native owners. Interim organizer Finance uses Configure Event for its existing reads and writes with ordinary Read.
 Check the actual controlled Profile separately for recording and retroactive review. Attendance remains independently
-admitted. Participant Finance, own proofs and protected information keep
-their source checks. Permanent Finance permissions and legacy Finance conversion remain separate.
+admitted. Ordinary participant Finance uses Event Read, a controlled Profile and its current saved registration
+under R5a. Own proofs and retained records keep their independent source checks. Permanent Finance permissions
+and legacy Finance conversion remain separate.
 
 Ordinary prepared commands check their own current effective Use and additional Reads. Commands that act on
 the current Profile, store attribution, require a full account, or use an own-record alternative check that
@@ -313,12 +314,18 @@ Verify retained fields after denial, correct current-controller routing, actor/t
 containment, absence of audience-triggered recipient discovery, nonveto continuation and same-UUID control changes.
 Use the existing guarded finance/proof records and keep manager/receiver review disclosure independent.
 
-## P10 — normal TypeORM conversion and coherent activation with no data loss
+## P10 — lossless conversion and coherent activation
 
-Write new migrations from the current baseline after storage, source maps and actual caller adoption are reviewed.
-Use the settings-aware wrapper, matching release/source and redacted effective-target checks. No production/private
-database inspection or schema mutation has occurred in P0/P1/audit. Normal migration fixtures will supply evidence;
-do not claim unknown installed row distributions are known.
+The [MC3 startup deferral](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24) applies.
+TypeORM owns migration application and tracking. The finished productive dataset must be free of obsolete
+predecessor state. When work is reopened, [MC1](AUTHORIZATION.md#operative-amendment-mc1-refusal-and-migration-persistence--2026-11-24)
+requires verification of refusal and rollback across the authorized release path, including effects of schema changes
+that commit independently. Installed actions retain their separate authority.
+
+When authorized, write migrations from the current baseline after reviewing storage, source maps and actual caller
+adoption. Use the database selected by application settings, matching release/source and redacted effective-target
+checks. No production or private database inspection or schema mutation occurred in P0, P1 or the audit. Normal
+migration fixtures supply evidence for known states.
 
 Convert actual consumed stored sources at their original resource/Profile/mapped audience, with exact finite
 targets from C II §5 and [the conversion inventory](CONVERSION_BASELINE.md). In particular:
@@ -357,7 +364,8 @@ O1 permits system-owned predecessor cleanup only for the specified missing typed
 canonical UUID lookup with writers stopped. An item with a broken parent link is outside that scope.
 M7 retains grants for proven existing legacy items outside active target policy. PC01 forbids a generic item policy
 layer, promoting item grants to roots or fabricating owners. Other unresolved source states require controlled
-refusal with their original data intact. Absent objects produce no target rows.
+refusal with their original data intact. Absent objects produce no target rows. These conversion evidence rules
+remain subject to MC3's requirement that the completed productive dataset contain no obsolete predecessor state.
 
 Preserve all business records, assignments, registrations, roles/text, recommendations/overrides, invoices/proofs,
 files, timestamps and relevant references, including later writes. Add reconciliation counts/identities and finite
@@ -372,8 +380,8 @@ old applied migrations or retire source data as incidental cleanup.
 
 Acceptance uses real migration upgrade/refusal/reconciliation tests on the guarded disposable MariaDB schema:
 each consumed bit/source, merged audiences, dynamic ownership/member changes, unknown/stale/item states, partial
-failure and later target writes. Verify intended differences explicitly. No new operator rehearsal requirement is
-added to the existing permanent deferral.
+failure and later target writes. Verify intended differences explicitly. The permanent operator-rehearsal deferral
+is separate from MC3's stop on the future startup work until the maintainer expressly reopens it.
 
 ## P11 — integrated verification, legacy retirement and guidance
 

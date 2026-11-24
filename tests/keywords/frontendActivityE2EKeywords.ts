@@ -20,14 +20,14 @@ import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} 
 import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
 import {createTranslator} from '../../src/common/localization/translator';
-import {createE2EActivityPlan, createE2ELogin} from '../factories/e2eCoreFactory';
+import {createE2EActivityPlan, createE2ELogin, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {commandHeadersForE2E} from './transport/http';
 import {createResourceViaForm} from './resources/creation';
 import {loginForE2E} from './identity/commands';
 import {projectCreationPermissionDisclosure} from './presentation/comparison';
 import {readVisiblePresentation} from './presentation/inspection';
 import {expectUsableFrontendLayout} from './presentation/layout';
-import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
+import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 
 /**
  * Sign in with the configured E2E account and create a two-slot Activity using the supplied optional Event and canonical date period.
@@ -42,8 +42,8 @@ export async function createActivityForE2E(request: APIRequestContext, eventId?:
 
     const input = createE2EActivityPlan();
     input.title = input.form.title = `P5 duties ${randomUUID().slice(0, 8)}`;
+    input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'activity.assignments.own.manage')]};
     Object.assign(input.form, {startDate: period.startDate, endDate: period.endDate,
-        'defaultPerms[public][0]': 'ACCESS_VIEW',
         slots: JSON.stringify({[period.startDate]: [
                 {id: randomUUID(), day: period.startDate, pos: 0, title: 'Breakfast help', description: 'Serve breakfast',
                     startTime: '09:00', endTime: '10:00', maxAssignees: 2},
@@ -326,9 +326,8 @@ export async function createActivityOverlapForE2E(request: APIRequestContext) {
 
     // Real Event attendance is established before either linked Activity fixture is created.
     const event = await createFrontendEventFixture(request);
-    expect((await request.put(`/api/v1/events/${event.id}/registration`, {
-        headers: await commandHeadersForE2E(request),
-        data: {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['MEAT']},
+    expect((await confirmFrontendEventAttendance(request, event.id, {kind: 'save',
+        input: {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['MEAT']},
     })).status()).toBe(200);
 
     // Persist only the sibling commitment; the consuming browser journey owns the later target warning/review.

@@ -3,6 +3,10 @@
 # Shared admission/creation contracts remain in common.yaml; invoice-pool workflows keep their finance.yaml owner.
 # Server operations separately enforce registration, information disclosure, deadlines and current command authority.
 schemas:
+  EventDeadlineReturnToken:
+    description: Bounded opaque deadline-link context for Event entry and registration.
+    type: string
+    maxLength: 256
   EventParticipationBlockedActions:
     type: object
     additionalProperties: false
@@ -100,7 +104,7 @@ schemas:
     additionalProperties: false
     required: [data]
     properties:
-      data: {$ref: '#/schemas/EventCreateInput'}
+      data: {$ref: '#/schemas/NormalizedEventCreateInput'}
       image: {type: string, format: binary}
   EventCreated:
     type: object
@@ -111,18 +115,7 @@ schemas:
   EventCreateContext:
     $ref: ./common.yaml#/schemas/EntityCreationContext
   EventCreateEntry:
-    type: object
-    additionalProperties: false
-    required:
-      - entry
-      - context
-    properties:
-      entry:
-        $ref: ./common.yaml#/schemas/PageEntryOutcome
-      context:
-        anyOf:
-          - $ref: "#/schemas/EventCreateContext"
-          - type: "null"
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
   EventResourceEntry:
     $ref: ./common.yaml#/schemas/EntityResourceEntry
   EventMetadataPatch:
@@ -395,10 +388,9 @@ schemas:
         type: string
         maxLength: 4000
       regToken:
-        type:
-          - string
-          - "null"
-        maxLength: 256
+        oneOf:
+          - $ref: '#/schemas/EventDeadlineReturnToken'
+          - type: 'null'
   EventRegistrationDates:
     type: object
     additionalProperties: false
@@ -490,6 +482,10 @@ schemas:
         type: boolean
         const: true
         description: The prepared Settings drawer can request currently editable Event metadata.
+      preparedSettings:
+        type: boolean
+        const: true
+        description: The current Event grants admit an independently qualified Settings action.
       title:
         type: string
       description:
@@ -832,7 +828,7 @@ schemas:
         items:
           $ref: "#/schemas/EventRegistrationLink"
   PreparedEventRegistrationLinks:
-    description: Current management terms. Only an active row exposes its bearer and no row identifies a recipient.
+    description: Current management terms and stored tokens. No row identifies a recipient.
     type: object
     unevaluatedProperties: false
     required: [projection, items]
@@ -843,22 +839,14 @@ schemas:
         items:
           type: object
           unevaluatedProperties: false
-          required: [id, token, expiresAt, remainingUses, status]
+          required: [id, token, createdAt, expiresAt, remainingUses, status]
           properties:
             id: {$ref: './common.yaml#/schemas/Uuid'}
-            token: {type: [string, 'null']}
+            token: {type: string, minLength: 1}
             expiresAt: {type: [string, 'null']}
+            createdAt: {type: string, format: date-time}
             remainingUses: {type: integer, minimum: 0}
             status: {$ref: '#/schemas/EventRegistrationLinkStatus'}
-          if:
-            properties:
-              status: {const: active}
-          then:
-            properties:
-              token: {type: string, minLength: 1}
-          else:
-            properties:
-              token: {type: 'null'}
   EventRegistrationLinksResponse:
     description: The exact native list or the separately admitted prepared management projection at cutover.
     oneOf:
@@ -882,6 +870,9 @@ schemas:
     required:
       - items
     properties:
+      mayUnlink:
+        description: The current Profile may unlink these already visible connections from the Event.
+        type: boolean
       items:
         type: array
         items:
@@ -1032,7 +1023,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/schemas/EventCreateContext"
+                $ref: "./common.yaml#/schemas/NormalizedPermissionCreationContext"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /events/{eventId}/entry:
@@ -1063,9 +1054,7 @@ paths:
               - admin
         - name: regToken
           in: query
-          schema:
-            type: string
-            maxLength: 256
+          schema: {$ref: '#/schemas/EventDeadlineReturnToken'}
       responses:
         "200":
           description: Permitted Event projection
@@ -1140,7 +1129,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/schemas/EventDuplicate"
+                $ref: "#/schemas/NormalizedEventDuplicate"
         default:
           $ref: "./common.yaml#/responses/Problem"
       security: []
@@ -1222,53 +1211,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/schemas/EventSettings"
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-  /events/{eventId}/registration:
-    put:
-      operationId: saveEventRegistration
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: none
-      summary: save Event Registration
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/schemas/EventRegistrationInput"
-    delete:
-      operationId: cancelEventRegistration
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: none
-      summary: cancel Event Registration
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
         default:
           $ref: "./common.yaml#/responses/Problem"
   /events/{eventId}/registration/review:
@@ -1403,67 +1345,29 @@ paths:
                 $ref: "#/schemas/EventParticipants"
         default:
           $ref: "./common.yaml#/responses/Problem"
-  /events/{eventId}/registrations/{registrationId}:
-    patch:
-      operationId: updateEventRegistrationDates
-      security: []
+  /events/{eventId}/registrations/{registrationId}/contributions:
+    get:
+      operationId: getPreparedEventParticipantContributions
+      summary: Inspect qualified contributions for one current Event registration
       x-surveyor-command:
-        retryPolicy: reconcile-only
+        retryPolicy: read
         precondition: none
-      summary: update Event Registration Dates
       parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
         - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
         - name: registrationId
           in: path
           required: true
           schema:
-            type: string
-            pattern: ^[1-9][0-9]*$
-            maxLength: 16
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/schemas/EventRegistrationDates"
-    delete:
-      operationId: removeEventRegistration
-      security: []
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: none
-      summary: remove Event Registration
-      parameters:
+            $ref: "./common.yaml#/schemas/DecimalId"
         - $ref: "./common.yaml#/parameters/Context"
         - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - name: registrationId
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[1-9][0-9]*$
-            maxLength: 16
       responses:
         "200":
-          description: Confirmed result of the existing shared Event operation
+          description: Contributions independently visible to the current coordinator
           content:
             application/json:
               schema:
-                $ref: ./common.yaml#/schemas/MutationResult
+                $ref: "./permission-review.yaml#/schemas/NormalizedPermissionParticipantContributions"
         default:
           $ref: "./common.yaml#/responses/Problem"
   /events/{eventId}/links:
@@ -1569,216 +1473,6 @@ paths:
                 $ref: "#/schemas/EventThingsToDo"
         default:
           $ref: "./common.yaml#/responses/Problem"
-  /events/{eventId}/default-permissions:
-    get:
-      operationId: getEventDefaultsBaseline
-      x-surveyor-command:
-        retryPolicy: read
-        precondition: none
-      summary: get Event Defaults Baseline
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: Permitted Event projection
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/EntityPermissionDefaultsBaseline
-          headers:
-            ETag:
-              schema:
-                type: string
-        "304":
-          description: Current authorized representation unchanged; no response body
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
-    put:
-      operationId: updateEventDefaults
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: metadata
-      summary: update Event Defaults
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: ./common.yaml#/schemas/PermissionDefaultsPatch
-  /events/{eventId}/admins/{profileId}/edit-baseline:
-    get:
-      operationId: getEventAdminBaseline
-      x-surveyor-command:
-        retryPolicy: read
-        precondition: none
-      summary: get Event Admin Baseline
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - name: profileId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - $ref: "./common.yaml#/parameters/IfNoneMatch"
-      responses:
-        "200":
-          description: Permitted Event projection
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/EntityAdministratorBaseline
-          headers:
-            ETag:
-              schema:
-                type: string
-        "304":
-          description: Current authorized representation unchanged; no response body
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
-  /events/{eventId}/admins:
-    post:
-      operationId: addEventAdmin
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: metadata
-      summary: add Event Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: ./common.yaml#/schemas/EntityAdministratorInput
-  /events/{eventId}/admins/{profileId}:
-    patch:
-      operationId: updateEventAdmin
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: metadata
-      summary: update Event Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-        - name: profileId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: ./common.yaml#/schemas/EntityAdministratorPatch
-    delete:
-      operationId: deleteEventAdmin
-      x-surveyor-command:
-        retryPolicy: reconcile-only
-        precondition: metadata
-      summary: delete Event Admin
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - $ref: "./common.yaml#/parameters/Csrf"
-        - $ref: "./common.yaml#/parameters/IfMatch"
-        - name: profileId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: Confirmed result of the existing shared Event operation
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/MutationResult
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
-  /events/{eventId}/profiles:
-    get:
-      operationId: searchEventProfiles
-      x-surveyor-command:
-        retryPolicy: read
-        precondition: none
-      summary: search Event Profiles
-      parameters:
-        - $ref: "./common.yaml#/parameters/Context"
-        - $ref: "./common.yaml#/parameters/Locale"
-        - *a1
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-            minLength: 2
-            maxLength: 100
-      responses:
-        "200":
-          description: Permitted Event projection
-          content:
-            application/json:
-              schema:
-                $ref: ./common.yaml#/schemas/EntityAdministratorProfileOptions
-        default:
-          $ref: "./common.yaml#/responses/Problem"
-      security: []
   /events/{eventId}/header/edit-baseline:
     get:
       operationId: getEventHeaderBaseline
@@ -2127,9 +1821,7 @@ paths:
         - $ref: "./common.yaml#/parameters/Csrf"
         - name: regToken
           in: query
-          schema:
-            type: string
-            maxLength: 256
+          schema: {$ref: '#/schemas/EventDeadlineReturnToken'}
       requestBody:
         required: true
         content:

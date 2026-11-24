@@ -28,10 +28,24 @@ import {withPermissionActivityAction} from './authority';
  * Reads through the catalogue. The content baseline uses its existing displayed empty value for null,
  * while omission in the writer preserves the physical column independently of this projection.
  */
-function textEditValues(read: PermissionReadContext, field: ActivityPlanTextField): NormalizedActivityTextPatchContract {
-    if (!isUuidIdentity(field.id) || !sameUuid(field.entityId, read.resource.resourceId)) throw new APIError('Activity text source unavailable', {}, 503);
+function textEditValues(read: PermissionReadContext, field: Pick<ActivityPlanTextField, 'title' | 'text'>): NormalizedActivityTextPatchContract {
     return {...(permissionOperationAllowed(read, 'activity.sharedText.manage') ? {title: field.title} : {}),
         ...(permissionOperationAllowed(read, 'activity.sharedText.edit') ? {text: field.text ?? ''} : {})};
+}
+
+/** Use one comparison for the admitted page controls and guarded field writers. */
+export function permissionActivityTextActions(read: PermissionReadContext,
+    field: Pick<ActivityPlanTextField, 'id' | 'title' | 'text'>, session: Parameters<typeof comparisonToken>[2]) {
+    const values = textEditValues(read, field);
+    const editTitle = Object.hasOwn(values, 'title');
+    const editText = Object.hasOwn(values, 'text');
+    return {values, capabilities: {edit: editTitle || editText, editTitle, editText, delete: editTitle},
+        editToken: comparisonToken('activity-text', uuidKey(field.id), session, values)};
+}
+
+/** Verify the actual parent before constructing editable or comparison evidence. */
+function requireTextSource(read: PermissionReadContext, field: ActivityPlanTextField): void {
+    if (!isUuidIdentity(field.id) || !sameUuid(field.entityId, read.resource.resourceId)) throw new APIError('Activity text source unavailable', {}, 503);
 }
 
 /**
@@ -51,10 +65,11 @@ export function readPermissionActivityTextBaseline(planId: string, fieldId: stri
         if (!permissionOperationAllowed(context.read, 'activity.sharedText.read')) throw new ApiProblem('FORBIDDEN');
         const field = await getLockedActivityPlanTextField(manager, context.plan.id, fieldKey);
         if (!field) throw new ApiProblem('NOT_FOUND');
-        const values = textEditValues(context.read, field);
+        requireTextSource(context.read, field);
+        const {values, editToken} = permissionActivityTextActions(context.read, field, context.session);
         const editableFields = Object.keys(values) as PermissionActivityTextBaseline['editableFields'];
         if (!editableFields.length) throw new ApiProblem('FORBIDDEN');
-        return {values, editableFields, editToken: comparisonToken('activity-text', uuidKey(field.id), context.session, values)};
+        return {values, editableFields, editToken};
     });
 }
 
@@ -100,9 +115,10 @@ export function patchPermissionActivityTextField(planId: string, fieldId: string
         if (!permissionOperationAllowed(context.read, 'activity.sharedText.read')) throw new ApiProblem('FORBIDDEN');
         const field = await getLockedActivityPlanTextField(manager, context.plan.id, fieldKey);
         if (!field) throw new ApiProblem('NOT_FOUND');
-        const values = textEditValues(context.read, field);
+        requireTextSource(context.read, field);
+        const {values, editToken: currentToken} = permissionActivityTextActions(context.read, field, context.session);
         if (Object.keys(fields).some(key => !Object.hasOwn(values, key))) throw new ApiProblem('FORBIDDEN');
-        requireFieldComparison(editToken, comparisonToken('activity-text', uuidKey(field.id), context.session, values), Object.keys(fields));
+        requireFieldComparison(editToken, currentToken, Object.keys(fields));
         await updateTextField(context.plan.id, field.id, fields, undefined,
             {manager, field, allowTitle: permissionOperationAllowed(context.read, 'activity.sharedText.manage')});
         const result = {changed: true};
@@ -117,7 +133,7 @@ export function patchPermissionActivityTextField(planId: string, fieldId: string
  * The native field lifetime remains unchanged and receipt preparation precedes this transaction's commit.
  */
 export function deletePermissionActivityTextField(planId: string, fieldId: string, evidence: ApiSessionAdmissionEvidence,
-    prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
+    prepare?: ApiCommandPreparation<MutationResultContract>, editToken?: string): Promise<MutationResultContract> {
     if (!isUuidIdentity(fieldId)) throw new ApiProblem('VALIDATION_FAILED');
     const fieldKey = uuidKey(fieldId);
     return withPermissionActivityAction(planId, evidence,
@@ -127,6 +143,11 @@ export function deletePermissionActivityTextField(planId: string, fieldId: strin
         if (!permissionOperationAllowed(context.read, 'activity.sharedText.manage')) throw new ApiProblem('FORBIDDEN');
         const field = await getLockedActivityPlanTextField(manager, context.plan.id, fieldKey);
         if (!field) throw new ApiProblem('NOT_FOUND');
+        requireTextSource(context.read, field);
+        if (editToken !== undefined) {
+            const {values, editToken: currentToken} = permissionActivityTextActions(context.read, field, context.session);
+            requireFieldComparison(editToken, currentToken, Object.keys(values));
+        }
         await deleteTextField(context.plan.id, field.id, {manager, field});
         const result = {changed: true};
         prepare?.(result);

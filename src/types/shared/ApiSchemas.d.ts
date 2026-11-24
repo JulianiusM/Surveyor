@@ -97,12 +97,6 @@ export type ActivityDefaultsBaselineContract = ApiSchemaMap['ActivityDefaultsBas
 /** Shared ActivityDuplicate wire contract, derived directly from its authored API definition. */
 export type ActivityDuplicateContract = ApiSchemaMap['ActivityDuplicate'];
 
-/** Shared ActivityEventChange wire contract, derived directly from its authored API definition. */
-export type ActivityEventChangeContract = ApiSchemaMap['ActivityEventChange'];
-
-/** Shared ActivityEventChanged wire contract, derived directly from its authored API definition. */
-export type ActivityEventChangedContract = ApiSchemaMap['ActivityEventChanged'];
-
 /** Shared ActivityEventOptions wire contract, derived directly from its authored API definition. */
 export type ActivityEventOptionsContract = ApiSchemaMap['ActivityEventOptions'];
 
@@ -126,9 +120,6 @@ export type ActivityOrderInputContract = ApiSchemaMap['ActivityOrderInput'];
 
 /** Shared ActivityParticipant wire contract, derived directly from its authored API definition. */
 export type ActivityParticipantContract = ApiSchemaMap['ActivityParticipant'];
-
-/** Shared ActivityProfileOptions wire contract, derived directly from its authored API definition. */
-export type ActivityProfileOptionsContract = ApiSchemaMap['ActivityProfileOptions'];
 
 /** Shared ActivityRecommendationApplication wire contract, derived directly from its authored API definition. */
 export type ActivityRecommendationApplicationContract = ApiSchemaMap['ActivityRecommendationApplication'];
@@ -277,12 +268,6 @@ export type DriversDescriptionPatchContract = ApiSchemaMap['DriversDescriptionPa
 /** Shared DriversDuplicate wire contract, derived directly from its authored API definition. */
 export type DriversDuplicateContract = ApiSchemaMap['DriversDuplicate'];
 
-/** Shared DriversEventChange wire contract, derived directly from its authored API definition. */
-export type DriversEventChangeContract = ApiSchemaMap['DriversEventChange'];
-
-/** Shared DriversEventChanged wire contract, derived directly from its authored API definition. */
-export type DriversEventChangedContract = ApiSchemaMap['DriversEventChanged'];
-
 /** Shared DriversHeaderBaseline wire contract, derived directly from its authored API definition. */
 export type DriversHeaderBaselineContract = ApiSchemaMap['DriversHeaderBaseline'];
 
@@ -312,9 +297,6 @@ export type DriversNewItemContract = ApiSchemaMap['DriversNewItem'];
 
 /** Shared DriversOrderEditBaseline wire contract, derived directly from its authored API definition. */
 export type DriversOrderEditBaselineContract = ApiSchemaMap['DriversOrderEditBaseline'];
-
-/** Shared DriversProfileOptions wire contract, derived directly from its authored API definition. */
-export type DriversProfileOptionsContract = ApiSchemaMap['DriversProfileOptions'];
 
 /** Shared DriversResourceEntry wire contract, derived directly from its authored API definition. */
 export type DriversResourceEntryContract = ApiSchemaMap['DriversResourceEntry'];
@@ -363,12 +345,6 @@ export type EntityDescriptionBaselineContract = ApiSchemaMap['EntityDescriptionB
 
 /** Shared EntityDescriptionPatch wire contract, derived directly from its authored API definition. */
 export type EntityDescriptionPatchContract = ApiSchemaMap['EntityDescriptionPatch'];
-
-/** Shared EntityEventChangeInput wire contract, derived directly from its authored API definition. */
-export type EntityEventChangeInputContract = ApiSchemaMap['EntityEventChangeInput'];
-
-/** Shared EntityEventChangeResult wire contract, derived directly from its authored API definition. */
-export type EntityEventChangeResultContract = ApiSchemaMap['EntityEventChangeResult'];
 
 /** Shared EntityHeaderBaseline wire contract, derived directly from its authored API definition. */
 export type EntityHeaderBaselineContract = ApiSchemaMap['EntityHeaderBaseline'];
@@ -695,6 +671,7 @@ export type NormalizedPermissionInitialPolicyContract = ApiSchemaMap['Normalized
 export type NormalizedPermissionInitialGroupContract = ApiSchemaMap['NormalizedPermissionInitialGroup'];
 export type NormalizedPermissionCreationSettingsContract = ApiSchemaMap['NormalizedPermissionCreationSettings'];
 export type NormalizedPermissionCreationContextContract = ApiSchemaMap['NormalizedPermissionCreationContext'];
+export type NormalizedPermissionCreationEntryContract = ApiSchemaMap['NormalizedPermissionCreationEntry'];
 export type NormalizedPackingCreateInputContract = ApiSchemaMap['NormalizedPackingCreateInput'];
 export type NormalizedDriversCreateInputContract = ApiSchemaMap['NormalizedDriversCreateInput'];
 export type NormalizedActivityCreateInputContract = ApiSchemaMap['NormalizedActivityCreateInput'];

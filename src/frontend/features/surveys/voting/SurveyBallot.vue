@@ -2,8 +2,8 @@
 
 /**
  * Renders the current profile's editable ballot within an already admitted Survey detail page.
- * Props supply visible combinations, profile label, parent-owned answer draft, disabled state and
- * the existing submit action; generated canonical answer choices control radio values and shared
+ * Props supply visible combinations, profile label, parent-owned answer draft, method eligibility
+ * and the existing submit action; generated canonical answer choices control radio values and shared
  * presentation maps provide localized variants. Change emits the combination ID/choice and Submit
  * emits intent only. The parent owns background-read merging, full-ballot collection, authority and
  * command uncertainty; missing draft answers display No without creating another local response store.
@@ -27,7 +27,7 @@ const labels = {yes: 'survey.yes', maybe: 'survey.maybe', no: 'survey.no'} as co
 
 <template>
     <h2 class="text-center mb-4"><i class="bi bi-pencil-fill me-2" aria-hidden="true"></i>{{ messages.t('survey.yourResponse') }}</h2>
-    <form id="survey-ballot" @submit.prevent="emit('submit')">
+    <form id="survey-ballot" @submit.prevent="action.isAvailable() && emit('submit')">
         <div class="table-responsive">
             <table class="table table-bordered table-striped table-dark table-hover align-middle">
                 <thead><tr><th class="sticky-col"><i class="bi bi-person-lines-fill me-1" aria-hidden="true"></i>{{ messages.t('survey.you') }}</th>
@@ -47,6 +47,8 @@ const labels = {yes: 'survey.yes', maybe: 'survey.maybe', no: 'survey.no'} as co
                 </tr></tbody>
             </table>
         </div>
-        <div class="d-grid mt-3"><ActionButton type="submit" variant="success" :state="action"><i class="bi bi-check-lg me-1" aria-hidden="true"></i>{{ messages.t('survey.submit') }}</ActionButton></div>
+        <div v-if="canSubmit || action.pending.value" class="d-grid mt-3">
+            <ActionButton type="submit" variant="success" :state="action"><i class="bi bi-check-lg me-1" aria-hidden="true"></i>{{ messages.t('survey.submit') }}</ActionButton>
+        </div>
     </form>
 </template>

@@ -938,6 +938,9 @@ export interface FrontendDraftOwner {
      */
     register(read: () => FrontendDraftState): () => void;
 
+    /** Report the existing whole-page pending guard without requesting or consuming consent. */
+    departureBusy(): boolean;
+
     /**
      * Obtain current whole-page consent for a deliberate command/navigation departure and return its finite release lease.
      * An unavailable/busy/rejected decision returns undefined; accepted consent lasts through the first delivery attempt.

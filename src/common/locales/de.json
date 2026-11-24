@@ -803,8 +803,8 @@
         "take": "Übernehmen",
         "fullJoin": "Voll — trotzdem teilnehmen",
         "fullHint": "Diese Aktivität ist voll. Eine Teilnahme überschreitet die Kapazität.",
-        "registrationRequired": "Anmeldung erforderlich",
-        "registrationHint": "Dieser Plan gehört zu einer Veranstaltung. Melde dich dort an, bevor du an Aktivitäten teilnimmst, sofern externe Anmeldungen nicht freigegeben sind.",
+        "assignmentUnavailable": "Teilnahme nicht verfügbar",
+        "assignmentUnavailableHint": "Du kannst gerade kein Zeitfenster übernehmen. Prüfe dein aktives Profil oder frage den Organisator nach dem Zugang und der Frist.",
         "overbooked": "Überbucht",
         "emptyAssignment": "Noch keine Zuweisungen",
         "ok": "OK",
@@ -1030,6 +1030,7 @@
           "notesTitle": "Allergien / Kommentare",
           "totalsEmpty": "Gesamtsummen: —",
           "deleteChildConfirm": "Diesen Eintrag löschen?",
+          "unlinkChild": "Verknüpfung mit dem Event lösen",
           "activityDeleted": "Aktivitätenplan gelöscht",
           "driversDeleted": "Fahrtenliste gelöscht",
           "expiresHelp": "Leer lassen für unbegrenzte Gültigkeit.",
@@ -1673,7 +1674,327 @@
         "confirmUnknownReviewed": "Ich habe die aktuelle Liste geprüft. Dieses neue Fahrtangebot weiter bearbeiten?"
       },
       "permissions": {
+        "capability": {
+          "resource": {
+            "read": {
+              "label": "Eintrag öffnen",
+              "help": "Öffne den Eintrag. Für geschützte Informationen und Aktionen gelten eigene Berechtigungen."
+            },
+            "title": {
+              "edit": {
+                "label": "Titel bearbeiten",
+                "help": "Ändere den Titel der Veranstaltung, Liste oder des Plans unabhängig von den Titeln einzelner Einträge."
+              }
+            },
+            "description": {
+              "edit": {
+                "label": "Allgemeine Beschreibung bearbeiten",
+                "help": "Ändere die allgemeine Beschreibung, wenn du sie lesen darfst. Andere Felder bleiben erhalten."
+              }
+            },
+            "header": {
+              "edit": {
+                "label": "Kopfzeilenbild verwalten",
+                "help": "Lade ein Kopfzeilenbild hoch, ersetze oder entferne es."
+              }
+            },
+            "archive": {
+              "manage": {
+                "label": "Archivierung verwalten",
+                "help": "Archiviere Einträge, stelle sie wieder her oder plane die Archivierung, wo diese Aktion verfügbar ist. Löschen und die Archivierung durch eine verknüpfte Veranstaltung sind davon getrennt."
+              }
+            },
+            "duplicate": {
+              "label": "Eintrag duplizieren",
+              "help": "Kopiere mit einem vollständigen Konto unterstützte Inhalte, die du lesen darfst. Für die Kopie gelten die normalen Anfangseinstellungen."
+            },
+            "export": {
+              "label": "Daten exportieren",
+              "help": "Exportiere unterstützte Daten. Geschützte Angaben erfordern zusätzlich ihre eigene Leseberechtigung."
+            }
+          },
+          "description": {
+            "read": {
+              "label": "Allgemeine Beschreibung lesen",
+              "help": "Lies die vollständige allgemeine Beschreibung. Zum Öffnen des Eintrags brauchst du eine eigene Berechtigung."
+            }
+          },
+          "participants": {
+            "read": {
+              "label": "Teilnehmende sehen",
+              "help": "Sieh, wer hier teilnimmt. Anwesenheit, Kontakte und Ernährungsangaben bei Veranstaltungen sind separat geschützt."
+            }
+          },
+          "self": {
+            "contribute": {
+              "label": "Selbst teilnehmen",
+              "help": "Nimm selbst teil, wenn du die Voraussetzungen für die jeweilige Aktion erfüllst."
+            }
+          },
+          "items": {
+            "add": {
+              "label": "Einträge hinzufügen",
+              "help": "Lege einen Eintrag an. Vorhandene Einträge zu bearbeiten oder einen Packlisteneintrag als für alle benötigt zu markieren erfordert eine eigene Berechtigung."
+            },
+            "title": {
+              "edit": {
+                "label": "Titel von Einträgen bearbeiten",
+                "help": "Ändere gespeicherte Titel. Profilnamen und andere Felder bleiben erhalten."
+              }
+            },
+            "description": {
+              "edit": {
+                "label": "Beschreibungen von Einträgen bearbeiten",
+                "help": "Ändere Beschreibungen vorhandener Einträge unabhängig von der allgemeinen Beschreibung."
+              }
+            },
+            "remove": {
+              "label": "Einträge entfernen",
+              "help": "Entferne einen einzelnen Eintrag mitsamt den zugehörigen Daten. Die Liste oder der Plan bleibt bestehen."
+            },
+            "own": {
+              "manage": {
+                "label": "Eigene Einträge verwalten",
+                "help": "Bearbeite oder entferne eigene Einträge, wo die Funktion es zulässt. Für die Reihenfolge und fremde Zuweisungen gelten eigene Berechtigungen."
+              }
+            }
+          },
+          "assignments": {
+            "others": {
+              "manage": {
+                "label": "Zuweisungen anderer verwalten",
+                "help": "Ändere vorhandene Zuweisungen oder Veranstaltungsteilnahmen. Für geschützte Angaben und Übertragungen gelten eigene Berechtigungen."
+              }
+            }
+          },
+          "connections": {
+            "read": {
+              "label": "Verknüpfungen mit Veranstaltungen sehen",
+              "help": "Sieh freigegebene Titel, Typen, Verknüpfungen und Eigentümernamen. Der Zugriff auf die verknüpften Inhalte ist separat."
+            },
+            "manage": {
+              "label": "Verknüpfungen mit Veranstaltungen verwalten",
+              "help": "Verknüpfe Einträge mit einer Veranstaltung, ändere oder löse die Verknüpfung. Beide Seiten müssen die jeweilige Aktion zulassen."
+            }
+          },
+          "packing": {
+            "items": {
+              "order": {
+                "label": "Packlisteneinträge sortieren",
+                "help": "Ändere die Reihenfolge der Packliste. Eigentum an einzelnen Einträgen gewährt diese Berechtigung nicht."
+              },
+              "capacity": {
+                "label": "Kapazität von Packlisteneinträgen ändern",
+                "help": "Ändere die Kapazität. Vorhandene Zuweisungen bleiben erhalten."
+              }
+            },
+            "requiredByAll": {
+              "edit": {
+                "label": "Für alle benötigt festlegen",
+                "help": "Setze oder entferne die Kennzeichnung für alle benötigt, auch beim Anlegen. Eigentum und Anlegen ersetzen diese Freigabe nicht."
+              }
+            }
+          },
+          "drivers": {
+            "items": {
+              "order": {
+                "label": "Fahrangebote sortieren",
+                "help": "Ändere die Reihenfolge der Fahrangebote unabhängig von Eigentum und Platzanzahl."
+              },
+              "capacity": {
+                "label": "Platzanzahl eines Fahrangebots ändern",
+                "help": "Ändere die Zahl der Mitfahrplätze, ohne Mitfahrende zu entfernen. Das Anbieten einer Fahrt belegt keinen Mitfahrplatz."
+              }
+            },
+            "assignments": {
+              "ownOffers": {
+                "manage": {
+                  "label": "Mitfahrende eigener Angebote verwalten",
+                  "help": "Entferne bereits eingetragene Mitfahrende aus eigenen Angeboten. Hinzufügen und Umbuchen sind getrennte Aktionen."
+                }
+              }
+            }
+          },
+          "activity": {
+            "slots": {
+              "order": {
+                "label": "Zeitfenster sortieren",
+                "help": "Ändere die Reihenfolge der Zeitfenster im Rahmen der zeitlichen und gespeicherten Sortierregeln."
+              },
+              "capacity": {
+                "label": "Kapazität von Zeitfenstern ändern",
+                "help": "Ändere die Platzanzahl. Vorhandene Zuweisungen und Empfehlungen werden dabei nicht automatisch geändert."
+              },
+              "times": {
+                "edit": {
+                  "label": "Zeiten von Zeitfenstern bearbeiten",
+                  "help": "Ändere Beginn und Ende eines Zeitfensters unabhängig vom Zeitraum des ganzen Plans."
+                }
+              },
+              "roles": {
+                "configure": {
+                  "label": "Angebotene Rollen festlegen",
+                  "help": "Füge einem Zeitfenster vorhandene Rollen hinzu oder entferne sie. Rollen anzulegen und Personen zuzuweisen sind eigene Aktionen."
+                }
+              }
+            },
+            "roles": {
+              "create": {
+                "label": "Rollen für den Plan anlegen",
+                "help": "Lege Rollen für den Plan an. Rollen für ein Zeitfenster auszuwählen oder Personen zuzuweisen erfordert eine eigene Berechtigung."
+              }
+            },
+            "sharedText": {
+              "manage": {
+                "label": "Gemeinsame Textfelder verwalten",
+                "help": "Lege Textfelder an, ändere Titel oder entferne ganze Felder. Vorhandene Texte werden separat bearbeitet."
+              },
+              "edit": {
+                "label": "Gemeinsame Texte bearbeiten",
+                "help": "Ändere Inhalte gemeinsamer Textfelder, die du lesen darfst. Andere Werte und Titel bleiben erhalten."
+              },
+              "read": {
+                "label": "Gemeinsame Texte lesen",
+                "help": "Lies Titel und Inhalt der gemeinsamen Textfelder. Ohne diese Freigabe bleiben auch geschützte Anzahlen, Hinweise und vorausgefüllte Werte verborgen."
+              }
+            },
+            "assignments": {
+              "own": {
+                "manage": {
+                  "label": "Eigene Zuweisungen verwalten",
+                  "help": "Übernimm ein Zeitfenster selbst oder verlasse es. Die Regeln und die Bindungsfrist des Plans gelten weiterhin."
+                }
+              },
+              "ownSlots": {
+                "manage": {
+                  "label": "Zuweisungen eigener Zeitfenster verwalten",
+                  "help": "Entferne bereits zugewiesene Personen oder ändere ihre Rollen im selben Zeitfenster innerhalb der zulässigen Anzahl. Hinzufügen und Rollen anlegen sind getrennte Aktionen."
+                }
+              }
+            },
+            "requirements": {
+              "manage": {
+                "label": "Teilnahmeanforderungen verwalten",
+                "help": "Ändere Anforderungen und Arbeitsmengen. Der Zugang zu Empfehlungen und geschützten Eingaben ist separat geregelt."
+              }
+            },
+            "dates": {
+              "edit": {
+                "label": "Planzeitraum ändern",
+                "help": "Ändere den Zeitraum des Plans, solange die vorhandenen Zeitfenster erhalten bleiben und darin liegen."
+              }
+            }
+          },
+          "event": {
+            "attendance": {
+              "read": {
+                "label": "Anwesenheitsdaten lesen",
+                "help": "Lies An- und Abreisedaten sowie verfügbare Tageszahlen im erlaubten Veranstaltungs- oder Plankontext."
+              }
+            },
+            "contacts": {
+              "read": {
+                "label": "Kontaktdaten lesen",
+                "help": "Lies vorhandene E-Mail-Adressen und zugehörige Namen im erlaubten Veranstaltungskontext."
+              }
+            },
+            "dietary": {
+              "read": {
+                "label": "Ernährungsangaben lesen",
+                "help": "Lies gespeicherte Angaben, Allergien, Kommentare und Zusammenfassungen im erlaubten Veranstaltungskontext."
+              }
+            },
+            "attachments": {
+              "read": {
+                "label": "Verknüpfte Einträge anzeigen",
+                "help": "Sieh die Karten verknüpfter Einträge, wenn du die Veranstaltung und den jeweiligen Eintrag öffnen darfst. Die Verwaltung ihrer Verknüpfungen ist separat."
+              }
+            },
+            "configure": {
+              "label": "Veranstaltung konfigurieren",
+              "help": "Ändere Zeiten, Ort, Teilnahme-, Kapazitäts- und Zugangsregeln sowie die Erfassung von Ernährungsangaben. Mit Leseberechtigung stehen auch die aktuellen Organisatorfunktionen für Finanzen zur Verfügung."
+            },
+            "overbooking": {
+              "allow": {
+                "label": "Überbuchung der Veranstaltung erlauben",
+                "help": "Für die Veranstaltungseinrichtung reserviert. Diese Berechtigung erhöht derzeit die Anmeldekapazität nicht."
+              }
+            },
+            "messages": {
+              "send": {
+                "label": "Veranstaltungsnachrichten senden",
+                "help": "Für eine gemeinsame Nachricht an berechtigte Teilnehmende vorgesehen. Diese Funktion ist derzeit nicht verfügbar."
+              }
+            },
+            "participation": {
+              "endCollectively": {
+                "label": "Teilnahme für alle beenden",
+                "help": "Für Änderungen der Teilnahme an der ganzen Veranstaltung vorgesehen. Diese Funktion ist derzeit nicht verfügbar."
+              }
+            }
+          }
+        },
+        "capabilityOverrides": {
+          "packing": {
+            "self": {
+              "contribute": {
+                "label": "Packlisteneinträge übernehmen oder freigeben",
+                "help": "Übernimm einen Packlisteneintrag selbst oder gib deine eigene Zuweisung frei. Zum Übernehmen muss noch Platz verfügbar sein."
+              }
+            }
+          },
+          "drivers": {
+            "self": {
+              "contribute": {
+                "label": "Mitfahrplatz übernehmen oder aufgeben",
+                "help": "Nimm selbst einen Mitfahrplatz ein oder gib deinen Platz frei. Für den Beitritt muss ein Platz frei sein."
+              }
+            }
+          },
+          "event": {
+            "self": {
+              "contribute": {
+                "label": "Eigene Veranstaltungsanmeldung verwalten",
+                "help": "Melde dich an, ändere deine Anwesenheit oder storniere deine Anmeldung, wenn Frist, Kapazität und die weiteren Bedingungen dies erlauben."
+              }
+            },
+            "assignments": {
+              "others": {
+                "manage": {
+                  "help": "Wenn du die Veranstaltung öffnen darfst, kannst du die Veranstaltungsverwaltung nutzen und Anmeldungen anderer Personen im erlaubten Umfang bearbeiten. Kontakt- und Ernährungsdaten sind separat geschützt."
+                }
+              }
+            }
+          }
+        },
         "openAccess": "Zugriffseinstellungen öffnen",
+        "creation": {
+          "unselected": "Kein Startwert",
+          "incomplete": "Einige Berechtigungen haben keinen Startwert. Du kannst sie hier festlegen.",
+          "inheritance": "Vom ausgewählten Event geerbte Berechtigungen",
+          "mandatory": "Für die Verknüpfung gelten immer diese Berechtigungen:",
+          "incompatible": "Die Berechtigungsdefinitionen wurden geändert. Öffne das Formular erneut, um die aktuellen Definitionen zu verwenden."
+        },
+        "links": {
+          "title": "Berechtigungslinks",
+          "create": "Link erstellen",
+          "remaining": "Verbleibende Nutzungen",
+          "unlimited": "Unbegrenzte Nutzungen",
+          "invalidBudget": "Gib eine gültige ganze Zahl für die Nutzungen ein.",
+          "expiry": "Läuft ab am",
+          "expiryHint": "Leer lassen, damit der Link nicht abläuft. Die Uhrzeit gilt in deiner lokalen Zeitzone.",
+          "copy": "Link kopieren",
+          "discontinue": "Link deaktivieren",
+          "confirmDiscontinue": "Diesen Link deaktivieren? Personen, die ihn bereits angenommen haben, behalten ihre Berechtigungen.",
+          "revoked": "Dieser Link wurde deaktiviert.",
+          "mine": "Meinen Wert behalten",
+          "current": "Aktuellen Wert verwenden",
+          "unavailable": "Du kannst diesen Link hier nicht mehr verwalten.",
+          "previous": "Vorherige",
+          "next": "Nächste",
+          "manageable": "Links, die du verwalten kannst: {{count}}",
+          "insufficient": "Links, die du nicht verwalten darfst: {{count}}"
+        },
         "accessEditor": {
           "local": "Lokale Einstellung",
           "yourEffective": "Ihre wirksame Berechtigung",
@@ -1760,8 +2081,6 @@
           "noneVisible": "In dieser Prüfung sind für dich keine Auswirkungen sichtbar.",
           "limited": "Diese Prüfung ist auf Informationen beschränkt, auf die du derzeit Zugriff hast.",
           "registrationRemovalFinance": "Beim Entfernen dieser Anmeldung können zugehörige Finanzeinträge gelöscht werden.",
-          "eventOverbooking": "Durch diese Anmeldung wird die Kapazität der Veranstaltung überschritten.",
-          "eventCapacity": "Aktuell angemeldet: {{current}}. Nach dem Speichern: {{proposed}}. Obergrenze: {{limit}}.",
           "remaining": "Einige Beiträge bleiben nach dieser Änderung bestehen.",
           "noController": "Ein Profil mit verbleibenden Beiträgen wird zurzeit von niemandem verwaltet.",
           "owner": "Verantwortlich",

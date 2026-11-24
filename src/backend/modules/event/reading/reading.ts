@@ -13,6 +13,7 @@
 import type {
     EntityCardContract,
     EventParticipantsContract,
+    EventSettingsContract,
     EventThingsToDoContract,
     EventViewContract,
 } from '../../../../types/shared/ApiSchemas';
@@ -25,26 +26,33 @@ import type {PermissionEventAttachmentCard, PermissionEventInformation, Permissi
     PermissionReadContext, PermissionResourceReadSession, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import type {EventChildType} from '../../../../types/server/EventTypes';
-import type {GuestFlowResourceEntry} from '../../../../types/server/GuestFlowTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {EntityDetailView, GuestFlowResourceEntry} from '../../../../types/server/GuestFlowTypes';
 import {
-    countAcceptedEventProfiles, getEventById, getEventParticipantRows, getPermissionAttachmentCardRows,
+    getEventById, getEventParticipantRows, getEventRegistrationCount, getPermissionAttachmentCardRows,
     getRegistrationFor,
 } from '../../database/services/EventService';
 import {hasEventPools} from '../../database/services/EventInvoiceService';
 import {permissionEventFinanceOrganizerAllowed} from '../../invoice/authority';
-import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
+import {getArchiveSnapshot, resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
+import {getArchiveStates, projectArchiveActions} from '../../entityArchival';
+import {archiveKey} from '../../archive/policy';
 import {getProfilesByIds} from '../../database/services/UserService';
 import {APIError} from '../../lib/errors';
+import {ApiProblem} from '../../api/errors';
+import {rootHeaderToken} from '../../entityHeader';
 import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {getPreparedPermissionBatchOnManager, getPreparedPermissionsOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
 import {preparedPermissionsAllow} from '../../permissions/evaluation/compilation';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';
 import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted, permissionReadAllows, preparedAccessSettingsHint,
+    readPermissionSourceContext, requirePermissionEventAttachmentCards, withPermissionOperationActorRead,
     withPermissionResourceRead} from '../../permissions/reading/reading';
 import {summarizeEventParticipants} from '../participation/participants';
 import {eventCapacityReached, permissionEventParticipationAuthority} from '../participation/registration';
-import {admittedPermissionEventMetadataFields} from '../management/metadata';
+import {admittedPermissionEventMetadataFields, projectPermissionEventMetadataFields} from '../management/metadata';
+import {permissionConnectionUses} from '../linkage';
 import {mayCancelEventRegistration} from '../participation/registrationDeadline';
 import {eventInformationAccess, hasCompleteEventPeopleAccess, projectEventOrdinaryFacts, projectEventRegistration,
     presentEventView, presentEventParticipants} from './presentation';
@@ -256,12 +264,13 @@ function allowsParticipantExport(context: PermissionReadContext): boolean {
  * Read one actual child family attached to the admitted Event on the same manager and recipient.
  * Capture the actual Event-FK candidate scope; the shared query owner then conjoins independent ordinary
  * child Read before executing row output. Evaluate description Use separately for each admitted child.
- * Project shared root header/card appearance and optional description without private parent, actions or hidden-child counts. Reject
- * incomplete child/description evidence as 503; this bounded adapter invents no Survey attachment family
+ * Project shared card appearance and optional description without private parent or hidden-child counts.
+ * The Event page selects hosted action controls on the same snapshot. Reject incomplete evidence as 503;
+ * this bounded adapter invents no Survey attachment family
  * or permission inherited merely from the containing Event's card visibility.
  */
 async function attachmentCards(manager: EntityManager, eventContext: PermissionReadContext,
-    resourceType: EventChildType): Promise<EntityCardContract[]> {
+    resourceType: EventChildType, view?: EntityDetailView): Promise<EntityCardContract[]> {
     const result = await withPermissionQueryOnManager(manager, {resourceType, recipient: eventContext.recipient,
         context: 'ordinary', requiredPairs: [{capability: 'resource.read', responsibility: 'use'}]},
 
@@ -277,8 +286,8 @@ async function attachmentCards(manager: EntityManager, eventContext: PermissionR
         /**
          * Read the enclosing authorized child relation and resolve its complete masks together on the held manager.
          * Check each child's independent description Use before including it, reuse source header/card owners
-         * and retain direct archival appearance only. Incomplete information fails the collection instead of
-         * becoming partial output; no private parent, management flag or hidden-child count is constructed.
+         * and qualify state and commands through the shared lifecycle owner when rendering the Event page.
+         * Incomplete information fails the collection instead of becoming partial output.
          */
         async query => {
 
@@ -288,6 +297,10 @@ async function attachmentCards(manager: EntityManager, eventContext: PermissionR
             const descriptions = await getPreparedPermissionBatchOnManager(manager, eventContext.recipient,
                 rows.map(row => ({resourceType, resourceId: row.id})));
             if (descriptions.status !== 'complete') throw new APIError('Attachment information unavailable', {}, 503);
+
+            // The internal attachment projection needs no lifecycle facts. Hosted cards use the same state rules as other resources.
+            const references = rows.map(row => ({type: resourceType, id: row.id}));
+            const archives = view ? await getArchiveStates(references, await getArchiveSnapshot(references, manager)) : undefined;
             const cards: EntityCardContract[] = [];
             for (const [index, row] of rows.entries()) {
 
@@ -295,11 +308,30 @@ async function attachmentCards(manager: EntityManager, eventContext: PermissionR
                 // can substitute for this actual resource's independently allowed description Use.
                 const description = descriptions.policies[index]!;
                 const header = projectEntityHeader(resourceType, row);
-                cards.push(presentEntityCard({id: row.id, type: resourceType, title: row.title,
+                const card = {id: row.id, type: resourceType, title: row.title,
                     url: `/${resourceType}/${encodeURIComponent(row.id)}`, imageUrl: header.headerUrl, imageVersion: header.headerVersion,
                     ...(preparedPermissionsAllow(description, [{capability: 'description.read', responsibility: 'use'}])
-                        ? {description: row.description ?? null} : {})},
-                row.archivedAt ? {archived: true} : {}));
+                        ? {description: row.description ?? null} : {})};
+                if (!archives) {
+                    cards.push(presentEntityCard(card, row.archivedAt ? {archived: true} : {}));
+                    continue;
+                }
+
+                const archive = archives.get(archiveKey(card));
+                if (!archive || !sameUuid(archive.eventId, eventContext.resource.resourceId)) {
+                    throw new APIError('Attachment lifecycle source unavailable', {}, 503);
+                }
+                const actions = projectArchiveActions(archive, preparedPermissionsAllow(description,
+                    [{capability: 'resource.archive.manage', responsibility: 'use'}]));
+
+                // The organizer's linked list exposes separately qualified child Duplicate and Delete.
+                const duplicate = view === 'admin' && eventContext.recipient.accountKind === 'fullAccount'
+                    && permissionOperationGranted(description, 'resource.duplicate');
+                const remove = view === 'admin' && sameUuid(archive.ownerId, eventContext.recipient.profileId);
+                const capabilities = {archive: actions.canArchive, restore: actions.canRestore, duplicate, remove};
+                cards.push(presentEntityCard(card, {archived: archive.archived,
+                    ...(archive.inheritedFromEventId ? {inheritedArchived: true} : {})},
+                    Object.values(capabilities).some(Boolean) ? {capabilities} : undefined));
             }
             return cards;
         });
@@ -337,27 +369,37 @@ export function readPermissionEventAttachmentCards(id: string, session: SessionL
  * return partial evidence. Registration is not an added prerequisite and the containing Event grants
  * neither child content nor management merely by exposing an attachment entry.
  */
-async function readAttachmentCards(manager: EntityManager, context: PermissionReadContext): Promise<EntityCardContract[]> {
-    if (!permissionReadAllows(context, {capability: 'event.attachments.read', responsibility: 'use'})) {
-        throw new APIError('Event attachment cards not allowed', {}, 403);
-    }
+async function readAttachmentCards(manager: EntityManager, context: PermissionReadContext, view?: EntityDetailView): Promise<EntityCardContract[]> {
+    requirePermissionEventChildHost(context, view === 'admin');
 
     // Each finite current source family authorizes its actual EventFK scope before loading any cards.
-    // No hidden-child count, private parent data or action flag is manufactured for ordinary output.
+    // The Event page opts into authorized lifecycle controls without publishing hidden rows or stored ownership facts.
     const cards: EntityCardContract[] = [];
-    for (const type of ['activity', 'packing', 'drivers'] as const) cards.push(...await attachmentCards(manager, context, type));
+    for (const type of ['activity', 'packing', 'drivers'] as const) cards.push(...await attachmentCards(manager, context, type, view));
     return cards;
 }
 
 /**
  * Prepare the generated Things-to-do items for the supplied Event/session on one ordinary admitted snapshot.
  * Reuse the same Event/card/child source as internal attachment content and the shared actual card
- * presenter used by current Event/Overview projection. Return that admitted item collection only,
- * without hidden counts, management actions, relationship writes or activation of current routes.
+ * presenter used by current Event/Overview projection. Return the admitted cards and their own existing
+ * lifecycle controls in this Event view, without relationship writes or activation of current routes.
  */
-export function readPermissionEventThingsToDo(id: string, session: PermissionResourceReadSession): Promise<EventThingsToDoContract> {
-    return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session}, async (manager, context) =>
-        ({items: await readAttachmentCards(manager, context)}));
+export function readPermissionEventThingsToDo(id: string, session: PermissionResourceReadSession,
+    organizer = false): Promise<EventThingsToDoContract> {
+    return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session}, async (manager, context) => {
+        const items = await readAttachmentCards(manager, context, organizer ? 'admin' : 'detail');
+
+        // Event-side unlink uses only this controlled actor's Event rights. It reveals no hidden child.
+        const mayUnlink = !!context.recipient.profileId && permissionConnectionUses.every(pair => permissionReadAllows(context, pair));
+        return {items, ...(mayUnlink ? {mayUnlink} : {})};
+    });
+}
+
+/** Qualify the exact Event host view before reading cards or acting on an attached child. */
+export function requirePermissionEventChildHost(context: PermissionReadContext, organizer: boolean): void {
+    if (organizer) requireEventOrganizer(context);
+    requirePermissionEventAttachmentCards(context);
 }
 
 /**
@@ -373,7 +415,7 @@ async function loadEventPageSource(manager: EntityManager, context: PermissionRe
     // Reuse the admitted physical Event and the existing count/latest-own-registration owners on this snapshot.
     const event = await getEventById(context.resource.resourceId, manager);
     if (!event) throw new APIError('Event source unavailable', {}, 503);
-    const count = await countAcceptedEventProfiles(event.id, manager);
+    const count = await getEventRegistrationCount(event.id, manager);
     const registration = context.recipient.profileId ? await getRegistrationFor(context.recipient.profileId, event.id, manager) : null;
 
     // Retained own information must belong to this Event and viewer before any dietary or attendance fields leave storage.
@@ -445,6 +487,45 @@ function requireEventOrganizer(context: PermissionReadContext): void {
     if (!permissionEventParticipationAuthority(context).organizer) throw new APIError('Event coordination not allowed', {}, 403);
 }
 
+/** Select existing Settings commands from the Event's actual ordinary authority and protected owner. */
+function eventSettingsCapabilities(event: Event, context: PermissionReadContext): EventSettingsContract['capabilities'] {
+    const manageArchive = permissionOperationAllowed(context, 'resource.archive.manage');
+    const duplicate = permissionOperationAllowed(context, 'resource.duplicate');
+    const duplicateRequiresAccount = permissionOperationGranted(context, 'resource.duplicate')
+        && permissionOperationBlockedReason(context, 'resource.duplicate') === 'fullAccount';
+    return {editHeader: permissionOperationAllowed(context, 'resource.header.edit'),
+        managePermissions: preparedAccessSettingsHint(context).preparedAccess === true,
+        duplicate, ...(duplicateRequiresAccount ? {duplicateRequiresAccount: true as const} : {}),
+        remove: sameUuid(event.ownerId, context.recipient.profileId),
+        manageArchive, archive: manageArchive && !event.archivedAt, restore: manageArchive && !!event.archivedAt,
+        manageAutomation: manageArchive, export: allowsParticipantExport(context)};
+}
+
+/** Keep independent Access available through its own drawer even when no general Settings action qualifies. */
+function allowsEventSettings(context: PermissionReadContext, capabilities: EventSettingsContract['capabilities']): boolean {
+    return !!admittedPermissionEventMetadataFields(context) || capabilities.editHeader || capabilities.manageArchive
+        || capabilities.duplicate || capabilities.duplicateRequiresAccount === true
+        || capabilities.remove || Boolean(capabilities.export);
+}
+
+/** Read normalized Settings for the native drawer on the original Session and same Event snapshot. */
+export function readPermissionEventSettings(eventId: string, admission: ApiSessionAdmissionEvidence): Promise<EventSettingsContract> {
+    return withPermissionOperationActorRead(admission, async (manager, recipient, session) => {
+        const context = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: eventId}, recipient);
+        const event = await getEventById(context.resource.resourceId, manager);
+        if (!event) throw new ApiProblem('NOT_FOUND');
+        const capabilities = eventSettingsCapabilities(event, context);
+        if (!allowsEventSettings(context, capabilities)) throw new ApiProblem('FORBIDDEN');
+
+        // The header writer compares exactly its own field. Access reads its own independent projection.
+        const editableFields = Object.keys(projectPermissionEventMetadataFields(event, context) ?? {}) as EventSettingsContract['editableFields'];
+        return {id: event.id, title: event.title, ...projectEntityHeader('event', event),
+            settingsToken: rootHeaderToken('event', event.id, event.headerImg, session), editableFields, capabilities,
+            archive: {direct: Boolean(event.archivedAt), inherited: false, archivedAt: event.archivedAt?.toISOString() ?? null,
+                autoArchivePaused: event.autoArchivePaused, eventUrl: null}, access: null};
+    });
+}
+
 /** Compose the shared admitted Event page and expose only its independently available controls. */
 function readPermissionEventPage(id: string, session: PermissionResourceReadSession, organizer: boolean): Promise<EventViewContract> {
     return withPermissionResourceRead({resource: {resourceType: 'event', resourceId: id}, session},
@@ -461,8 +542,8 @@ function readPermissionEventPage(id: string, session: PermissionResourceReadSess
             const {event, registration, content} = await loadEventPageSource(manager, context);
             const authority = permissionEventParticipationAuthority(context);
 
-            // At capacity, only an independently qualified new allocation can reach the same reviewed Save.
-            const mayAllocate = !!registration || !content.isFull || permissionOperationAllowed(context, 'event.overbooking.allow');
+            // At capacity, only an existing registration can reach the reviewed Save.
+            const mayAllocate = !!registration || !content.isFull;
             const saveOwnRegistration = authority.saveOwnRegistration && mayAllocate;
             const cancelOwnRegistration = !!registration && mayCancelEventRegistration(event);
             const registrationOpen = !event.bindingDeadline || Date.parse(event.bindingDeadline) >= Date.now();
@@ -477,9 +558,11 @@ function readPermissionEventPage(id: string, session: PermissionResourceReadSess
 
             // Information sections use their own actual Uses, without registration or an invented command capability.
             const information = {participants: informationPairs.some(pair => pair.capability !== 'description.read' && permissionReadAllows(context, pair)),
-                attachments: !organizer && permissionReadAllows(context, {capability: 'event.attachments.read', responsibility: 'use'}),
+                attachments: permissionReadAllows(context, {capability: 'event.attachments.read', responsibility: 'use'}),
                 exportParticipants: allowsParticipantExport(context),
                 organizerFinance: permissionEventFinanceOrganizerAllowed(context)};
+
+            // Event Read and Profile control have already been checked. Only the current attendee sees the pool hint.
             const hasInvoicePools = Boolean(registration && await hasEventPools(event.id, manager));
 
             // Ordinary page state uses the held root; private roster totals and descriptions remain independently omitted.
@@ -489,6 +572,7 @@ function readPermissionEventPage(id: string, session: PermissionResourceReadSess
                     archivedAt: event.archivedAt?.toISOString() ?? null, autoArchivePaused: event.autoArchivePaused, eventUrl: null}},
                 {participationActions: {...authority, saveOwnRegistration, cancelOwnRegistration, ...(blockedActions ? {blockedActions} : {})}});
             return {...view, ...preparedAccessSettingsHint(context),
+                ...(allowsEventSettings(context, eventSettingsCapabilities(event, context)) ? {preparedSettings: true as const} : {}),
                 ...(admittedPermissionEventMetadataFields(context) ? {preparedMetadata: true as const} : {})};
         });
 }

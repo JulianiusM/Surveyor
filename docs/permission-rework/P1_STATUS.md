@@ -16,6 +16,8 @@ next-review: next-authorized-phase-or-source-change
 P1 is the static semantic, default, preset and draft foundation. It does not by itself deliver evaluator, runtime
 admission, storage conversion, API/browser adoption or generic-link activation. The current repository-wide repair
 requires fresh acceptance of affected responsibilities; historical reviews are not carried forward automatically.
+The [current permission reference](../PERMISSIONS_REFERENCE.md) describes the adopted creation and Access controls.
+The static preset definitions below do not describe controls offered in those editors.
 
 | Owner | Present contract |
 |---|---|

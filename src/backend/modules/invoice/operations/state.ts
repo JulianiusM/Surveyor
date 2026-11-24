@@ -19,7 +19,7 @@
  * Feature callbacks decide lifecycle and missing-row failures on that manager, then persist revision/staleness
  * changes through this owner. Page admission, optional management fences and participant-only paths remain distinct. */
 
-import type {InvoicePoolStateAction, InvoiceManagementContext} from '../../../../types/server/InvoicePoolTypes';
+import type {InvoicePoolStateAction, InvoiceManagementContext, InvoicePoolAuthority} from '../../../../types/server/InvoicePoolTypes';
 import type {DatabaseManagerAction, DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
 import {invoiceText, invoiceRejectionCause} from '../wording';
 import type {EntityManager} from 'typeorm';
@@ -37,7 +37,7 @@ import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServ
 import {requireCurrentApiSession} from '../../api/session';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import {assertPermissionOperationActorControl, capturePermissionOperationActor} from '../../permissions/management/administration';
-import {requirePermissionEventFinanceOrganizer} from '../authority';
+import {requirePermissionEventFinanceOrganizer, requirePermissionEventFinanceParticipant} from '../authority';
 
 /** Resolve authenticated event membership before an invoice operation selects
  * its ownership policy. Missing profiles remain an absent registration. */
@@ -89,7 +89,7 @@ async function requireInvoiceManagement(manager: EntityManager, context: Invoice
 }
 
 /** Hold the original Session and any selected Profile before the existing Event or pool locks. */
-async function enterInvoiceManagement<Result>(manager: EntityManager, acquire: DeferredDatabaseAction<Result>,
+async function enterInvoiceAuthority<Result>(manager: EntityManager, acquire: DeferredDatabaseAction<Result>,
     admission: ApiSessionAdmissionEvidence): Promise<Result> {
     await requireCurrentApiSession(manager, admission);
     const actor = capturePermissionOperationActor(admission);
@@ -101,24 +101,33 @@ async function enterInvoiceManagement<Result>(manager: EntityManager, acquire: D
     });
 }
 
-/** Own shared locked Finance admission before the existing operation's domain
- * decisions. DBAL acquires Event before pool on one transaction; participant
- * operations and trusted internal callers retain their original pool-only path. */
+/** Recheck the selected audience on the existing Session, Profile, Event and pool lock path.
+ * Trusted pool-only operations retain their existing path and caller-owned authority. */
 export async function withInvoicePoolOperation<Result>(poolId: string,
     operation: InvoicePoolStateAction<Result>,
-    management?: InvoiceManagementContext): Promise<Result> {
+    authority?: InvoicePoolAuthority): Promise<Result> {
 
-    /** Apply fresh management scope only after the DBAL has retained its locks. */
+    /** Apply fresh audience scope and exact registration after DBAL has acquired both resource locks. */
     async function operateLocked(manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null): Promise<Result> {
-        if (management) {
-            if (!pool || !sameUuid(pool.eventId, management.eventId)) throw new ApiProblem('NOT_FOUND');
-            await requireInvoiceManagement(manager, management, event ?? null);
+        if (authority) {
+            if (!event || !pool || !sameUuid(pool.eventId, event.id) || !sameUuid(event.id, authority.eventId)) {
+                throw new ApiProblem('NOT_FOUND');
+            }
+
+            // A replacement registration cannot inherit consent captured for another saved row.
+            if ('registrationId' in authority) {
+                const {recipient} = capturePermissionOperationActor(authority.admission);
+                const registration = await requirePermissionEventFinanceParticipant(manager, event.id, recipient);
+                if (registration.id !== authority.registrationId) throw new ApiProblem('FORBIDDEN');
+            } else {
+                await requireInvoiceManagement(manager, authority, event);
+            }
         }
         return operation(manager, pool);
     }
-    const admission = management?.admission;
-    return invoiceService.withLockedPool(poolId, operateLocked, management?.eventId,
-        admission && ((manager, acquire) => enterInvoiceManagement(manager, acquire, admission)));
+    const admission = authority?.admission;
+    return invoiceService.withLockedPool(poolId, operateLocked, authority?.eventId,
+        admission && ((manager, acquire) => enterInvoiceAuthority(manager, acquire, admission)));
 }
 
 /** Fence Event-only management work such as pool creation or notification
@@ -137,7 +146,7 @@ export async function withInvoiceManagementEvent<Result>(management: InvoiceMana
     }
     const admission = management.admission;
     return eventService.withEventTransaction(operateLocked, management.eventId,
-        admission && ((manager, acquire) => enterInvoiceManagement(manager, acquire, admission)));
+        admission && ((manager, acquire) => enterInvoiceAuthority(manager, acquire, admission)));
 }
 
 /** Require the current pool supplied by the DBAL's locked callback, throwing the shared 404 when absent.

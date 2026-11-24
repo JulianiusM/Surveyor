@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {createRequire} from 'node:module';
 import YAML from 'yaml';
 import ts from 'typescript';
 
@@ -134,7 +135,7 @@ function unwrapRegistryExpression(node) {
 
 /**
  * Read and cache the single named englishInvoiceCatalog literal from its maintained server source.
- * Parse syntax and admit static data through invoiceLiteral, adding the exact source bytes to catalog versioning.
+ * Parse syntax and admit static data through catalogLiteral, adding the exact source bytes to catalog versioning.
  * Missing/invalid/competing declarations throw; importing the invoice implementation or evaluating initializers is unnecessary.
  */
 async function sharedInvoiceCatalog() {
@@ -150,34 +151,71 @@ async function sharedInvoiceCatalog() {
         [...statement.declarationList.declarations].filter(declaration => ts.isIdentifier(declaration.name)
             && declaration.name.text === 'englishInvoiceCatalog'));
     if (declarations.length !== 1 || !declarations[0].initializer) throw new Error('Missing invoice catalog literal');
-    invoiceCatalog = invoiceLiteral(declarations[0].initializer);
+    invoiceCatalog = catalogLiteral(declarations[0].initializer);
     if (typeof invoiceCatalog !== 'object') throw new Error('Invalid invoice catalog literal');
     sourceHash.update(relative).update('\0').update(source).update('\0');
     return invoiceCatalog;
 }
 
 /**
- * Decode only string and ordinary named object literal syntax from an invoice catalog expression.
+ * Decode only string and ordinary named object literal syntax from an authored catalog expression.
  * Recursively construct null-prototype data and reject duplicate keys, getters, spreads and executable initializers.
  * Transparent TypeScript wrappers are ignored, but no application source expression executes during extraction.
  */
-function invoiceLiteral(expression) {
+function catalogLiteral(expression) {
     const node = unwrapRegistryExpression(expression);
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-    if (!ts.isObjectLiteralExpression(node)) throw new Error('Unsupported invoice catalog literal');
+    if (!ts.isObjectLiteralExpression(node)) throw new Error('Unsupported catalog literal');
 
     // A null prototype keeps even an unexpected authored name from interpreting
     // assignment as prototype mutation. Duplicate keys must fail rather than win.
     const result = Object.create(null);
     for (const property of node.properties) {
         if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
-            throw new Error('Unsupported invoice catalog property');
+            throw new Error('Unsupported catalog property');
         }
         const name = property.name.text;
-        if (Object.hasOwn(result, name)) throw new Error(`Duplicate invoice catalog key: ${name}`);
-        result[name] = invoiceLiteral(property.initializer);
+        if (Object.hasOwn(result, name)) throw new Error(`Duplicate catalog key: ${name}`);
+        result[name] = catalogLiteral(property.initializer);
     }
     return result;
+}
+
+/**
+ * Derive wording keys and editor exclusions from the pure capability declarations used by the server.
+ * The standalone generator uses the selected API contract for host identities. It needs neither a server
+ * build nor generated files in the input checkout when the API was compiled into a separate output root.
+ */
+async function normalizedPermissionWording() {
+    const relative = 'src/backend/modules/permissions/catalogue/capabilities.ts';
+    const source = await fs.readFile(path.join(root, relative), 'utf8');
+    sourceHash.update(relative).update('\0').update(source).update('\0');
+
+    const require = createRequire(import.meta.url);
+    require('ts-node').register({skipProject: true, transpileOnly: true, preferTsExts: true,
+        compilerOptions: {target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext'}});
+    const {PERMISSION_CAPABILITIES: capabilities, PERMISSION_CAPABILITY_WORDING: overrides,
+        PERMISSION_EDITOR_VISIBILITY_EXCEPTIONS: fullEditors, isPermissionVisibleInEditor} = require(path.join(root, relative));
+    const hosts = contract.components.schemas.EntityRootType?.enum;
+    if (!Array.isArray(hosts) || !hosts.length) throw new Error('Missing permission editor host identities');
+
+    const defaults = Object.fromEntries(Object.keys(capabilities).map(capability => [capability, {
+        label: `permissions.capability.${capability}.label`, help: `permissions.capability.${capability}.help`,
+    }]));
+    const hidden = Object.fromEntries(hosts.map(host => [host, Object.entries(capabilities)
+        .filter(([capability, definition]) => definition.owner === 'common' && !isPermissionVisibleInEditor(host, capability))
+        .map(([capability]) => capability)]));
+
+    for (const [host, permissions] of Object.entries(overrides)) {
+        for (const [capability, text] of Object.entries(permissions)) {
+            const keys = Object.entries(text);
+            if (!hosts.includes(host) || !Object.hasOwn(defaults, capability) || !keys.length || keys.some(([field, key]) =>
+                !['label', 'help'].includes(field) || key !== `permissions.capabilityOverrides.${host}.${capability}.${field}`)) {
+                throw new Error(`Invalid normalized permission wording override: ${host}.${capability}`);
+            }
+        }
+    }
+    return {defaults, overrides, hidden, fullEditors};
 }
 
 /**
@@ -355,7 +393,21 @@ for (const file of files) {
 
 const english = catalogs.find(catalog => catalog.locale === 'en');
 if (!english) throw new Error('The complete English fallback catalog is required');
+const permissionWording = await normalizedPermissionWording();
+const wordingEntries = [...Object.values(permissionWording.defaults), ...Object.values(permissionWording.overrides).flatMap(Object.values)];
+const permissionWordingKeys = new Set(wordingEntries.flatMap(Object.values));
+for (const key of permissionWordingKeys) {
+    const variants = english.groups[key];
+    if (variants?.length !== 1 || variants[0].suffix || variants[0].parameters.length || variants[0].nodes.length) {
+        throw new Error(`Expected plain normalized permission wording: ${key}`);
+    }
+}
 const keys = Object.keys(english.groups).sort();
+for (const key of keys) {
+    if ((key.startsWith('permissions.capability.') || key.startsWith('permissions.capabilityOverrides.')) && !permissionWordingKeys.has(key)) {
+        throw new Error(`Permission wording has no catalogue owner: ${key}`);
+    }
+}
 const problemByKey = new Map(api.problems.map(problem => [problem.messageKey, problem]));
 for (const key of problemByKey.keys()) if (!english.groups[key]) throw new Error(`Missing contracted API message: ${key}`);
 for (const key of permissionKeys) if (!english.groups[`permissions.${key}`]) throw new Error(`Missing permission message: ${key}`);
@@ -483,7 +535,8 @@ const output = new Map([
     ['src/common/localization/generated/manifest.json', `${JSON.stringify(manifest, null, 2)}\n`],
     ['src/common/localization/generated/permissions.ts', '// Generated from permission registry and locale catalogs; do not edit.\n'
         + "import type {MessageKey} from '../../../types/shared/LocalizationTypes';\n"
-        + `export const permissionMessageKeys = ${JSON.stringify(Object.fromEntries(permissionMessages), null, 2)} as const satisfies Record<string, MessageKey>;\n`],
+        + `export const permissionMessageKeys = ${JSON.stringify(Object.fromEntries(permissionMessages), null, 2)} as const satisfies Record<string, MessageKey>;\n`
+        + `export const normalizedPermissionWording = ${JSON.stringify(permissionWording, null, 2)} as const;\n`],
 ]);
 await retireCompiledPermissionSiblings();
 for (const [relative, content] of output) {

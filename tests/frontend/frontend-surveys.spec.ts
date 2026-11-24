@@ -161,7 +161,7 @@ describe('Survey production frontend consumers', () => {
 
     it('preserves a dirty ballot while admitting a newly added combination and named remote result', async () => {
         let current = structuredClone(survey);
-        const {wrapper, context} = await mounted(SurveyPage, async () => json(current));
+        const {wrapper, context, request} = await mounted(SurveyPage, async () => json(current));
         expect(wrapper.text()).toContain('No answers yet…');
         await wrapper.get('#yes-11').setValue(true);
         const personalChoice = wrapper.get<HTMLInputElement>('#yes-11').element;
@@ -171,12 +171,17 @@ describe('Survey production frontend consumers', () => {
         expect(wrapper.get('#yes-11').element).toBe(personalChoice);
         expect(personalChoice.checked).toBe(true);
         expect(personalChoice.disabled).toBe(true);
+        expect(wrapper.find('#survey-ballot button[type="submit"]').exists()).toBe(false);
+        await wrapper.get('#survey-ballot').trigger('submit');
+        await flushPromises();
+        expect(request.mock.calls.every(([sent]) => (sent as Request).method === 'GET')).toBe(true);
         current = {...survey, combinations: [...survey.combinations, {id: '13', weekday: 'SUN', nthWeek: '4'}],
             responses: [{profileId: copyId, name: 'Guest answer', answers: {'12': 'yes'}}]};
         await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
         await flushPromises();
         expect(wrapper.get<HTMLInputElement>('#yes-11').element.checked).toBe(true);
         expect(wrapper.get<HTMLInputElement>('#no-13').element.checked).toBe(true);
+        expect(wrapper.get<HTMLButtonElement>('#survey-ballot button[type="submit"]').element.disabled).toBe(false);
         expect(wrapper.text()).toContain('4. Sunday of the month');
         expect(wrapper.text()).toContain('Guest answer');
     });
@@ -214,6 +219,7 @@ describe('Survey production frontend consumers', () => {
         expect(wrapper.get('#survey-add-weekday').element).toBe(weekday);
         expect(weekday.value).toBe('THU');
         expect(weekday.disabled).toBe(true);
+        expect(wrapper.find('#survey-add-combination button[type="submit"]').exists()).toBe(false);
         await wrapper.get('#survey-add-combination').trigger('submit');
         await flushPromises();
         expect(bodies).toEqual([]);
@@ -221,6 +227,7 @@ describe('Survey production frontend consumers', () => {
         await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
         await flushPromises();
         expect(wrapper.get('#survey-add-weekday').element).toBe(weekday);
+        expect(wrapper.get<HTMLButtonElement>('#survey-add-combination button[type="submit"]').element.disabled).toBe(false);
         await wrapper.get('#survey-add-combination').trigger('submit');
         await flushPromises();
         expect(bodies).toEqual([{weekday: 'THU', nthWeek: 'LAST'}]);

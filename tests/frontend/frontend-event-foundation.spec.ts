@@ -5,8 +5,8 @@
  * reconciliation; these fixtures establish neither server permissions nor persisted Event changes. */
 
 import type {
-    EventCreateContextContract,
-    EventCreateInputContract,
+    NormalizedEventCreateInputContract,
+    NormalizedEventDuplicateContract,
     EventMetadataContract,
     EventMetadataPatchContract,
     EventMetadataValuesContract,
@@ -20,7 +20,7 @@ import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import type {EntityMetadataEditorHandle} from '../../src/types/browser/FrontendEntityTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
-import {prepareFrontendInputContracts} from '../support/frontendContracts';
+import {permissionCreationFixture, prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent, type Component} from 'vue';
@@ -55,10 +55,9 @@ const session: SessionViewContract & TestSessionProof = {
     loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
-const definitions: EventCreateContextContract = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
-const copied: EventCreateInputContract = {title: 'First copy', startDate: '2027-06-01', endDate: '2027-06-03',
-    deadlineTz: 'Europe/Berlin', bindingDeadline: '', defaultPermissions: defaults};
+const definitions = permissionCreationFixture('event', 'everyone');
+const copied: NormalizedEventDuplicateContract['values'] = {title: 'First copy', startDate: '2027-06-01', endDate: '2027-06-03',
+    deadlineTz: 'Europe/Berlin', bindingDeadline: ''};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
@@ -136,11 +135,13 @@ describe('Event foundation production consumers', () => {
         let holdAdmin = false;
         let releaseAdmin: (TestVoidCallback) | undefined;
         const readIntents: string[] = [];
+        let sentToken: string | null = null;
         const {wrapper, router, context} = await mounted(EventEntry, async request => {
             const url = new URL(request.url);
             expect(url.pathname).toBe(`/api/v1/events/${eventId}/entry`);
             const view = url.searchParams.get('view')!;
             readIntents.push(view);
+            sentToken = url.searchParams.get('regToken');
             if (missing) return json({entry: {kind: 'denied', status: 404, messageKey: 'event.notFound'}, guest: null});
             if (holdAdmin && view === 'admin') return new Promise<Response>(resolve => {
                 releaseAdmin = () => resolve(json({entry: {kind: 'render'}, guest: null}));
@@ -160,7 +161,11 @@ describe('Event foundation production consumers', () => {
         }
         await router.push(detail + '?regToken=first-capability'); await flushPromises();
         await router.push(detail + '?regToken=second-capability'); await flushPromises();
+        expect(sentToken).toBe('second-capability');
         expect(context.queryClient.getQueryCache().findAll({queryKey: eventKeys.entry(session.context, eventId, 'detail')}).length).toBeGreaterThan(1);
+        await router.push(detail + '?regToken=' + 'x'.repeat(257)); await flushPromises();
+        expect(sentToken).toBeNull();
+        expect(wrapper.find('[data-test="event-admitted"]').exists()).toBe(true);
 
         missing = true;
         await context.queryClient.invalidateQueries({queryKey: eventKeys.entry(session.context, eventId, 'detail')});
@@ -186,7 +191,7 @@ describe('Event foundation production consumers', () => {
     });
 
     it.each(['0', '001.50', ''])('submits one admitted multipart creation with raw capacity %j', async capacity => {
-        const writes: EventCreateInputContract[] = [];
+        const writes: NormalizedEventCreateInputContract[] = [];
         let deliveredImage: FormDataEntryValue | null = null;
         let finishCreation: (TestVoidCallback) | undefined;
         const {wrapper, request, router} = await mounted(EventCreatePage, async request => {
@@ -206,14 +211,14 @@ describe('Event foundation production consumers', () => {
         await wrapper.get('[name="endDate"]').setValue('2027-06-03');
         await wrapper.get('[name="maxParticipants"]').setValue(capacity);
         const permissions = wrapper.get('[data-creation-permissions]');
-        const toggle = permissions.get('button[aria-controls="event-create-permissions-panel"]');
+        const toggle = permissions.get('button[aria-controls]');
         if (capacity === '0') {
             await wrapper.get('[name="allowRegDietUpdateAfterDeadline"]').setValue(true);
             expect(toggle.attributes('aria-expanded')).toBe('false');
-            expect(permissions.get('#event-create-permissions-panel').isVisible()).toBe(false);
+            expect(permissions.get('[role="region"]').isVisible()).toBe(false);
             await toggle.trigger('click');
-            await permissions.get('#event-create-permissions-audience').setValue('public');
-            await permissions.get('#event-create-permissions-public-ACCESS_ITEMS').setValue(true);
+            await permissions.get('[data-creation-permission-audience]').setValue('everyone');
+            await permissions.get('[data-creation-capability="resource.read"]').setValue('allow');
             await toggle.trigger('click');
             selectImage(wrapper.get<HTMLInputElement>('#event-header-image').element);
         }
@@ -225,7 +230,8 @@ describe('Event foundation production consumers', () => {
         expect(writes).toEqual([expect.objectContaining({title: 'Summer camp', maxParticipants: capacity})]);
         if (capacity === '0') {
             expect(writes[0]).toMatchObject({deadlineTz: 'UTC', allowRegDietUpdateAfterDeadline: true,
-                requireDietaryInfo: false, defaultPermissions: {...defaults, public: 1}});
+                requireDietaryInfo: false, permissions: {groups: [], policies: [{target: {kind: 'audience', audience: 'everyone'},
+                    cells: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]}});
             expect(deliveredImage).toBeInstanceOf(File);
             expect((deliveredImage as File | null)?.name).toBe('selected.png');
             expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined();

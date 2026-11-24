@@ -71,7 +71,8 @@ const entry = useQuery({
     queryFn: ({signal}) => props.readEntry(context.capture(), signal),
     initialData: initialGuestEntry,
 });
-const guestEntry = computed(() => props.entry ?? (isReadDenial(entry.error.value) ? undefined : entry.data.value));
+const guestEntryDenied = computed(() => !props.entry && isReadDenial(entry.error.value));
+const guestEntry = computed(() => props.entry ?? (guestEntryDenied.value ? undefined : entry.data.value));
 const titleRetryAvailable = useReadRetry(() => entry.error.value);
 const titleRetryAt = useReadRetryAt(() => entry.error.value, titleRetryAvailable);
 const sessionRetryAvailable = useReadRetry(() => context.sessionRead.value.error);
@@ -127,6 +128,10 @@ watch(() => [resourceId.value, next.value], () => {
 usePageTitle(() => messages.value.t('auth.join', {title: guestEntry.value?.title ?? messages.value.t(props.titleKey)}), true);
 const blocked = computed(() => checkingEmail.value || command.action.disabled.value
     || completion.pending.value || completion.target.value !== null);
+const registrationOffered = computed(() => eventPresentation.value || !guestEntryDenied.value);
+
+// Generic registration requires the current admitted entry at both the form and the advisory-read handoff.
+const mayRegister = computed(() => !blocked.value && (eventPresentation.value || !!guestEntry.value));
 const submittingGuest = computed(() => checkingEmail.value || command.pending.value && registeringGuest.value);
 const titleRetryAction = useActionState({eligible: mayRetryTitle, pending: () => entry.isFetching.value});
 
@@ -183,7 +188,7 @@ async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: Front
  * when later bootstrap or destination delivery fails.
  */
 async function register(): Promise<void> {
-    if (blocked.value) return;
+    if (!mayRegister.value) return;
     choiceOpen.value = false;
 
     // Match the order: advisory email discovery/choice comes first, then
@@ -224,7 +229,7 @@ function registerIdentity(scope: FrontendRequestScope): Promise<IdentityResultCo
  * a former draft under a replacement actor.
  */
 async function submit(): Promise<void> {
-    if (blocked.value) return;
+    if (!mayRegister.value) return;
     if (fields.email.trim()) {
         const scope = context.capture();
         checkingEmail.value = true;
@@ -399,13 +404,13 @@ function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultCon
                         messages.t(eventPresentation ? 'auth.eventEmailHint' : 'auth.emailHint')
                     }}</div></FormField
                 >
-                <div class="col-12 col-md-8 mt-2">
+                <div v-if="registrationOffered" class="col-12 col-md-8 mt-2">
                     <div class="d-grid">
                         <ActionButton
                             type="submit"
                             variant="success"
                             class="btn-lg d-inline-flex align-items-center justify-content-center gap-2"
-                            :disabled="blocked || !guestEntry"
+                            :disabled="!mayRegister || !guestEntry"
                             :pending="submittingGuest"
                             ><i class="bi bi-check-lg" aria-hidden="true"></i
                             >{{ messages.t('auth.continueGuest') }}</ActionButton
@@ -435,7 +440,7 @@ function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultCon
         @close="choiceOpen = false"
         ><p class="mb-0">{{ messages.t('auth.guestFoundHint') }}</p>
         <template #footer
-            ><ActionButton variant="outline-secondary" @click="register">{{
+            ><ActionButton v-if="registrationOffered" variant="outline-secondary" :disabled="!eventPresentation && !mayRegister" @click="register">{{
                 messages.t('auth.newGuest')
             }}</ActionButton
             ><ActionButton variant="warning" @click="recover">{{

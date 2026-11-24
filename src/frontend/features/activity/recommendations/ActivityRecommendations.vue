@@ -16,7 +16,7 @@
 
 import type {
     ActivityRecommendationApplicationContract,
-    ActivityRecommendationApplyResultContract,
+    NormalizedActivityRecommendationApplyResultContract,
     ActivityWarningContract,
 } from '../../../../types/shared/ApiSchemas';
 import type {ActivityRecommendationsProps, ActivityRecommendationsEmits, ActivityRecommendationsJobIntervalQueryState, ActivityRecommendationWorkspace as Workspace, ActivityRecommendationPreview as Preview, ActivityRecommendationJob as Job, ActivityRecommendationDraftRow, ActivityRecommendationPairChoice, ActivityRecommendationReviewAction, ActivityRecommendationRow, ActivityRecommendationPendingAction, ActivityRecommendationStatus} from '../../../../types/browser/FrontendActivityTypes';
@@ -79,7 +79,7 @@ const jobStartedAt = ref(0);
 const jobTimedOut = ref(false);
 const jobTerminal = shallowRef<Job | null>(null);
 const remoteChanged = ref(false);
-const result = shallowRef<ActivityRecommendationApplyResultContract | null>(null);
+const result = shallowRef<NormalizedActivityRecommendationApplyResultContract | null>(null);
 const dirty = computed(() => JSON.stringify(recommendationReview(rows.value)) !== baseline.value && loaded.value);
 let active = true;
 let sequence = 0;
@@ -92,9 +92,11 @@ onBeforeUnmount(() => { active = false; sequence++; previewAbort?.abort(); });
 const admission = useQueryAdmission(context, key, computed(() => loaded.value && !revoked.value));
 const snapshot = useQuery({queryKey: key, ...admission, queryFn: readSnapshot, staleTime: Infinity});
 const workspace = computed(() => revoked.value ? undefined : snapshot.data.value);
+const reviewQualified = computed(() => workspace.value?.completeReview === true);
 const command = useCommand(refreshSnapshot, true, {dirty: () => dirty.value,
     busy: () => previewing.value || confirmation.value, unknownMessage: 'draft.leaveUnknown'});
-const reviewBlocked = computed(() => !!props.disabled || revoked.value || command.action.disabled.value || previewing.value || confirmation.value);
+const reviewBlocked = computed(() => !!props.disabled || !reviewQualified.value
+    || command.action.disabled.value || previewing.value || confirmation.value);
 const blocked = computed(() => reviewBlocked.value || pairChoice.value !== null);
 const pairOptions = computed(currentPairOptions);
 
@@ -762,7 +764,7 @@ async function save(): Promise<void> {
     const body = recommendationReview(rows.value);
     try {
         const preview = await advancedCommand(api.previewRecommendations(props.planId, body, scope), scope);
-        if (!active || !context.isCurrent(scope)) return;
+        if (!active || !context.isCurrent(scope) || !reviewQualified.value) return;
         warnings.value = preview.warnings;
         previewFailed.value = false;
 
@@ -800,7 +802,7 @@ async function save(): Promise<void> {
 function cancelConfirmation(): void { confirmation.value = false; frozen.value = null; }
 
 /**
- * Consume the captured reviewed application batch once when shared command admission allows it.
+ * Consume the captured reviewed application batch once when the complete workspace and shared command still admit it.
  * Release the confirmation capture before dispatch, preserve unknown/failure receipts and
  * refresh warnings only for an admitted known failure. Confirmed application records result/
  * warnings and a clean local baseline, emits changed, then performs its separate workspace
@@ -808,7 +810,7 @@ function cancelConfirmation(): void { confirmation.value = false; frozen.value =
  */
 async function applyFrozen(): Promise<void> {
     const body = frozen.value;
-    if (!body || command.action.disabled.value) return;
+    if (!body || !reviewQualified.value || props.disabled || command.action.disabled.value) return;
     confirmation.value = false;
     frozen.value = null;
     const value = await command.run(scope => advancedCommand(api.applyRecommendations(props.planId, body, scope), scope), false, true);
@@ -823,7 +825,7 @@ async function applyFrozen(): Promise<void> {
     // A confirmed application releases only this submitted review. A later read
     // failure cannot turn it into another apply attempt or clear sibling drafts.
     result.value = value;
-    warnings.value = value.warnings;
+    if (value.warnings !== undefined) warnings.value = value.warnings;
     baseline.value = JSON.stringify(recommendationReview(rows.value));
     emit('changed');
 
@@ -947,7 +949,9 @@ function statusLabel(status: typeof statuses[number]): string {
             <StatusNotice
                 v-if="jobTerminal"
                 :kind="jobTerminal.status === 'COMPLETE' ? 'success' : 'warning'">{{ messages.t(jobTerminal.status === 'COMPLETE' ? 'activity.recommendations.jobComplete' : jobTerminal.status === 'STALE' ? 'activity.recommendations.jobStale' : 'activity.recommendations.jobFailed') }}</StatusNotice>
-            <StatusNotice v-if="result" kind="info">{{ messages.t('activity.recommendations.saved', {applied: result.applied, skipped: result.skipped}) }}</StatusNotice>
+            <StatusNotice v-if="result" kind="info">{{ result.applied !== undefined && result.skipped !== undefined
+                ? messages.t('activity.recommendations.saved', {applied: result.applied, skipped: result.skipped})
+                : messages.t('common.updated') }}</StatusNotice>
             <StatusNotice v-if="result?.generationOutcome === 'failed'" kind="warning">{{ messages.t('activity.recommendations.refreshFailed', {action: messages.t('activity.recommendations.auto')}) }}</StatusNotice>
             <ActivityRecommendationSchedule
                 v-if="workspace"
@@ -1003,7 +1007,8 @@ function statusLabel(status: typeof statuses[number]): string {
         :warnings="warnings.filter(entry => entry.recommendation.status === 'APPROVED').flatMap(entry => entry.warnings.filter(warning => warning.type === 'overlap' && warning.confirmable))"
         :slots="view.slots"
         :pending="command.pending.value"
-        :confirm-disabled="command.action.disabled.value || !!disabled || revoked"
+        :confirm-visible="confirmation && reviewQualified"
+        :confirm-disabled="command.action.disabled.value || !!disabled"
         :confirm-label="messages.t('activity.recommendations.confirmOverlap')"
         @close="cancelConfirmation"
         @confirm="applyFrozen"

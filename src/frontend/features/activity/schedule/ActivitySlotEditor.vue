@@ -65,9 +65,12 @@ const initialFocus = computed(() => capabilities.value.editTitle ? '#slotEditorT
     : capabilities.value.editCapacity ? '#slotEditorCapacity' : capabilities.value.editDescription ? '#slotEditorDescription' : '#slotEditorRoleInput');
 const conflict = computed(() => roleSourceReleased.value || !!draft.id && (!props.slot || props.slot.editToken !== token.value));
 const command = useCommand(props.refresh, false, {dirty: () => JSON.stringify(draft) !== baseline, unknownMessage: 'draft.leaveUnknown'});
-const blocked = computed(() => props.disabled || command.action.disabled.value || permissionLost.value
-    || openingCapabilities.editRoles && props.allRoles === undefined
-    || !!draft.id && (!props.slot?.capabilities || !props.slot.editToken));
+
+// Keep captured fields and review available during withdrawal. Only a complete currently admitted form offers Save.
+const saveAvailable = computed(() => props.actionsAvailable && !permissionLost.value
+    && (!openingCapabilities.editRoles || props.allRoles !== undefined)
+    && (!draft.id || (!!props.slot?.capabilities && !!props.slot.editToken)));
+const blocked = computed(() => props.disabled || command.action.disabled.value || !saveAvailable.value);
 
 // This search has a separate Enter-to-create operation and deliberately
 // sits outside FormField's label/control layout. Register its explicit node with
@@ -401,6 +404,7 @@ async function reviewUnknown(): Promise<void> {
         <template #footer>
             <ActionButton type="button" class="btn-sm" variant="outline-secondary" :disabled="command.pending.value" @click="close">{{ messages.t('common.cancel') }}</ActionButton>
             <ActionButton
+                v-if="saveAvailable"
                 id="slotEditorSave"
                 type="submit"
                 form="slotEditorForm"

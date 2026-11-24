@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "run": "node dist/backend/server.js",
-    "server:dev": "cross-env NODE_ENV=development SURVEYOR_FRONTEND_DEV=1 nodemon --watch src --watch .generated/frontend-ready.json --ignore src/frontend --ignore src/public --ignore src/types --ignore src/common/locales --ignore src/common/localization/generated --ignore src/common/generated/domainChoices.ts --ignore src/backend/modules/lib/permissions.ts --ignore src/backend/modules/invoice/locales/en.ts --ext ts,js,json --delay 500ms --exec \"ts-node --transpile-only --project tsconfig.server.json src/backend/server.ts\"",
+    "server:dev": "cross-env NODE_ENV=development SURVEYOR_FRONTEND_DEV=1 nodemon --watch src --watch .generated/frontend-ready.json --ignore src/frontend --ignore src/public --ignore src/types --ignore src/common/locales --ignore src/common/localization/generated --ignore src/common/generated/domainChoices.ts --ignore src/backend/modules/lib/permissions.ts --ignore src/backend/modules/permissions/catalogue/capabilities.ts --ignore src/backend/modules/invoice/locales/en.ts --ext ts,js,json --delay 500ms --exec \"ts-node --transpile-only --project tsconfig.server.json src/backend/server.ts\"",
     "server": "npm run prepare:dev && concurrently \"npm run server:dev\" \"npm run server:frontend\"",
     "proof:reconcile": "ts-node --project tsconfig.server.json scripts/reconcile-invoice-proofs.ts",
     "typeorm": "ts-node --project tsconfig.server.json scripts/runMigration.ts",
@@ -41,6 +41,7 @@
     "e2e": "playwright test",
     "e2e:authentication-disabled": "playwright test --config playwright.authentication-disabled.config.ts",
     "test:all": "node scripts/run-tests.mjs all --tier full",
+    "test:all:isolated": "node scripts/run-isolated-test-all.mjs",
     "test:ci": "node scripts/run-tests.mjs vitest --tier ci",
     "docs:test:tooling": "node scripts/report-documentation.mjs --tool-tests",
     "docs:test:content": "node scripts/report-documentation.mjs --content",

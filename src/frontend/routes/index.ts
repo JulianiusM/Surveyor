@@ -7,6 +7,7 @@
  */
 
 import type {RouteRecordRaw} from 'vue-router';
+import {permissionLinkClaimPath} from '../../common/lib/permissionIdentifiers';
 
 // Common outcomes are already part of the application shell's entry bundle.
 import CommonPage from '../features/common/CommonPage.vue';
@@ -26,12 +27,14 @@ import {guestsRoutes} from './guests';
  * or resource admission merely because the root path matched.
  */
 const LandingPage = () => import('../features/common/LandingPage.vue');
+const PermissionLinkClaimPage = () => import('../components/permissions/PermissionLinkClaimPage.vue');
 
 /** Compose the same domain branches as Express. Feature modules own their
  * paths, lazy views and static metadata; unknown destinations are matched last. */
 export const frontendRoutes: readonly RouteRecordRaw[] = [
     {path: '/', component: LandingPage},
     {path: '/message', component: CommonPage},
+    {path: permissionLinkClaimPath, component: PermissionLinkClaimPage},
     ...usersRoutes,
     ...surveyRoutes,
     ...packingRoutes,

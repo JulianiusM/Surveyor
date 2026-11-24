@@ -1,7 +1,7 @@
 /**
  * Exercises Drivers settings through the integrated application, hydrated dialogs and real versioned HTTP endpoints.
  * Fixture creation can attach a real Event; pane helpers wait for their independently loaded controls, and
- * administrator steps verify each saved Profile grant.
+ * Personal policy steps verify each saved Profile grant.
  * Presentation capture retains actual text, geometry and optional screenshots without replacing DOM content or
  * production styling.
  * Command observation distinguishes reads started after delivery from earlier polling; caller scenarios retain
@@ -17,8 +17,9 @@ import type {FrontendDriversE2EKeywordsSettingsSurface as SettingsSurface, Front
 import {expect, type APIRequestContext, type Locator, type Page, type Request, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
-import {createE2EDriversList} from '../factories/e2eCoreFactory';
+import {createE2EDriversList, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {createResourceViaForm} from './resources/creation';
+import {confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E} from './resources/commands';
 import {readVisiblePresentation} from './presentation/inspection';
 import {expectUsableFrontendLayout} from './presentation/layout';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
@@ -36,7 +37,7 @@ export async function createDriversSettingsFixture(page: Page, attached = false)
     const input = createE2EDriversList();
     input.title = input.form.title = `P3 settings ${randomUUID().slice(0, 8)}`;
     input.form.description = 'Airport pickup\nStation pickup';
-    Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW', 'defaultPerms[public][1]': 'ITEM_ADD'});
+    input.permissions = {groups: [], policies: [initialAudienceAllows('profile', 'resource.read', 'items.add', 'self.contribute', 'participants.read')]};
     if (attached) {
         input.createPath += '?eventId=' + event.id;
         Object.assign(input.form, {event_id: event.id});
@@ -74,7 +75,7 @@ export async function openDriversSettingsForE2E(page: Page, path: string, field 
  */
 export async function selectDriversSettingsSurface(dialog: Locator, page: Page, surface: SettingsSurface,
     event: TestTitledIdentifierRow): Promise<void> {
-    const tab = surface.startsWith('General') ? 'General' : surface === 'Administrators' ? 'Access' : surface;
+    const tab = surface.startsWith('General') ? 'General' : surface === 'Personal permissions' ? 'Access' : surface;
     await dialog.getByRole('tab', {name: tab, exact: true}).click();
     if (surface === 'General with image controls') {
         const disclosure = dialog.locator('summary').filter({hasText: /^Header image$/u});
@@ -109,10 +110,11 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
         await expect(dialog.getByRole('list', {name: 'Available events', exact: true})).toHaveAttribute('aria-busy', 'false');
         await expect(dialog.locator('.entity-picker-content')).toContainText('Page 1');
     }
-    if (surface === 'Access') await expect(dialog.locator('.perm-matrix input[type="checkbox"]').first()).toBeVisible();
-    if (surface === 'Administrators') {
-        await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
-        await expect(dialog.getByText('No administrators yet.', {exact: true})).toBeVisible();
+    if (surface === 'Access') await expect(dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true})).toBeVisible();
+    if (surface === 'Personal permissions') {
+        await dialog.getByRole('button', {name: 'Add person', exact: true}).first().click();
+        await expect(dialog.locator('[data-permission-search]')).toBeVisible();
+        await expect(dialog.locator('[data-permission-candidate] option')).toHaveCount(1);
     }
     if (surface === 'Actions') await expect(dialog.getByRole('button', {name: 'Archive for everyone', exact: true})).toBeVisible();
 
@@ -166,76 +168,43 @@ export async function readDriversSettingsForE2E(request: APIRequestContext, id: 
 }
 
 /**
- * Exercise adding, saving a real zero grant and explicitly removing one supplied account Profile through settings UI.
- * Require exactly one discovered option for the isolated username, retain the selected real preset and compare every
- * resulting saved admin row with the supplied Profile identity.
- * Each command occurs once and is followed by a new settings read; the caller owns fixture isolation and the
- * already-open dialog.
+ * Add a Personal policy, clear its last cell and separately remove the saved policy.
+ * Use a checked result from the qualified Profile search and inspect each confirmed state.
  */
 export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
     target: DriversAdministratorFixtureTarget): Promise<void> {
     const dialog = page.getByRole('dialog', {name: 'Entity settings', exact: true});
-    await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
-    await dialog.getByRole('button', {name: 'Add', exact: true}).click();
-    const add = dialog.locator('[data-entity-section="administrator-add"]');
+    const resource = {resourceType: 'drivers', resourceId: id} as const;
+    const add = dialog.getByRole('button', {name: 'Add person', exact: true});
+    await add.first().click();
+    await dialog.locator('[data-permission-search]').fill(target.username);
+    const candidates = dialog.locator('[data-permission-candidate]');
+    const option = candidates.locator(`option[value="${target.profileId}"]`);
+    await expect(option).toHaveCount(1);
+    await expect(option).toContainText(target.username);
+    await candidates.selectOption(target.profileId);
+    await add.last().click();
 
-    // An isolated account has exactly one returned profile. Retain that strong
-    // assertion rather than accepting whichever duplicate username appears first.
-    await add.locator('#profile-search').fill(target.username);
-    await expect(add.locator(`datalist option[value="${target.username}"]`)).toHaveCount(1);
-    await add.locator('#initial-preset').selectOption({index: 1});
-    const selectedPreset = await add.locator('#initial-preset').inputValue();
-    const baseline = await readDriversSettingsForE2E(page.request, id);
-    const preset = baseline.access!.presets.find(value => value.key === selectedPreset);
-    expect(preset).toBeDefined();
-    expect(preset!.mask).toBeGreaterThan(0);
+    /** Read exactly the affected Profile's current policy after each confirmed command. */
+    async function readSavedPersonal() {
+        const access = await readResourceAccessForE2E(page.request, resource);
+        return access.policies.find(({baseline}) => baseline.target.kind === 'personal'
+            && baseline.target.profileId === target.profileId)?.baseline;
+    }
 
-    await observeDriversSettingsCommand(page, id, '/admins', 'POST',
+    const title = dialog.getByRole('combobox', {name: 'Edit resource title — Local setting', exact: true});
+    await expect(dialog.getByRole('combobox', {name: 'Access', exact: true}).locator('option:checked')).not.toHaveText('Everyone');
+    await title.selectOption('allow');
+    await confirmResourceAccessInBrowserForE2E(page, dialog, resource);
+    expect(await readSavedPersonal()).toMatchObject({exists: true,
+        cells: [{capability: 'resource.title.edit', responsibility: 'use', value: 'allow'}]});
 
-        /**
-         * Click Add once in the current administrator-add editor after choosing the real discovered Profile and
-         * preset.
-         * The enclosing command observer owns HTTP delivery and subsequent-read observation; saved target/mask
-         * assertions follow separately.
-         * This callback supplies no substitute response or automatic retry.
-         */
-        async function addAdministrator() {
-            await add.getByRole('button', {name: 'Add', exact: true}).click();
-        });
-    expect((await readDriversSettingsForE2E(page.request, id)).access!.admins).toEqual([
-        expect.objectContaining({profileId: target.profileId, mask: preset!.mask}),
-    ]);
-
-    // A stored zero remains a real grant for this same profile; removal is a
-    // separate deliberately confirmed operation, not an implicit zero-mask delete.
-    const admin = dialog.locator('[data-entity-section="administrator"]');
-    await admin.locator('.accordion-button').click();
-    await admin.getByRole('button', {name: 'None', exact: true}).click();
-    await observeDriversSettingsCommand(page, id, `/admins/${target.profileId}`, 'PATCH',
-
-        /**
-         * Click Save once for the expanded existing administrator after the UI selected None.
-         * The enclosing scenario independently checks that the saved row remains present with mask zero.
-         * Command delivery and the subsequent admitted read are observed by the shared HTTP observer.
-         */
-        async function saveZeroGrant() {
-            await admin.getByRole('button', {name: 'Save', exact: true}).click();
-        });
-    expect((await readDriversSettingsForE2E(page.request, id)).access!.admins).toEqual([
-        expect.objectContaining({profileId: target.profileId, mask: 0}),
-    ]);
-    await observeDriversSettingsCommand(page, id, `/admins/${target.profileId}`, 'DELETE',
-
-        /**
-         * Click Remove once for the same saved administrator after the zero-mask preservation check.
-         * The shared observer waits for the real DELETE and later settings read; the scenario then requires no saved
-         * administrators.
-         * This callback performs no direct storage deletion or replay.
-         */
-        async function removeAdministrator() {
-            await admin.getByRole('button', {name: 'Remove', exact: true}).click();
-        });
-    expect((await readDriversSettingsForE2E(page.request, id)).access!.admins).toHaveLength(0);
+    await title.selectOption('inherit');
+    await confirmResourceAccessInBrowserForE2E(page, dialog, resource);
+    expect(await readSavedPersonal()).toMatchObject({exists: true, cells: []});
+    await dialog.getByRole('button', {name: 'Remove person', exact: true}).click();
+    await confirmResourceAccessInBrowserForE2E(page, dialog, resource);
+    expect(await readSavedPersonal()).toBeUndefined();
 }
 
 /**
@@ -246,9 +215,8 @@ export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
  * Always remove the temporary request listener after success or failure; this observes HTTP order while scenario
  * assertions establish persisted effects.
  */
-export async function observeDriversSettingsCommand(page: Page, id: string, suffix: string, method: string,
+export async function observeDriversSettingsCommand(page: Page, id: string, path: string, method: string,
     act: TestValueFactory<Promise<unknown>>): Promise<void> {
-    const path = `/api/v1/drivers-lists/${id}${suffix}`;
     const settingsPath = `/api/v1/drivers-lists/${id}/settings`;
     const subsequentReads = new WeakSet<Request>();
     let commandDelivered = false;

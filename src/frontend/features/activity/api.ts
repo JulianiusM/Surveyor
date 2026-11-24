@@ -11,16 +11,15 @@
 import type {
     ActivityAssignmentInputContract,
     ActivityCreateEntryContract,
-    ActivityCreateInputContract,
+    NormalizedActivityCreateInputContract,
     ActivityCreatedContract,
-    ActivityDuplicateContract,
+    NormalizedActivityDuplicateContract,
     ActivityMetadataPatchContract,
     ActivityNewSlotContract,
     ActivityOrderInputContract,
     ActivityRecommendationApplicationContract,
     ActivityRecommendationJobContract,
     ActivityRecommendationReviewContract,
-    ActivityRecommendationsContract,
     ActivityRequirementsContract,
     ActivityRequirementsInputContract,
     ActivityResourceEntryContract,
@@ -29,12 +28,10 @@ import type {
     ActivitySlotPatchContract,
     ActivityTextFieldInputContract,
     ActivityTextFieldPatchContract,
-    EntityAdministratorInputContract,
-    EntityEventChangeInputContract,
     GuestRegistrationInputContract,
-    PermissionDefaultsPatchContract,
 } from '../../../types/shared/ApiSchemas';
-import type {ActivityApiList as List, ActivityApiMetadata as Metadata} from '../../../types/browser/FrontendActivityTypes';
+import type {ActivityApiList as List, ActivityApiMetadata as Metadata,
+    ActivityRecommendationWorkspace} from '../../../types/browser/FrontendActivityTypes';
 
 import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import type {FrontendApi} from '../../app/transport/api';
@@ -46,20 +43,14 @@ import {validateActivityView} from '../../../../.generated/api/v1/browser/valida
 import {validateActivityMetadata} from '../../../../.generated/api/v1/browser/validateActivityMetadata.mjs';
 import {validateActivityMetadataPatch} from '../../../../.generated/api/v1/browser/validateActivityMetadataPatch.mjs';
 import {validateActivitySettings} from '../../../../.generated/api/v1/browser/validateActivitySettings.mjs';
-import {validateActivityDuplicate} from '../../../../.generated/api/v1/browser/validateActivityDuplicate.mjs';
-import {validateActivityCreateInput} from '../../../../.generated/api/v1/browser/validateActivityCreateInput.mjs';
+import {validateNormalizedActivityDuplicate} from '../../../../.generated/api/v1/browser/validateNormalizedActivityDuplicate.mjs';
+import {validateNormalizedActivityCreateInput} from '../../../../.generated/api/v1/browser/validateNormalizedActivityCreateInput.mjs';
 import {validateActivityCreated} from '../../../../.generated/api/v1/browser/validateActivityCreated.mjs';
 import {validateActivityRoleInput} from '../../../../.generated/api/v1/browser/validateActivityRoleInput.mjs';
 import {validateActivityTextFieldPatch} from '../../../../.generated/api/v1/browser/validateActivityTextFieldPatch.mjs';
 import {validateActivityNewSlot} from '../../../../.generated/api/v1/browser/validateActivityNewSlot.mjs';
 import {validateActivitySlotPatch} from '../../../../.generated/api/v1/browser/validateActivitySlotPatch.mjs';
 import {validateEventPickerOptions} from '../../../../.generated/api/v1/browser/validateEventPickerOptions.mjs';
-import {
-    validateEntityEventChangeResult,
-} from '../../../../.generated/api/v1/browser/validateEntityEventChangeResult.mjs';
-import {
-    validateEntityAdministratorProfileOptions,
-} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateActivityCreateEntry} from '../../../../.generated/api/v1/browser/validateActivityCreateEntry.mjs';
 import {validateActivityResourceEntry} from '../../../../.generated/api/v1/browser/validateActivityResourceEntry.mjs';
@@ -70,9 +61,7 @@ import {validateActivityRequirements} from '../../../../.generated/api/v1/browse
 import {
     validateActivityRequirementsInput,
 } from '../../../../.generated/api/v1/browser/validateActivityRequirementsInput.mjs';
-import {
-    validateActivityRecommendations,
-} from '../../../../.generated/api/v1/browser/validateActivityRecommendations.mjs';
+import {validateNormalizedActivityRecommendations} from '../../../../.generated/api/v1/browser/validateNormalizedActivityRecommendations.mjs';
 import {
     validateActivityRecommendationReview,
 } from '../../../../.generated/api/v1/browser/validateActivityRecommendationReview.mjs';
@@ -82,9 +71,7 @@ import {
 import {
     validateActivityRecommendationPreview,
 } from '../../../../.generated/api/v1/browser/validateActivityRecommendationPreview.mjs';
-import {
-    validateActivityRecommendationApplyResult,
-} from '../../../../.generated/api/v1/browser/validateActivityRecommendationApplyResult.mjs';
+import {validateNormalizedActivityRecommendationApplyResult} from '../../../../.generated/api/v1/browser/validateNormalizedActivityRecommendationApplyResult.mjs';
 import {
     validateActivityRecommendationQueued,
 } from '../../../../.generated/api/v1/browser/validateActivityRecommendationQueued.mjs';
@@ -156,12 +143,14 @@ export class ActivityApi {
      * projection as a command result rather than using automatic read retries. The mounted entry/explicit-refresh
      * owner invokes it; background observation and uncertain-result recovery use the separate pure read instead.
      */
-    async recommendationWorkspace(planId: string, scope: FrontendRequestScope): Promise<ActivityRecommendationsContract> {
+    async recommendationWorkspace(planId: string, scope: FrontendRequestScope): Promise<ActivityRecommendationWorkspace> {
 
         // The caller owns page entry/explicit refresh; ordinary query refresh uses the pure read.
-        return this.transport.read('enterActivityRecommendations', await this.transport.client.POST('/activity-plans/{planId}/recommendations/entry', {
+        const {view, completeReview, disclosure} = this.transport.read('enterActivityRecommendations',
+            await this.transport.client.POST('/activity-plans/{planId}/recommendations/entry', {
             params: {path: {planId}, header: this.transport.headers(scope)}, cache: 'no-store',
-        }), validateActivityRecommendations, scope).data;
+        }), validateNormalizedActivityRecommendations, scope).data;
+        return {...view, completeReview, disclosure};
     }
 
     /**
@@ -170,7 +159,7 @@ export class ActivityApi {
      * Its read family supports authority and unknown-command recovery; seeing a snapshot does not acknowledge
      * warnings, choose a batch or grant application of recommendations to the schedule.
      */
-    async recommendations(planId: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<ActivityRecommendationsContract> {
+    async recommendations(planId: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<ActivityRecommendationWorkspace> {
         const transport = this.transport;
 
         /**
@@ -183,7 +172,9 @@ export class ActivityApi {
                 params: {path: {planId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson(`activity/${planId}/recommendations`, scope, readRecommendations, 'getActivityRecommendations', validateActivityRecommendations, signal)).data;
+        const {view, completeReview, disclosure} = (await transport.readJson(`activity/${planId}/recommendations`, scope,
+            readRecommendations, 'getActivityRecommendations', validateNormalizedActivityRecommendations, signal)).data;
+        return {...view, completeReview, disclosure};
     }
 
     /**
@@ -213,7 +204,7 @@ export class ActivityApi {
         if (!validateActivityRecommendationApplication(input)) throw generatedInputError(validateActivityRecommendationApplication.errors, () => undefined);
         return this.transport.read('applyActivityRecommendations', await this.transport.client.POST('/activity-plans/{planId}/recommendations/apply', {
             params: {path: {planId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
-        }), validateActivityRecommendationApplyResult, scope).data;
+        }), validateNormalizedActivityRecommendationApplyResult, scope).data;
     }
 
     /**
@@ -571,7 +562,7 @@ export class ActivityApi {
      * creation or destination linkage, which the separate entry and creation commands must still establish.
      */
     async duplicate(planId: string, scope: FrontendRequestScope, signal?: AbortSignal,
-        eventId?: string): Promise<ActivityDuplicateContract> {
+        eventId?: string): Promise<NormalizedActivityDuplicateContract> {
         const transport = this.transport;
 
         /**
@@ -584,7 +575,7 @@ export class ActivityApi {
                 params: {path: {planId}, query: {eventId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
-        return (await transport.readJson(`activity/${planId}/duplicate/${eventId ?? ''}`, scope, readDuplicate, 'getActivityDuplicate', validateActivityDuplicate, signal)).data;
+        return (await transport.readJson(`activity/${planId}/duplicate/${eventId ?? ''}`, scope, readDuplicate, 'getActivityDuplicate', validateNormalizedActivityDuplicate, signal)).data;
     }
 
     /**
@@ -593,14 +584,14 @@ export class ActivityApi {
      * identify their displayed day and position. Return the validated creation receipt; file/business admission
      * stays server-owned and uncertain delivery cannot establish absence or authorize automatic creation replay.
      */
-    async createActivity(input: ActivityCreateInputContract, image: File | null,
+    async createActivity(input: NormalizedActivityCreateInputContract, image: File | null,
         scope: FrontendRequestScope): Promise<ActivityCreatedContract> {
 
         // Validate machine data before adapting it to the established multipart envelope.
         // The image is a separate part rather than a second handwritten creation schema.
         const slots = input.slots;
-        if (!validateActivityCreateInput(input)) {
-            throw generatedInputError(validateActivityCreateInput.errors, path => activityInputField(path, slots));
+        if (!validateNormalizedActivityCreateInput(input)) {
+            throw generatedInputError(validateNormalizedActivityCreateInput.errors, path => activityInputField(path, slots));
         }
 
         const form = createMultipartForm(input, image);
@@ -633,88 +624,6 @@ export class ActivityApi {
             });
         }
         return (await transport.readJson(`activity/events/${JSON.stringify(query)}`, scope, readEventOptions, 'searchActivityEvents', validateEventPickerOptions, signal)).data;
-    }
-
-    /**
-     * Apply the supplied Event-change input to planId against the settings token the caller reviewed.
-     * Send If-Match and captured actor headers, then validate the association-change result before returning it.
-     * The existing server association owner rechecks source/destination eligibility; picker discovery alone
-     * cannot authorize this write and the adapter never substitutes a more recent comparison token.
-     */
-    async linkEvent(planId: string, input: EntityEventChangeInputContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateActivityEvent', await this.transport.client.PUT('/activity-plans/{planId}/event', {
-            params: {path: {planId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateEntityEventChangeResult, scope).data;
-    }
-
-    /**
-     * Replace the selected Activity plan's default-permission mask fields with defaults under reviewed token/scope.
-     * Send the generated body and If-Match once, returning a validated mutation acknowledgement. The server owns
-     * allowed mask bits, field/method grants and conflict checks; these defaults describe later feature behavior
-     * and do not independently grant the acting browser a command or settings admission.
-     */
-    async setDefaults(planId: string, defaults: PermissionDefaultsPatchContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateActivityDefaults', await this.transport.client.PUT('/activity-plans/{planId}/default-permissions', {
-            params: {path: {planId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: defaults, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Search admitted account-Profile choices for planId using q, captured actor scope and optional signal.
-     * Keep plan and query in the transport read family and validate the generated Profile-option response.
-     * The server owns management discovery and filtering; displayed usernames/Profile IDs are assignment choices,
-     * not a request to switch the current actor, and cancellation/recovery remain attached to this read.
-     */
-    async profiles(planId: string, q: string, scope: FrontendRequestScope, signal?: AbortSignal) {
-        const transport = this.transport;
-
-        /**
-         * Dispatch the enclosing list-scoped Profile search with its exact q query and captured headers.
-         * Carry cancellation and no-store; the enclosing method validates the option projection and the mounted picker
-         * controls publication, so this callback cannot promote a search result into identity or administrator state.
-         */
-        function readProfileOptions() {
-            return transport.client.GET('/activity-plans/{planId}/profiles', {
-                params: {path: {planId}, query: {q}, header: transport.headers(scope)}, signal, cache: 'no-store',
-            });
-        }
-        return (await transport.readJson(`activity/${planId}/profiles/${q}`, scope, readProfileOptions, 'searchActivityProfiles', validateEntityAdministratorProfileOptions, signal)).data;
-    }
-
-    /**
-     * Add the administrator described by input to planId under the reviewed settings token and actor scope.
-     * Send one generated command body with If-Match and return its validated acknowledgement. Profile admission,
-     * mask validity and management permission stay server-owned; search visibility does not establish any grant,
-     * and uncertain completion does not authorize automatically replaying administrator creation.
-     */
-    async addAdmin(planId: string, input: EntityAdministratorInputContract, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('addActivityAdmin', await this.transport.client.POST('/activity-plans/{planId}/admins', {
-            params: {path: {planId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: input, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Set profileId's administrator mask on planId using the caller's reviewed token and captured scope.
-     * Return a validated mutation receipt after one PATCH with If-Match; the server enforces mask/grant/conflict
-     * rules. This edits the selected administrator record and neither selects the acting Profile nor refreshes
-     * an old draft's comparison evidence after concurrent settings changes.
-     */
-    async updateAdmin(planId: string, profileId: string, mask: number, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('updateActivityAdmin', await this.transport.client.PATCH('/activity-plans/{planId}/admins/{profileId}', {
-            params: {path: {planId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, body: {mask}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
-    }
-
-    /**
-     * Remove profileId's administrator membership from planId under the reviewed token and actor scope.
-     * Send If-Match and validate the acknowledgement; server policy determines whether this actor may remove
-     * that membership. No local permission recalculation or Profile switch occurs here, and the mounted owner
-     * refreshes admitted settings only through the existing command result/recovery lifecycle.
-     */
-    async removeAdmin(planId: string, profileId: string, token: string, scope: FrontendRequestScope) {
-        return this.transport.read('deleteActivityAdmin', await this.transport.client.DELETE('/activity-plans/{planId}/admins/{profileId}', {
-            params: {path: {planId, profileId}, header: {...this.transport.headers(scope), 'If-Match': token}}, cache: 'no-store',
-        }), validateMutationResult, scope).data;
     }
 
     /**
@@ -868,7 +777,7 @@ function activityRequirementField(path: string, input: ActivityRequirementsInput
  * without that context return the field label alone. Recognize Event/default-permission controls separately
  * and leave unknown paths undefined; this presentation mapping neither validates values nor exposes source IDs.
  */
-function activityInputField(path: string, slots?: ActivityCreateInputContract['slots']): FrontendInputField | undefined {
+function activityInputField(path: string, slots?: NormalizedActivityCreateInputContract['slots']): FrontendInputField | undefined {
     const match = /^\/slots\/(\d+)\/(\w+)$/u.exec(path);
     const field = match ? match[2] : path.slice(1);
     const label = field === 'title' ? 'packing.title' : field === 'description' ? 'packing.description' : field === 'text' ? 'activity.text'
@@ -878,7 +787,7 @@ function activityInputField(path: string, slots?: ActivityCreateInputContract['s
     const slot = match ? slots?.[Number(match[1])] : undefined;
     if (label) return {label, ...(slot ? {row: {label: 'validation.slot', number: slot.position + 1, day: slot.day}} : {})};
     if (path === '/eventId') return {label: 'eventPicker.currentEvent'};
-    if (path.startsWith('/defaultPermissions')) return {label: 'packing.groupPermissions'};
+    if (path.startsWith('/permissions')) return {label: 'packing.access'};
     return undefined;
 }
 
