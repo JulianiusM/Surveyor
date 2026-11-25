@@ -24,6 +24,7 @@ import {PermissionLink} from '../../src/backend/modules/database/entities/permis
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
+import {EntityAdminAssignment, predecessorPermissionEntities} from '../fixtures/permissions/predecessorEntities';
 
 /** Expose public entity metadata preparation without connecting, synchronizing or patching driver state. */
 class PermissionMetadataSource extends DataSource {
@@ -139,12 +140,14 @@ describe('permission storage ORM UUID metadata', () => {
      * Inspect the complete live UUID graph, including nonpermission roots/items/finance and polymorphic
      * references. Independent literal expectations catch engine-dependent uuid or generated metadata.
      */
-    it('maps all 81 classified live columns to ordinary ASCII strings with no UUID generation metadata', () => {
+    it('maps all 78 classified live columns to ordinary ASCII strings with no UUID generation metadata', () => {
+        expect(source.hasMetadata('entity_admin_assignments')).toBe(false);
+        expect(source.hasMetadata('entity_permissions')).toBe(false);
         const columns = source.entityMetadatas.flatMap(metadata => metadata.columns);
         expect(columns.some(column => column.type === 'uuid' || column.generationStrategy === 'uuid')).toBe(false);
         const uuidColumns = columns.filter(column => column.type === 'varchar' && column.length === '36'
             && column.charset === 'ascii' && column.collation === 'ascii_general_ci');
-        expect(uuidColumns).toHaveLength(81);
+        expect(uuidColumns).toHaveLength(78);
         expect(uuidColumns.filter(column => column.isPrimary && column.databaseName === 'id')).toHaveLength(16);
         for (const column of uuidColumns) {
             expect(column.isGenerated).toBe(false);
@@ -182,11 +185,16 @@ describe('permission storage ORM UUID metadata', () => {
     });
 
     /** Required personal subjects remain distinct from deliberately optional legacy attribution. */
-    it('keeps the personal Profile subject required and legacy administrator attribution optional', () => {
+    it('keeps the personal Profile subject required and legacy administrator attribution optional', async () => {
         const subject = source.getMetadata(PermissionPersonalPolicy).findColumnWithDatabaseName('profile_id')!;
         expect(subject.isNullable).toBe(false);
         expect(subject.length).toBe('36');
-        expect(source.getMetadata('entity_admin_assignments').findColumnWithDatabaseName('profile_id')!.isNullable).toBe(true);
+
+        // The historical mapping belongs to a separate connection-free source.
+        const historical = new PermissionMetadataSource({...source.options, entities: [...entities, ...predecessorPermissionEntities]});
+        await historical.readTables();
+        expect(historical.getMetadata(EntityAdminAssignment).findColumnWithDatabaseName('profile_id')!.isNullable).toBe(true);
+        expect(historical.isInitialized).toBe(false);
     });
 
     /** Policy writers must supply every canonical/compiled component atomically; no mapping default invents policy data. */

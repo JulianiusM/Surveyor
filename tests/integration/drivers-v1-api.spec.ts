@@ -9,30 +9,38 @@
  * or certifying normalized permission activation; native over-capacity assignment retention remains intentional.
  */
 
-import type {DriversCreateInputContract} from '../../src/types/shared/ApiSchemas';
+import type {NormalizedDriversCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as drivers from '../../src/backend/controller/driversController';
-import {readPreparedEntityAccess, readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
+import {deletePreparedList} from '../../src/backend/controller/lists/commands';
+import {createPreparedDrivers, readPreparedCreationContext, readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
+import {readPreparedEntityAccess, readPreparedPermissionAssociation, readPreparedPermissionPolicy, reviewPreparedPermissionAssociation,
     savePreparedPermissionAssociation, searchPreparedPermissionProfiles} from '../../src/backend/controller/entity/access';
 
-import {archiveEntity} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity, restorePermissionEntity} from '../../src/backend/modules/entityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
+import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {PERM} from '../../src/backend/modules/lib/permissions';
-import {readPermissionListActionView} from '../../src/backend/modules/lists/reading';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {readPermissionListDescription, readPermissionListMetadata, readPermissionListSettings,
+    savePermissionListDescription, savePermissionListMetadata} from '../../src/backend/modules/lists/metadata';
+import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
+import {createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem, patchPermissionListItem,
+    reorderPermissionListItems} from '../../src/backend/modules/lists/management/itemCommands';
+import {setPermissionListSelfAssignment} from '../../src/backend/modules/lists/management/commands';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {readPermissionHeaderPath} from '../../src/backend/modules/permissions/reading/reading';
 
-import type {ApiActor} from '../../src/types/server/ApiServerTypes';
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
-import {createApiRequest} from '../factories/apiActionFactory';
+import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
+import type {PermissionCell, PermissionHeaderTarget, SessionLike} from '../../src/types/server/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -42,6 +50,7 @@ import {
 let owner: Profile;
 let passenger: Profile;
 let other: Profile;
+let ownerOfferAdmission: ApiSessionAdmissionEvidence;
 
 /**
  * Project the supplied persisted account-owned Profile into the SessionLike fields read by Drivers operations.
@@ -51,15 +60,24 @@ let other: Profile;
  */
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
 
-/**
- * Build a fresh named generated Drivers creation input with the supplied nullable Event association.
- * Keep fixed title/description and explicit public view/add defaults while all other audience masks
- * start at zero. This is test input only, with no persistence or authority calculation; the actual
- * creation operation validates association/account admission and stores its own resulting resource.
- */
-function creation(eventId: string | null = null): DriversCreateInputContract {
+const profilePolicy = {kind: 'audience', audience: 'profile'} as const;
+const creationCells = [
+    {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+    {capability: 'items.add', responsibility: 'use', value: 'allow'},
+] as const;
+
+/** Build the Drivers draft with Profile Read and Add through the current creation catalogue. */
+function creation(eventId: string | null = null): NormalizedDriversCreateInputContract {
+    const policies = readPreparedCreationContext('drivers', actor(owner)).policies.map(policy => ({...policy,
+        cells: policy.cells.map(cell => ({
+            ...cell,
+            value: policy.target.kind === 'audience' && policy.target.audience === 'profile'
+                && creationCells.some(wanted => wanted.capability === cell.capability && wanted.responsibility === cell.responsibility)
+                ? 'allow' as const : 'inherit' as const,
+        })),
+    }));
     return {title: 'Shared journeys', description: 'Airport and station', eventId,
-        defaultPermissions: {public: PERM.ACCESS_VIEW | PERM.ITEM_ADD, guest: 0, authenticated: 0, participant: 0}};
+        permissions: {policies, groups: []}};
 }
 
 /**
@@ -69,36 +87,61 @@ function creation(eventId: string | null = null): DriversCreateInputContract {
  * callers choose private root lifetime versus the separate shared ordinary-item cohort.
  */
 async function fixture(eventId: string | null = null): Promise<string> {
-    return (await drivers.createDriversList(creation(eventId), undefined, actor(owner))).id;
+    return (await createPreparedDrivers(creation(eventId), undefined, ownerOfferAdmission,
+        result => expect(contractValidator('EntityCreationResult')(result)).toBe(true))).id;
 }
 
 let sharedItemList: string | undefined;
 
 /**
- * Reuse one ordinary-item root while clearing its rides and the two test passengers' local admin entries.
- * Actual native item deletion removes persisted assignment rows; new ride UUIDs prevent retained
- * polymorphic item grants from selecting a later ride. Return the same root without resetting all
- * schema/data, so list-wide, destructive and Event-linked cases must keep their own private fixtures.
+ * Reuse one ordinary-item root while clearing its rides and persisted passengers through actual item deletion.
+ * Seed only the Profile rights required by the independent assignment and information commands.
+ * List-wide, destructive and Event-linked cases keep their own private fixtures.
  */
 async function itemFixture(): Promise<string> {
-    const id = sharedItemList ??= await fixture();
-
-    // Real item deletion retires memberships; unrelated old UUID-scoped grants cannot select newly created rides.
-    for (const item of await driverService.getDriversItems(id)) await driverService.deleteDriversItem(item.id);
-
-    // Reset only these two test actors' root-level delegation, preserving the cohort's owner and ordinary defaults.
-    for (const profile of [passenger, other]) await adminService.removeAdmin('drivers', id, profile.id);
-    return id;
+    if (!sharedItemList) {
+        const id = await fixture();
+        await grantDriversParticipation(id);
+        sharedItemList = id;
+    }
+    for (const item of await driverService.getDriversItems(sharedItemList)) await driverService.deleteDriversItem(item.id);
+    return sharedItemList;
 }
 
 /**
- * Create one real ride for id using the supplied offering Profile, description and passenger capacity.
- * Default to the prepared owner, Airport pickup and two places, using the Profile name as the submitted
- * ride title and the actor helper for the existing account branch. Return the saved item ID; production
- * item admission, persistence and failures remain with the feature operation rather than this fixture.
+ * Create one real ride through the current offer command using the saved owner's ordinary admission.
+ * The actual other-Profile authoring path is exercised separately with its own independently granted admission.
  */
-async function offer(id: string, profile: Profile = owner, description = 'Airport pickup', capacity = 2): Promise<string> {
-    return (await drivers.createDriversItem(id, {title: profile.name, description, maxAssignees: capacity}, actor(profile))).id;
+async function offer(id: string, description = 'Airport pickup', capacity = 2): Promise<string> {
+    return (await createPermissionListItem('drivers', id, {title: owner.name, description, maxAssignees: capacity}, ownerOfferAdmission)).id;
+}
+
+/** Create an actual private list and offer with only the owner's inherent authority. */
+async function createPrivateRide(admission: ApiSessionAdmissionEvidence, eventId: string | null = null) {
+    const policies = readPreparedCreationContext('drivers', actor(owner)).policies.map(policy => ({...policy,
+        cells: policy.cells.map(cell => ({...cell, value: 'inherit' as const}))}));
+    const {id} = await createPreparedDrivers({title: 'Shared journeys', description: 'Airport and station', eventId,
+        permissions: {policies, groups: [], optionalPairs: []}}, undefined, admission,
+    result => expect(contractValidator('EntityCreationResult')(result)).toBe(true));
+    const {id: itemId} = await createPermissionListItem('drivers', id,
+        {title: owner.name, description: 'Airport pickup', maxAssignees: 2}, admission);
+    return {id, itemId};
+}
+
+/** Change only the selected fixture authority on its real held root. */
+function writeDriversAuthority(id: string, target: PermissionHeaderTarget, changes: readonly PermissionCell[]): Promise<void> {
+    const resource = {resourceType: 'drivers', resourceId: id} as const;
+    return adminService.withLockedPermissionWrite(resource, target.kind === 'personal' ? [target.profileId] : [], manager =>
+        writePermissionDecisions(manager, resource, target, changes));
+}
+
+/** Give the ordinary list cohort its independently exercised admission, passenger and visible-roster rights. */
+function grantDriversParticipation(id: string): Promise<void> {
+    return writeDriversAuthority(id, {kind: 'audience', audience: 'profile'}, [
+        {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+        {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+        {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+    ]);
 }
 
 beforeAll(
@@ -122,6 +165,7 @@ beforeAll(
             async function prepareOwnedFixture() {
                 await initializeIntegrationDatabase();
                 owner = await persistIntegrationProfile({name: 'Journey owner'});
+                ownerOfferAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
                 passenger = await persistIntegrationProfile({name: 'Journey passenger'});
                 other = await persistIntegrationProfile({name: 'Second passenger'});
 
@@ -156,13 +200,13 @@ describe('versioned Drivers production operations', () => {
      */
     it('keeps metadata and description response preparation inside their existing transaction', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
-        const session = actor(owner);
-        const metadata = await drivers.readDriversMetadata(id, session);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const metadata = await readPermissionListMetadata('drivers', id, admission);
         const failure = new Error('Controlled metadata preparation failure');
 
         // The real callback observes the saved readback before throwing. The
         // surrounding production transaction must still roll back that write.
-        await expect(drivers.patchDriversMetadata(id, {title: 'Uncommitted title'}, metadata.etag, session,
+        await expect(savePermissionListMetadata('drivers', id, {title: 'Uncommitted title'}, metadata.editToken, admission,
 
             /**
              * Observe the real metadata transaction's prepared readback and deliberately reject before completion.
@@ -171,13 +215,14 @@ describe('versioned Drivers production operations', () => {
              * mutation, response or database implementation.
              */
             result => {
-                expect(result.data.values.title).toBe('Uncommitted title');
+                expect(result.values.title).toBe('Uncommitted title');
                 throw failure;
             })).rejects.toBe(failure);
         expect(await driverService.getDriversListById(id)).toMatchObject({title: 'Shared journeys'});
+        expect(await readPermissionListMetadata('drivers', id, admission)).toEqual(metadata);
 
-        const description = await drivers.readDriversDescription(id, session);
-        await expect(drivers.patchDriversDescription(id, {description: 'Uncommitted description'}, description.editToken, session,
+        const description = await readPermissionListDescription('drivers', id, admission);
+        await expect(savePermissionListDescription('drivers', id, {description: 'Uncommitted description'}, description.editToken, admission,
 
             /**
              * Observe the production description readback while its real write transaction is still provisional.
@@ -190,25 +235,30 @@ describe('versioned Drivers production operations', () => {
                 throw failure;
             })).rejects.toBe(failure);
         expect(await driverService.getDriversListById(id)).toMatchObject({description: 'Airport and station'});
-        expect(await drivers.readDriversDescription(id, session)).toEqual(description);
+        expect(await readPermissionListDescription('drivers', id, admission)).toEqual(description);
     }));
 
     /**
      * Compare root count around a forbidden destination selection and unauthenticated creation attempt.
-     * Then create an admitted root and compare saved ownership/default masks plus its empty versioned view.
+     * Then create an admitted root and compare saved ownership/normalized defaults plus its empty versioned view.
      * Generated input shape and native persistence stay real; rejected input must not leave an orphan list.
      */
-    it('creates with native sharing defaults and rejects unauthorized event selection before persistence', withIntegrationDatabaseFixture(async () => {
+    it('creates with submitted sharing defaults and rejects unauthorized event selection before persistence', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(DriversList).count();
         const forbidden = await createIntegrationEvent(other.id, 'Private destination');
-        await expect(drivers.createDriversList(creation(forbidden), undefined, actor(owner))).rejects.toMatchObject({status: 403});
+        await expect(createPreparedDrivers(creation(forbidden), undefined, ownerOfferAdmission, () => {}))
+            .rejects.toMatchObject({status: 403});
         expect(await AppDataSource.getRepository(DriversList).count()).toBe(before);
-        await expect(drivers.createDriversList(creation(), undefined, {})).rejects.toMatchObject({status: 401});
+        const anonymous = captureApiSessionAdmission(await persistIntegrationPermissionSession());
+        await expect(async () => createPreparedDrivers(creation(), undefined, anonymous, () => {}))
+            .rejects.toMatchObject({status: 401});
 
         const id = await fixture();
         expect(await driverService.getDriversListById(id)).toMatchObject({ownerId: owner.id, title: 'Shared journeys'});
-        expect(await adminService.getDefaultPerms('drivers', id)).toEqual(creation().defaultPermissions);
-        expect((await drivers.readDriversList(id, actor(owner))).data.items).toEqual([]);
+        expect((await readPreparedPermissionPolicy({resourceType: 'drivers', resourceId: id}, ownerOfferAdmission, profilePolicy)).cells)
+            .toEqual(expect.arrayContaining([...creationCells]));
+        const view = await readPermissionListActionView('drivers', id, ownerOfferAdmission);
+        expect(view.items).toEqual([]);
     }));
 
     /**
@@ -219,7 +269,7 @@ describe('versioned Drivers production operations', () => {
     it('rolls back new adapter creation and assignment when declared response preparation fails', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(DriversList).count();
         let createdId: string | undefined;
-        await expect(drivers.createDriversList(creation(), undefined, actor(owner),
+        await expect(createPreparedDrivers(creation(), undefined, ownerOfferAdmission,
 
             /**
              * Capture the actual provisional created ID, then reject the operation's response preparation boundary.
@@ -236,11 +286,14 @@ describe('versioned Drivers production operations', () => {
             })).rejects.toThrow('Creation response cannot be prepared');
         expect(createdId).toBeTruthy();
         expect(await AppDataSource.getRepository(DriversList).count()).toBe(before);
-        expect(await adminService.getDefaultPerms('drivers', createdId!)).toEqual({});
+        expect(await AppDataSource.getRepository(PermissionAudiencePolicy).countBy({resourceType: 'drivers', resourceId: createdId!}))
+            .toBe(0);
 
         const id = await itemFixture();
         const itemId = await offer(id);
-        await expect(drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger),
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        await expect(setPermissionListSelfAssignment('drivers', id, itemId, true, passengerAdmission,
 
             /**
              * Reject the actual self-assignment response preparation before its shared transaction can commit.
@@ -252,40 +305,40 @@ describe('versioned Drivers production operations', () => {
                 throw new Error('Assignment response cannot be prepared');
             })).rejects.toThrow('Assignment response cannot be prepared');
         expect(await driverService.getDriversAssignments(id, passenger.id)).toEqual([]);
-        expect((await drivers.readDriversList(id, actor(owner))).data.items[0].assignedCount).toBe(0);
+        expect((await readPermissionListActionView('drivers', id, ownerAdmission)).items[0].assignedCount).toBe(0);
     }));
 
     /**
      * Offer two real rides from one Profile and assign overlapping passengers to establish independent literal counter expectations.
-     * Compare generated view validity and the actual native controller projection over those same rows.
+     * Compare the generated view with the actual saved ride identities and passenger rows.
      * Require stable ride IDs/order while excluding private account/Profile data and unrelated Packing fields from the public result.
      */
     it('keeps offering profiles, passenger places and distinct summary counts separate across multiple rides', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const first = await offer(id);
-        const second = await offer(id, owner, 'Station pickup');
-        let view = (await drivers.readDriversList(id, actor(owner))).data;
+        const second = await offer(id, 'Station pickup');
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        let view = await readPermissionListActionView('drivers', id, ownerAdmission);
         expect(view.items.map(item => item.driverName)).toEqual([owner.name, owner.name]);
         expect(view.items.map(item => item.assignedCount)).toEqual([0, 0]);
         expect(view.counters).toEqual({participants: 0, open: 2, empty: 2});
 
-        await drivers.setDriversSelfAssignment(id, first, true, actor(passenger));
-        await drivers.setDriversSelfAssignment(id, second, true, actor(passenger));
-        view = (await drivers.readDriversList(id, actor(passenger))).data;
+        await setPermissionListSelfAssignment('drivers', id, first, true, passengerAdmission);
+        await setPermissionListSelfAssignment('drivers', id, second, true, passengerAdmission);
+        view = await readPermissionListActionView('drivers', id, passengerAdmission);
         expect(view.items.every(item => item.selfAssigned)).toBe(true);
         expect(view.counters).toEqual({participants: 1, open: 2, empty: 0});
-        await drivers.setDriversSelfAssignment(id, first, true, actor(other));
-        view = (await drivers.readDriversList(id, actor(owner))).data;
+        await setPermissionListSelfAssignment('drivers', id, first, true, otherAdmission);
+        view = await readPermissionListActionView('drivers', id, ownerAdmission);
         expect(view.counters).toEqual({participants: 2, open: 1, empty: 0});
         expect(view.items.find(item => item.id === first)?.assignedCount).toBe(2);
         expect(contractValidator('DriversListView')(view)).toBe(true);
 
-        // The native controller is the counter oracle, using the same persisted
-        // rows and actor rather than a second formula in the migration tests.
-        const native = await drivers.fetchForView((await driverService.getDriversListById(id))!,
-            createApiRequest({profileId: owner.id}));
-        expect(view.counters).toEqual(native.counters);
-        expect(view.items.map(item => item.id)).toEqual(native.items.map(item => item.id));
+        expect(view.items.map(item => item.id)).toEqual((await driverService.getDriversItems(id)).map(item => item.id));
+        expect(new Set(await driverService.getDriversAssignments(id, passenger.id))).toEqual(new Set([first, second]));
+        expect(await driverService.getDriversAssignments(id, other.id)).toEqual([first]);
         for (const hidden of ['ownerId', 'profileId', 'email', 'password', owner.id, passenger.id]) {
             expect(JSON.stringify(view)).not.toContain(hidden);
         }
@@ -299,45 +352,56 @@ describe('versioned Drivers production operations', () => {
      */
     it('keeps idempotent assignment before capacity and serializes the final passenger place', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
-        const itemId = await offer(id, owner, 'One passenger place', 1);
+        const itemId = await offer(id, 'One passenger place', 1);
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
         const outcomes = await Promise.allSettled([
-            drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger)),
-            drivers.setDriversSelfAssignment(id, itemId, true, actor(other)),
+            setPermissionListSelfAssignment('drivers', id, itemId, true, passengerAdmission),
+            setPermissionListSelfAssignment('drivers', id, itemId, true, otherAdmission),
         ]);
         expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
         const rejected = outcomes.find(result => result.status === 'rejected') as PromiseRejectedResult;
         expect(rejected.reason).toMatchObject({status: 409});
         const assignments = await AppDataSource.getRepository(DriversAssignment).findBy({item: {id: itemId}});
         expect(assignments).toHaveLength(1);
-        const winner = assignments[0].profileId === passenger.id ? passenger : other;
-        await expect(drivers.setDriversSelfAssignment(id, itemId, true, actor(winner))).resolves.toBeDefined();
+        const winner = assignments[0].profileId === passenger.id ? passengerAdmission : otherAdmission;
+        await expect(setPermissionListSelfAssignment('drivers', id, itemId, true, winner))
+            .resolves.toMatchObject({itemId, selfAssigned: true, assignedCount: 1});
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(1);
-        await drivers.setDriversSelfAssignment(id, itemId, false, actor(winner));
+        await setPermissionListSelfAssignment('drivers', id, itemId, false, winner);
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(0);
     }));
 
     /**
      * Register a passenger on an Event-linked private list while keeping self-assignment separately denied.
-     * Grant another Profile description editing without page Read, use its narrow method baseline and reject a capacity edit.
-     * Reload the actual item to distinguish page admission, field authority and unchanged unrelated values.
+     * Grant another Profile description editing, then qualify its ordinary Read separately.
+     * Reload the actual item after the narrow edit and rejected capacity change.
      */
     it('separates event page admission from passenger and independently granted edit methods', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Registered passengers');
-        const id = await fixture(eventId);
-        const itemId = await offer(id);
-        await adminService.updatePerms('drivers', id, {public: 0, authenticated: 0, participant: 0});
-        await expect(drivers.readDriversList(id, actor(passenger))).rejects.toMatchObject({status: 403});
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const editorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const {id, itemId} = await createPrivateRide(ownerAdmission, eventId);
+        await writeDriversAuthority(id, {kind: 'audience', audience: 'participant'}, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+        ]);
+        await expect(readPermissionListActionView('drivers', id, passengerAdmission)).rejects.toMatchObject({status: 403});
         await eventService.register(eventId, '2027-06-01', '2027-06-03', passenger.id);
-        expect((await drivers.readDriversList(id, actor(passenger))).data.capabilities.selfAssign).toBe(false);
-        await expect(drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger))).rejects.toMatchObject({status: 403});
+        expect((await readPermissionListActionView('drivers', id, passengerAdmission)).capabilities.selfAssign).toBe(false);
+        await expect(setPermissionListSelfAssignment('drivers', id, itemId, true, passengerAdmission)).rejects.toMatchObject({status: 403});
 
-        await adminService.addAdmin('drivers', id, other.id, PERM.ITEM_EDIT_DESC);
-        await expect(drivers.readDriversList(id, actor(other))).rejects.toMatchObject({status: 403});
-        const baseline = await drivers.readDriversItemEditBaseline(id, itemId, actor(other));
+        const editor = {kind: 'personal', profileId: other.id} as const;
+        await writeDriversAuthority(id, editor, [{capability: 'items.description.edit', responsibility: 'use', value: 'allow'}]);
+        await expect(readPermissionListActionView('drivers', id, editorAdmission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListItemEditBaseline('drivers', id, itemId, editorAdmission)).rejects.toMatchObject({status: 403});
+        await writeDriversAuthority(id, editor, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+        const baseline = await readPermissionListItemEditBaseline('drivers', id, itemId, editorAdmission);
+        expect(baseline.editableFields).toEqual(['description']);
         expect(baseline.values).toEqual({description: 'Airport pickup'});
         expect(JSON.stringify(baseline)).not.toContain(owner.name);
-        await drivers.updateDriversItem(id, itemId, {description: 'Delegated pickup'}, baseline.editToken, actor(other));
-        await expect(drivers.updateDriversItem(id, itemId, {maxAssignees: 3}, baseline.editToken, actor(other)))
+        await patchPermissionListItem('drivers', id, itemId, {description: 'Delegated pickup'}, baseline.editToken, editorAdmission);
+        await expect(patchPermissionListItem('drivers', id, itemId, {maxAssignees: 3}, baseline.editToken, editorAdmission))
             .rejects.toMatchObject({status: 403});
         expect(await driverService.getDriversItemById(itemId)).toMatchObject({description: 'Delegated pickup', maxAssignees: 2});
     }));
@@ -345,32 +409,37 @@ describe('versioned Drivers production operations', () => {
     /**
      * Inspect comparison-field names under read-only and description-only grants, retaining the private stored ride title.
      * Then exercise a public item method baseline whose token is bound to one exact API actor context.
-     * Wrong-context writes and page reads remain rejected while the admitted description method succeeds independently.
+     * Ordinary Read qualifies the public field action. Its comparison still belongs to the exact stored Session.
      */
     it('emits item comparison hashes only for fields the current actor may edit', withIntegrationDatabaseFixture(async () => {
-        const id = await itemFixture();
-        const itemId = await offer(id);
-        const readOnly = (await drivers.readDriversList(id, actor(passenger))).data.items[0];
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const {id, itemId} = await createPrivateRide(ownerAdmission);
+        const reader = {kind: 'personal', profileId: passenger.id} as const;
+        await writeDriversAuthority(id, reader, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+        const readOnly = (await readPermissionListActionView('drivers', id, passengerAdmission)).items[0];
         expect(Object.keys(JSON.parse(Buffer.from(readOnly.editToken.slice(6, -1), 'base64url').toString('utf8')).fields)).toEqual([]);
         expect(readOnly).not.toHaveProperty('title');
 
-        await adminService.addAdmin('drivers', id, passenger.id, PERM.ITEM_EDIT_DESC);
-        const descriptionOnly = (await drivers.readDriversList(id, actor(passenger))).data.items[0];
+        await writeDriversAuthority(id, reader, [{capability: 'items.description.edit', responsibility: 'use', value: 'allow'}]);
+        const descriptionOnly = (await readPermissionListActionView('drivers', id, passengerAdmission)).items[0];
         const fields = Object.keys(JSON.parse(Buffer.from(descriptionOnly.editToken.slice(6, -1), 'base64url').toString('utf8')).fields);
         expect(fields).toEqual(['description']);
         expect(descriptionOnly).not.toHaveProperty('title');
         expect((await driverService.getDriversItemById(itemId)).title).toBe(owner.name);
 
-        // A public item grant admits its method baseline, never the protected
-        // detail page. Its reviewed token belongs to that exact public context.
-        await adminService.updatePerms('driversItem', itemId, {public: PERM.EDIT_DESC});
-        const publicActor: ApiActor = {context: 'drivers-public-a'};
-        const baseline = await drivers.readDriversItemEditBaseline(id, itemId, publicActor);
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const publicAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession());
+        const foreignAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession());
+        await writeDriversAuthority(id, everyone, [{capability: 'items.description.edit', responsibility: 'use', value: 'allow'}]);
+        await expect(readPermissionListActionView('drivers', id, publicAdmission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListItemEditBaseline('drivers', id, itemId, publicAdmission)).rejects.toMatchObject({status: 403});
+        await writeDriversAuthority(id, everyone, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+        const baseline = await readPermissionListItemEditBaseline('drivers', id, itemId, publicAdmission);
         expect(baseline.values).toEqual({description: 'Airport pickup'});
-        await expect(drivers.readDriversList(id, publicActor)).rejects.toMatchObject({status: 401});
-        await expect(drivers.updateDriversItem(id, itemId, {description: 'Wrong public context'}, baseline.editToken,
-            {context: 'drivers-public-b'} as ApiActor)).rejects.toMatchObject({status: 412});
-        await drivers.updateDriversItem(id, itemId, {description: 'Publicly delegated pickup'}, baseline.editToken, publicActor);
+        await expect(patchPermissionListItem('drivers', id, itemId, {description: 'Wrong public context'}, baseline.editToken,
+            foreignAdmission)).rejects.toMatchObject({status: 412});
+        await patchPermissionListItem('drivers', id, itemId, {description: 'Publicly delegated pickup'}, baseline.editToken, publicAdmission);
         expect((await driverService.getDriversItemById(itemId)).description).toBe('Publicly delegated pickup');
     }));
 
@@ -380,24 +449,29 @@ describe('versioned Drivers production operations', () => {
      * This protects field-specific current-value comparison and lock-time authority without asserting a global revision protocol.
      */
     it('reviews only changed ride fields and denies foreign roots or a removed grant', withIntegrationDatabaseFixture(async () => {
-        const id = await itemFixture();
-        const itemId = await offer(id);
-        const original = (await drivers.readDriversList(id, actor(owner))).data.items[0];
-        await drivers.updateDriversItem(id, itemId, {description: 'Current pickup'}, original.editToken, actor(owner));
-        await drivers.updateDriversItem(id, itemId, {maxAssignees: 4}, original.editToken, actor(owner));
-        await expect(drivers.updateDriversItem(id, itemId, {description: 'Obsolete pickup'}, original.editToken, actor(owner)))
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const editorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const {id, itemId} = await createPrivateRide(ownerAdmission);
+        const original = await readPermissionListItemEditBaseline('drivers', id, itemId, ownerAdmission);
+        await patchPermissionListItem('drivers', id, itemId, {description: 'Current pickup'}, original.editToken, ownerAdmission);
+        await patchPermissionListItem('drivers', id, itemId, {maxAssignees: 4}, original.editToken, ownerAdmission);
+        await expect(patchPermissionListItem('drivers', id, itemId, {description: 'Obsolete pickup'}, original.editToken, ownerAdmission))
             .rejects.toMatchObject({status: 412});
-        await expect(drivers.updateDriversItem(id, itemId, {description: 'Missing review'}, undefined, actor(owner)))
+        await expect(patchPermissionListItem('drivers', id, itemId, {description: 'Missing review'}, undefined, ownerAdmission))
             .rejects.toMatchObject({status: 428});
-        const foreign = await fixture();
-        await expect(drivers.updateDriversItem(foreign, itemId, {description: 'Wrong root'}, original.editToken, actor(owner)))
+        const {id: foreign} = await createPrivateRide(ownerAdmission);
+        await expect(patchPermissionListItem('drivers', foreign, itemId, {description: 'Wrong root'}, original.editToken, ownerAdmission))
             .rejects.toMatchObject({status: 404});
-        await expect(drivers.setDriversSelfAssignment(foreign, itemId, true, actor(owner))).rejects.toMatchObject({status: 404});
+        await expect(setPermissionListSelfAssignment('drivers', foreign, itemId, true, ownerAdmission)).rejects.toMatchObject({status: 404});
 
-        await adminService.addAdmin('drivers', id, other.id, PERM.ITEM_EDIT_DESC);
-        const delegated = await drivers.readDriversItemEditBaseline(id, itemId, actor(other));
-        await adminService.removeAdmin('drivers', id, other.id);
-        await expect(drivers.updateDriversItem(id, itemId, {description: 'Revoked pickup'}, delegated.editToken, actor(other)))
+        const editor = {kind: 'personal', profileId: other.id} as const;
+        await writeDriversAuthority(id, editor, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'items.description.edit', responsibility: 'use', value: 'allow'},
+        ]);
+        const delegated = await readPermissionListItemEditBaseline('drivers', id, itemId, editorAdmission);
+        await writeDriversAuthority(id, editor, [{capability: 'items.description.edit', responsibility: 'use', value: 'inherit'}]);
+        await expect(patchPermissionListItem('drivers', id, itemId, {description: 'Revoked pickup'}, delegated.editToken, editorAdmission))
             .rejects.toMatchObject({status: 403});
         expect(await driverService.getDriversItemById(itemId)).toMatchObject({description: 'Current pickup', maxAssignees: 4});
     }));
@@ -408,16 +482,19 @@ describe('versioned Drivers production operations', () => {
      * The fixture preserves intentional native behavior rather than deleting assignments or introducing a new capacity repair.
      */
     it('retains assignments when inherited native capacity behavior lowers the displayed maximum', withIntegrationDatabaseFixture(async () => {
-        const id = await itemFixture();
-        const itemId = await offer(id);
-        await drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger));
-        await drivers.setDriversSelfAssignment(id, itemId, true, actor(other));
-        const item = (await drivers.readDriversList(id, actor(owner))).data.items[0];
-
-        // Lowering capacity must neither silently discard
-        // passengers nor introduce an unauthorized legacy capacity repair.
-        await drivers.updateDriversItem(id, itemId, {maxAssignees: 1}, item.editToken, actor(owner));
-        expect((await drivers.readDriversList(id, actor(owner))).data.items[0]).toMatchObject({maxAssignees: 1, assignedCount: 2});
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const {id, itemId} = await createPrivateRide(ownerAdmission);
+        await writeDriversAuthority(id, {kind: 'audience', audience: 'profile'}, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+        ]);
+        await setPermissionListSelfAssignment('drivers', id, itemId, true, passengerAdmission);
+        await setPermissionListSelfAssignment('drivers', id, itemId, true, otherAdmission);
+        const item = (await readPermissionListActionView('drivers', id, ownerAdmission)).items[0];
+        await patchPermissionListItem('drivers', id, itemId, {maxAssignees: 1}, item.editToken, ownerAdmission);
+        expect((await readPermissionListActionView('drivers', id, ownerAdmission)).items[0]).toMatchObject({maxAssignees: 1, assignedCount: 2});
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(2);
     }));
 
@@ -429,14 +506,15 @@ describe('versioned Drivers production operations', () => {
     it('reorders the complete reviewed set and rejects a changed set without partial persistence', withIntegrationDatabaseFixture(async () => {
         const id = await itemFixture();
         const first = await offer(id);
-        const second = await offer(id, owner, 'Station pickup');
-        const original = (await drivers.readDriversList(id, actor(owner))).data;
-        await drivers.reorderDriversItems(id, {itemIds: [second, first]}, original.orderToken, actor(owner));
+        const second = await offer(id, 'Station pickup');
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const original = await readPermissionListOrderBaseline('drivers', id, admission);
+        await reorderPermissionListItems('drivers', id, {itemIds: [second, first]}, original.orderToken, admission);
         expect((await driverService.getDriversItems(id)).map(item => item.id)).toEqual([second, first]);
-        await expect(drivers.reorderDriversItems(id, {itemIds: [first, second]}, original.orderToken, actor(owner)))
+        await expect(reorderPermissionListItems('drivers', id, {itemIds: [first, second]}, original.orderToken, admission))
             .rejects.toMatchObject({status: 412});
-        const current = (await drivers.readDriversList(id, actor(owner))).data;
-        await expect(drivers.reorderDriversItems(id, {itemIds: [first]}, current.orderToken, actor(owner)))
+        const current = await readPermissionListOrderBaseline('drivers', id, admission);
+        await expect(reorderPermissionListItems('drivers', id, {itemIds: [first]}, current.orderToken, admission))
             .rejects.toMatchObject({status: 409});
         expect((await driverService.getDriversItems(id)).map(item => item.id)).toEqual([second, first]);
     }));
@@ -447,20 +525,36 @@ describe('versioned Drivers production operations', () => {
      * Deleting the offering Profile's ride must remove actual assignment rows, beyond hiding a table entry.
      */
     it('removes passengers and rides only through their scoped existing operations', withIntegrationDatabaseFixture(async () => {
-        const id = await itemFixture();
-        const itemId = await offer(id, passenger);
-        await drivers.setDriversSelfAssignment(id, itemId, true, actor(other));
-        const assignment = (await drivers.readDriversList(id, actor(owner))).data.items[0].assignees[0];
-        expect(assignment.assignmentId).toBeTruthy();
+        const id = await fixture();
+        await grantDriversParticipation(id);
+
+        // Remove the fixture's broad Add so the offer requires the later Personal grant.
+        await writeDriversAuthority(id, profilePolicy, [{capability: 'items.add', responsibility: 'use', value: 'inherit'}]);
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const offerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const offerFields = {title: passenger.name, description: 'Airport pickup', maxAssignees: 2};
+        await expect(createPermissionListItem('drivers', id, offerFields, offerAdmission)).rejects.toMatchObject({status: 403});
+        expect(await driverService.getDriversItems(id)).toEqual([]);
+        await writeDriversAuthority(id, {kind: 'personal', profileId: passenger.id}, [
+            {capability: 'items.add', responsibility: 'use', value: 'allow'},
+            {capability: 'items.own.manage', responsibility: 'use', value: 'allow'},
+        ]);
+        const {id: itemId} = await createPermissionListItem('drivers', id, offerFields, offerAdmission);
+        expect(await driverService.getDriversItemById(itemId)).toMatchObject({profileId: passenger.id, entityId: id});
+        await setPermissionListSelfAssignment('drivers', id, itemId, true, otherAdmission);
+        const assignment = (await readPermissionListActionView('drivers', id, ownerAdmission)).items[0].assignees?.[0];
+        expect(assignment?.assignmentId).toBeTruthy();
+        const assignmentId = String(assignment?.assignmentId);
         const foreign = await fixture();
-        await expect(drivers.deleteDriversAssignment(foreign, String(assignment.assignmentId), actor(owner)))
-            .rejects.toMatchObject({status: 404});
-        await expect(drivers.deleteDriversAssignment(id, String(assignment.assignmentId), actor(other)))
-            .rejects.toMatchObject({status: 403});
-        await drivers.deleteDriversAssignment(id, String(assignment.assignmentId), actor(owner));
+        await expect(deletePermissionListAssignment('drivers', foreign, assignmentId, ownerAdmission)).rejects.toMatchObject({status: 403});
+        await expect(deletePermissionListAssignment('drivers', id, assignmentId, otherAdmission)).rejects.toMatchObject({status: 403});
+        expect(await AppDataSource.getRepository(DriversAssignment).findOneByOrFail({id: Number(assignmentId)}))
+            .toMatchObject({itemId, entityId: id, profileId: other.id});
+        await deletePermissionListAssignment('drivers', id, assignmentId, ownerAdmission);
         expect(await driverService.getDriversAssignments(id, other.id)).toEqual([]);
-        await drivers.setDriversSelfAssignment(id, itemId, true, actor(other));
-        await drivers.deleteDriversItem(id, itemId, actor(passenger));
+        await setPermissionListSelfAssignment('drivers', id, itemId, true, otherAdmission);
+        await deletePermissionListItem('drivers', id, itemId, offerAdmission);
         expect(await driverService.getDriversItems(id)).toEqual([]);
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({entity: {id}})).toBe(0);
     }));
@@ -474,16 +568,29 @@ describe('versioned Drivers production operations', () => {
         const eventId = await createIntegrationEvent(owner.id, 'Original parent');
         const id = await fixture(eventId);
         const itemId = await offer(id);
-        await drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger));
+        const passengerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        await writeDriversAuthority(id, {kind: 'personal', profileId: passenger.id}, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+        ]);
+        await setPermissionListSelfAssignment('drivers', id, itemId, true, passengerAdmission);
         await driverService.updateHeaderImage(id, 'private-original.png');
-        await archiveEntity({type: 'drivers', id}, {}, actor(owner));
-        const duplicate = await drivers.readDriversDuplicate(id, actor(owner));
-        expect(contractValidator('DriversDuplicate')(duplicate)).toBe(true);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        await expect(archivePermissionEntity({type: 'drivers', id}, admission)).resolves.toEqual({changed: true});
+        const duplicate = await readPreparedDuplicate('drivers', id, admission);
+        expect(contractValidator('NormalizedDriversDuplicate')(duplicate)).toBe(true);
         expect(duplicate).toMatchObject({title: 'Shared journeys', description: 'Airport and station', eventId: null});
+        expect(duplicate.formContext).toEqual(readPreparedCreationContext('drivers', actor(owner)));
+        expect(duplicate).not.toHaveProperty('defaultPermissions');
+        expect(duplicate).not.toHaveProperty('items');
         expect(JSON.stringify(duplicate)).not.toMatch(/private-original|assignedCount|driverName|archivedAt/u);
-        const copy = await drivers.createDriversList({...creation(), ...duplicate, title: 'Copied journeys'}, undefined, actor(owner));
+        const copy = await createPreparedDrivers({title: 'Copied journeys', description: duplicate.description ?? null,
+            eventId: duplicate.eventId, permissions: {policies: duplicate.formContext.policies, groups: []}}, undefined, admission,
+            result => expect(contractValidator('EntityCreationResult')(result)).toBe(true));
         expect(await driverService.getDriversListById(copy.id)).toMatchObject({title: 'Copied journeys', eventId: null, headerImg: null});
-        expect((await drivers.readDriversList(copy.id, actor(owner))).data).toMatchObject({items: [], archived: false, inheritedArchived: false});
+        expect(await readPermissionListActionView('drivers', copy.id, admission)).toMatchObject({items: [], archived: false, inheritedArchived: false});
+        expect(await driverService.getDriversListById(id)).toMatchObject({eventId, headerImg: 'private-original.png', archivedAt: expect.any(Date)});
+        expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(1);
     }));
 
     /**
@@ -494,17 +601,22 @@ describe('versioned Drivers production operations', () => {
     it('shares independent metadata, settings, event links and archive operations without disclosing private parent links', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await offer(id);
-        await adminService.addAdmin('drivers', id, other.id, PERM.EDIT_TITLE);
-        const metadata = await drivers.readDriversMetadata(id, actor(other));
-        expect(metadata.data.values).toEqual({title: 'Shared journeys'});
-        await drivers.patchDriversMetadata(id, {title: 'Updated journeys'}, metadata.etag, actor(other));
-        await expect(drivers.patchDriversMetadata(id, {description: 'Forbidden'}, metadata.etag, actor(other)))
-            .rejects.toMatchObject({status: 403});
-        const restricted = await drivers.readDriversSettings(id, actor(other));
-        expect(restricted.access).toBeNull();
-        const eventId = await createIntegrationEvent(owner.id, 'Private parent');
-        await adminService.updatePerms('event', eventId, {public: 0, authenticated: 0, participant: 0});
         const resource = {resourceType: 'drivers', resourceId: id} as const;
+        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: other.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+            ]));
+        const metadata = await readPermissionListMetadata('drivers', id, otherAdmission);
+        expect(metadata.values).toEqual({title: 'Shared journeys'});
+        await savePermissionListMetadata('drivers', id, {title: 'Updated journeys'}, metadata.editToken, otherAdmission);
+        await expect(savePermissionListMetadata('drivers', id, {description: 'Forbidden'}, metadata.editToken, otherAdmission))
+            .rejects.toMatchObject({status: 403});
+        const restricted = await readPermissionListSettings('drivers', id, otherAdmission);
+        expect(restricted).toMatchObject({editableFields: ['title'], access: null, capabilities: {managePermissions: false}});
+        await expect(readPreparedEntityAccess(resource, otherAdmission)).rejects.toMatchObject({status: 403});
+        const eventId = await createIntegrationEvent(owner.id, 'Private parent');
         const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const baseline = await readPreparedPermissionAssociation(resource, ownerAdmission);
         expect(baseline.connection.event).toBeNull();
@@ -514,25 +626,19 @@ describe('versioned Drivers production operations', () => {
             .resolves.toEqual({changed: true, eventId});
 
         // The independent child Read leaves the identified Event private to this Profile.
-        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
-            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: other.id}, [
-                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
-            ]));
-        const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
         expect(await readPermissionListActionView('drivers', id, ownerAdmission))
             .toMatchObject({currentEventId: eventId, currentEventUrl: `/event/${eventId}`});
         expect(await readPermissionListActionView('drivers', id, otherAdmission))
             .toMatchObject({id, currentEventId: null, currentEventUrl: null, inheritedArchived: false});
 
-        await adminService.updateAdminPerms('drivers', id, other.id, PERM.EDIT_TITLE | PERM.ACCESS_VIEW);
-        expect((await drivers.readDriversList(id, actor(other))).data.currentEventUrl).toBeNull();
-        await drivers.setDriversArchived(id, true, actor(owner));
-        expect((await drivers.readDriversList(id, actor(owner))).data.archived).toBe(true);
-        await drivers.setDriversArchived(id, false, actor(owner));
-        expect((await drivers.readDriversList(id, actor(owner))).data.archived).toBe(false);
+        await archivePermissionEntity({type: 'drivers', id}, ownerAdmission);
+        expect((await readPermissionListActionView('drivers', id, ownerAdmission)).archived).toBe(true);
+        await restorePermissionEntity({type: 'drivers', id}, ownerAdmission);
+        expect((await readPermissionListActionView('drivers', id, ownerAdmission)).archived).toBe(false);
         expect((await driverService.getDriversItems(id))).toHaveLength(1);
-        await expect(drivers.deleteDriversList(id, actor(other))).rejects.toMatchObject({status: 403});
-        await drivers.deleteDriversList(id, actor(owner));
+        await expect(deletePreparedList('drivers', id, otherAdmission, drivers.deleteEntity)).rejects.toMatchObject({status: 403});
+        expect(await driverService.getDriversListById(id)).toMatchObject({eventId});
+        await deletePreparedList('drivers', id, ownerAdmission, drivers.deleteEntity);
         expect(await driverService.getDriversListById(id)).toBeNull();
     }));
 
@@ -571,26 +677,45 @@ describe('versioned Drivers production operations', () => {
     }));
 
     /**
-     * Give metadata editing without private image Read and require a token-only write baseline with an unchanged no-op.
-     * Change only an uncreated stored path to make that baseline stale, then reject removal and reload the retained reference.
-     * Reset the reference explicitly; no uploaded bytes or unrelated filesystem path is needed to establish this comparison boundary.
+     * Separate ordinary image Read from permission to write, which requires both Read and Header Edit.
+     * Read the qualified editor's token-only baseline, then change only a stored path and reject the stale comparison.
      */
     it('keeps header write baselines independent from private image reads and requires current comparison', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Private header parent');
         const id = await fixture(eventId);
-        await adminService.updatePerms('drivers', id, {public: 0, authenticated: 0, participant: 0});
-        await adminService.addAdmin('drivers', id, other.id, PERM.EDIT_META);
-        const baseline = await drivers.readDriversHeaderBaseline(id, actor(other));
+        const resource = {resourceType: 'drivers', resourceId: id} as const;
+        const editorTarget = {kind: 'personal', profileId: other.id} as const;
+        const readerTarget = {kind: 'personal', profileId: passenger.id} as const;
+        const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(other));
+        const reader = captureApiSessionAdmission(await persistIntegrationPermissionSession(passenger));
+        const edit = {capability: 'resource.header.edit', responsibility: 'use', value: 'allow'} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        await adminService.withLockedPermissionWrite(resource, [other.id, passenger.id], async manager => {
+
+            // Keep the editor and reader independent of the starter Profile Read in this fixture.
+            await writePermissionDecisions(manager, resource, profilePolicy, [{...read, value: 'inherit'}]);
+            await writePermissionDecisions(manager, resource, editorTarget, [edit]);
+            await writePermissionDecisions(manager, resource, readerTarget, [read]);
+        });
+        await expect(readPermissionHeaderBaseline('drivers', id, editor)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionHeaderBaseline('drivers', id, reader)).rejects.toMatchObject({status: 403});
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, editorTarget, [read]));
+        const baseline = await readPermissionHeaderBaseline('drivers', id, editor);
         expect(Object.keys(baseline)).toEqual(['editToken']);
-        await expect(drivers.readDriversHeaderPath(id, actor(other))).rejects.toMatchObject({status: 403});
-        await expect(drivers.readDriversHeaderBaseline(id, actor(passenger))).rejects.toMatchObject({status: 403});
-        expect(await drivers.setDriversHeader(id, undefined, actor(other), baseline.editToken)).toEqual({changed: false});
+        expect(await savePermissionHeader('drivers', id, undefined, baseline.editToken, editor)).toEqual({changed: false});
 
         // No bytes exist at this task-owned path. Change only its stored reference
         // to test stale review without opening or deleting any unrelated file.
-        await driverService.updateHeaderImage(id, 'artifacts/p3/uncreated-header.png');
-        await expect(drivers.setDriversHeader(id, undefined, actor(other), baseline.editToken)).rejects.toMatchObject({status: 412});
-        expect((await driverService.getDriversListById(id))!.headerImg).toBe('artifacts/p3/uncreated-header.png');
+        const storedPath = 'artifacts/p3/uncreated-header.png';
+        await driverService.updateHeaderImage(id, storedPath);
+        expect(await readPermissionHeaderPath({resource, session: reader})).toBe(storedPath);
+        await expect(savePermissionHeader('drivers', id, undefined, baseline.editToken, editor)).rejects.toMatchObject({status: 412});
+        await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
+            writePermissionDecisions(manager, resource, editorTarget, [{...read, value: 'inherit'}]));
+        await expect(readPermissionHeaderPath({resource, session: editor})).rejects.toMatchObject({status: 403});
+        await expect(readPermissionHeaderBaseline('drivers', id, editor)).rejects.toMatchObject({status: 403});
+        expect((await driverService.getDriversListById(id))!.headerImg).toBe(storedPath);
         await driverService.updateHeaderImage(id, null);
     }));
 });

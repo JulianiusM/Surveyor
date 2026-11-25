@@ -19,10 +19,8 @@ export const surveyFlow = createGuestFlow<'survey', Survey>({
     /** Supply an ordinary nullable Survey lookup; entry composition adds no common transaction or row lock. */
     async withRoot(id, operation) { return operation(await service.getSurveyById(id)); },
 
-    /** Render for any admitted Profile and otherwise use guest entry, retaining Survey's standalone audience model. */
-    async pageAdmission(_root, actor) { return actor.profile ? 'render' : 'guest'; },
     detailAddress: 'requested', guestAddress: 'stored',
-    profiles: {detail: true, duplicate: true, header: true},
+    duplicateRequiresProfile: true,
     ordinaryDetail: readPermissionSurveyView,
 
     /** Supply the intentionally empty static form context; Survey has no Event or audience-default selector. */
@@ -31,10 +29,6 @@ export const surveyFlow = createGuestFlow<'survey', Survey>({
     create: controller.createSurvey,
     creation: {imageOwnership: 'success', receipt: 'after-success', location: true},
     duplicate: controller.readSurveyDuplicate,
-    detail: controller.readSurvey,
-    header: controller.readSurveyHeaderPath,
-    remove: controller.deleteSurvey,
-    deletion: {profile: true, receipt: 'controller'},
     operations: {
         createEntry: guestFlowResponse('getSurveyCreateEntry', 200),
         resourceEntry: guestFlowResponse('getSurveyResourceEntry', 200),

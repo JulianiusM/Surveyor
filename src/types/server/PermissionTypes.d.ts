@@ -1,5 +1,5 @@
 /**
- * Private server contracts for the live legacy mask engine and the prepared normalized permission subsystem.
+ * Private server contracts for the normalized permission subsystem and frozen mask references.
  * Registry identities, canonical/compiled policy storage, source facts, shared resolution, cache/read admission,
  * guarded administration and protected output projections remain distinct responsibilities. Runtime owners and DBAL
  * consume these types without exposing ORM relationships, source rosters, proof of actor control or raw policy evidence
@@ -7,7 +7,7 @@
  * nothing, and these declarations do not activate normalized readers over unconverted storage.
  */
 
-import type {PermissionDefaultsContract, NormalizedPermissionResponsibilityContract, NormalizedPermissionPairContract,
+import type {NormalizedPermissionResponsibilityContract, NormalizedPermissionPairContract,
     NormalizedPermissionPolicyTargetContract, NormalizedPermissionResourceContract, NormalizedPermissionEditorPairContract,
     NormalizedPermissionCellContract, NormalizedPermissionPolicyBaselineContract,
     NormalizedPermissionLinkViewContract, NormalizedPermissionLinkPageContract,
@@ -36,19 +36,15 @@ import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
  * limitations under the License.
  */
 
-import type {CombEntityType, EntityType, EntityItemType, PartialRecord} from '../shared/UtilityTypes';
+import type {EntityType, PartialRecord} from '../shared/UtilityTypes';
 import type {DatabaseManagerAction} from './UtilTypes';
-import type {Request} from 'express';
 import type {PERM} from '../../backend/modules/lib/permissions';
 import type {User} from '../../backend/modules/database/entities/user/User';
 import type {Guest} from '../../backend/modules/database/entities/user/Guest';
 import type {Profile} from '../../backend/modules/database/entities/user/Profile';
-import type {EntityAdminAssignment} from '../../backend/modules/database/entities/permissions/EntityAdminAssignment';
-import type {EntityPermissions} from '../../backend/modules/database/entities/permissions/EntityPermissions';
 import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
-import type {EntityPropertyField} from './EntityTypes';
 import type {PERMISSION_IDENTIFIER_LIMITS} from '../../common/lib/permissionIdentifiers';
 import type {PERMISSION_CAPABILITIES} from '../../backend/modules/permissions/catalogue/catalogue';
 import type {PERMISSION_RESPONSIBILITY_DEFINITIONS, PERMISSION_LOCAL_VALUES, PERMISSION_AUDIENCES} from '../../backend/modules/permissions/catalogue/values';
@@ -64,92 +60,8 @@ import type {ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
 import type {Session} from '../../backend/modules/database/entities/session/Session';
 import type {BaseEntity} from '../../backend/modules/database/entities/abstract/resources';
 
-/** Private join projection relating an existing administrator grant identity to its selected Profile. */
-
-export type AdministratorProfileReference = {
-    id: string;
-    profileId: string;
-};
-
-/** Existing mask-based storage remains live until the permission cutover. */
-export interface LegacyPermissionTarget {
-    entityType: CombEntityType;
-    entityId: string;
-}
-
-/** One live legacy audience mask scoped to its existing resource identity; the legacy engine alone interprets its bits. */
-export interface LegacyPermissionRow extends LegacyPermissionTarget {
-    audience: Audience;
-    perms: number;
-}
-
-/** Optional audience defaults from the sole shared API contract; omission remains distinct from an explicit zero mask. */
-export type LegacyPermissionDefaults = Partial<PermissionDefaultsContract>;
-
-/** The exact keys of the active legacy bit registry, referenced rather than redeclared by each feature. */
+/** The exact keys of the frozen predecessor mask catalogue. */
 export type PermType = keyof typeof PERM;
-
-/** A field's own grant and deliberate any-of parent fallback share one declaration. */
-export interface PermissionFieldRule {
-    permission: PermType;
-    parent?: PermType | PermType[];
-}
-
-/** Normalized administrator intent shared by direct and versioned controller adapters. */
-export type EntityAdministratorCommand = {
-    kind: 'add' | 'update';
-    mask?: number;
-    createdBy?: number;
-} | {kind: 'remove'};
-
-/** Domain evidence; each transport retains its own existing error presentation. */
-export type EntityAdministratorOutcome = 'saved' | 'profile-missing' | 'mask-required';
-
-/** Compare a loaded grant without selecting persistence or changing request authority.
- * A real row with a zero mask remains distinct from an absent grant. */
-export type EntityAdministratorGrantReview = (mask: number | null, exists: boolean) => void;
-
-/** Read the caller-selected existing request resource without imposing another resource shape or performing admission. */
-export type GetResource = (req: Request) => any;
-
-/** Retained callback shape for obtaining caller-owned additional objects; no current runtime consumer is implied by this declaration. */
-export type GetAdditional = (req: Request) => any[];
-
-/** Resolve the relevant legacy item descriptors without substituting a parent grant for their own permission evidence. */
-export type ItemGetter = (req: Request) => Promise<ItemDescriptor[]> | ItemDescriptor[];
-
-/** Resolve one item together with its actual parent descriptor so the existing engine can evaluate deliberate fallbacks. */
-export type ItemWithParentGetter = (req: Request) => Promise<ItemSubject> | ItemSubject;
-
-/** Legacy root/item identity facts shared by subject descriptors; optional owner and Event evidence remains distinct from authority. */
-type DescriptorBase = {
-    entityId: string;
-    ownerId?: string | null;
-    eventId?: string | null;
-}
-
-/** A root-kind descriptor for the live legacy engine, with its actual existing resource identity and optional source facts. */
-export type EntityDescriptor = DescriptorBase & {
-    entityType: EntityType;
-};
-
-/** An item-kind descriptor whose permission evaluation retains the separate containing-root relationship. */
-export type ItemDescriptor = DescriptorBase & {
-    entityType: EntityItemType;
-};
-
-/** One item and its actual parent root, supplied together for the legacy subject-specific fallback rules. */
-export type ItemSubject = {
-    item: ItemDescriptor;
-    parent: EntityDescriptor; // parent is the entity
-};
-
-/** The explicit root or item-plus-parent branch evaluated by the live legacy engine; callers cannot infer one from the other. */
-export type Subject = { kind: 'entity'; entity: EntityDescriptor } | {
-    kind: 'item';
-    item: ItemDescriptor;
-    parent: EntityDescriptor
-};
 
 /** Minimal private account/Guest/Profile relationships consumed by server permission owners; structural IDs are not proof of current Profile control. */
 export type SessionLike = {
@@ -167,66 +79,11 @@ export type PermMeta = {
     label: string,
 }
 
-/** A named legacy mask shortcut for existing editors; it is neither a stored role nor an independently granted authority. */
-export type PermPreset = {
-    key: string,
-    label: string,
-    mask: number,
-}
-
 /** A sparse audience-to-mask map; absent audiences and explicit zero decisions retain their different update meanings. */
 export type PermData = PartialRecord<Audience, number>
 
-/** The live legacy audience vocabulary, deliberately separate from normalized policy audience identities. */
+/** The predecessor audience vocabulary retained by the historical bit mapping. */
 export type Audience = 'guest' | 'participant' | 'authenticated' | 'public';
-
-/** Engine-provided one-bit candidate filter; the DBAL translates it without inferring policy. */
-export interface EntityPermissionQueryScope {
-    profileId: string | null;
-    audiences: Exclude<Audience, 'participant'>[];
-    requiredMask: number;
-}
-
-/** Batched legacy storage facts; only the permission engine interprets their masks and membership. */
-export interface EntityPermissionInputs {
-    individual: EntityAdminAssignment[];
-    defaults: EntityPermissions[];
-
-    /** Event IDs are qualified requested cache keys, not physical PK spelling for later writes. */
-    registrations: Array<Pick<EventRegistration, 'id'> & {event: Pick<Event, 'id'>}>;
-
-    /** Same requested-key contract as registrations, supplied by the actual Event identity owner. */
-    ownedEvents: Array<Pick<Event, 'id'>>;
-}
-
-/** Existing legacy save controls for the caller-owned manager, input encoding, field prefix and omitted-audience handling. */
-export type SaveOpts = {
-
-    /** Optional caller-owned transaction; omitted by all existing direct callers. */
-    manager?: EntityManager;
-
-    /** Form collectors post permission keys; validated versioned commands supply numeric masks. */
-    inputFormat?: 'permissionKeys' | 'masks';
-
-    /** Name of the root field in the form body (default: "defaultPerms") */
-    fieldBase?: string;
-
-    /**
-     * If true, audiences missing from the body are treated as mask 0 (clear).
-     * If false (default), missing audiences are left unchanged.
-     */
-    clearMissing?: boolean;
-
-    /** Which audiences to consider; default covers all. */
-    audiences?: Audience[];
-};
-
-/** Small caches to avoid repeated calls within a request */
-export type PermEngineCaches = {
-    participant?: Map<string, boolean>;           // requested Event spelling -> qualified membership
-    userPerms?: Map<string, number>;              // `${type}:${id}:${userId}` -> mask
-    defaults?: Map<string, Record<string, number>>; // `${type}:${id}` -> defaults map
-};
 
 /** Evaluated legacy root/item views and lookup helpers for one supplied subject collection; it retains no normalized policy authority. */
 export type PermBundle = {
@@ -250,13 +107,6 @@ export type PermBundle = {
     toJSON?: () => string,
 }
 
-/** Shared legacy definitions, defaults and preset presentation supplied to existing settings and creation consumers. */
-export type PermMetaBundle = {
-    permMeta: PermMeta[],
-    defaultPerms: PermData,
-    presets: PermPreset[],
-}
-
 /** Evaluated grants shared by feature controllers and permission bundles. */
 export type PermView = {
     mask: number;
@@ -275,15 +125,6 @@ export type PermView = {
     any: (...keys: (keyof typeof PERM)[]) => boolean;    // any on self
     bits: Record<string, boolean>;                       // quick flags
 };
-
-/** Read current administrator intent inside the existing review sequence; returning void retains the original submitted command. */
-export type EntityAdministratorGrantReviewer = () => Promise<EntityAdministratorCommand | void>;
-
-/** One authored property-to-legacy-bit association shared by renderer projection and actual edit admission. */
-export type EntityPropertyPermissionEntry = [EntityPropertyField, PermType];
-
-/** The existing choice of Profile lookup before or after grant review; transports retain their deliberately different error precedence. */
-export type EntityAdministratorReviewOrder = 'profile-first' | 'review-first';
 
 /** Static normalized identities and semantic source/evaluation contracts; validity, operation availability and authority remain separate. */
 
@@ -1722,6 +1563,9 @@ export interface PermissionWriteContext extends LockedArchiveContext {
 /** Additional coordinated Event roots and the optional existing Session-first validation stage for a normalized write transaction. */
 export interface PermissionWriteOptions {
     readonly additionalEventIds?: readonly string[];
+
+    /** Submitted Access candidates whose absence is handled after current scoped admission. */
+    readonly candidateProfileIds?: readonly string[];
 
     /** Only operations already owning Session admission select this existing first lock stage. */
     readonly session?: {

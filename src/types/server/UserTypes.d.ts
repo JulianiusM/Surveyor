@@ -161,14 +161,6 @@ export type ProfileReferenceLockState = {
     facts: ReadonlyMap<string, ProfileReferenceFact>;
 };
 
-/** One validated Overview query plus its current document expansion state, retained by the controller's navigation owner. */
-export type OverviewNavigation = OverviewQuery & {
-    open: boolean;
-};
-
-/** Controller-keyed navigation entries, keeping each region's validated query and expansion state together. */
-export type OverviewNavigationState = Record<string, OverviewNavigation>;
-
 /**
  * Precommit registration preparation containing a result for each possible later email-delivery outcome.
  * emailReceipt holds already prepared external delivery work, or null when none was requested; the controller
@@ -178,11 +170,6 @@ export interface PreparedRegistration<Result> {
     results: Record<RegistrationEmailDelivery, Result>;
     emailReceipt: PreparedIdentityEmail | null;
 }
-
-/** Submitted personal visibility choice interpreted by the existing feature; it changes placement rather than shared archival state. */
-export type OverviewVisibilityPatch = {
-    visibility: PersonalVisibility;
-};
 
 /**
  * Prepare registration persistence, staged Session changes and every response/mail variant on the supplied transaction manager.
@@ -229,14 +216,6 @@ export type OidcClaims = {
     /** Retained optional provider claim; the current provisioning owner does not derive grants from it. */
     groups?: string[];
 };
-
-/** Bounded legacy administrator-search candidate: Profile identity/name, username fallback and a masked email or '-' sentinel. */
-export type UserInfo = {
-    id: string;
-    username: string;
-    email: string;
-    name: string;
-}
 
 /** Retained ORM-root collection shape for a dashboard; current bounded Overview reads use their separate query projections. */
 export type DashboardEntities = {
@@ -307,18 +286,6 @@ export type OverviewCollection = OverviewRegionContract['collection'];
 /** Canonical Overview region vocabulary, kept identical across server query and browser region contracts. */
 export type OverviewRegion = OverviewRegionContract['region'];
 
-/** Personal placement remains distinct from the target's shared lifecycle and capabilities. */
-export interface PersonalVisibilityResult {
-    archive: ArchivePresentation | undefined;
-    visibility: PersonalVisibility;
-    overviewHidden: boolean;
-}
-
-/** Prepare an adapter's receipt on the visibility write's connection before its final commit. */
-export interface PersonalVisibilityCompletion<Result> {
-    prepare(manager: EntityManager, result: PersonalVisibilityResult): Result | Promise<Result>;
-}
-
 /** Validated navigation input. Page size and the acting profile are always server-owned. */
 export interface OverviewQuery {
     collection: OverviewCollection;
@@ -357,38 +324,8 @@ export interface OverviewReadResult {
 /** Selected manager-only Overview identity and title, before prepared wire projection. */
 export type OverviewAccessEntryRow = Pick<OverviewDisplayRow, 'id' | 'title'> & {type: EntityType};
 
-/**
- * Shared controller projection for one bounded Overview region. The versioned adapter
- * selects its permitted cards, counts and paging availability from this existing result.
- */
-export interface OverviewRegionView extends OverviewQuery {
-    id: string;
-    title: string;
-    queryPrefix: string;
-    items: Entity[];
-    parent?: Entity;
-    totalEntities: number;
-    hiddenEntities: number;
-    regionEntities: number;
-    matchingEntities: number;
-    totalCards: number;
-    totalChildren: number;
-    availableTypes: EntityType[];
-    pageSize: number;
-    canonicalUrl: string;
-    backUrl: string;
-    clearUrl: string;
-    previousUrl?: string;
-    nextUrl?: string;
-    loaded: boolean;
-    searchFields: Array<{name: string; value: string}>;
-}
-
 /** Private Guest ORM record with its prepared recovery/entry link for existing mail rendering, never a public identity payload. */
 export type GuestLinkData = Guest & { link: string }
-
-/** Shared document admission; attached roots are checked before standalone guest entry. */
-export type EntityViewAdmission = 'render' | 'guest' | 'event-registration-required';
 
 /** Minimal current identity references retained by an operation before its resource/FK locks. */
 export interface ProfileReferenceFact {

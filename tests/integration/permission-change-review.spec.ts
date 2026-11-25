@@ -1,5 +1,6 @@
 /** Actual shared Save plans/current compiled sources witness read-only consequences and atomic final persistence. */
 import {randomUUID} from 'node:crypto';
+import type {QueryRunner} from 'typeorm';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import type {PermissionCell, PermissionResourceReference, PermissionAdministrationSave} from '../../src/types/server/PermissionTypes';
 import type {NormalizedPermissionReviewValueContract} from '../../src/types/shared/ApiSchemas';
@@ -31,6 +32,7 @@ import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entit
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {readPermissionGroupPolicyOnManager} from '../../src/backend/modules/database/services/PermissionStorageService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
+import {getPermissionPolicyCacheStats} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {readPermissionAssociation} from '../../src/backend/modules/event/linkage';
 import {applyPreparedPermissionItemRemedy, inspectPreparedPermissionItemRemedy} from '../../src/backend/controller/entity/access';
 import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
@@ -376,10 +378,31 @@ describe('prepared permission change assessment', () => {
         const input: PermissionAdministrationSave = {resource, session: actor(owner!), policies: [], groups: [], association: {
             eventId: newId, expectedEventId: oldId, optionalPairs: [reading], editToken: baseline.editToken}};
         const observed: string[] = [];
-        const observer = observeQuery(query => { observed.push(query); return false; });
+        const selectedSources = new Set<string>();
+        const heldReads: boolean[] = [];
+        let heldRoot: QueryRunner | undefined;
+        const cacheBefore = getPermissionPolicyCacheStats();
+        const logQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
+        const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation(
+
+            /** Observe the actual locked scope and compiled SQL without changing execution. */
+            function observeAssociationReview(query, parameters, runner) {
+                observed.push(query);
+                if (query.includes('FROM `packing_lists`') && query.includes('FOR UPDATE') && parameters?.includes(resource.resourceId)) {
+                    heldRoot = runner;
+                }
+                if (query.includes('compiledRequestedRoots') && parameters?.includes(subject!.id)) {
+                    heldReads.push(runner === heldRoot && runner?.isTransactionActive === true);
+                    for (const id of [resource.resourceId, newId]) if (parameters.includes(id)) selectedSources.add(id);
+                }
+                logQuery(query, parameters, runner);
+            });
         let report;
-        try { report = await reviewPermissionAdministrationSave(input); } finally { observer.stop(); }
+        try { report = await reviewPermissionAdministrationSave(input); } finally { observer.mockRestore(); }
         expect(observed.some(query => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/iu.test(query))).toBe(false);
+        expect(selectedSources).toEqual(new Set([resource.resourceId, newId]));
+        expect(heldReads.every(Boolean)).toBe(true);
+        expect(getPermissionPolicyCacheStats()).toEqual(cacheBefore);
         const entry = report.accessChanges.find(row => row.subjectName === subject!.name)!;
         expect(entry.pairs).toEqual(expect.arrayContaining([expect.objectContaining({pair: {capability: 'resource.read', responsibility: 'use'},
             before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'}})]));

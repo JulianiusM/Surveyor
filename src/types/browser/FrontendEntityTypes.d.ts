@@ -621,6 +621,9 @@ export interface EntityLifecycleActionsProps {
     duplicateTo: string;
     disabled: boolean;
 
+    /** Duplicate navigation shares the current document departure fence. */
+    duplicateDisabled?: boolean;
+
     /** Permanent deletion additionally needs the shared delivery slot. */
     removeDisabled?: boolean;
 

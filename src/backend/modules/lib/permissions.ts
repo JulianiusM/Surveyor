@@ -23,7 +23,7 @@
  * mechanically generated legacy labels are distinct from a policy decision or a translated feature message.
  */
 
-import type {PermData, PermMeta, PermPreset} from '../../../types/server/PermissionTypes';
+import type {PermData, PermMeta} from '../../../types/server/PermissionTypes';
 import type {CombEntityType} from '../../../types/shared/UtilityTypes';
 
 export const PERM = {
@@ -143,20 +143,6 @@ export function getPermMeta(): PermMeta[] {
         bit,
         label: labelFromKey(key),
 
-    }));
-}
-
-/**
- * Project named legacy preset combinations into key, mechanical label and numeric mask entries.
- * Use the same DEFAULT_PERM owner consumed by creation/settings rather than repeating bit composition.
- * Return presentation metadata only; selecting a preset still requires the caller's current command
- * admission, and a preset name is not an authenticated role or normalized policy target.
- */
-export function getPresets(): PermPreset[] {
-    return Object.entries(DEFAULT_PERM).map(([k, mask]) => ({
-        key: k,
-        label: labelFromKey(k), // "Full Edit", "Manager", ...
-        mask,
     }));
 }
 

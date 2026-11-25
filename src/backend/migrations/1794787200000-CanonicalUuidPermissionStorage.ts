@@ -7,297 +7,25 @@
  * source spelling/schema or later policy evidence. No live catalogue import, policy conversion or grant fallback occurs here.
  */
 
-import type {MigrationInterface, QueryRunner} from 'typeorm';
-import {Table, TableColumn, TableForeignKey, TableIndex} from 'typeorm';
-import {assertMigrationForeignKeyNameAvailable, migrationReferenceHasOrphans, sameMigrationForeignKey} from '../modules/database/utils/migrations/references';
+import type {MigrationInterface, QueryRunner, Table, TableColumn} from 'typeorm';
+import {assertMigrationForeignKeyNameAvailable} from '../modules/database/utils/migrations/references';
 import {
     getMigrationChecks, getMigrationPrimaryColumns, getMigrationTableEngines, migrationIndexesHavePrefixes,
     tableExists
 } from '../modules/database/utils/migrations/metadata';
 import {
-    getMigrationColumnEncoding, migrationColumnDefault, migrationColumnLength, migrationReferenceColumn, migrationSchemaColumnDefinition
+    getMigrationColumnStorage, migrationColumnDefinition, migrationIdentifier, migrationSchemaColumnDefinition
 } from '../modules/database/utils/migrations/columns';
-import type {MigrationCheckRow} from '../../types/server/MigrationTypes';
+import type {
+    UuidMigrationColumn, UuidMigrationDigestRow, UuidMigrationEvidence, UuidMigrationPlan,
+    UuidMigrationReferenceRow, UuidMigrationStatement, UuidMigrationTable,
+} from '../../types/server/MigrationTypes';
+import {UUID_IDENTITY_PATTERN} from '../../common/lib/uuid';
+import {createHash} from 'node:crypto';
+import {open} from 'node:fs/promises';
 import {
-    applyUuidCanonicalization, prepareUuidCanonicalization, projectedUuidTable, UUID_MIGRATION_STORAGE,
-} from './uuidCanonicalization';
-
-export const PERMISSION_STORAGE_TABLES = [
-    'permission_personal_policies', 'permission_audience_policies',
-    'permission_groups', 'permission_group_members',
-    'permission_acceptances', 'permission_links', 'permission_link_pairs',
-] as const;
-
-/**
- * Check the supplied index names on tableName for physical prefix lengths using the migration runner.
- * TypeORM's index projection omits those lengths, so the shared information-schema reader supplies the
- * missing evidence. Any detected prefix throws before a narrowed index can count as complete identity;
- * this helper changes no index and does not infer uniqueness from a TypeScript declaration.
- */
-async function assertFullLengthIndexes(runner: QueryRunner, tableName: string, indexes: readonly string[]): Promise<void> {
-    if (await migrationIndexesHavePrefixes(runner, tableName, indexes)) {
-        throw new Error(`Unsupported permission index prefix on ${tableName}`);
-    }
-}
-
-/**
- * Build the frozen permission table definitions after validating the runner's actual profiles.id key.
- * Require the preflighted canonical Profile identity and full-length primary indexing, then derive compatible
- * references and the frozen ordinary-string UUID shape shared by both supported database engines.
- * Return fresh Table metadata in dependency order without importing live entities/catalogues or issuing target DDL.
- */
-export async function frozenPermissionStorageSchema(runner: QueryRunner, profiles: Table | undefined): Promise<Table[]> {
-
-    // Existing native/text Profile keys were admitted by conversion preflight; every new FK uses its projected target.
-    // Event identity is not mirrored here: optional selection belongs directly to its actual resource.
-    const profileId = profiles?.findColumnByName('id');
-    if (!profileId) throw new Error('Permission storage requires profiles.id');
-    const engines = await getMigrationTableEngines(runner, ['profiles']);
-    if (engines.length !== 1 || engines[0].engine?.toLowerCase() !== 'innodb'
-        || profiles!.primaryColumns.length !== 1 || !profileId.isPrimary || profileId.asExpression
-        || profileId.type !== 'varchar' || profileId.length !== '36' || profileId.charset !== 'ascii' || profileId.collation !== 'ascii_general_ci') {
-        throw new Error('Unsupported permission Profile identity key, storage or table engine');
-    }
-    await assertFullLengthIndexes(runner, 'profiles', ['PRIMARY']);
-
-    // Whole-graph admission already proves physical Profile integrity and case-equivalent uniqueness.
-    // Frozen creation now uses the same target as the admitted existing-table conversion on both engines.
-
-    /**
-     * Build one frozen UUID column named by the caller with its optional primary-key role.
-     * Use the same ASCII text definition for generated, scalar and reference identities without introducing a
-     * database default or a generation hook. Return metadata only; runtime generation remains with TypeORM callers.
-     */
-    function uuidColumn(name: string, primary = false): TableColumn {
-
-        // Application generation changes no physical default or server generation ownership.
-        return new TableColumn({...UUID_MIGRATION_STORAGE, name, isPrimary: primary});
-    }
-
-    /**
-     * Build the policy row's historical auto-increment integer primary-key metadata.
-     * There are no arguments and each call returns a fresh column named id; policy subject uniqueness is
-     * separately represented by resource/subject indexes. This helper creates no row or numeric identity
-     * and performs no database read or schema mutation.
-     */
-    function numericId(): TableColumn {
-        return new TableColumn({name: 'id', type: 'int', isPrimary: true, isGenerated: true, generationStrategy: 'increment'});
-    }
-
-    /**
-     * Build resource_type/resource_id metadata, optionally participating in the containing table's primary key.
-     * Retain the frozen open varchar kind and canonical text UUID rather than a finite current-host enum
-     * or polymorphic target FK. Return fresh columns only; runtime resource validity and relationship
-     * checks remain with actual source/feature owners, not this schema-construction helper.
-     */
-    function resourceColumns(primary = false): TableColumn[] {
-
-        // This open physical kind uses the application-wide runtime owner, not a frozen current-host enum.
-        return [new TableColumn({name: 'resource_type', type: 'varchar', length: '32', isPrimary: primary}),
-            uuidColumn('resource_id', primary)];
-    }
-
-    /**
-     * Build the frozen created_at/updated_at microsecond tracking columns for one owned table.
-     * Retain CURRENT_TIMESTAMP(6) defaults and the updated timestamp's automatic-update expression rather
-     * than importing a live tracked base. Return fresh metadata without sampling time, setting existing
-     * row timestamps or executing a policy write.
-     */
-    function trackingColumns(): TableColumn[] {
-
-        // Freeze the existing TrackedBase physical columns; live entities reuse that owner directly.
-        return [new TableColumn({name: 'created_at', type: 'timestamp', precision: 6, default: 'CURRENT_TIMESTAMP(6)'}),
-            new TableColumn({name: 'updated_at', type: 'timestamp', precision: 6, default: 'CURRENT_TIMESTAMP(6)',
-                onUpdate: 'CURRENT_TIMESTAMP(6)'})];
-    }
-
-    /**
-     * Build exact binary capability/responsibility primary-key columns for one fixed-pair owner.
-     * Freeze the reviewed 96/24 Unicode-point capacities at four UTF-8 bytes per point, represented as
-     * varbinary lengths 384/96. These definitions neither validate encoded values nor allocate catalogue
-     * positions; actual runtime pair admission/encoding remains outside the historical migration helper.
-     */
-    function pairColumns(): TableColumn[] {
-
-        // Freeze the approved 96/24 code-point limits at four UTF-8 bytes per point.
-        return [new TableColumn({name: 'capability', type: 'varbinary', length: '384', isPrimary: true}),
-            new TableColumn({name: 'responsibility', type: 'varbinary', length: '96', isPrimary: true})];
-    }
-
-    /**
-     * Build required inline canonical/layout/Allow/Deny storage for one policy family.
-     * Return JSON canonical data, the stable-layout text field and both longblob vector columns as fresh
-     * metadata, with no nullable fallback or second policy authority. No JSON is parsed and no vector is
-     * compiled here; runtime writers/readers own the actual data and format validation.
-     */
-    function policyColumns(): TableColumn[] {
-
-        // Keep the semantic JSON type; inspection accepts its native or checked-text metadata.
-        return [new TableColumn({name: 'policy_json', type: 'json'}),
-            new TableColumn({name: 'policy_layout', type: 'varchar', length: '64'}),
-            new TableColumn({name: 'policy_allow', type: 'longblob'}),
-            new TableColumn({name: 'policy_deny', type: 'longblob'})];
-    }
-
-    /**
-     * Build named ordered index metadata from the supplied column list and optional uniqueness flag.
-     * Return a fresh TableIndex retaining caller order/default nonuniqueness; the surrounding schema
-     * inspector later checks actual physical names, columns and prefix lengths. This helper executes no
-     * index statement and cannot establish that existing rows satisfy a proposed unique key.
-     */
-    function index(name: string, columns: string[], unique = false): TableIndex {
-        return new TableIndex({name, columnNames: columns, isUnique: unique});
-    }
-
-    /**
-     * Build one named single-column reference from column to the supplied table's id.
-     * Freeze CASCADE for both delete/update actions and return fresh TableForeignKey metadata; callers
-     * choose the actual historical owner/parent relation. The helper performs no orphan check, grants no
-     * authority and does not create the constraint until the enclosing admitted DDL phase.
-     */
-    function foreignKey(name: string, column: string, table: string): TableForeignKey {
-        return new TableForeignKey({name, columnNames: [column], referencedTableName: table,
-            referencedColumnNames: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE'});
-    }
-
-    /**
-     * Build a fixed-pair child table from the supplied owner column, parent table and constraint name.
-     * Combine frozen tracking and binary pair fields so the owner precedes pair components in primary-key
-     * order, then attach its declared cascading parent FK. Return Table metadata only; no pair is selected,
-     * policy is compiled or stored row is read by this construction helper.
-     */
-    function pairTable(name: string, owner: TableColumn, ownerTable: string, constraint: string): Table {
-
-        // Owner-first primary keys match their containing-record reads/deletes, independent of tracking order.
-        return new Table({name, columns: [...trackingColumns(), owner, ...pairColumns()],
-            foreignKeys: [foreignKey(constraint, owner.name, ownerTable)]});
-    }
-
-    // This explicit UUID property differs from the inferred personal-policy Profile join.
-    // Retain the actual referenced encoding, including historical CHAR Profile identities.
-    const memberProfile = migrationReferenceColumn(profileId, 'profile_id');
-    memberProfile.isPrimary = true;
-
-    return [
-        new Table({name: 'permission_personal_policies', columns: [...trackingColumns(), numericId(), ...resourceColumns(),
-            migrationReferenceColumn(profileId, 'profile_id'), new TableColumn({name: 'created_by', type: 'int', isNullable: true}), ...policyColumns()],
-        indices: [index('uk_permission_personal_subject', ['resource_type', 'resource_id', 'profile_id'], true)],
-        foreignKeys: [foreignKey('fk_permission_personal_profile', 'profile_id', 'profiles')]}),
-        new Table({name: 'permission_audience_policies', columns: [...trackingColumns(), numericId(), ...resourceColumns(),
-            new TableColumn({name: 'audience', type: 'enum', enum: ['everyone', 'profile', 'guest', 'fullAccount', 'participant']}), ...policyColumns()],
-        indices: [index('uk_permission_audience_subject', ['resource_type', 'resource_id', 'audience'], true)]}),
-        new Table({name: 'permission_groups', columns: [...trackingColumns(), uuidColumn('id', true), ...resourceColumns(),
-            new TableColumn({name: 'name', type: 'varchar', length: '255'}), ...policyColumns()],
-        indices: [index('idx_permission_group_resource', ['resource_type', 'resource_id'])]}),
-        new Table({name: 'permission_group_members', columns: [...trackingColumns(), uuidColumn('group_id', true),
-            memberProfile],
-        indices: [index('idx_permission_group_member_profile', ['profile_id'])], foreignKeys: [
-            foreignKey('fk_permission_member_group', 'group_id', 'permission_groups'),
-            foreignKey('fk_permission_member_profile', 'profile_id', 'profiles')]}),
-        new Table({name: 'permission_acceptances', columns: [...trackingColumns(), ...resourceColumns(true), ...pairColumns()]}),
-        new Table({name: 'permission_links', columns: [...trackingColumns(), uuidColumn('id', true), ...resourceColumns(),
-            new TableColumn({name: 'token', type: 'varchar', length: '64', charset: 'utf8mb4', collation: 'utf8mb4_bin'}),
-            uuidColumn('issuer_profile_id'),
-            new TableColumn({name: 'remaining_uses', type: 'int', unsigned: true, isNullable: true, default: '1'}),
-            new TableColumn({name: 'expires_at', type: 'datetime', isNullable: true}),
-            new TableColumn({name: 'revoked', type: 'tinyint', default: '0'})], indices: [
-            index('uk_permission_link_token', ['token'], true), index('idx_permission_link_resource', ['resource_type', 'resource_id'])]}),
-        pairTable('permission_link_pairs', uuidColumn('link_id', true), 'permission_links', 'fk_permission_pair_link'),
-    ];
-}
-
-/**
- * Validate an existing target table against expected frozen metadata on the supplied runner.
- * An absent table returns; otherwise check engine, physical primary order, owned columns/indexes/FKs,
- * full-length identity and resolved references, permitting only compatible additive structure.
- * Unsupported identity, uniqueness, lifetime or rows throw without DDL; reversal separately refuses before reads.
- */
-export async function inspectFrozenPermissionStorageTable(runner: QueryRunner, expected: Table,
-    checks: readonly MigrationCheckRow[], projected?: Table): Promise<void> {
-    const actual = projected ?? await runner.getTable(expected.name);
-    if (!actual) return;
-    const primary = expected.primaryColumns.map(column => column.name);
-    const actualPrimary = actual.primaryColumns.map(column => column.name);
-    const engines = await getMigrationTableEngines(runner, [expected.name]);
-    if (engines[0]?.engine?.toLowerCase() !== 'innodb'
-        || actualPrimary.length !== primary.length || primary.some(name => !actualPrimary.includes(name))) {
-        throw new Error(`Incompatible existing permission table ${expected.name}`);
-    }
-
-    // Loaded Table.columns has no ordering guarantee. Only index ordinals prove
-    // the resource/owner-first physical key required by the frozen storage model.
-    const physicalPrimary = await getMigrationPrimaryColumns(runner, expected.name);
-    if (physicalPrimary.length !== primary.length || physicalPrimary.some((column, index) => column !== primary[index])) {
-        throw new Error(`Incompatible existing permission table ${expected.name}`);
-    }
-
-    // Owned columns cannot change identity, current state, tracking or required reference interpretation.
-    // A later nullable description column is not grounds to reject current-schema bootstrap.
-    for (const column of expected.columns) {
-        const found = actual.findColumnByName(column.name);
-        const encoding = column.charset || column.collation ? await getMigrationColumnEncoding(runner, expected.name, column.name) : undefined;
-        const sameEnum = !column.enum || column.enum.every(value => found?.enum?.includes(value));
-        const sameType = found?.type === column.type || column.type === 'json' && found?.type === 'longtext'
-            && found.collation === 'utf8mb4_bin' && checks.some(check => check.tableName === expected.name
-                && check.clause.replace(/[`\s]/g, '').toLowerCase() === 'json_valid(policy_json)');
-        if (!found || !sameType || migrationColumnLength(runner, found) !== migrationColumnLength(runner, column) || found.precision !== column.precision
-            || found.isNullable !== column.isNullable || found.isPrimary !== column.isPrimary
-            || found.unsigned !== column.unsigned || migrationColumnDefault(found) !== migrationColumnDefault(column) || !sameEnum
-            || column.charset && (found.charset ?? encoding?.characterSet) !== column.charset
-            || column.collation && (found.collation ?? encoding?.collation) !== column.collation || found.asExpression
-            || found.isGenerated !== column.isGenerated || found.onUpdate !== column.onUpdate) {
-            throw new Error(`Incompatible existing permission column ${expected.name}.${column.name}`);
-        }
-    }
-    for (const index of expected.indices) {
-        const found = actual.indices.find(candidate => candidate.name === index.name);
-        if (!found || found.isUnique !== index.isUnique || found.columnNames.join() !== index.columnNames.join()
-            || Boolean(found.isFulltext) !== Boolean(index.isFulltext) || Boolean(found.isSpatial) !== Boolean(index.isSpatial)) {
-            throw new Error(`Incompatible permission index ${expected.name}.${index.name}`);
-        }
-    }
-
-    // A future-only column may have its own FK. A dependency on an owned column
-    // changes this schema's identity contract; a new delete cascade changes the
-    // whole owned row's lifetime even through a future-only column (for example,
-    // a second creator FK). Neither is a harmless additive bootstrap extension.
-    const ownedColumns = new Set(expected.columns.map(column => column.name));
-    const ownedUniqueIndexes = actual.indices.filter(index => index.isUnique && index.columnNames.some(column => ownedColumns.has(column)));
-    if (actual.foreignKeys.some(key => (key.columnNames.some(column => ownedColumns.has(column)) || key.onDelete === 'CASCADE')
-        && !expected.foreignKeys.some(reference => sameMigrationForeignKey(key, reference)))) {
-        throw new Error(`Unexpected permission identity or lifetime reference on ${expected.name}`);
-    }
-
-    // A query index is additive; new uniqueness on owned values can couple
-    // independent resources or creators. Including a complete frozen unique key
-    // is redundant and cannot make an otherwise valid owned row collide.
-    const uniqueKeys = [expected.primaryColumns.map(column => column.name),
-        ...expected.indices.filter(index => index.isUnique).map(index => index.columnNames)];
-    if (ownedUniqueIndexes.some(index => !uniqueKeys.some(key => key.every(column => index.columnNames.includes(column))))) {
-        throw new Error(`Unexpected permission uniqueness on owned columns of ${expected.name}`);
-    }
-
-    // Required query indexes must retain their full encoding too. Extra unique
-    // indexes cannot claim redundant identity using only a prefix of that key.
-    const fullLengthIndexes = new Set(['PRIMARY', ...expected.indices.map(index => index.name!),
-        ...ownedUniqueIndexes.map(index => index.name!)]);
-    await assertFullLengthIndexes(runner, expected.name, [...fullLengthIndexes]);
-
-    for (const foreignKey of expected.foreignKeys) {
-        const found = actual.foreignKeys.find(candidate => candidate.name === foreignKey.name
-            || candidate.columnNames.join() === foreignKey.columnNames.join());
-        if (!found || !sameMigrationForeignKey(found, foreignKey)) {
-            throw new Error(`Incompatible permission reference ${expected.name}.${foreignKey.name}`);
-        }
-
-        // A constraint installed while checks were disabled does not prove that current rows resolve.
-        const targetExists = await tableExists(runner, foreignKey.referencedTableName);
-        const column = foreignKey.columnNames[0]!;
-        if (await migrationReferenceHasOrphans(runner, expected.name, column, foreignKey.referencedTableName, 'id', targetExists)) {
-            throw new Error(`Unresolved permission reference ${expected.name}.${column}`);
-        }
-    }
-}
+    frozenPermissionStorageSchema, inspectFrozenPermissionStorageTable, PERMISSION_STORAGE_TABLES, UUID_MIGRATION_STORAGE,
+} from '../modules/database/utils/migrations/permissionSchema';
 
 /**
  * Owns one stopped-writer UUID conversion and creation of dormant normalized permission storage.
@@ -365,5 +93,416 @@ export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInt
 
         // No source provenance is synthesized and no permission row is discarded by migration:revert.
         throw new Error('Cannot revert UUID canonicalization without original schema and source spelling; use reviewed lossless recovery');
+    }
+}
+
+/** Frozen existing UUID and mixed-target columns; historical migrations never infer their schema from live entities. */
+const UUID_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+    activity_assignment_recommendations: ['id', 'profile_id', 'item_id', 'source_item_id', 'entity_id'],
+    activity_assignments: ['profile_id', 'item_id', 'entity_id'],
+    activity_plan_requirement_overrides: ['profile_id', 'entity_id'],
+    activity_plan_requirements: ['entity_id'], activity_plan_stay_requirements: ['entity_id'],
+    activity_plan_text_fields: ['id', 'entity_id'], activity_plans: ['id', 'owner_id', 'event_id'],
+    activity_roles: ['entity_id'], activity_slot_role: ['item_id'], activity_slots: ['id', 'profile_id', 'entity_id'],
+    drivers_assignments: ['profile_id', 'item_id', 'entity_id'], drivers_items: ['id', 'profile_id', 'entity_id'],
+    drivers_lists: ['id', 'owner_id', 'event_id'], entity_admin_assignments: ['profile_id', 'entity_id'],
+    entity_permissions: ['entity_id'], entity_visibility_preferences: ['entity_id', 'profile_id'],
+    event_invoice_assignments: ['pool_id'], event_invoice_pools: ['id', 'event_id'], event_invoice_shares: ['pool_id'],
+    event_invoice_surcharges: ['pool_id'], event_invoices: ['pool_id', 'recorded_by_profile_id'],
+    event_pool_takeovers: ['pool_id'], event_reg_links: ['id', 'profile_id', 'event_id'],
+    event_registrations: ['profile_id', 'event_id'], events: ['id', 'owner_id'], guests: ['id'],
+    packing_assignments: ['profile_id', 'item_id', 'entity_id'], packing_items: ['id', 'profile_id', 'entity_id'],
+    packing_lists: ['id', 'owner_id', 'event_id'], permission_acceptances: ['resource_id'],
+    permission_audience_policies: ['resource_id'], permission_group_members: ['group_id', 'profile_id'],
+    permission_groups: ['id', 'resource_id'], permission_link_pairs: ['link_id'],
+    permission_links: ['id', 'resource_id', 'issuer_profile_id'], permission_personal_policies: ['resource_id', 'profile_id'],
+    profiles: ['id', 'guest_id'], survey_combinations: ['profile_id', 'entity_id'],
+    survey_responses: ['profile_id', 'entity_id'], surveys: ['id', 'owner_id'],
+});
+
+/** Exact JSON validity checks are unaffected by UUID text conversion; compound or other checks require review. */
+const JSON_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
+    event_invoice_pools: 'calculation_snapshot', permission_personal_policies: 'policy_json',
+    permission_audience_policies: 'policy_json', permission_groups: 'policy_json',
+});
+
+/** Frozen current insert-only Activity trigger body, whose string equality/count behavior survives UUID text conversion. */
+const ROLE_TRIGGER = `BEGIN DECLARE v_max SMALLINT; DECLARE v_cnt INT;
+    SELECT max_qty INTO v_max FROM activity_slot_role
+    WHERE item_id = (SELECT item_id FROM activity_assignments WHERE id = NEW.assignment_id) AND role_id = NEW.role_id;
+    IF v_max IS NOT NULL THEN SELECT COUNT(*) INTO v_cnt FROM activity_assignment_roles ar
+    JOIN activity_assignments aa ON aa.id = ar.assignment_id
+    WHERE aa.item_id = (SELECT item_id FROM activity_assignments WHERE id = NEW.assignment_id) AND ar.role_id = NEW.role_id;
+    IF v_cnt >= v_max THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Role capacity reached for this slot'; END IF; END IF; END`;
+
+/** Select mixed-kind storage explicitly instead of assuming that every 36-character field contains a UUID. */
+function mixedKind(table: string, column: string): string | undefined {
+    if (column === 'resource_id') return 'resource_type';
+    return column === 'entity_id' && ['entity_permissions', 'entity_admin_assignments', 'entity_visibility_preferences'].includes(table)
+        ? 'entity_type' : undefined;
+}
+
+/** Match the full 128-bit hexadecimal spelling without imposing a UUID version, variant or random-generation rule. */
+function validUuid(expression: string): string {
+    return `(LOWER(${expression}) COLLATE utf8mb4_bin REGEXP :uuidIdentity)`;
+}
+
+/** Bind the shared identity grammar at every expression occurrence without SQL string-literal escaping or a copied regex. */
+function uuidStatement(query: string): UuidMigrationStatement {
+    const parameters = [...query.matchAll(/:uuidIdentity\b/gu)].map(() => UUID_IDENTITY_PATTERN);
+    return [query.replaceAll(':uuidIdentity', '?'), parameters];
+}
+
+/** Project one admitted source value to the expected final text while retaining unclassified mixed evidence verbatim. */
+function canonicalValue(column: UuidMigrationColumn, alias?: string): string {
+    const prefix = alias ? `${alias}.` : '';
+    const value = `CONVERT(${prefix}${migrationIdentifier(column.name)} USING utf8mb4)`;
+    if (!column.mixedKind) return `LOWER(${value})`;
+
+    // A type-tag comparison is byte-exact. Numeric Survey/Event items and unknown kinds never gain UUID semantics.
+    const kind = `${prefix}${migrationIdentifier(column.mixedKind)}`;
+    return `(CASE WHEN BINARY ${kind} IN (BINARY 'event', BINARY 'packing', BINARY 'drivers', BINARY 'activity',
+        BINARY 'survey', BINARY 'packingItem', BINARY 'driversItem', BINARY 'activitySlot') AND ${validUuid(value)}
+        THEN LOWER(${value}) ELSE ${value} END)`;
+}
+
+/** Resolve the frozen real parent of a UUID reference, excluding scalar issuer attribution and polymorphic targets. */
+function parentTable(table: string, column: string): string | undefined {
+    if (['profile_id', 'owner_id', 'recorded_by_profile_id'].includes(column)) return 'profiles';
+    if (table === 'profiles' && column === 'guest_id') return 'guests';
+    if (column === 'event_id') return 'events';
+    if (column === 'pool_id') return 'event_invoice_pools';
+    if (column === 'group_id') return 'permission_groups';
+    if (column === 'link_id') return 'permission_links';
+    if (column === 'source_item_id') return 'activity_slots';
+    if (column === 'item_id') {
+
+        // Survey item identities are numeric and are intentionally absent from this UUID inventory.
+        if (table.startsWith('activity_')) return 'activity_slots';
+        if (table.startsWith('drivers_')) return 'drivers_items';
+        if (table.startsWith('packing_')) return 'packing_items';
+    }
+    if (column === 'entity_id' && !mixedKind(table, column)) {
+        if (table.startsWith('activity_')) return 'activity_plans';
+        if (table.startsWith('drivers_')) return 'drivers_lists';
+        if (table.startsWith('packing_')) return 'packing_lists';
+        if (table.startsWith('survey_')) return 'surveys';
+    }
+    return undefined;
+}
+
+/** Describe one target column without changing primary keys, defaults, nullability, comments or row lifetimes. */
+function targetColumn(source: TableColumn): TableColumn {
+    const target = source.clone();
+    Object.assign(target, UUID_MIGRATION_STORAGE);
+    return target;
+}
+
+/** Require supported source storage and exact representability before constructing its lowercase text replacement. */
+async function prepareColumn(runner: QueryRunner, table: Table, name: string): Promise<UuidMigrationColumn> {
+    const original = table.findColumnByName(name);
+    const unsupportedStorage = `UUID migration refused unsupported storage at ${table.name}.${name}; binary encoding is never guessed`;
+    if (!original || original.asExpression || original.generatedType || original.isGenerated || original.onUpdate
+        || original.default !== undefined && original.default !== null && original.default !== 'NULL'
+        || original.comment?.includes('\u0000')
+        || !['uuid', 'char', 'varchar'].includes(original.type)) {
+        throw new Error(unsupportedStorage);
+    }
+
+    // TypeORM omits default widths and character attributes. Read the physical definition before choosing the target shape.
+    const storage = await getMigrationColumnStorage(runner, table.name, name);
+    if (!storage) throw new Error(`UUID migration refused missing physical storage at ${table.name}.${name}`);
+    if (!['uuid', 'char(36)', 'char(255)', 'varchar(36)', 'varchar(255)'].includes(storage.columnType)) {
+        throw new Error(unsupportedStorage);
+    }
+    original.charset = storage.characterSet ?? undefined;
+    original.collation = storage.collation ?? undefined;
+    const column: UuidMigrationColumn = {name, mixedKind: mixedKind(table.name, name), original,
+        target: targetColumn(original), definition: '', changed: false};
+    const value = `CONVERT(${migrationIdentifier(name)} USING utf8mb4)`;
+    const invalid = column.mixedKind
+        ? `(CHAR_LENGTH(${value}) > 36 OR BINARY ${value} <> BINARY CONVERT(CONVERT(${value} USING ascii) USING utf8mb4))`
+        : `NOT ${validUuid(value)}`;
+    const malformed = await runner.query(...uuidStatement(`SELECT 1 FROM ${migrationIdentifier(table.name)}
+        WHERE ${migrationIdentifier(name)} IS NOT NULL AND ${invalid} LIMIT 1`));
+    if (malformed.length) throw new Error(`UUID migration refused unrepresentable evidence at ${table.name}.${name}; source unchanged`);
+
+    // Native UUID already returns its logical spelling. Charset conversion is never applied to raw native UUID bytes.
+    const changed = await runner.query(...uuidStatement(`SELECT 1 FROM ${migrationIdentifier(table.name)}
+        WHERE BINARY ${value} <> BINARY ${canonicalValue(column)} LIMIT 1`));
+    column.changed = original.type !== 'varchar' || original.length !== '36'
+        || original.charset !== 'ascii' || original.collation !== 'ascii_general_ci' || changed.length > 0;
+    const physical = await migrationColumnDefinition(runner, table.name, name, column.target);
+    column.definition = physical.replace(/^(`[^`]+` )[^ ]+/u, '$1varchar(36)');
+    return column;
+}
+
+/** Validate every affected unique key using its complete post-conversion tuple, retaining SQL NULL uniqueness semantics. */
+async function validateKeys(runner: QueryRunner, table: UuidMigrationTable): Promise<void> {
+    const primary = await getMigrationPrimaryColumns(runner, table.original.name);
+    if (!primary.length || table.columns.some(column => column.name === 'id') && primary.join() !== 'id') {
+        throw new Error(`UUID migration refused incomplete primary identity on ${table.original.name}`);
+    }
+    const keys = [{name: 'PRIMARY', columnNames: primary},
+        ...table.original.indices.filter(index => index.isUnique), ...table.original.uniques];
+    const touching = [...table.original.indices, ...table.original.uniques]
+        .filter(index => index.columnNames.some(name => table.columns.some(column => column.name === name)));
+    if (await migrationIndexesHavePrefixes(runner, table.original.name, ['PRIMARY', ...touching.map(index => index.name!)])
+        || touching.some(index => 'isSpatial' in index && (index.isSpatial || index.isFulltext))) {
+        throw new Error(`UUID migration refused an incomplete or unsupported index on ${table.original.name}`);
+    }
+
+    // Collisions are rejected rather than merged, including personal-policy/resource/subject composite aliases.
+    for (const key of keys) {
+        if (!key.columnNames.some(name => table.columns.some(column => column.name === name))) continue;
+        const expressions = key.columnNames.map(name => canonicalKeyComponent(table, name));
+        const populated = key.columnNames.map(name => `${migrationIdentifier(name)} IS NOT NULL`).join(' AND ');
+        const duplicate = await runner.query(...uuidStatement(`SELECT 1 FROM ${migrationIdentifier(table.original.name)} WHERE ${populated}
+            GROUP BY ${expressions.join(', ')} HAVING COUNT(*) > 1 LIMIT 1`));
+        if (duplicate.length) throw new Error(`UUID migration refused colliding key ${table.original.name}.${key.name}; no rows merged`);
+    }
+}
+
+/** Compare one unique-key component under the target UUID collation while retaining unrelated key semantics. */
+function canonicalKeyComponent(table: UuidMigrationTable, name: string): string {
+    const column = table.columns.find(candidate => candidate.name === name);
+    return column ? `CONVERT(${canonicalValue(column)} USING ascii) COLLATE ascii_general_ci` : migrationIdentifier(name);
+}
+
+/** Encode one complete expected row component with explicit NULL and byte-length framing, preserving exact decimal text. */
+function rowEvidenceComponent(table: UuidMigrationTable, name: string): string {
+    const column = table.columns.find(candidate => candidate.name === name);
+    const expression = column ? canonicalValue(column) : migrationIdentifier(name);
+    const encoded = `HEX(CAST(${expression} AS BINARY))`;
+    return `IF(${expression} IS NULL, 'N;', CONCAT('V', LENGTH(${encoded}), ':', ${encoded}, ';'))`;
+}
+
+/** Order canonical UUID primary components bytewise so source and target streams retain the same deterministic sequence. */
+function rowEvidenceOrder(table: UuidMigrationTable, name: string): string {
+    const column = table.columns.find(candidate => candidate.name === name);
+    return column ? `${canonicalValue(column)} COLLATE utf8mb4_bin` : migrationIdentifier(name);
+}
+
+/** Stream hashes of complete canonical expected rows in physical primary-key order using bounded process memory. */
+async function tableEvidence(runner: QueryRunner, table: UuidMigrationTable): Promise<UuidMigrationEvidence> {
+    const values = table.original.columns.map(source => rowEvidenceComponent(table, source.name));
+    const primary = await getMigrationPrimaryColumns(runner, table.original.name);
+    const order = primary.map(name => rowEvidenceOrder(table, name));
+    const hash = createHash('sha256');
+    let count = 0n;
+    const stream = await runner.stream(...uuidStatement(`SELECT SHA2(CONCAT(${values.join(', ')}), 256) AS digest
+        FROM ${migrationIdentifier(table.original.name)} ORDER BY ${order.join(', ')}`));
+
+    // Iterate the single finite SELECT result once. Async iteration closes the stream on failure; no polling or retry occurs.
+    for await (const value of stream) {
+        const row = value as unknown as UuidMigrationDigestRow;
+        if (typeof row.digest !== 'string' || !/^[0-9a-f]{64}$/u.test(row.digest)) {
+            throw new Error('UUID migration could not hash a complete source row');
+        }
+        hash.update(row.digest);
+        count++;
+    }
+    return {count: count.toString(), sha256: hash.digest('hex')};
+}
+
+/** Admit exact real references and reject unknown incoming/outgoing dependencies before a physical UUID field changes. */
+async function prepareReferences(runner: QueryRunner, plan: UuidMigrationPlan): Promise<void> {
+    const references: UuidMigrationReferenceRow[] = await runner.query(`SELECT TABLE_SCHEMA AS schemaName,
+        TABLE_NAME AS tableName, COLUMN_NAME AS columnName, CONSTRAINT_NAME AS constraintName,
+        REFERENCED_TABLE_SCHEMA AS parentSchema, REFERENCED_TABLE_NAME AS parentTable,
+        REFERENCED_COLUMN_NAME AS parentColumn FROM information_schema.KEY_COLUMN_USAGE
+        WHERE REFERENCED_TABLE_NAME IS NOT NULL AND (TABLE_SCHEMA = DATABASE() OR REFERENCED_TABLE_SCHEMA = DATABASE())`);
+    for (const reference of references) {
+        const child = plan.tables.find(table => reference.schemaName === plan.database && table.original.name === reference.tableName);
+        const parent = plan.tables.find(table => reference.parentSchema === plan.database && table.original.name === reference.parentTable);
+        const childColumn = child?.columns.find(column => column.name === reference.columnName);
+        const parentColumn = parent?.columns.find(column => column.name === reference.parentColumn);
+        if (!childColumn?.changed && !parentColumn?.changed) continue;
+        const key = child?.original.foreignKeys.find(candidate => candidate.name === reference.constraintName);
+        if (!child || !parent || !childColumn || !parentColumn || !key || key.columnNames.length !== 1
+            || key.referencedColumnNames.length !== 1 || parentTable(child.original.name, childColumn.name) !== parent.original.name) {
+            throw new Error('UUID migration refused an unclassified physical reference; retain its source schema');
+        }
+        migrationIdentifier(key.name!);
+        if (![key.onDelete ?? 'RESTRICT', key.onUpdate ?? 'RESTRICT'].every(action => ['CASCADE', 'RESTRICT', 'NO ACTION', 'SET NULL'].includes(action))) {
+            throw new Error('UUID migration refused unsupported foreign-key actions');
+        }
+        if (!plan.foreignKeys.some(candidate => candidate.table === child.original.name && candidate.key.name === key.name)) {
+            const retained = key.clone();
+            retained.referencedTableName = parent.original.name;
+            plan.foreignKeys.push({table: child.original.name, key: retained});
+        }
+    }
+
+    // An installed FK may contain orphans after historical disabled-check writes. Logical UUID equality is proved separately.
+    for (const table of plan.tables) {
+        for (const column of table.columns) {
+            const expected = parentTable(table.original.name, column.name);
+            if (!expected) continue;
+            const parent = plan.tables.find(candidate => candidate.original.name === expected);
+            const parentId = parent?.columns.find(candidate => candidate.name === 'id');
+            const found = references.some(reference => reference.schemaName === plan.database && reference.parentSchema === plan.database
+                && reference.tableName === table.original.name && reference.columnName === column.name
+                && reference.parentTable === expected && reference.parentColumn === 'id');
+            if (!found || !parentId) throw new Error(`UUID migration refused missing reference ${table.original.name}.${column.name}`);
+            const orphans = await runner.query(`SELECT 1 FROM ${migrationIdentifier(table.original.name)} child
+                LEFT JOIN ${migrationIdentifier(expected)} parent ON BINARY ${canonicalValue(column, 'child')} = BINARY ${canonicalValue(parentId, 'parent')}
+                WHERE child.${migrationIdentifier(column.name)} IS NOT NULL AND parent.id IS NULL LIMIT 1`);
+            if (orphans.length) throw new Error(`UUID migration refused orphaned UUID reference ${table.original.name}.${column.name}`);
+        }
+    }
+}
+
+/** Prepare complete source/schema/value admission and projected target metadata without creating files or mutating a database. */
+async function prepareUuidCanonicalization(runner: QueryRunner): Promise<UuidMigrationPlan> {
+    const database = await runner.getCurrentDatabase();
+    if (!database) throw new Error('UUID migration requires an explicitly selected database');
+    const plan: UuidMigrationPlan = {database, tables: [], foreignKeys: [], triggers: [], changed: false};
+    for (const [name, columns] of Object.entries(UUID_COLUMNS)) {
+        const original = await runner.getTable(name);
+        if (!original) continue;
+        if (original.columns.some(column => column.asExpression || column.generatedType || column.name.startsWith('__uuid_'))) {
+            throw new Error(`UUID migration refused unclassified generated/recovery columns on ${name}`);
+        }
+        const projected = original.clone();
+        const create = await runner.query(`SHOW CREATE TABLE ${migrationIdentifier(name)}`) as Array<Record<string, string>>;
+        const table: UuidMigrationTable = {original, projected, columns: [], create: create[0]!['Create Table']!,
+            evidence: {count: '0', sha256: ''}};
+        if (!table.create) throw new Error(`UUID migration refused missing source definition for ${name}`);
+        for (const columnName of columns) {
+            const column = await prepareColumn(runner, original, columnName);
+            table.columns.push(column);
+            projected.columns[projected.columns.findIndex(candidate => candidate.name === columnName)] = column.target;
+            plan.changed ||= column.changed;
+        }
+        plan.tables.push(table);
+        await validateKeys(runner, table);
+    }
+
+    // All participating existing tables must retain transactional foreign-key semantics; no engine/support-floor change is made.
+    const names = plan.tables.map(table => table.original.name);
+    if (!names.includes('profiles')) throw new Error('UUID migration requires the current Profile baseline');
+    const engines = await getMigrationTableEngines(runner, names);
+    if (engines.length !== names.length || engines.some(row => row.engine?.toLowerCase() !== 'innodb')) {
+        throw new Error('UUID migration refused unsupported table engines');
+    }
+    if (plan.changed) {
+        const checks = await getMigrationChecks(runner, names, 'UUID canonicalization');
+        if (checks.some(check => check.clause.replace(/[`\s]/gu, '').toLowerCase() !== `json_valid(${JSON_COLUMNS[check.tableName] ?? ''})`)) {
+            throw new Error('UUID migration refused unclassified CHECK dependencies');
+        }
+        const dependencies = await runner.query(`SELECT TABLE_NAME AS name FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE()
+            UNION ALL SELECT ROUTINE_NAME AS name FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()
+            UNION ALL SELECT EVENT_NAME AS name FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() LIMIT 1`);
+        if (dependencies.length) throw new Error('UUID migration refused unclassified view, routine or event dependencies');
+        plan.triggers = await runner.query(`SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS tableName,
+            EVENT_MANIPULATION AS event, ACTION_TIMING AS timing, ACTION_STATEMENT AS statement,
+            DEFINER AS definer, SQL_MODE AS sqlMode, CHARACTER_SET_CLIENT AS characterSet,
+            COLLATION_CONNECTION AS connectionCollation, DATABASE_COLLATION AS databaseCollation
+            FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() ORDER BY BINARY TRIGGER_NAME`);
+        if (plan.triggers.some(trigger => trigger.name !== 'trg_check_slot_role_limit' || trigger.tableName !== 'activity_assignment_roles'
+            || trigger.event !== 'INSERT' || trigger.timing !== 'BEFORE'
+            || typeof trigger.statement !== 'string' || trigger.statement.replace(/\s+/gu, ' ').trim() !== ROLE_TRIGGER.replace(/\s+/gu, ' ').trim())) {
+            throw new Error('UUID migration refused unclassified trigger dependencies before lowercase backfill');
+        }
+    }
+    await prepareReferences(runner, plan);
+    for (const table of plan.tables) table.evidence = await tableEvidence(runner, table);
+    return plan;
+}
+
+/** Read projected canonical metadata for the permission migration's own complete pre-DDL compatibility checks. */
+function projectedUuidTable(plan: UuidMigrationPlan, name: string): Table | undefined {
+    return plan.tables.find(table => table.original.name === name)?.projected;
+}
+
+/** Flush a new schema-only manifest before any DROP/ALTER; backup provenance is an explicit operator attestation. */
+async function saveManifest(plan: UuidMigrationPlan): Promise<void> {
+    const path = process.env.SURVEYOR_UUID_MANIFEST;
+    const backupReference = process.env.SURVEYOR_UUID_BACKUP_REFERENCE;
+    if (!path || !backupReference?.trim()) {
+        throw new Error('UUID migration requires stopped writers, a verified backup reference and a new SURVEYOR_UUID_MANIFEST path');
+    }
+    const file = await open(path, 'wx', 0o600);
+    try {
+
+        // Exclusive creation refuses an earlier manifest. Source definitions and preconversion digests are never overwritten.
+        await file.writeFile(JSON.stringify({kind: 'surveyor-uuid-preconversion-schema', database: plan.database,
+            backupReference, operatorBackupAttestation: true, automaticReplay: false,
+            tables: plan.tables.map(table => ({name: table.original.name, create: table.create, evidence: table.evidence})),
+            foreignKeys: plan.foreignKeys, triggers: plan.triggers}, null, 2), 'utf8');
+        await file.sync();
+    } finally {
+        await file.close();
+    }
+}
+
+/** Verify target storage/spelling and every unchanged native schema clause after exact FK restoration. */
+async function verifyConvertedSchema(runner: QueryRunner, table: UuidMigrationTable): Promise<void> {
+    const changed = table.columns.filter(column => column.changed);
+    const metadata = await runner.getTable(table.original.name);
+    for (const column of changed) {
+        const actual = await getMigrationColumnStorage(runner, table.original.name, column.name);
+        const attributes = metadata?.findColumnByName(column.name);
+        if (!actual || actual.columnType !== 'varchar(36)' || actual.characterSet !== 'ascii'
+            || actual.collation !== 'ascii_general_ci' || actual.isNullable !== column.original.isNullable
+            || !attributes || attributes.comment !== column.original.comment || attributes.default !== column.original.default
+            || attributes.isPrimary !== column.original.isPrimary || attributes.isGenerated !== column.original.isGenerated
+            || attributes.generatedType !== column.original.generatedType || attributes.asExpression !== column.original.asExpression
+            || attributes.isUnique !== column.original.isUnique || attributes.unsigned !== column.original.unsigned) {
+            throw new Error(`UUID migration target schema reconciliation failed for ${table.original.name}.${column.name}`);
+        }
+        const spelling = await runner.query(...uuidStatement(`SELECT 1 FROM ${migrationIdentifier(table.original.name)}
+            WHERE BINARY CONVERT(${migrationIdentifier(column.name)} USING utf8mb4) <> BINARY ${canonicalValue(column)} LIMIT 1`));
+        if (spelling.length) throw new Error(`UUID migration target spelling reconciliation failed for ${table.original.name}.${column.name}`);
+    }
+    const rows = await runner.query(`SHOW CREATE TABLE ${migrationIdentifier(table.original.name)}`) as Array<Record<string, string>>;
+    const actual = rows[0]?.['Create Table'];
+    const omitted = changed.map(column => `${migrationIdentifier(column.name)} `);
+    const before = table.create.split('\n').filter(line => !omitted.some(prefix => line.trimStart().startsWith(prefix)));
+    const after = actual?.split('\n').filter(line => !omitted.some(prefix => line.trimStart().startsWith(prefix)));
+
+    // Native MODIFY/FK restoration can reorder independent secondary indexes. Compare their exact declarations
+    // as a multiset, preserving duplicate counts and each compound key's column order/options. All remaining
+    // lines, including PRIMARY and FK constraints/actions, unrelated columns, tracking and table options stay ordered.
+    const secondaryKey = /^\s*(?:UNIQUE )?KEY /u;
+    if (!after
+        || before.filter(line => !secondaryKey.test(line)).join('\n') !== after.filter(line => !secondaryKey.test(line)).join('\n')
+        || before.filter(line => secondaryKey.test(line)).sort().join('\n') !== after.filter(line => secondaryKey.test(line)).sort().join('\n')) {
+        throw new Error(`UUID migration unchanged-schema reconciliation failed for ${table.original.name}; retain its original manifest`);
+    }
+}
+
+/** Execute the admitted one-shot graph conversion, restoring exact FKs and comparing every original saved row afterward. */
+async function applyUuidCanonicalization(runner: QueryRunner, plan: UuidMigrationPlan): Promise<void> {
+    if (!plan.changed) return;
+    await saveManifest(plan);
+
+    // DDL commits independently on supported engines. Failure propagates with the original manifest retained and writers still stopped.
+    for (const {table, key} of plan.foreignKeys) {
+        await runner.query(`ALTER TABLE ${migrationIdentifier(table)} DROP FOREIGN KEY ${migrationIdentifier(key.name!)}`);
+    }
+    for (const table of plan.tables) {
+        const changed = table.columns.filter(column => column.changed);
+        if (!changed.length) continue;
+        await runner.query(`ALTER TABLE ${migrationIdentifier(table.original.name)} ${changed.map(column => `MODIFY ${column.definition}`).join(', ')}`);
+        const assignments = changed.map(column => `${migrationIdentifier(column.name)} = ${canonicalValue(column)}`);
+        assignments.push(...table.original.columns.filter(column => column.onUpdate)
+            .map(column => `${migrationIdentifier(column.name)} = ${migrationIdentifier(column.name)}`));
+        await runner.query(...uuidStatement(`UPDATE ${migrationIdentifier(table.original.name)} SET ${assignments.join(', ')}`));
+    }
+    for (const {table, key} of plan.foreignKeys) {
+        await runner.query(`ALTER TABLE ${migrationIdentifier(table)} ADD CONSTRAINT ${migrationIdentifier(key.name!)}
+            FOREIGN KEY (${key.columnNames.map(migrationIdentifier).join(', ')}) REFERENCES ${migrationIdentifier(key.referencedTableName)}
+            (${key.referencedColumnNames.map(migrationIdentifier).join(', ')}) ON DELETE ${key.onDelete ?? 'RESTRICT'} ON UPDATE ${key.onUpdate ?? 'RESTRICT'}`);
+    }
+
+    // Full original-row digests include all business, opaque, numeric, tracking and policy data with only admitted UUID spelling projected.
+    for (const table of plan.tables) {
+        await verifyConvertedSchema(runner, table);
+        const actual = await tableEvidence(runner, table);
+        if (actual.count !== table.evidence.count || actual.sha256 !== table.evidence.sha256) {
+            throw new Error(`UUID migration reconciliation failed for ${table.original.name}; keep writers stopped and retain the schema manifest`);
+        }
     }
 }

@@ -231,7 +231,13 @@ async function guardedWorkflow() {
     const busy = ref(false);
     const dirty = ref(false);
     const uncertain = ref(false);
-    const request = vi.fn(async function rejectConfirmedWorkflow() { return rejection(400); });
+    const request = vi.fn(async function deliverRemoval(input: RequestInfo | URL) {
+        const received = input as Request;
+        const pathname = new URL(received.url).pathname;
+        if (received.method === 'POST' && pathname === '/api/v1/profiles/current/deactivation-review') return json(report);
+        if (received.method === 'POST' && pathname === '/api/v1/profiles/current/deactivate') return rejection(400);
+        return rejectUnexpectedRequest();
+    });
     vi.stubGlobal('fetch', request);
     window.history.replaceState({}, '', '/users/profile/delete');
     const application = createFrontendApp({session, initialUrl: '/users/profile/delete', profileWorkflow: {kind: 'deactivate', value: ''}}, true);
@@ -1051,19 +1057,39 @@ describe('SPA profile workflows', () => {
         let bootstrapFailure = true;
         const {host, context, request} = await mounted({kind: 'deactivate', value: ''}, '/users/profile/delete',
             async function readUnknownWorkflow(input) {
-                if (new URL((input as Request).url).pathname === '/api/v1/session') {
+                const received = input as Request;
+                const pathname = new URL(received.url).pathname;
+                if (pathname === '/api/v1/session') {
                     if (bootstrapFailure) throw new TypeError('The authoritative session read failed.');
                     return json(session);
                 }
-                return rejection(500);
+                if (received.method === 'POST' && pathname === '/api/v1/profiles/current/deactivation-review') return json(report);
+                if (received.method === 'POST' && pathname === '/api/v1/profiles/current/deactivate') return rejection(500);
+                return rejectUnexpectedRequest();
             });
         const input = host.querySelector<HTMLInputElement>('#name')!;
         input.value = 'Uncertain confirmation';
         input.dispatchEvent(new Event('input', {bubbles: true}));
         await nextTick();
         const form = host.querySelector<HTMLFormElement>('#forgotForm')!;
+
+        /** Match this operation's review or write requests independently of Session and workflow-entry reads. */
+        function removalRequests(path = '/api/v1/profiles/current/deactivate'): Request[] {
+            return request.mock.calls.map(([value]) => value as Request).filter(value =>
+                value.method === 'POST' && new URL(value.url).pathname === path);
+        }
+
         submit(form);
         await flushPromises();
+        expect(removalRequests('/api/v1/profiles/current/deactivation-review')).toHaveLength(1);
+        expect(await removalRequests('/api/v1/profiles/current/deactivation-review')[0]!.clone().json()).toEqual({name: input.value});
+        expect(removalRequests()).toHaveLength(0);
+        expect(host.querySelector('[data-permission-consequence-review]')).not.toBeNull();
+        submit(form);
+        await flushPromises();
+        expect(removalRequests()).toHaveLength(1);
+        expect(await removalRequests()[0]!.clone().json()).toEqual({name: input.value,
+            acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds}});
         expect(host.textContent).toContain(context.messages.value.t('state.unknownOutcome'));
         expect(input.value).toBe('Uncertain confirmation');
         expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
@@ -1077,7 +1103,8 @@ describe('SPA profile workflows', () => {
         expect(input.value).toBe('Uncertain confirmation');
         expect(host.textContent).toContain(context.messages.value.t('state.unknownOutcome'));
         expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
+        expect(removalRequests('/api/v1/profiles/current/deactivation-review')).toHaveLength(1);
+        expect(removalRequests()).toHaveLength(1);
         expect(request.mock.calls.some(([input]) => new URL((input as Request).url).pathname === '/api/v1/session')).toBe(true);
         expect(request.mock.calls.some(([input]) => new URL((input as Request).url).pathname === '/api/v1/profiles/workflow-entry')).toBe(!bootstrapFailure);
         expect(confirm).not.toHaveBeenCalled();
@@ -1088,7 +1115,8 @@ describe('SPA profile workflows', () => {
         expect(input.value).toBe('Uncertain confirmation');
         expect(host.textContent).toContain(context.messages.value.t('state.unknownOutcome'));
         expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
+        expect(removalRequests('/api/v1/profiles/current/deactivation-review')).toHaveLength(1);
+        expect(removalRequests()).toHaveLength(1);
         expect(request.mock.calls.filter(([input]) => new URL((input as Request).url).pathname === '/api/v1/session')).toHaveLength(2);
         expect(request.mock.calls.filter(([input]) => new URL((input as Request).url).pathname === '/api/v1/profiles/workflow-entry')).toHaveLength(1);
         expect(confirm).not.toHaveBeenCalled();
@@ -1179,6 +1207,17 @@ describe('SPA profile workflows', () => {
         input.value = 'kept confirmation';
         input.dispatchEvent(new Event('input', {bubbles: true}));
         await nextTick();
+
+        // Obtain the read-only review before testing sibling consent for the irreversible action.
+        expect(submit(form).defaultPrevented).toBe(true);
+        await flushPromises();
+        expect(request).toHaveBeenCalledOnce();
+        const reviewed = request.mock.calls[0]![0] as Request;
+        expect(reviewed.method).toBe('POST');
+        expect(new URL(reviewed.url).pathname).toBe('/api/v1/profiles/current/deactivation-review');
+        expect(await reviewed.clone().json()).toEqual({name: input.value});
+        expect(wrapper.find('[data-permission-consequence-review]').exists()).toBe(true);
+        expect(confirm).not.toHaveBeenCalled();
         busy.value = true;
         expect(submit(form).defaultPrevented).toBe(true);
         expect(confirm).not.toHaveBeenCalled();
@@ -1190,12 +1229,17 @@ describe('SPA profile workflows', () => {
         uncertain.value = true;
         expect(submit(form).defaultPrevented).toBe(true);
         expect(confirm).toHaveBeenCalledTimes(2);
-        expect(request).not.toHaveBeenCalled();
+        expect(request).toHaveBeenCalledOnce();
         expect(input.value).toBe('kept confirmation');
         uncertain.value = false;
         expect(submit(form).defaultPrevented).toBe(true);
         await flushPromises();
-        expect(request).toHaveBeenCalledOnce();
+        expect(request).toHaveBeenCalledTimes(2);
+        const saved = request.mock.calls[1]![0] as Request;
+        expect(saved.method).toBe('POST');
+        expect(new URL(saved.url).pathname).toBe('/api/v1/profiles/current/deactivate');
+        expect(await saved.clone().json()).toEqual({name: input.value,
+            acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds}});
         expect(confirm).toHaveBeenCalledTimes(2);
     });
 });

@@ -68,7 +68,7 @@ findings:
       - src/backend/modules/invoice/authority.ts
       - src/backend/controller/eventPoolController.ts
       - src/backend/modules/event/participation/registration.ts
-      - src/backend/migrations/permissionConversionMapping.ts
+      - src/backend/migrations/1795564800000-ConvertPermissions.ts
     evidence:
       - Legacy organizer Finance uses Event Admin and Manage Assignments for reads and Manage Assignments for
         commands. The temporary prepared panel and commands use Configure Event with ordinary Read.
@@ -115,7 +115,7 @@ findings:
     owner: UUID migration maintainers
     title: MariaDB canonical UUID preflight scales poorly on clean predecessor graphs
     implementation_evidence:
-      - src/backend/migrations/uuidCanonicalization.ts:230
+      - src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts
       - docs/permission-rework/history/HISTORY.md
     evidence:
       - Actual stopped-writer preparation on six-table disposable graphs took 444, 1788 and 39167 ms

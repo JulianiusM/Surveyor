@@ -5,8 +5,8 @@
  * The route selects Event/intent identity; the Event section owner retains its query/read recovery.
  * Registration, participants, related content, Event-specific bypass links, Finance and settings remain
  * separate feature owners with independent grants and drafts. Explicit information/finance withdrawal
- * retires the corresponding private families, while omitted hints may preserve an already mounted
- * same-source child without admitting a new one. This page coordinates narrow command follow-ups
+ * retires the corresponding private families. The current admitted Event selects roster, attachments and
+ * Finance sections from its own source flags. This page coordinates narrow command follow-ups
  * and deliberate whole-page refresh without turning delivery failure into business rejection.
  * Server owners retain authority, attendance, links, exports and persistence; child admission never
  * comes solely from a page heading, disclosure toggle or successful sibling read.
@@ -22,7 +22,6 @@ import {evictQueryFamilies, refetchFreshQueries} from '../../app/queries/queryCa
 import {isReadDenial} from '../../app/transport/transport';
 import {useListSettingsAdmission, useSettingsAccessRetirement} from '../../composables/entity/listDetail';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
-import {useMountedSource} from '../../composables/commands/mountedSource';
 import {resourceRouteIntent} from '../../composables/navigation/pageEntry';
 import {useEventApi} from './api';
 import {eventDeniedQueries, useEventSection} from './reading/useEventSection';
@@ -62,29 +61,17 @@ const contributionInspection: PreparedParticipantContributionOperations = {
 const refreshingPage = ref(false);
 const pageReadAction = useActionState({eligible: () => section.readAction.isAvailable(),
     pending: () => refreshingPage.value || section.query.isFetching.value});
-const mountedParticipantFinance = useMountedSource(() => eventId.value);
 const participantFinance = useTemplateRef<InstanceType<typeof FinanceSection>>('participantFinance');
-watch(participantFinance, mountedParticipantFinance.bind, {flush: 'sync'});
-const mountedOrganizerFinance = useMountedSource(() => `${eventId.value}:${admin.value}`);
-const mountedParticipants = useMountedSource(() => `${eventId.value}:${admin.value}`);
-const mountedThings = useMountedSource(() => `${eventId.value}:${admin.value}`);
-const participantsEnabled = computed(() => event.value?.information?.participants
-    ?? (event.value?.capabilities
-        ? event.value.capabilities.participants && (admin.value || !!event.value.registration)
-        : mountedParticipants.current()));
-const thingsEnabled = computed(() => event.value?.information?.attachments
-    ?? (event.value?.capabilities
-        ? admin.value || !!event.value.registration && event.value.capabilities.items
-        : mountedThings.current()));
+const participantsEnabled = computed(() => event.value?.information?.participants === true);
+const thingsEnabled = computed(() => event.value?.information?.attachments === true);
 
 // Ordinary detail admits the current participant from its own registration and pool hint.
 const participantFinanceEnabled = computed(() => !admin.value && !!event.value?.registration
-    && (event.value.hasInvoicePools ?? mountedParticipantFinance.current()));
+    && event.value.hasInvoicePools === true);
 
 // Configure also admits the organizer panel on ordinary detail when Coordination does not admit the organizer route.
-const organizerFinanceEnabled = computed(() => event.value?.participationActions
-    ? event.value.information?.organizerFinance === true && (admin.value || !event.value.participationActions.organizer)
-    : !!event.value && admin.value && (event.value.capabilities?.manageAssignments ?? mountedOrganizerFinance.current()));
+const organizerFinanceEnabled = computed(() => event.value?.information?.organizerFinance === true
+    && (admin.value || event.value.participationActions?.organizer === false));
 const preparedActions = computed(() => event.value?.preparedSettings === true);
 const preparedMetadata = computed(() => preparedActions.value && event.value?.preparedMetadata === true);
 const settingsDetail = computed(() => {
@@ -111,9 +98,8 @@ watch(() => event.value?.information, retireUnavailableInformation, {flush: 'syn
 
 /**
  * Retire participant or related-content private query families only when the current Event explicitly withdraws them.
- * Build keys from this actor/Event/intent and use shared eviction; missing information
- * hints preserve existing owners rather than becoming denial. This callback changes no
- * saved attendance, attachment or grant and leaves unrelated independent sections intact.
+ * Build keys from this actor/Event/intent and use shared eviction only for explicit false flags.
+ * This callback changes no saved attendance, attachment or grant.
  */
 function retireUnavailableInformation(): void {
     const information = event.value?.information;
@@ -127,9 +113,9 @@ function retireUnavailableInformation(): void {
 
 /**
  * Release the private Finance audience whose admission the current Event explicitly withdraws.
- * Select the actual Finance keys, including lazy details, for this actor and Event. A missing hint
- * can preserve a mounted legacy section through a partial projection. A denied Event read retires
- * its affected projections through the separate Event denial handler.
+ * Select the actual Finance keys, including lazy details, for this actor and Event. An omitted
+ * hint supplies no cache-retirement evidence. A denied Event read retires its affected projections
+ * through the separate Event denial handler.
  */
 function retireUnavailableFinance(view: EventViewContract | null | undefined): void {
     if (!view) return;
@@ -138,7 +124,7 @@ function retireUnavailableFinance(view: EventViewContract | null | undefined): v
     // A route can admit both audiences. Each explicit withdrawal clears its own query family.
     const families: (readonly unknown[])[] = [];
     if (!view.registration || view.hasInvoicePools === false) families.push(eventKeys.finance(actor, view.id));
-    if (view.information?.organizerFinance === false || (admin.value && view.capabilities?.manageAssignments === false)) {
+    if (view.information?.organizerFinance === false) {
         families.push(eventKeys.finance(actor, view.id, true));
     }
     if (families.length) void evictQueryFamilies(context.queryClient, families, 'all');
@@ -322,24 +308,20 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                 <EventParticipants
                     v-if="participantsEnabled"
                     :key="`${event.id}:${admin}:${context.epoch.value}:participants`"
-                    :ref="mountedParticipants.bind"
                     :event-id="event.id"
                     :start-date="event.startDate"
                     :end-date="event.endDate"
                     :registration-management="admin ? event.participationActions : undefined"
-                    :manage-registrations="admin && !!event.capabilities?.manageRegistrations"
                     :contribution-inspection="admin && event.participationActions?.organizer ? contributionInspection : undefined"
                 />
                 <EventThingsToDo
                     v-if="thingsEnabled"
                     :key="`${event.id}:${admin}:${context.epoch.value}:things`"
-                    :ref="mountedThings.bind"
                     :event-id="event.id"
                     :admin="admin"
                 />
 
                 <FinanceSection v-if="organizerFinanceEnabled" :key="`${event.id}:organizer-finance:${context.epoch.value}`"
-                    :ref="mountedOrganizerFinance.bind"
                     :event-id="event.id" :admin="true" :enabled="organizerFinanceEnabled" />
                 <template v-if="event.information?.exportParticipants ?? (admin && event.capabilities?.exportParticipants)">
                     <hr />

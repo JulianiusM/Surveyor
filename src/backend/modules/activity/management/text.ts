@@ -119,7 +119,7 @@ export function patchPermissionActivityTextField(planId: string, fieldId: string
         const {values, editToken: currentToken} = permissionActivityTextActions(context.read, field, context.session);
         if (Object.keys(fields).some(key => !Object.hasOwn(values, key))) throw new ApiProblem('FORBIDDEN');
         requireFieldComparison(editToken, currentToken, Object.keys(fields));
-        await updateTextField(context.plan.id, field.id, fields, undefined,
+        await updateTextField(context.plan.id, field.id, fields,
             {manager, field, allowTitle: permissionOperationAllowed(context.read, 'activity.sharedText.manage')});
         const result = {changed: true};
         prepare?.(result);

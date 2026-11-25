@@ -53,7 +53,7 @@ export interface PreparedEventContributionHost {
 }
 
 export type EventParticipantsProps = PreparedEventContributionHost
-    & {eventId: string; startDate: string; endDate: string; manageRegistrations?: boolean; active?: boolean;
+    & {eventId: string; startDate: string; endDate: string; active?: boolean;
         registrationManagement?: Pick<NonNullable<EventViewContract['participationActions']>, 'editAcceptedDates' | 'removeRegistration'>};
 
 /** Keep an explicit attendance review with the exact command and selected browser authority that produced it. */

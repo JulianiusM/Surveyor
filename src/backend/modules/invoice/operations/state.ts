@@ -30,7 +30,6 @@ import {ApiProblem} from '../../api/errors';
 
 import type {Event} from '../../database/entities/event/Event';
 import * as eventService from '../../database/services/EventService';
-import {evaluateSubject} from '../../permissions/legacy/evaluation';
 import {sameUuid} from '../../../../common/lib/uuid';
 import type {SessionLike} from '../../../../types/server/PermissionTypes';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
@@ -68,24 +67,12 @@ export async function assertPoolRegistrationAllowed(pool: EventInvoicePool, regi
     if (!assignedIds.includes(registrationId)) throw new APIError(invoiceText('participantNotAssignedToThisPool'), {}, 400, {cause: invoiceRejectionCause('participantNotAssignedToThisPool')});
 }
 
-/** Recheck the captured actor's current method grant on the fenced Event using
- * this write's manager. Public method grants remain valid independently from
- * organizer-page admission; no request-level permission cache is consulted. */
+/** Recheck the current organizer Finance permission on the locked Event. */
 async function requireInvoiceManagement(manager: EntityManager, context: InvoiceManagementContext,
     event: Event | null): Promise<void> {
     if (!event || !sameUuid(event.id, context.eventId)) throw new ApiProblem('NOT_FOUND');
-    if (context.admission) {
-        const {recipient} = capturePermissionOperationActor(context.admission);
-        await requirePermissionEventFinanceOrganizer(manager, event.id, recipient);
-        return;
-    }
-
-    // Event ACL/default writers retain this same root fence, so authority cannot
-    // change between this fresh evaluation and the write transaction's commit.
-    const permissions = await evaluateSubject({kind: 'entity', entity: {
-            entityType: 'event', entityId: event.id, ownerId: event.ownerId, eventId: event.id,
-        }}, context.actor, undefined, manager);
-    if (!permissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
+    const {recipient} = capturePermissionOperationActor(context.admission);
+    await requirePermissionEventFinanceOrganizer(manager, event.id, recipient);
 }
 
 /** Hold the original Session and any selected Profile before the existing Event or pool locks. */
@@ -146,7 +133,7 @@ export async function withInvoiceManagementEvent<Result>(management: InvoiceMana
     }
     const admission = management.admission;
     return eventService.withEventTransaction(operateLocked, management.eventId,
-        admission && ((manager, acquire) => enterInvoiceAuthority(manager, acquire, admission)));
+        (manager, acquire) => enterInvoiceAuthority(manager, acquire, admission));
 }
 
 /** Require the current pool supplied by the DBAL's locked callback, throwing the shared 404 when absent.

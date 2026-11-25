@@ -1233,21 +1233,28 @@ describe('contract and catalog generation', () => {
                      * The predicate does not itself intercept or release any filesystem event.
                      */
                     function inputDeliveryHeld() { return trace.some(entry => entry.event === 'inputs-held'); }, {timeout: 10_000}).toBe(true);
-                await fs.writeFile(replacement, originalPermissions);
-                await fs.rename(replacement, permissionsPath);
                 const cataloguePath = path.join(temporary, 'src/backend/modules/permissions/catalogue/capabilities.ts');
-                await fs.writeFile(`${cataloguePath}.next`, await fs.readFile(cataloguePath, 'utf8') + '\n// Watched normalized catalogue input.\n');
-                await fs.rename(`${cataloguePath}.next`, cataloguePath);
-
                 const invoicePath = path.join(temporary, 'src/backend/modules/invoice/locales/en.ts');
-                const invoiceSource = await fs.readFile(invoicePath, 'utf8');
+                const utf8Path = path.join(temporary, 'src/common/lib/utf8.ts');
+                const [catalogueSource, invoiceSource, utf8Source] = await Promise.all([
+                    fs.readFile(cataloguePath, 'utf8'), fs.readFile(invoicePath, 'utf8'), fs.readFile(utf8Path, 'utf8'),
+                ]);
                 const invoiceReplacement = invoiceSource.replace('base: "Base share"', 'base: "Watched shared invoice base"');
                 expect(invoiceReplacement).not.toBe(invoiceSource);
-                await fs.writeFile(`${invoicePath}.next`, invoiceReplacement);
-                await fs.rename(`${invoicePath}.next`, invoicePath);
-                const utf8Path = path.join(temporary, 'src/common/lib/utf8.ts');
-                await fs.writeFile(`${utf8Path}.next`, await fs.readFile(utf8Path, 'utf8') + '\n// Watched measurement input.\n');
-                await fs.rename(`${utf8Path}.next`, utf8Path);
+                const sources = [
+                    [permissionsPath, replacement, originalPermissions],
+                    [cataloguePath, `${cataloguePath}.next`, catalogueSource + '\n// Watched normalized catalogue input.\n'],
+                    [invoicePath, `${invoicePath}.next`, invoiceReplacement],
+                    [utf8Path, `${utf8Path}.next`, utf8Source + '\n// Watched measurement input.\n'],
+                ];
+
+                // Each replacement has its own destination. Settle every writer
+                // before releasing the watcher gate or letting fixture cleanup run.
+                const saves = await Promise.allSettled(sources.map(async ([destination, staged, contents]) => {
+                    await fs.writeFile(staged, contents);
+                    await fs.rename(staged, destination);
+                }));
+                for (const save of saves) if (save.status === 'rejected') throw save.reason;
                 await expect.poll(
 
                     /**

@@ -2,7 +2,7 @@
  * Print loads its actual plan, preserves document admission before export permission, and reuses the existing schedule builder. */
 
 import {Router} from 'express';
-import * as activityController from '../controller/activityController';
+import {readPermissionActivityExport} from '../modules/activity/reading/reading';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {createPermissionResourceDocumentRouter} from '../middleware/guestFlowFactory';
 import {activityFlow} from './activityFlow';
@@ -24,7 +24,7 @@ export function createPreparedActivityDocumentRouter(): Router {
 
         // Render only the normalized export owner's already admitted content through the existing print template.
         const source = ordinaryPermissionSession(actor, admission);
-        const data = await activityController.getPermissionScheduleExport(id, source, req.query.windowStart);
+        const data = await readPermissionActivityExport(id, source, req.query.windowStart);
         await renderNativeDocument(req, res, 'activity/export/schedule', {data});
     }), handleApiProblem);
     prepared.use(createPermissionResourceDocumentRouter(activityFlow));

@@ -10,29 +10,34 @@
  * commands use stored Sessions and explicit normalized grants without starting the HTTP application or a browser.
  */
 
-import type {EventCreateInputContract, EventMetadataContract} from '../../src/types/shared/ApiSchemas';
+import type {EventMetadataContract, NormalizedEventCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import type {PermissionExplicitValue} from '../../src/types/server/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as eventApi from '../../src/backend/controller/eventController';
 import {eventFlow} from '../../src/backend/routes/eventFlow';
 import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
-import {archiveEntity, getArchiveStates, setAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity, getArchiveStates, setPermissionAutomaticArchival} from '../../src/backend/modules/entityArchival';
 import {archiveKey} from '../../src/backend/modules/archive/policy';
-import {getOverviewRegion, setPersonalVisibility} from '../../src/backend/controller/userController';
+import {readOverviewForProfile, saveOverviewVisibilityForProfile} from '../keywords/overviewKeywords';
+import {readPreparedPermissionPolicy} from '../../src/backend/controller/entity/access';
+import {createPreparedEvent, readPreparedCreationContext, readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
 
-import { getEntityPropertyPresentation } from '../../src/backend/controller/entity/properties';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import {readEventRegistrationFinanceReview} from '../../src/backend/modules/invoice/reading/contributions';
+import {readPermissionEventOrganizerEntry, readPermissionEventOrganizerView, readPermissionEventParticipantExport,
+    readPermissionEventParticipantsView, readPermissionEventSettings, readPermissionEventThingsToDo,
+    readPermissionEventView} from '../../src/backend/modules/event/reading/reading';
+import {readPermissionEventMetadata, saveCurrentPermissionEventMetadata} from '../../src/backend/modules/event/management/metadata';
+import {readPermissionHeaderPath} from '../../src/backend/modules/permissions/reading/reading';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {prepareValidatedJson} from '../../src/backend/modules/api/transport';
 import type {Request} from 'express';
 
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {randomUUID} from 'node:crypto';
 import {
@@ -45,6 +50,8 @@ import * as driverService from '../../src/backend/modules/database/services/Driv
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
+import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
+import {EventRegBypassLink} from '../../src/backend/modules/database/entities/event/EventRegBypassLink';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import type {EventRegistrationReviewCommand} from '../../src/types/server/EventTypes';
@@ -89,19 +96,11 @@ async function confirmAttendance(id: string, admission: ReturnType<typeof captur
 }
 
 /**
- * Create an actual Event for the saved owner with the supplied title and optional capacity.
- * Then invoke the native post-create defaults owner to allow authenticated registration explicitly.
- * Return the persisted Event ID after both steps; failures propagate and this helper does not insert
- * attendance, fabricate controller output or replace later admission checks.
+ * Create an actual Event for this suite's saved owner with the supplied title and optional capacity.
+ * The callers independently establish any attendance or permission needed for their story.
  */
-async function createEvent(title: string, capacity: number | null = 20): Promise<string> {
-
-    // Native Event creation completes its own commit before the separate defaults writer is entered.
-    const id = await createIntegrationEvent(owner.id, title, capacity);
-
-    // Await the real legacy audience write after creation; a later failure does not prove the Event is absent.
-    await eventApi.afterCreateItems(id, {_body: {defaultPerms: {authenticated: ['ACCESS_REGISTRATION']}}});
-    return id;
+function createEvent(title: string, capacity: number | null = 20): Promise<string> {
+    return createIntegrationEvent(owner.id, title, capacity);
 }
 
 /**
@@ -168,61 +167,86 @@ afterAll(
 describe('versioned Event projections and native operation adoption', () => {
 
     /**
-     * Grant the real editor View plus both native participant-export bits and compare native URL, page and Settings projections.
-     * The combined method exposes export-only Settings without admin, edit or private access details.
-     * Remove each constituent grant in turn and require export and otherwise empty Settings admission to disappear.
+     * Admit the participant export in page and Settings with its own Use and ordinary Read.
+     * The export includes a real attendee only after participant Read independently applies.
+     * Revoking either required Use defeats the export without conferring organizer authority.
      */
-    it('admits participant export settings through the native combined grant without granting admin or edit access', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Independent participant export');
-        const session = sessionFor(editor);
-        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_VIEW | PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS);
-        const event = (await eventService.getEventById(id))!;
+    it('keeps Event participant export, information and Settings admission independent', withIntegrationDatabaseFixture(async () => {
+        const id = await createIntegrationEvent(owner.id, 'Independent participant export');
+        await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const target = {kind: 'personal', profileId: editor.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const exportPeople = {capability: 'resource.export', responsibility: 'use', value: 'allow'} as const;
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, target, [read, exportPeople]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
 
-        // Compare native export navigation with the generated page and Settings views under the same actual combined grant.
-        const native = await getEntityPropertyPresentation('event', event, session);
-        expect(native.exportUrl).toBe(`/event/${id}/export/participants`);
-
-        const view = await eventApi.readEvent(id, session);
-        expect(view.capabilities).toMatchObject({settings: true, exportParticipants: true, admin: false});
-        const settings = await eventApi.readEventSettings(id, session);
+        const view = await readPermissionEventView(id, admission);
+        expect(view).toMatchObject({preparedSettings: true, information: {exportParticipants: true, participants: false},
+            participationActions: {organizer: false}});
+        const settings = await readPermissionEventSettings(id, admission);
         expect(settings.capabilities).toMatchObject({export: true, editHeader: false, managePermissions: false, duplicate: false, remove: false});
         expect(settings.editableFields).toEqual([]);
         expect(settings.access).toBeNull();
         expect(contractValidator('EventSettings')(settings)).toBe(true);
-        await expect(eventApi.readEvent(id, session, 'admin')).rejects.toMatchObject({status: 403});
+        await expect(readPermissionEventOrganizerView(id, admission)).rejects.toMatchObject({status: 403});
+        expect(await readPermissionEventParticipantExport(id, admission)).toMatchObject({participants: {rows: []},
+            participantCoverageComplete: false});
 
-        // Neither half of the native combined method grant admits an export or
-        // an otherwise empty settings dialog. No private ACL projection leaks.
-        for (const remaining of [PERM.DATA_EXPORT, PERM.ACCESS_PARTICIPANTS, 0]) {
-            await adminService.updateAdminPerms('event', id, editor.id, PERM.ACCESS_VIEW | remaining);
-            expect((await getEntityPropertyPresentation('event', event, session)).exportUrl).toBeUndefined();
-            expect((await eventApi.readEvent(id, session)).capabilities).toMatchObject({settings: false, exportParticipants: false, admin: false});
-            await expect(eventApi.readEventSettings(id, session)).rejects.toMatchObject({status: 403});
-        }
+        // Participant Read adds names to the same export while attendance, contacts and dietary choices remain private.
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, target, [
+            {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+        ]));
+        const exportResult = await readPermissionEventParticipantExport(id, admission);
+        expect(exportResult.participants.rows.map(row => row.profileId)).toEqual([participant.id]);
+        expect(exportResult.participants.rows[0]).not.toHaveProperty('attendance');
+        expect(exportResult.participants.rows[0]).not.toHaveProperty('email');
+        expect(exportResult.participants.rows[0]).not.toHaveProperty('dietaryChoices');
+
+        // The retained information grant cannot admit export or an otherwise empty Settings drawer.
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, target, [{...exportPeople, value: 'inherit'}]));
+        const rosterOnly = await readPermissionEventView(id, admission);
+        expect(rosterOnly.information).toMatchObject({participants: true, exportParticipants: false});
+        expect(rosterOnly).not.toHaveProperty('preparedSettings');
+        await expect(readPermissionEventParticipantExport(id, admission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionEventSettings(id, admission)).rejects.toMatchObject({status: 403});
+
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, target, [{...read, value: 'inherit'}, exportPeople]));
+        await expect(readPermissionEventParticipantExport(id, admission)).rejects.toMatchObject({status: 403});
     }));
 
     /**
-     * Create from the generated input contract and inspect actual normalized flags/defaults.
+     * Create from the generated input and inspect actual saved business fields and source permissions.
      * Save real source attendance and private archival/visibility state so those duplication exclusions
-     * are observable. Create from the permitted copied form, require its title/defaults and empty attendance,
+     * are observable. Create from the permitted copied form with independent destination audience defaults,
      * and independently check native normalization omits lifecycle/private state while the source survives.
      * Invalid date order and absent creation identity retain their own admission failures.
      */
-    it('creates and duplicates through the shared native validation, creator and ordered defaults owners', withIntegrationDatabaseFixture(async () => {
-        const values: EventCreateInputContract = {title: 'Generated Event creator',
+    it('creates and duplicates through native Event validation with fresh destination permissions', withIntegrationDatabaseFixture(async () => {
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const personal = {kind: 'personal', profileId: other.id} as const;
+        const sourceRead = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const sourceDescription = {capability: 'description.read', responsibility: 'use', value: 'deny'} as const;
+        const values: NormalizedEventCreateInputContract = {title: 'Generated Event creator',
             startDate: '2027-06-01', endDate: '2027-06-03', maxParticipants: '24',
             bindingDeadline: '2027-05-20T12:30', deadlineTz: 'Europe/Berlin', requireDietaryInfo: true,
-            allowDietComment: true, defaultPermissions: {public: 0, authenticated: PERM.ACCESS_REGISTRATION,
-                guest: PERM.ACCESS_REGISTRATION, participant: PERM.ACCESS_ITEMS}};
-        const result = await eventApi.createEvent(values, undefined, sessionFor(owner));
-        expect(contractValidator('EventCreated')(result)).toBe(true);
+            allowDietComment: true, permissions: {policies: [{target: everyone, cells: [sourceRead]},
+                {target: personal, cells: [sourceDescription]}], groups: []}};
+        const result = await createPreparedEvent(values, undefined, admission,
+            data => { expect(contractValidator('EntityCreationResult')(data)).toBe(true); });
+        const sourceResource = {resourceType: 'event', resourceId: result.id} as const;
 
         // Native tinyint columns retain numeric flags; the bounded wire copy
         // below independently projects those same true and false values.
         expect(await eventService.getEventById(result.id)).toMatchObject({title: values.title, ownerId: owner.id,
             maxParticipants: 24, requireDietaryInfo: 1, allowDietComment: 1,
             allowRegDietUpdateAfterDeadline: 0, timezone: 'Europe/Berlin'});
-        expect(await adminService.getDefaultPerms('event', result.id)).toMatchObject(values.defaultPermissions);
+        expect((await readPreparedPermissionPolicy(sourceResource, admission, everyone)).cells).toContainEqual(sourceRead);
+        expect((await readPreparedPermissionPolicy(sourceResource, admission, personal)).cells).toEqual([sourceDescription]);
 
         // A real saved attendee makes exclusion observable. An empty source
         // cannot detect accidental copying or destructive movement of attendance.
@@ -235,18 +259,32 @@ describe('versioned Event projections and native operation adoption', () => {
             arrivalDate: values.startDate, departureDate: values.endDate});
 
         const original = {type: 'event' as const, id: result.id};
-        await archiveEntity(original, {}, sessionFor(owner));
-        await setAutomaticArchival(original, {paused: true}, sessionFor(owner));
-        await setPersonalVisibility('event', result.id, {visibility: 'hidden'}, sessionFor(owner));
+        await archivePermissionEntity(original, admission);
+        await setPermissionAutomaticArchival(original, {paused: true}, admission);
+        await saveOverviewVisibilityForProfile(original, 'hidden', owner);
 
-        const duplicate = await eventApi.readEventDuplicate(result.id, sessionFor(owner));
-        expect(duplicate.values).toMatchObject({requireDietaryInfo: true, allowDietComment: true, allowRegDietUpdateAfterDeadline: false});
-        const second = await eventApi.createEvent(duplicate.values, undefined, sessionFor(owner));
+        const duplicate = await readPreparedDuplicate('event', result.id, admission);
+        expect(duplicate.values).toMatchObject({requireDietaryInfo: true, allowDietComment: true,
+            allowRegDietUpdateAfterDeadline: false, bindingDeadline: '', deadlineTz: 'Europe/Berlin'});
+        expect(duplicate.formContext).toEqual(readPreparedCreationContext('event', admission.identity));
+        const second = await createPreparedEvent({...duplicate.values,
+            permissions: {policies: duplicate.formContext.policies, groups: []}}, undefined, admission,
+        data => { expect(contractValidator('EntityCreationResult')(data)).toBe(true); });
         expect(second.id).not.toBe(result.id);
         expect(await eventService.getEventById(second.id)).toMatchObject({title: values.title, headerImg: null});
-        expect(await adminService.getDefaultPerms('event', second.id)).toMatchObject(values.defaultPermissions);
+        const destination = {resourceType: 'event', resourceId: second.id} as const;
+        const destinationEveryone = await readPreparedPermissionPolicy(destination, admission, everyone);
+        expect(destinationEveryone.cells).toContainEqual({capability: 'description.read', responsibility: 'use', value: 'allow'});
+        expect(destinationEveryone.cells).not.toContainEqual(sourceRead);
+        expect(await readPreparedPermissionPolicy(destination, admission, personal)).toMatchObject({exists: false, cells: []});
         expect(await eventService.getRegistrationsForEvent(second.id)).toEqual([]);
         expect(await eventService.getRegistrationsForEvent(result.id)).toEqual(sourceAttendance);
+
+        const copy = {type: 'event' as const, id: second.id};
+        expect((await getArchiveStates([original, copy])).get(archiveKey(copy)))
+            .toMatchObject({archived: false, autoArchivePaused: false});
+        const copies = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'event', q: values.title}, owner);
+        expect(copies.items.find(card => card.id === second.id)).toMatchObject({visibility: 'default', overviewHidden: false});
 
         // Exercise the real native prefilled-create normalization too: hostile
         // lifecycle fields must never copy the original's archival/private state.
@@ -259,17 +297,17 @@ describe('versioned Event projections and native operation adoption', () => {
         const nativeReference = {type: 'event' as const, id: nativeId};
         expect((await getArchiveStates([nativeReference])).get(archiveKey(nativeReference)))
             .toMatchObject({archived: false, autoArchivePaused: false});
-        const cards = await getOverviewRegion(sessionFor(owner), {collection: 'owner', region: 'main',
-            owner_main_type: 'event', owner_main_q: nativeInput.title});
+        const cards = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'event', q: nativeInput.title}, owner);
         expect(cards.items.find(card => card.id === nativeId))
             .toMatchObject({visibility: 'default', overviewHidden: false});
         expect((await getArchiveStates([original])).get(archiveKey(original))?.archived).toBe(true);
 
         // Native cross-field rejection finishes before the creator is entered;
         // this outcome is confirmed validation rather than uncertain completion.
-        await expect(eventApi.createEvent({...values, startDate: '2027-06-05'}, undefined, sessionFor(owner)))
+        await expect(async () => createPreparedEvent({...values, startDate: '2027-06-05'}, undefined, admission, () => undefined))
             .rejects.toMatchObject({name: 'ValidationError'});
-        await expect(eventApi.createEvent(values, undefined, {})).rejects.toMatchObject({status: 401});
+        const anonymous = captureApiSessionAdmission(await persistIntegrationPermissionSession());
+        await expect(async () => createPreparedEvent(values, undefined, anonymous, () => undefined)).rejects.toMatchObject({status: 401});
     }));
 
     /**
@@ -286,21 +324,26 @@ describe('versioned Event projections and native operation adoption', () => {
         await activityService.createActivityPlan(activityId, owner.id, 'Delete Activity child', '', '2027-06-01', '2027-06-03', id);
         await packingService.createPackingList(packingId, owner.id, 'Delete Packing child', '', id);
         const driversId = await driverService.createDriversList(owner.id, 'Delete Drivers child', '', id);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
 
         // Challenge the foreign parent before deleting anything; the actual Activity row must survive that scoped refusal.
-        await expect(eventApi.deleteEventChild(foreignId, 'activity', activityId, sessionFor(owner), 'admin'))
+        await expect(eventApi.deletePreparedEventChild(foreignId, 'activity', activityId, admission, 'admin'))
             .rejects.toMatchObject({status: 404});
         expect(await activityService.getActivityPlanById(activityId)).not.toBeNull();
 
         // Event ownership or administration does not confer ownership of a child.
         const otherChild = randomUUID();
         await activityService.createActivityPlan(otherChild, participant.id, 'Other profile child', '', '2027-06-01', '2027-06-03', id);
-        await expect(eventApi.deleteEventChild(id, 'activity', otherChild, sessionFor(owner), 'admin'))
+        const otherResource = {resourceType: 'activity', resourceId: otherChild} as const;
+        await adminService.withLockedPermissionWrite(otherResource, [owner.id], manager => writePermissionDecisions(manager,
+            otherResource, {kind: 'personal', profileId: owner.id}, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
+        expect((await readPermissionEventThingsToDo(id, admission, true)).items.map(card => card.id)).toContain(otherChild);
+        await expect(eventApi.deletePreparedEventChild(id, 'activity', otherChild, admission, 'admin'))
             .rejects.toMatchObject({status: 403});
         expect(await activityService.getActivityPlanById(otherChild)).not.toBeNull();
 
         for (const [type, childId] of [['activity', activityId], ['packing', packingId], ['drivers', driversId]] as const) {
-            expect(await eventApi.deleteEventChild(id, type, childId, sessionFor(owner), 'admin')).toEqual({changed: true});
+            await eventApi.deletePreparedEventChild(id, type, childId, admission, 'admin');
         }
         expect(await activityService.getActivityPlanById(activityId)).toBeNull();
         expect(await packingService.getPackingListById(packingId)).toBeNull();
@@ -310,90 +353,104 @@ describe('versioned Event projections and native operation adoption', () => {
 
     /**
      * Persist one real attendee, then write null, zero, reached and spare capacity limits directly as stored edge cases.
-     * Read native detail, versioned detail and the shared capacity operation against that same predecessor.
-     * All three must agree on fullness while the versioned view retains the actual registration count;
-     * creation's separate positive-limit rule is not bypassed by a new admission path.
+     * Read ordinary and organizer detail alongside the shared capacity operation on that same stored Event.
+     * All three must agree on fullness while both admitted views retain the actual registration count.
+     * Creation's separate positive-limit rule remains outside these direct fixture changes.
      */
-    it('keeps native detail, versioned detail and registration capacity policy aligned for absent, zero and reached limits', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Shared Event capacity policy');
+    it('keeps ordinary and organizer Event views aligned with native capacity for absent, zero and reached limits', withIntegrationDatabaseFixture(async () => {
+        const id = await createIntegrationEvent(owner.id, 'Shared Event capacity policy', 20);
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
 
         // Persist the edge limits directly: creation still independently requires
         // positive capacity, while existing stored zero and NULL retain their meaning.
         for (const {limit, full} of [{limit: null, full: false}, {limit: 0, full: true},
         {limit: 1, full: true}, {limit: 2, full: false}]) {
             await eventService.updateEventProperties(id, {maxParticipants: limit});
-            const current = (await eventService.getEventById(id))!;
-
-            // Exercise the actual three production consumers with real persistence,
-            // preserving each projection's normal data acquisition and actor scope.
-            const native = await eventApi.fetchForView(current, {session: sessionFor(owner)} as Request);
-            const versioned = await eventApi.readEvent(id, sessionFor(owner));
-            expect(native.isFull).toBe(full);
-            expect(versioned.isFull).toBe(full);
-            expect(versioned.registrationCount).toBe(1);
+            expect(await readPermissionEventView(id, admission)).toMatchObject({isFull: full, registrationCount: 1});
+            expect(await readPermissionEventOrganizerView(id, admission)).toMatchObject({isFull: full, registrationCount: 1});
             expect(await isEventFull(id)).toBe(full);
         }
     }));
 
     /**
-     * Create an actual linked Activity and grant the editor only admin/items method entry.
-     * Compare native and versioned related content before attendance, after real attendance and after
-     * replacement with assignment-management authority. This distinguishes collection membership from
-     * method entry while preserving versioned method checks and native assembler inputs.
+     * Keep the Event organizer and child Read gates separate from Event attachment display.
+     * Actual attendance qualifies the Participant display grant. Once attendance ends, a named
+     * display grant admits the same linked Activity without making the viewer a participant.
      */
-    it('shares related-content membership without letting administration or item admission substitute for attendance', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Shared Event child admission');
+    it('keeps Event coordination and Participant qualification separate from ordinary attachment Read', withIntegrationDatabaseFixture(async () => {
+        const id = await createIntegrationEvent(owner.id, 'Shared Event child admission');
         const activityId = randomUUID();
         await activityService.createActivityPlan(activityId, owner.id, 'Related activity', '', '2027-06-01', '2027-06-03', id);
-        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_ADMIN | PERM.ACCESS_ITEMS);
-        const event = (await eventService.getEventById(id))!;
+        const event = {resourceType: 'event', resourceId: id} as const;
+        const activity = {resourceType: 'activity', resourceId: activityId} as const;
+        const target = {kind: 'personal', profileId: editor.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const attachments = {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'} as const;
+        await adminService.withLockedPermissionWrite(event, [editor.id], manager => writePermissionDecisions(manager, event, target, [
+            read, {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+        ]));
+        await adminService.withLockedPermissionWrite(event, [], manager =>
+            writePermissionDecisions(manager, event, {kind: 'audience', audience: 'participant'}, [attachments]));
+        await adminService.withLockedPermissionWrite(activity, [editor.id], manager =>
+            writePermissionDecisions(manager, activity, target, [read]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
 
         /**
-         * Read the same actual Event through the native view assembler and both versioned Things-to-do intents.
-         * Require each consumer's related collection to match the supplied expected count for the saved editor.
-         * The native assembler uses its supplied Session directly; the versioned operations retain their own
-         * method checks. The surrounding case changes actual attendance or assignment-management source facts.
+         * Read both Things-to-do views through their shared owner after each applicable grant change.
+         * Denial withholds the collection. When admitted, only the actual attached Activity is returned.
          */
-        async function expectRelatedContent(expected: number): Promise<void> {
-            const native = await eventApi.fetchForView(event, {session: sessionFor(editor)} as Request);
-            expect(native.relatedEntities).toHaveLength(expected);
-            expect((await eventApi.readEventThingsToDo(id, sessionFor(editor), 'detail')).items).toHaveLength(expected);
-            expect((await eventApi.readEventThingsToDo(id, sessionFor(editor), 'admin')).items).toHaveLength(expected);
+        async function expectRelatedContent(admitted: boolean): Promise<void> {
+            for (const organizer of [false, true]) {
+                const result = readPermissionEventThingsToDo(id, admission, organizer);
+                if (admitted) expect((await result).items.map(item => item.id)).toEqual([activityId]);
+                else await expect(result).rejects.toMatchObject({status: 403});
+            }
         }
 
-        // Detail/admin method grants alone do not supply the separate related-content
-        // membership. Either own attendance or assignment-management authority does.
-        await expectRelatedContent(0);
+        // Coordination admits the organizer page without qualifying the Participant card-display grant.
+        expect((await readPermissionEventOrganizerEntry(id, admission)).entry.kind).toBe('render');
+        await expectRelatedContent(false);
         await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
-        await expectRelatedContent(1);
+        await expectRelatedContent(true);
         await eventService.deleteRegistrationFor(id, editor.id);
-        await adminService.updateAdminPerms('event', id, editor.id, PERM.ACCESS_ADMIN | PERM.ACCESS_ITEMS | PERM.MANAGE_ASSIGNMENTS);
-        await expectRelatedContent(1);
+        await expectRelatedContent(false);
+        await adminService.withLockedPermissionWrite(event, [editor.id], manager =>
+            writePermissionDecisions(manager, event, target, [attachments]));
+        expect(await eventService.getRegistrationFor(editor.id, id)).toBeNull();
+        await expectRelatedContent(true);
     }));
 
     /**
      * Save two actual registrations, private dietary notes and an internal header path, then read as one participant.
-     * The generated page must retain own attendance, safe count/fullness and permitted destination flags
-     * without the other identity, roster, pool names or storage path. Public header-path lookup, finance
-     * destination eligibility, roster denial and anonymous detail refusal remain independently observable.
+     * The page retains own attendance and fullness, with the count admitted separately. It withholds the
+     * other identity, roster, pool names and storage path. Header lookup, Finance eligibility, restricted
+     * own-roster details and anonymous detail refusal remain independently observable.
      */
     it('projects only own attendance and counts without roster, invoice, account or storage details', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Private Event projections');
+        const id = await createIntegrationEvent(owner.id, 'Private Event projections');
         await eventService.updateHeaderImage(id, 'uploads/private-event-storage.png');
 
-        // Native header delivery precedes page admission. Its controller can
-        // resolve this public method while full Event details remain profile-only.
-        expect(await eventApi.readEventHeaderPath(id, {})).toBe('uploads/private-event-storage.png');
+        // Binary delivery resolves the internal path only under actual ordinary Read on this Event.
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: participant.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            ]));
+        const participantAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        expect(await readPermissionHeaderPath({resource, session: participantAdmission})).toBe('uploads/private-event-storage.png');
+        await expect(readPermissionHeaderPath({resource, session: {}})).rejects.toMatchObject({status: 403});
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id, ['VEGAN']);
         await eventService.register(id, '2027-06-02', '2027-06-02', other.id, ['MEAT', 'ALLERGIES'], 'Private allergy');
 
         // Read as the actual participant and inspect the whitelist independently of the raw Event and other registration rows.
-        const view = await eventApi.readEvent(id, sessionFor(participant));
+        const view = await readPermissionEventView(id, participantAdmission);
         expect(contractValidator('EventView')(view)).toBe(true);
-        expect(view).toMatchObject({id, registrationCount: 2, isFull: false, hasInvoicePools: false,
+        expect(view).toMatchObject({id, isFull: false, hasInvoicePools: false,
             registration: {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: ['VEGAN']},
-            capabilities: {participants: false, manageRegistrations: false, admin: false}});
+            information: {participants: false, organizerFinance: false},
+            participationActions: {organizer: false, removeRegistration: false}});
+        expect(view).not.toHaveProperty('registrationCount');
         const serialized = JSON.stringify(view);
         for (const hidden of ['ownerId', 'participants', 'invoicePools', 'Private allergy', other.id,
             other.user!.email, 'private-event-storage']) {
@@ -405,12 +462,28 @@ describe('versioned Event projections and native operation adoption', () => {
 
         // Add a genuine pool to test the destination flag without exposing its private name or granting owner-only finance entry.
         await invoiceService.createPool(id, 'Private pool name', undefined, 'EQUAL', false, false, false);
-        const withFinanceDestination = await eventApi.readEvent(id, sessionFor(participant));
+        const withFinanceDestination = await readPermissionEventView(id, participantAdmission);
         expect(withFinanceDestination.hasInvoicePools).toBe(true);
         expect(JSON.stringify(withFinanceDestination)).not.toContain('Private pool name');
-        expect((await eventApi.readEvent(id, sessionFor(owner))).hasInvoicePools).toBe(false);
-        await expect(eventApi.readEventParticipants(id, sessionFor(participant))).rejects.toMatchObject({status: 403});
-        await expect(eventApi.readEvent(id, {})).rejects.toMatchObject({status: 401});
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        expect((await readPermissionEventView(id, ownerAdmission)).hasInvoicePools).toBe(false);
+        const ownRoster = await readPermissionEventParticipantsView(id, participantAdmission);
+        expect(ownRoster.participants.map(row => row.profileId)).toEqual([participant.id]);
+        expect(ownRoster.participants[0]).toMatchObject({arrivalDate: '2027-06-01', departureDate: '2027-06-03',
+            dietary: [{choice: 'VEGAN', additionalInfo: null}]});
+        expect(ownRoster.hiddenParticipantCount).toBe(1);
+        expect(ownRoster).not.toHaveProperty('dateTotals');
+        expect(ownRoster).not.toHaveProperty('totals');
+        await expect(readPermissionEventView(id, {})).rejects.toMatchObject({status: 403});
+
+        // Admit the saved count without adding another attendee's private fields to ordinary detail.
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: participant.id}, [
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+            ]));
+        const withCount = await readPermissionEventView(id, participantAdmission);
+        expect(withCount.registrationCount).toBe(2);
+        expect(JSON.stringify(withCount)).not.toContain(other.id);
     }));
 
     /**
@@ -423,30 +496,31 @@ describe('versioned Event projections and native operation adoption', () => {
         const id = await createEvent('Independent Event grants');
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
 
-        // Begin with admin-page admission alone, keeping actual participant disclosure and registration removal separately protected.
-        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_ADMIN);
-        expect((await eventFlow.readResourceEntry(id, 'admin', sessionFor(editor))).entry.kind).toBe('render');
-        await expect(eventApi.readEventParticipants(id, sessionFor(editor))).rejects.toMatchObject({status: 403});
+        const event = {resourceType: 'event', resourceId: id} as const;
+        const target = {kind: 'personal', profileId: editor.id} as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
 
-        // Replace admin entry with roster authority and challenge the independent page and removal gates on the same saved Event.
-        await adminService.updateAdminPerms('event', id, editor.id, PERM.ACCESS_PARTICIPANTS);
-        expect((await eventFlow.readResourceEntry(id, 'admin', sessionFor(editor))).entry)
-            .toMatchObject({kind: 'denied', status: 403});
-        const roster = await eventApi.readEventParticipants(id, sessionFor(editor));
+        // Coordination permits organizer entry independently of complete roster information.
+        await adminService.withLockedPermissionWrite(event, [editor.id], manager => writePermissionDecisions(manager, event, target, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+        ]));
+        expect((await readPermissionEventOrganizerEntry(id, admission)).entry.kind).toBe('render');
+        await expect(readPermissionEventParticipantsView(id, admission)).rejects.toMatchObject({status: 403});
+
+        // Switch to ordinary Read and roster-only authority, keeping both organizer and removal independently denied.
+        await adminService.withLockedPermissionWrite(event, [editor.id], manager => writePermissionDecisions(manager, event, target, [
+            {capability: 'assignments.others.manage', responsibility: 'use', value: 'deny'},
+            {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+        ]));
+        expect((await readPermissionEventOrganizerEntry(id, admission)).entry).toMatchObject({kind: 'denied', status: 403});
+        const roster = await readPermissionEventParticipantsView(id, admission);
         expect(contractValidator('EventParticipants')(roster)).toBe(true);
         expect(roster.participants).toHaveLength(1);
-        // Reproduce roster-only admission in the canonical permissions before challenging reviewed removal.
-        const event = {resourceType: 'event', resourceId: id} as const;
-        await adminService.withLockedPermissionWrite(event, [editor.id], manager =>
-            writePermissionDecisions(manager, event, {kind: 'personal', profileId: editor.id}, [
-                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
-                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
-            ]));
-        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
         await expect(confirmAttendance(id, admission, {kind: 'remove', registrationId: roster.participants[0]!.id}))
             .rejects.toMatchObject({code: 'FORBIDDEN'});
         expect(await eventService.getRegistrationFor(participant.id, id)).not.toBeNull();
-        expect((await eventFlow.readResourceEntry(id, 'detail', sessionFor(editor))).entry.kind).toBe('render');
+        expect((await readPermissionPageEntry(event, sessionFor(editor), admission)).entry.kind).toBe('render');
     }));
 
     /**
@@ -456,27 +530,33 @@ describe('versioned Event projections and native operation adoption', () => {
      * old current-value token after the title changes must reject.
      */
     it('preserves local deadline meaning and omitted metadata through a title-only locked update', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Zoned Event metadata');
+        const id = await createIntegrationEvent(owner.id, 'Zoned Event metadata');
         await eventService.updateEventProperties(id, {bindingDeadline: '2027-06-01T10:20:30Z', timezone: 'Europe/Berlin',
             allowRegDietUpdateAfterDeadline: true});
-        await adminService.addAdmin('event', id, editor.id, PERM.EDIT_TITLE);
-        const limited = await eventApi.readEventMetadata(id, sessionFor(editor));
+        const event = {resourceType: 'event', resourceId: id} as const;
+        await adminService.withLockedPermissionWrite(event, [editor.id], manager =>
+            writePermissionDecisions(manager, event, {kind: 'personal', profileId: editor.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+            ]));
+        const editorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
+        const limited = await readPermissionEventMetadata(id, editorAdmission);
         expect(limited.values).toEqual({title: 'Zoned Event metadata'});
-        expect(limited.editableFields).toEqual(['title']);
-        await expect(eventApi.patchEventMetadata(id, {location: 'Hidden update'}, limited.editToken, sessionFor(editor)))
+        await expect(saveCurrentPermissionEventMetadata(id, {location: 'Hidden update'}, limited.editToken, editorAdmission))
             .rejects.toMatchObject({status: 403});
 
         // Read the owner baseline with local deadline wording, then patch only title while preserving omitted stored policy and instant fields.
-        const baseline = await eventApi.readEventMetadata(id, sessionFor(owner));
-        expect(contractValidator('EventMetadata')(baseline)).toBe(true);
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const baseline = await readPermissionEventMetadata(id, ownerAdmission);
+        expect(contractValidator('EventMetadata')({id, ...baseline, editableFields: Object.keys(baseline.values)})).toBe(true);
         expect(baseline.values).toMatchObject({bindingDeadline: '2027-06-01T12:20:30', deadlineTz: 'Europe/Berlin',
             allowRegDietUpdateAfterDeadline: true});
-        await eventApi.patchEventMetadata(id, {title: 'Changed Event title'}, baseline.editToken, sessionFor(owner));
+        await saveCurrentPermissionEventMetadata(id, {title: 'Changed Event title'}, baseline.editToken, ownerAdmission);
         const saved = (await eventService.getEventById(id))!;
         expect(new Date(saved.bindingDeadline!).toISOString()).toBe('2027-06-01T10:20:30.000Z');
         expect(saved.timezone).toBe('Europe/Berlin');
         expect(Boolean(saved.allowRegDietUpdateAfterDeadline)).toBe(true);
-        await expect(eventApi.patchEventMetadata(id, {title: 'Stale title'}, baseline.editToken, sessionFor(owner)))
+        await expect(saveCurrentPermissionEventMetadata(id, {title: 'Stale title'}, baseline.editToken, ownerAdmission))
             .rejects.toMatchObject({status: 412});
     }));
 
@@ -487,9 +567,9 @@ describe('versioned Event projections and native operation adoption', () => {
      * and every rejected input leaves the saved Event fields unchanged.
      */
     it('explains structurally valid metadata rejections after real admission without changing saved Event properties', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Saved Event before invalid metadata');
-        const session = sessionFor(owner);
-        const baseline = await eventApi.readEventMetadata(id, session);
+        const id = await createIntegrationEvent(owner.id, 'Saved Event before invalid metadata');
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const baseline = await readPermissionEventMetadata(id, admission);
         const original = (await eventService.getEventById(id))!;
 
         // Keep transport-shape validity separate from real domain validation and inspect the localized failure without leaking submitted values.
@@ -500,7 +580,8 @@ describe('versioned Event projections and native operation adoption', () => {
             {body: {description: '😀'.repeat(8001)}, code: 'EVENT_DESCRIPTION_TOO_LONG'},
         ]) {
             expect(contractValidator('EventMetadataPatch')(body)).toBe(true);
-            const error = await eventApi.patchEventMetadata(id, body, baseline.editToken, session).catch(failure => failure);
+            const error = await Promise.resolve()
+                .then(() => saveCurrentPermissionEventMetadata(id, body, baseline.editToken, admission)).catch(failure => failure);
             expect(error).toMatchObject({name: 'APIError', status: 400, cause: code, data: {}});
             const problem = classifyApiError(error);
             for (const locale of ['en', 'de']) {
@@ -652,28 +733,42 @@ describe('versioned Event projections and native operation adoption', () => {
     }));
 
     /**
-     * Grant only public description editing while clearing the other audience defaults.
-     * Anonymous metadata exposes that field alone, ordinary Event detail remains gated and title editing refuses.
-     * Persist an admitted description change, revoke the real method grant and require both new baseline
-     * inspection and a write with the old token to fail current authorization.
+     * Grant Everyone description editing and verify that ordinary Event Read is also required.
+     * Once admitted, anonymous metadata exposes only the description and refuses a title edit.
+     * Revoking description Edit defeats both a new baseline and the old token while preserving ordinary Read.
      */
-    it('preserves anonymously granted metadata methods without disclosing detail or unrelated fields', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Public Event description method');
-        await adminService.updatePerms('event', id, {public: PERM.EDIT_DESC, authenticated: 0, guest: 0, participant: 0});
-        const baseline = await eventApi.readEventMetadata(id, {});
-        expect(baseline.editableFields).toEqual(['description']);
+    it('requires ordinary Read for anonymously granted Event metadata and withholds unrelated fields', withIntegrationDatabaseFixture(async () => {
+        const id = await createIntegrationEvent(owner.id, 'Public Event description method');
+        const resource = {resourceType: 'event', resourceId: id} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const descriptionEdit = {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'} as const;
+        const anonymous = captureApiSessionAdmission({sessionID: randomUUID(), session: {}, headers: {}} as Request);
+        await adminService.withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, everyone, [
+            {capability: 'description.read', responsibility: 'use', value: 'allow'}, descriptionEdit,
+        ]));
+        await expect(readPermissionEventView(id, anonymous)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionEventMetadata(id, anonymous)).rejects.toMatchObject({status: 403});
+        await adminService.withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, everyone, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+        ]));
+        const baseline = await readPermissionEventMetadata(id, anonymous);
         expect(baseline.values).toEqual({description: 'A production-shaped integration workflow'});
-        await expect(eventApi.readEvent(id, {})).rejects.toMatchObject({status: 401});
-        await expect(eventApi.patchEventMetadata(id, {title: 'Forbidden title'}, baseline.editToken, {}))
+        await expect(saveCurrentPermissionEventMetadata(id, {title: 'Forbidden title'}, baseline.editToken, anonymous))
             .rejects.toMatchObject({status: 403});
-        await eventApi.patchEventMetadata(id, {description: 'Publicly edited description'}, baseline.editToken, {});
+        await saveCurrentPermissionEventMetadata(id, {description: 'Publicly edited description'}, baseline.editToken, anonymous);
         expect((await eventService.getEventById(id))!.description).toBe('Publicly edited description');
 
         // Revoke the actual public method and require current admission to defeat both a new metadata read and the old token.
-        await adminService.updatePerms('event', id, {public: 0});
-        await expect(eventApi.readEventMetadata(id, {})).rejects.toMatchObject({status: 403});
-        await expect(eventApi.patchEventMetadata(id, {description: 'Revoked write'}, baseline.editToken, {}))
+        await adminService.withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, everyone, [
+            {...descriptionEdit, value: 'inherit'},
+        ]));
+        await expect(readPermissionEventMetadata(id, anonymous)).rejects.toMatchObject({status: 403});
+        await expect(saveCurrentPermissionEventMetadata(id, {description: 'Revoked write'}, baseline.editToken, anonymous))
             .rejects.toMatchObject({status: 403});
+        const ordinary = await readPermissionEventView(id, anonymous);
+        expect(ordinary.title).toBe('Public Event description method');
+        expect(ordinary).not.toHaveProperty('registrationCount');
+        expect(ordinary).not.toHaveProperty('participants');
     }));
 
     /**
@@ -683,9 +778,10 @@ describe('versioned Event projections and native operation adoption', () => {
      * and validator real while controlling only the completion input.
      */
     it('rolls back a metadata write when its actual generated response preparation rejects', withIntegrationDatabaseFixture(async () => {
-        const id = await createEvent('Event before failed delivery preparation');
-        const baseline = await eventApi.readEventMetadata(id, sessionFor(owner));
-        await expect(eventApi.patchEventMetadata(id, {title: 'Must roll back'}, baseline.editToken, sessionFor(owner),
+        const id = await createIntegrationEvent(owner.id, 'Event before failed delivery preparation');
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const baseline = await readPermissionEventMetadata(id, admission);
+        await expect(saveCurrentPermissionEventMetadata(id, {title: 'Must roll back'}, baseline.editToken, admission,
 
             /**
              * Prepare a deliberately malformed generated response from the actual saved metadata supplied before commit.
@@ -697,7 +793,8 @@ describe('versioned Event projections and native operation adoption', () => {
 
                 // Deliberately malformed output reaches the production generated validator,
                 // exercising its failure while the actual metadata transaction is still open.
-                const malformed = {...saved, values: {...saved.values, title: 42}} as unknown as EventMetadataContract;
+                const malformed = {id, ...saved, editableFields: Object.keys(saved.values),
+                    values: {...saved.values, title: 42}} as unknown as EventMetadataContract;
                 return prepareValidatedJson({} as Request, 'updateEventMetadata', 200, malformed);
             })).rejects.toMatchObject({code: 'INTERNAL_ERROR'});
         expect((await eventService.getEventById(id))!.title).toBe('Event before failed delivery preparation');
@@ -718,7 +815,7 @@ describe('versioned Event projections and native operation adoption', () => {
         // The canonical ordinary entry feeds the copied token into the same explicit guest projection used by the router.
         expect((await readPermissionPageEntry({resourceType: 'event', resourceId: id}, {}, undefined, link.token)).entry)
             .toMatchObject({kind: 'redirect', url: `/event/${id}/guest?regToken=${link.token}`});
-        expect((await eventFlow.readResourceEntry(id, 'guest', {}, link.token)).guest).toEqual({id, title: 'Token continuity'});
+        expect((await eventFlow.readGuestPageEntry(id, {}, link.token)).guest).toEqual({id, title: 'Token continuity'});
         expect(await canBypassDeadlineWithToken(id, link.token)).toEqual({ok: true, linkId: link.id});
         const storedLink = (await eventService.listDeadlineBypassLinks(id))[0];
         expect(storedLink.usedCount).toBe(0);
@@ -828,7 +925,8 @@ describe('versioned Event projections and native operation adoption', () => {
     it('prepares attendance without writes before applying the same rules and real default-pool writer', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Prepared attendance', 1);
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
-        const offer = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
+        const issuer = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const offer = await createPermissionEventDeadlineLink(id, {}, issuer);
         const poolId = await invoiceService.createPool(id, 'Default attendance pool', undefined, 'EQUAL', true, false, false);
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: ['VEGAN', 'ALLERGIES'], allergyNotes: '  Soy  '};
 
@@ -902,21 +1000,13 @@ describe('versioned Event projections and native operation adoption', () => {
             assignments: [expect.objectContaining({registrationId: initial})]})]);
     }));
 
-    /**
-     * Use an actual stored Session and normalized sources through the prepared controller. Preview keeps
-     * proposed hidden child/pool identities private. Compare input and Session changes, rollback and own
-     * cancellation when the initiating Profile's ordinary rights have changed.
-     */
-    it('reviews persisted Event registration sources before spending a token or allowing guarded own cancellation', withIntegrationDatabaseFixture(async () => {
+    /** Prepare a saved Session and a late registration command with a real deadline link and Finance pool. */
+    async function prepareReviewedEventRegistration() {
         const id = await createEvent('Reviewed Event registration', 1);
         const resource = {resourceType: 'event', resourceId: id} as const;
-        const childId = randomUUID();
-        const child = {resourceType: 'packing', resourceId: childId} as const;
-        await packingService.createPackingList(childId, owner.id, 'Private child for genuine participants', '', id);
-        await adminService.withLockedPermissionWrite(child, [], manager => writePermissionDecisions(manager, child,
-            {kind: 'audience', audience: 'participant'}, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z', allowRegCancelationAfterDeadline: true});
-        const token = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
+        const issuance = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const token = await createPermissionEventDeadlineLink(id, {}, issuance);
         const poolId = await invoiceService.createPool(id, 'Private finance pool for current attendance', undefined, 'EQUAL', true, false, false);
 
         /** Change only the selected actor's ordinary rights on this real Event. */
@@ -931,6 +1021,17 @@ describe('versioned Event projections and native operation adoption', () => {
         const admission = captureApiSessionAdmission(request);
         const command = {kind: 'save', input: {arrivalDate: '2027-06-01', departureDate: '2027-06-03',
             dietary: ['VEGAN'], regToken: token.token}} satisfies EventRegistrationReviewCommand;
+        return {id, poolId, token, request, admission, command, setRegistrationRights};
+    }
+
+    /** Compare actual live sources, protect proposed information, and spend the token only on a committed save. */
+    it('reviews persisted Event registration sources before spending a deadline token', withIntegrationDatabaseFixture(async () => {
+        const {id, poolId, token, admission, command} = await prepareReviewedEventRegistration();
+        const childId = randomUUID();
+        const child = {resourceType: 'packing', resourceId: childId} as const;
+        await packingService.createPackingList(childId, owner.id, 'Private child for genuine participants', '', id);
+        await adminService.withLockedPermissionWrite(child, [], manager => writePermissionDecisions(manager, child,
+            {kind: 'audience', audience: 'participant'}, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
 
         // Proposed authority cannot disclose the linked child or pool, even when actual attendance will grant access.
         const preview = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
@@ -960,20 +1061,33 @@ describe('versioned Event projections and native operation adoption', () => {
         const stored = await eventService.getRegistrationFor(participant.id, id);
         expect(stored).toMatchObject({arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         expect(await eventService.getDeadlineBypassToken(id, token.token)).toMatchObject({usedCount: 1});
+    }));
 
-        // Merely invalidating the invoice editor's revision neither changes this invoice nor removes it on an attendance update.
+    /** Seed late attendance and its attached invoice through held native writers for each cancellation case. */
+    async function prepareReviewedCancellation() {
+        const fixture = await prepareReviewedEventRegistration();
+        const {id, poolId, token, command} = fixture;
+        await eventService.withLockedRegistration(id, async (manager, event) => {
+            const plan = await prepareEventAttendanceSave(manager, event!, participant.id, command.input, token.token);
+            await applyEventAttendanceSave(manager, plan, null);
+        });
+        const stored = await eventService.getRegistrationFor(participant.id, id);
         const invoice = await AppDataSource.getRepository(EventInvoice).save({pool: {id: poolId}, registration: {id: stored!.id},
             amount: '12.34', description: 'Existing registration invoice'});
+        return {...fixture, invoice};
+    }
+
+    /** Compare an actual invoice amount without binding an unrelated Finance calculation revision. */
+    it('compares saved invoice effects independently of recalculation during own Event cancellation', withIntegrationDatabaseFixture(async () => {
+        const {id, admission, command, invoice, setRegistrationRights} = await prepareReviewedCancellation();
+
+        // An attendance update does not project deletion of the attached invoice.
         const update = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
         expect(update.contributions.some(record => record.content.kind === 'own-invoice')).toBe(false);
 
-        // Existing own cancellation keeps its independent eligibility even after loss of ordinary registration and Event Read.
         await setRegistrationRights('deny');
         const cancel = {kind: 'cancel'} as const;
         const cancellation = await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel);
-        expect(cancellation.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
-            content: expect.objectContaining({kind: 'event-registration'})}), expect.objectContaining({sourceEffect: 'removed',
-            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({id: String(invoice.id), amount: '12.34'})})})]));
         const oldAck = {reviewToken: cancellation.reviewToken, prospectiveGroupIds: []};
         await eventService.withLockedRegistration(id, manager => invoiceService.invalidateEventPools(manager, id));
         expect((await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel)).reviewToken).toBe(oldAck.reviewToken);
@@ -983,7 +1097,20 @@ describe('versioned Event projections and native operation adoption', () => {
         await expect(eventApi.savePreparedEventRegistrationChange(id, admission, cancel, oldAck)).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
         await AppDataSource.getRepository(EventInvoice).update(invoice.id, {amount: '12.34'});
         expect((await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel)).reviewToken).toBe(oldAck.reviewToken);
+    }));
 
+    /** Keep own cancellation available after ordinary permission loss and require a fresh Session-bound review. */
+    it('retains guarded own Event cancellation after ordinary permission loss and Session rotation', withIntegrationDatabaseFixture(async () => {
+        const {id, token, request, admission, invoice, setRegistrationRights} = await prepareReviewedCancellation();
+        await setRegistrationRights('deny');
+        const cancel = {kind: 'cancel'} as const;
+        const cancellation = await eventApi.reviewPreparedEventRegistrationChange(id, admission, cancel);
+        expect(cancellation.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'event-registration'})}), expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({id: String(invoice.id), amount: '12.34'})})})]));
+        const oldAck = {reviewToken: cancellation.reviewToken, prospectiveGroupIds: []};
+
+        // An older Session generation and an acknowledgement borrowed into the new generation each refuse.
         rotateFrontendSessionContext(request.session);
         await persistSession(request.session);
         await expect(eventApi.savePreparedEventRegistrationChange(id, admission, cancel, oldAck)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
@@ -1005,10 +1132,6 @@ describe('versioned Event projections and native operation adoption', () => {
         const recipient = {kind: 'personal', profileId: other.id} as const;
         const secondRecipient = {kind: 'personal', profileId: participant.id} as const;
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
-        await adminService.updatePerms('event', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
-        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_VIEW | PERM.MANAGE_REGISTRATIONS);
-        await adminService.addAdmin('event', id, participant.id, PERM.ACCESS_VIEW);
-
         /** Change only the issuer's separately qualified normalized Read and Coordination. */
         function setIssuerRights(value: PermissionExplicitValue) {
             return adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource, issuer, [
@@ -1019,7 +1142,7 @@ describe('versioned Event projections and native operation adoption', () => {
         await setIssuerRights('allow');
         const issuerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
         const link = await createPermissionEventDeadlineLink(id, {maxUses: 2}, issuerAdmission);
-        expect((await eventApi.readEventRegistrationLinks(id, sessionFor(editor))).items).toEqual([
+        expect((await readPermissionEventDeadlineLinks(id, issuerAdmission)).items).toEqual([
             expect.objectContaining({id: link.id, token: link.token, status: 'active'}),
         ]);
 
@@ -1034,11 +1157,10 @@ describe('versioned Event projections and native operation adoption', () => {
             [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
         const review = await eventApi.reviewPreparedEventRegistrationChange(id, admission, command);
 
-        // Remove issuer permissions in both stores. The issuer now cannot create another link through either qualified path.
+        // The issuer loses current management, independently of validity for each issued use.
         await setIssuerRights('deny');
-        await adminService.updateAdminPerms('event', id, editor.id, 0);
         await expect(createPermissionEventDeadlineLink(id, {maxUses: 2}, issuerAdmission)).rejects.toMatchObject({code: 'FORBIDDEN'});
-        await expect(eventApi.addEventRegistrationLink(id, {}, sessionFor(editor))).rejects.toMatchObject({code: 'FORBIDDEN'});
+        await expect(readPermissionEventDeadlineLinks(id, issuerAdmission)).rejects.toMatchObject({code: 'FORBIDDEN'});
         await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
             writePermissionDecisions(manager, resource, secondRecipient, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
         await expect(confirmAttendance(id, secondAdmission, command)).rejects.toMatchObject({code: 'FORBIDDEN'});
@@ -1119,9 +1241,21 @@ describe('versioned Event projections and native operation adoption', () => {
             throw new Error('Date receipt preparation denied');
         })).rejects.toThrow('Date receipt preparation denied');
         expect(await readPermissionEventRegistrationDates(id, row, admission)).toEqual(current);
-        await expect(savePermissionEventRegistrationDates(id, row, proposed, current.editToken, admission))
-            .resolves.toEqual({registrationId: row, values: proposed, editToken: expect.any(String)});
+        const saved = await savePermissionEventRegistrationDates(id, row, proposed, current.editToken, admission);
+        expect(saved).toEqual({registrationId: row, values: proposed, editToken: expect.any(String)});
         expect(await eventService.getRegistrationFor(editor.id, foreign)).toMatchObject({id: foreignRow, arrivalDate: '2027-06-01'});
+
+        // A valid exact-repeat save still invalidates the saved revisions with the native status-specific result.
+        const pools = AppDataSource.getRepository(EventInvoicePool);
+        await pools.insert([{id: randomUUID(), name: 'Open date correction', event: {id}, status: 'OPEN', calculationRevision: 7},
+            {id: randomUUID(), name: 'Closed date correction', event: {id}, status: 'CLOSED', calculationRevision: 7}]);
+        await expect(savePermissionEventRegistrationDates(id, row, proposed, saved.editToken, admission)).resolves.toEqual(saved);
+        const invalidated = (await pools.findBy({event: {id}})).map(pool => ({status: pool.status,
+            calculationRevision: pool.calculationRevision, needsRecalculation: Boolean(pool.needsRecalculation)}));
+        expect(invalidated).toEqual(expect.arrayContaining([
+            expect.objectContaining({status: 'OPEN', calculationRevision: 8, needsRecalculation: false}),
+            expect.objectContaining({status: 'CLOSED', calculationRevision: 8, needsRecalculation: true}),
+        ]));
     }));
 
     /** Native deadline administration discloses its own current terms without exposing who used a link. */
@@ -1149,20 +1283,23 @@ describe('versioned Event projections and native operation adoption', () => {
         await AppDataSource.transaction(manager => eventService.consumeDeadlineBypassToken(link.id, participant.id, manager));
         expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{...link, createdAt, expiresAt: null, remainingUses: 1,
             status: 'active'}]});
-        await expect(revokePermissionEventDeadlineLink(id, foreignLink.id, admission)).rejects.toMatchObject({code: 'NOT_FOUND'});
+        await expect(revokePermissionEventDeadlineLink(id, foreignLink.id, admission)).resolves.toEqual({changed: true});
+        await expect(revokePermissionEventDeadlineLink(id, randomUUID(), admission)).resolves.toEqual({changed: true});
         await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: true});
-        await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: false});
+        const earlier = new Date('2000-01-01T00:00:00.000Z');
+        await AppDataSource.getRepository(EventRegBypassLink).update(link.id, {revokedAt: earlier});
+        await expect(revokePermissionEventDeadlineLink(id, link.id, admission)).resolves.toEqual({changed: true});
+        expect((await eventService.getDeadlineBypassToken(id, link.token))!.revokedAt!.getTime()).toBeGreaterThan(earlier.getTime());
         expect(await readPermissionEventDeadlineLinks(id, admission)).toEqual({items: [{...link, createdAt, expiresAt: null,
             remainingUses: 1, status: 'revoked'}]});
-        expect(await eventService.getDeadlineBypassToken(foreign, foreignLink.token)).toMatchObject({id: foreignLink.id, usedCount: 0});
+        expect(await eventService.getDeadlineBypassToken(foreign, foreignLink.token)).toMatchObject({id: foreignLink.id, usedCount: 0, revokedAt: null});
     }));
 
-    /** Exercise the same removal with a registration-only organizer and with finance-qualified reviewers. */
-    it('protects concealed finance dependencies without discarding visible organizer removal effects', withIntegrationDatabaseFixture(async () => {
+    /** Prepare equivalent Finance and event roles for the independent own and delegated removal cases. */
+    async function prepareOrganizerRemoval() {
         const id = await createEvent('Organizer removal with protected finance');
         const resource = {resourceType: 'event', resourceId: id} as const;
         const poolId = await invoiceService.createPool(id, 'Protected removal pool', undefined, 'EQUAL', false, false, false);
-        const registrationId = await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
         await adminService.withLockedPermissionWrite(resource, [editor.id], manager => writePermissionDecisions(manager, resource,
             {kind: 'personal', profileId: editor.id}, [
                 {capability: 'resource.read', responsibility: 'use', value: 'allow'},
@@ -1171,7 +1308,13 @@ describe('versioned Event projections and native operation adoption', () => {
                 {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
             ]));
         const limited = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
-        const qualified = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        return {id, poolId, limited};
+    }
+
+    /** Keep an organizer's attendance review actionable while concealing unrelated Finance effects. */
+    it('protects concealed finance dependencies while comparing visible organizer removal effects', withIntegrationDatabaseFixture(async () => {
+        const {id, poolId, limited} = await prepareOrganizerRemoval();
+        const registrationId = await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
         const command = {kind: 'remove', registrationId: String(registrationId)} as const;
         const before = await eventApi.reviewPreparedEventRegistrationChange(id, limited, command);
         expect(before.warnings).toContain('registration-removal-finance');
@@ -1184,15 +1327,7 @@ describe('versioned Event projections and native operation adoption', () => {
         const privateInvoice = await invoices.save({pool: {id: poolId}, registration: {id: registrationId},
             amount: '34.56', description: 'Concealed attachment added after registration review'});
         expect(await eventApi.reviewPreparedEventRegistrationChange(id, limited, command)).toEqual(before);
-
-        // The Event owner's independently qualified finance review still compares the actual deletion effect.
-        const visible = await eventApi.reviewPreparedEventRegistrationChange(id, qualified, command);
-        expect(visible.warnings).not.toContain('registration-removal-finance');
-        expect(visible.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
-            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({amount: '34.56'})})})]));
         await invoices.update(privateInvoice.id, {amount: '67.89'});
-        await expect(eventApi.savePreparedEventRegistrationChange(id, qualified, command,
-            {reviewToken: visible.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
 
         // A changed attendance record still requires new confirmation, independently of concealed finance.
         const registrations = AppDataSource.getRepository(EventRegistration);
@@ -1204,6 +1339,32 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await eventApi.savePreparedEventRegistrationChange(id, limited, command, acknowledgement)).toEqual({changed: true});
         expect(await eventService.getRegistrationFor(participant.id, id)).toBeNull();
         expect(await invoices.existsBy({id: privateInvoice.id})).toBe(false);
+    }));
+
+    /** Compare the actual invoice deletion effect when the organizer has independent Finance authority. */
+    it('compares a visible invoice amount during Finance-qualified organizer removal', withIntegrationDatabaseFixture(async () => {
+        const {id, poolId} = await prepareOrganizerRemoval();
+        const registrationId = await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
+        const qualified = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const command = {kind: 'remove', registrationId: String(registrationId)} as const;
+        const invoices = AppDataSource.getRepository(EventInvoice);
+        const invoice = await invoices.save({pool: {id: poolId}, registration: {id: registrationId},
+            amount: '34.56', description: 'Visible Finance removal dependency'});
+
+        // The actual invoice appears for this viewer. A changed amount requires a fresh review before removal.
+        const visible = await eventApi.reviewPreparedEventRegistrationChange(id, qualified, command);
+        expect(visible.warnings).not.toContain('registration-removal-finance');
+        expect(visible.contributions).toEqual(expect.arrayContaining([expect.objectContaining({sourceEffect: 'removed',
+            content: expect.objectContaining({kind: 'own-invoice', invoice: expect.objectContaining({amount: '34.56'})})})]));
+        await invoices.update(invoice.id, {amount: '67.89'});
+        await expect(eventApi.savePreparedEventRegistrationChange(id, qualified, command,
+            {reviewToken: visible.reviewToken, prospectiveGroupIds: []})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+    }));
+
+    /** Preserve a same-viewer Finance contribution and its stale comparison through organizer removal. */
+    it('compares an organizer’s own retained invoice during registration removal', withIntegrationDatabaseFixture(async () => {
+        const {id, poolId, limited} = await prepareOrganizerRemoval();
+        const invoices = AppDataSource.getRepository(EventInvoice);
 
         // A removal submitted through the organizer path can still carry the same viewer's retained finance records.
         const ownRegistrationId = await eventService.register(id, '2027-06-01', '2027-06-03', editor.id);
@@ -1252,18 +1413,23 @@ describe('versioned Event projections and native operation adoption', () => {
         await activityService.createActivityPlan(activityId, owner.id, 'Event activity', '', '2027-06-01', '2027-06-03', id);
         const driversId = await driverService.createDriversList(owner.id, 'Event drivers', '', id);
         await eventService.register(id, '2027-06-01', '2027-06-03', owner.id);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
 
         // Compare admin child-owner actions with ordinary detail cards while retaining the same persisted children and actor.
-        const admin = await eventApi.readEventThingsToDo(id, sessionFor(owner), 'admin');
+        const admin = await readPermissionEventThingsToDo(id, admission, true);
         expect(contractValidator('EventThingsToDo')(admin)).toBe(true);
         expect(admin.items.map(card => card.id)).toEqual(expect.arrayContaining([activityId, driversId]));
         for (const card of admin.items) expect(card.capabilities).toMatchObject({duplicate: true, remove: true});
-        const detail = await eventApi.readEventThingsToDo(id, sessionFor(owner), 'detail');
-        for (const card of detail.items) expect(card.capabilities).toMatchObject({duplicate: false, remove: false});
+        const detail = await readPermissionEventThingsToDo(id, admission);
+        expect(detail.items.map(card => card.id)).toEqual(expect.arrayContaining([activityId, driversId]));
+        for (const card of detail.items) {
+            expect(card.capabilities?.duplicate ?? false).toBe(false);
+            expect(card.capabilities?.remove ?? false).toBe(false);
+        }
 
         // A scoped URL cannot archive a card belonging to another Event.
         const foreignEvent = await createEvent('Foreign child scope');
-        await expect(eventApi.setEventChildArchived(foreignEvent, 'activity', activityId, true, sessionFor(owner), 'admin'))
+        await expect(eventApi.setPreparedEventChildArchived(foreignEvent, 'activity', activityId, true, admission, 'admin'))
             .rejects.toMatchObject({status: 404});
         expect((await activityService.getActivityPlanById(activityId))!.archivedAt).toBeNull();
     }));

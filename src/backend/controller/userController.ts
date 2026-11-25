@@ -27,9 +27,6 @@ import type {
     ApiOperationMap,
     NormalizedPermissionChangeReviewContract,
     NormalizedPermissionReviewAcknowledgementContract,
-    OverviewCardContract,
-    OverviewVisibilityInputContract,
-    OverviewVisibilityResultContract,
     PageEntryOutcomeContract,
     ProfileDeactivationInputContract,
     ProfileManagementContract,
@@ -41,15 +38,10 @@ import type {
     ProfileWorkflowEntryContract,
 } from '../../types/shared/ApiSchemas';
 import type {ProfileWorkflowWorkflowKind} from '../../types/shared/IdentityPresentationTypes';
-import type {ProfileWorkflowNoticeKind, RegistrationPreparation, IdentityCompletionPreparation, IdentityCompletionFallback, DocumentFeedbackPreparation, ProfileMigrationTokenPreparation, Entity, GuestLinkData, OverviewCollection, OverviewQuery, OverviewReadResult, OverviewRegion, OverviewRegionView, PersonalVisibilityCompletion, PersonalVisibilityResult, OverviewNavigation, OverviewNavigationState, PreparedRegistration, OverviewVisibilityPatch} from '../../types/server/UserTypes';
+import type {ProfileWorkflowNoticeKind, RegistrationPreparation, IdentityCompletionPreparation, IdentityCompletionFallback, DocumentFeedbackPreparation, ProfileMigrationTokenPreparation, GuestLinkData, OverviewQuery, PreparedRegistration} from '../../types/server/UserTypes';
 
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
-import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
-import {
-    savePersonalVisibility, getArchivePresentations,
-} from '../modules/entityArchival';
-import Joi from 'joi';
 import {Guest} from '../modules/database/entities/user/Guest';
 import type {Session} from '../modules/database/entities/session/Session';
 import {Profile} from '../modules/database/entities/user/Profile';
@@ -92,7 +84,7 @@ import {APIError} from '../modules/lib/errors';
 import {ExpectedError} from '../modules/lib/errors';
 import {ValidationError} from '../modules/lib/errors';
 import {
-    persistSession, readStoredSession, requireSessionProfileId, stageIdentitySession, writeStoredSession,
+    persistSession, readStoredSession, stageIdentitySession, writeStoredSession,
 } from '../modules/lib/identity/session';
 import {
     readFrontendSessionMetadata, rotateFrontendSessionContext, sameFrontendSessionIdentity,
@@ -106,22 +98,13 @@ import {reviewPermissionProfileTransfer, saveReviewedPermissionProfileTransfer} 
 import {preparePermissionAccountDeletionConfirmation, preparePermissionProfileDeactivationConfirmation,
     reviewPermissionAccountDeletion, reviewPermissionProfileDeactivation} from '../modules/permissions/review/controlRemoval';
 import type {IdentityReviewFence, ProfileDeactivationExecution, ProfileRemovalReviewAction} from '../../types/server/IdentityTypes';
-import {ENTITIES} from '../../common/lib/entityIdentity';
 import {buildGuestLink} from '../modules/lib/util';
-import {uuidKey} from '../../common/lib/uuid';
-import {projectEntityCard} from '../modules/lib/presentation/entityCards';
-import {presentOverviewRegion} from '../modules/overview/presentation';
 import {readPermissionOverviewViews} from '../modules/permissions/delivery/discovery';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import * as oidc from '../modules/oidc';
 import settings from '../modules/settings';
 
-import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, LockedArchiveContext, PersonalVisibility} from '../../types/server/ArchiveTypes';
 import type {SessionLike} from '../../types/server/PermissionTypes';
-import {archiveKey, isHiddenInOverview} from '../modules/archive/policy';
-import {evaluateEntities, entityPermissionKey, isOwner} from '../modules/permissions/legacy/evaluation';
-
-import type {ApiResponsePreparer} from '../../types/shared/ApiTypes';
 
 const CREATE_TEMPLATE = 'users/register';
 
@@ -253,405 +236,14 @@ export async function loginUserWithSession<Result>(body: any, req: Request,
     return commitIdentityCompletion(req, options.context, prepareLogin, true);
 }
 
-/**
- * Join discovered cards with shared lifecycle state and this profile's private preference.
- * Inputs are keyed by type + ID because a dashboard mixes all entity kinds. Return copies
- * for rendering: decoration must not mutate ORM entities or store personal state on them.
- */
-function decorateOverviewEntities(
-    items: Entity[],
-    archives: Map<string, ArchivePresentation>,
-    visibility: Map<string, PersonalVisibility>,
-): Entity[] {
-    const decorated: Entity[] = [];
-    for (const item of items) {
-        const key = archiveKey(item);
-        const archive = archives.get(key);
-        if (!archive) {
-
-            // A presentation needs an existing lifecycle root; never emit actionable controls
-            // for a missing root if a caller supplied an incomplete projection.
-            continue;
-        }
-
-        // No saved preference means "follow authoritative archival". Explicit shown/hidden
-        // changes placement only; keeping archive alongside it preserves truthful status badges.
-        const preference = visibility.get(key) ?? 'default';
-        decorated.push({
-            ...item,
-            archive,
-            visibility: preference,
-            overviewHidden: isHiddenInOverview(archive.archived, preference),
-        });
-    }
-    return decorated;
-}
-
-const OVERVIEW_COLLECTIONS: OverviewCollection[] = ['participant', 'owner'];
-const OVERVIEW_REGIONS: OverviewRegion[] = ['main', 'hidden'];
-
-// Navigation is request-local state. It is deliberately separate from the service query:
-// opening a hidden section neither changes membership nor saves a visibility preference.
-
-/** Name one collection/placement region for its request-local navigation matrix and query-field prefix. */
-function overviewKey(collection: OverviewCollection, region: OverviewRegion): string {
-    return `${collection}_${region}`;
-}
-
-/** Preserve the established document anchor for each participation/administration and active/archived surface. */
-function overviewRegionId(collection: OverviewCollection, region: OverviewRegion): string {
-    const collectionId = collection === 'participant' ? 'sec-parts' : 'sec-own-parts';
-    return `${collectionId}-${region === 'main' ? 'main' : 'archived'}`;
-}
-
-/**
- * Region requests use this allowlist. A decimal string is validated before
- * conversion, rejecting nested query values, signs, fractions, overflow, and arbitrary size.
- * There is no caller-selected profile or page-size field.
- */
-function normalizeOverviewNavigation(input: unknown) {
-    const fields: Record<string, Joi.Schema> = {};
-    for (const collection of OVERVIEW_COLLECTIONS) {
-        for (const region of OVERVIEW_REGIONS) {
-            const prefix = `${overviewKey(collection, region)}_`;
-            fields[`${prefix}q`] = Joi.string().max(200).allow('');
-            fields[`${prefix}type`] = Joi.string().valid('all', ...Object.values(ENTITIES));
-            fields[`${prefix}page`] = Joi.string().pattern(/^(?:[1-9]\d{0,5}|1000000)$/);
-            fields[`${prefix}childPage`] = Joi.string().pattern(/^(?:[1-9]\d{0,5}|1000000)$/);
-            fields[`${prefix}event`] = Joi.string().uuid();
-            fields[`${prefix}open`] = Joi.string().valid('1', '0');
-        }
-    }
-    fields.collection = Joi.string().valid(...OVERVIEW_COLLECTIONS).required();
-    fields.region = Joi.string().valid(...OVERVIEW_REGIONS).required();
-    const parsed = Joi.object<Record<string, string>>(fields).unknown(false)
-        .validate(input ?? {}, {convert: false, abortEarly: false});
-    if (parsed.error) {
-        throw new APIError('Invalid overview navigation', {}, 400);
-    }
-
-    const state: OverviewNavigationState = {};
-    for (const collection of OVERVIEW_COLLECTIONS) {
-        for (const region of OVERVIEW_REGIONS) {
-            const key = overviewKey(collection, region);
-            const prefix = `${key}_`;
-            const eventValue = parsed.value[`${prefix}event`];
-            const eventId = eventValue === undefined ? undefined : uuidKey(eventValue);
-            state[key] = {
-                collection,
-                region,
-                q: (parsed.value[`${prefix}q`] ?? '').trim(),
-                type: (parsed.value[`${prefix}type`] ?? 'all') as OverviewQuery['type'],
-                page: Number(parsed.value[`${prefix}page`] ?? '1'),
-                childPage: Number(parsed.value[`${prefix}childPage`] ?? '1'),
-                eventId,
-                open: region === 'main' || parsed.value[`${prefix}open`] === '1' || !!eventId,
-            };
-        }
-    }
-    const target = overviewKey(parsed.value.collection as OverviewCollection, parsed.value.region as OverviewRegion);
-
-    // Asking for a hidden region is the explicit load operation even when the caller omitted
-    // its open marker. The canonical URL records it for reloads and ordinary browser history.
-    state[target].open = true;
-    return {state, target};
-}
-
-/** One serializer supplies canonical links and fallback form fields for every region. */
-function overviewSearchParams(state: OverviewNavigationState): URLSearchParams {
-    const params = new URLSearchParams();
-    for (const query of Object.values(state)) {
-        const prefix = `${overviewKey(query.collection, query.region)}_`;
-        if (query.q) params.set(`${prefix}q`, query.q);
-        if (query.type !== 'all') params.set(`${prefix}type`, query.type);
-        if (query.page > 1) params.set(`${prefix}page`, String(query.page));
-        if (query.eventId) params.set(`${prefix}event`, query.eventId);
-        if (query.childPage > 1) params.set(`${prefix}childPage`, String(query.childPage));
-        if (query.region === 'hidden' && query.open) params.set(`${prefix}open`, '1');
-    }
-    return params;
-}
-
-/** Serialize a copy of one changed navigation region while retaining siblings, then target that region's established document anchor. */
-function overviewUrl(state: OverviewNavigationState, key: string, change: Partial<OverviewNavigation> = {}): string {
-    const selected = {...state[key], ...change};
-    const params = overviewSearchParams({...state, [key]: selected});
-    const search = params.toString();
-    const query = search ? '?' + search : '';
-    return `/users/dashboard${query}#${overviewRegionId(selected.collection, selected.region)}`;
-}
-
-/**
- * Project only the bounded read results. Lifecycle comes from the same service snapshot as
- * placement/counts, while action capabilities still use the existing permission evaluator.
- * Parent metadata is never returned merely because a child independently belongs here.
- */
-async function decorateOverviewReads(reads: OverviewReadResult[], session: SessionLike): Promise<void> {
-    const references: ArchiveReference[] = [];
-    const snapshot = new Map<string, ArchiveSnapshotEntry>();
-    const contextEvents = new Map<string, Entity>();
-    for (const read of reads) {
-        references.push(...read.items);
-        if (read.event) references.push(read.event);
-        for (const [key, value] of read.archiveSnapshot) snapshot.set(key, value);
-        for (const event of read.contextEvents) contextEvents.set(uuidKey(event.id), event);
-    }
-    const [archives, permissions] = await Promise.all([
-        getArchivePresentations(references, session, snapshot),
-        evaluateEntities(Array.from(contextEvents.values(), event => ({
-            entityType: 'event', entityId: event.id, ownerId: event.ownerId, eventId: event.id,
-        })), session),
-    ]);
-    for (const read of reads) {
-        read.items = decorateOverviewEntities(read.items, archives, read.visibility);
-        if (read.event) {
-            read.event = decorateOverviewEntities([read.event], archives, read.visibility)[0];
-        } else {
-
-            // Only fallback cards need parent context; selected-event children already have
-            // their enclosing event card. Restrict both the title and the actionable link.
-            for (const item of read.items) {
-                if (!item.eventId) continue;
-                const parent = contextEvents.get(uuidKey(item.eventId));
-                const permission = permissions.get(entityPermissionKey('event', item.eventId));
-                if (parent && permission?.has('ACCESS_VIEW')) {
-                    item.eventContext = {title: parent.title, url: parent.url};
-                }
-            }
-        }
-    }
-}
-
-/**
- * Build one loaded region's navigation while retaining other regions' search parameters.
- * Cards gain their existing expansion URLs; parent context selects child-page pagination.
- */
-function makeOverviewRegionView(
-    state: OverviewNavigationState,
-    key: string,
-    read: OverviewReadResult,
-): OverviewRegionView {
-    const query = state[key];
-    const prefix = `${key}_`;
-    const title = query.collection === 'participant' ? 'Your participation' : 'Administrable entities';
-    const search = overviewSearchParams(state);
-
-    // GET search forms keep every other region and selected parent, but filter changes
-    // reset both page numbers. Their q/type inputs supply this region's new filter values.
-    for (const field of ['q', 'type', 'page', 'childPage']) search.delete(`${prefix}${field}`);
-    if (query.region === 'hidden') search.set(`${prefix}open`, '1');
-    const view: OverviewRegionView = {
-        collection: query.collection, region: query.region, q: query.q, type: query.type,
-        page: query.page, childPage: query.childPage, eventId: query.eventId,
-        id: overviewRegionId(query.collection, query.region), title, queryPrefix: prefix,
-        items: read.items, parent: read.event,
-        totalEntities: read.collectionTotal, hiddenEntities: read.hiddenTotal,
-        regionEntities: read.regionTotal,
-        matchingEntities: read.matchingTotal,
-        totalCards: read.cardTotal, totalChildren: read.childTotal,
-        availableTypes: read.types, pageSize: read.pageSize,
-        canonicalUrl: overviewUrl(state, key, {open: true}),
-        backUrl: overviewUrl(state, key, {eventId: undefined, childPage: 1}),
-        clearUrl: overviewUrl(state, key, {q: '', type: 'all', page: 1, childPage: 1}),
-        loaded: true,
-        searchFields: Array.from(search, ([name, value]) => ({name, value})),
-    };
-
-    // Add expansion destinations only for event containers on the mixed page;
-    // an already expanded parent retains its independently selected child context.
-    for (const item of view.items) {
-        if (item.overview && item.overview.total > 0 && !view.parent) {
-            item.overview = {...item.overview, url: overviewUrl(state, key, {eventId: item.id, childPage: 1})};
-        }
-    }
-
-    // Page links change only the active surface's page key, preserving all
-    // other region filters and the selected parent through overviewUrl.
-    const page = view.parent ? view.childPage : view.page;
-    const total = view.parent ? (view.parent.overview?.matching ?? 0) : view.totalCards;
-    if (page > 1) view.previousUrl = overviewUrl(state, key, view.parent ? {childPage: page - 1} : {page: page - 1});
-    if (page * view.pageSize < total) view.nextUrl = overviewUrl(state, key, view.parent ? {childPage: page + 1} : {page: page + 1});
-    return view;
-}
-
-/** Admit one selected region and retain every region's navigation through the bounded read. */
-async function readOverviewNavigation(session: SessionLike, input: unknown) {
-    const profileId = requireSessionProfileId(session);
-    const {state, target} = normalizeOverviewNavigation(input);
-    const selected = [state[target]];
-    const queries: OverviewQuery[] = selected.map(({open, ...query}) => query);
-
-    // Identity, normalized query values and the selected region are owned here:
-    // the closed navigation matrix cannot select another profile or arbitrary DBAL input.
-    // Services consume this validated contract without repeating transport-level checks.
-    const reads = await userService.getOverviewPages(profileId, queries);
-    await decorateOverviewReads(reads, session);
-    const byRegion = new Map<string, OverviewReadResult>();
-    for (const read of reads) {
-        const key = overviewKey(read.query.collection, read.query.region);
-
-        // The service clamps pages and clears a selected event that no longer qualifies.
-        // Every generated link uses that recomputed state, including links in other regions.
-        state[key] = {...read.query, open: state[key].open};
-        byRegion.set(key, read);
-    }
-    return {state, target, byRegion};
-}
-
-/** Admit and read the selected bounded Overview region, then return its canonical native navigation/view without changing membership or preferences. */
-export async function getOverviewRegion(session: SessionLike, query: unknown): Promise<OverviewRegionView> {
-    const {state, target, byRegion} = await readOverviewNavigation(session, query);
-    const read = byRegion.get(target)!;
-    return makeOverviewRegionView(state, target, read);
-}
-
-/** Convert one generated region request into the existing validated navigation shape. */
-function overviewRequestNavigation(query: ApiOperationMap['getOverview']['parameters']['query']): Record<string, string> {
-    const prefix = `${query.collection}_${query.region}_`;
-
-    // Badges and cards must use the same authorized roots. An absent filter includes all
-    // entity kinds, including non-packing children inside a selected event container.
-    const navigation: Record<string, string> = {collection: query.collection, region: query.region, [`${prefix}type`]: query.type ?? 'all'};
-    for (const key of ['q', 'page', 'childPage'] as const) if (query[key] !== undefined) navigation[`${prefix}${key}`] = query[key];
-    if (query.eventId) navigation[`${prefix}event`] = query.eventId;
-    return navigation;
-}
-
-/** Project the mixed overview independently of each feature command API. */
-export async function readOverview(query: ApiOperationMap['getOverview']['parameters']['query'], session: SessionLike) {
-    const {state, target, byRegion} = await readOverviewNavigation(session, overviewRequestNavigation(query));
-    const read = byRegion.get(target)!;
-    const region = makeOverviewRegionView(state, target, read);
-
-    // All supported feature families use the same bounded card owner.
-
-    /** Project this already admitted card through the shared owner, keeping ownership separate from administration-collection membership. */
-    function projectCard(card: Entity): ReturnType<typeof projectEntityCard> {
-        const owner = isOwner(session, card.ownerId);
-        return projectEntityCard(card, owner, region.collection === 'owner');
-    }
-    return presentOverviewRegion(read, {parent: region.parent ? projectCard(region.parent) : null,
-        items: region.items.map(projectCard)});
-}
-
-/** Load the canonical region and its separate manager-only page on the original Session snapshot. */
-export async function readPreparedOverview(query: ApiOperationMap['getOverview']['parameters']['query'], admission: ApiSessionAdmissionEvidence) {
-    const {state, target} = normalizeOverviewNavigation(overviewRequestNavigation(query));
-    const {open, ...region} = state[target];
+/** Read the selected generated Overview region and its separate manager page on the admitted Session. */
+export async function readOverview(query: ApiOperationMap['getOverview']['parameters']['query'], admission: ApiSessionAdmissionEvidence) {
+    const region: OverviewQuery = {collection: query.collection, region: query.region, type: query.type ?? 'all', q: query.q ?? '',
+        page: Number(query.page ?? 1), childPage: Number(query.childPage ?? 1), eventId: query.eventId};
     const [view] = await readPermissionOverviewViews({session: admission, queries: [region],
         accessPage: query.accessPage === undefined ? undefined : Number(query.accessPage)});
     if (!view) throw new APIError('Overview source unavailable', {}, 503);
     return view;
-}
-
-/**
- * Change only the authenticated session profile's overview placement, never shared archival.
- * The feature checks current overview membership while holding the target row lock, which
- * serializes the check/write with a concurrent database deletion. A visible card from an old
- * page is not sufficient authority to save a preference after membership has been removed.
- */
-export function setPersonalVisibility(entityType: string, id: string, body: unknown, session: SessionLike): Promise<PersonalVisibilityResult>;
-
-/** An explicit adapter completion replaces only the default postcommit presentation read. */
-export function setPersonalVisibility<Result>(entityType: string, id: string, body: unknown, session: SessionLike,
-    completion: PersonalVisibilityCompletion<Result>): Promise<Result>;
-
-/** Share admission and membership policy while preparing requested completion under the existing target lock. */
-export async function setPersonalVisibility<Result>(entityType: string, id: string, body: unknown, session: SessionLike,
-    completion?: PersonalVisibilityCompletion<Result>): Promise<PersonalVisibilityResult | Result> {
-
-    // Resolve identity before interpreting route input. Both account and guest sessions use
-    // profiles; no route parameter or payload field may select a different acting profile.
-    const profileId = requireSessionProfileId(session);
-    const targetSchema = Joi.object<ArchiveReference>({
-        type: Joi.string().valid(...Object.values(ENTITIES)).required(),
-        id: Joi.string().uuid().required(),
-    });
-    const target = targetSchema.validate({type: entityType, id}, {convert: false});
-    if (target.error) {
-        throw new APIError('Invalid overview entity', {}, 400);
-    }
-
-    // Unknown fields are rejected so a payload cannot select a different profile or write archive timestamps.
-    const visibilitySchema = Joi.object<OverviewVisibilityPatch>({
-        visibility: Joi.string().valid('default', 'hidden', 'shown').required(),
-    }).unknown(false);
-    const preference = visibilitySchema.validate(body ?? {}, {abortEarly: false, convert: false});
-    if (preference.error) {
-        throw new APIError('Invalid visibility request', {}, 400);
-    }
-
-    // UUID input is case-insensitive, while in-memory keys and stored polymorphic
-    // references use the app's canonical lowercase spelling.
-    const reference: ArchiveReference = {type: target.value.type, id: uuidKey(target.value.id)};
-    const visibility = preference.value.visibility;
-
-    /** Check current membership and prepare any explicit adapter receipt on this locked transaction. */
-    async function saveVisibility(manager: EntityManager, context: LockedArchiveContext) {
-        await savePersonalVisibility(profileId, reference, visibility, manager, context);
-
-        // Explicit completions use this transaction's lifecycle and grants. Any
-        // projection or receipt failure still rolls back the private preference.
-        if (completion) {
-            const result = await personalVisibilityResult(reference, visibility, session, manager);
-            return completion.prepare(manager, result);
-        }
-    }
-    const prepared = await lifecycleService.withLockedArchiveTarget(reference, saveVisibility);
-
-    // The supplied completion has already prepared its exact result. Direct
-    // callers retain their original presentation read after the preference commit.
-    if (completion) return prepared as Result;
-    return personalVisibilityResult(reference, visibility, session);
-}
-
-/** Desired personal visibility is naturally retryable and always belongs to the admitted profile. */
-export function setOverviewVisibility(entityType: OverviewCardContract['type'], id: string,
-    body: OverviewVisibilityInputContract, session: SessionLike): Promise<OverviewVisibilityResultContract>;
-
-/** A transport preparer captures the declared response while the preference can still roll back. */
-export function setOverviewVisibility<Result>(entityType: OverviewCardContract['type'], id: string,
-    body: OverviewVisibilityInputContract, session: SessionLike,
-    prepareResult: ApiResponsePreparer<'setOverviewVisibility', 200, Result>): Promise<Result>;
-
-/** Map the shared locked outcome once; ordinary callers retain their exact DTO and error contract. */
-export async function setOverviewVisibility<Result>(entityType: OverviewCardContract['type'], id: string,
-    body: OverviewVisibilityInputContract, session: SessionLike,
-    prepareResult?: ApiResponsePreparer<'setOverviewVisibility', 200, Result>): Promise<OverviewVisibilityResultContract | Result> {
-
-    /** Keep wire mapping separate from membership/placement policy and optional transport preparation. */
-    function prepareVisibility(_manager: EntityManager, outcome: PersonalVisibilityResult) {
-
-        // Only these public primitives leave the adapter; archive capability
-        // details remain in the shared controller's presentation contract.
-        const result = {visibility: outcome.visibility, overviewHidden: outcome.overviewHidden, archived: Boolean(outcome.archive?.archived)};
-        return prepareResult ? prepareResult(result) : result;
-    }
-
-    try {
-
-        // Business admission, persistence and lifecycle projection remain shared.
-        // Mapping/preparation errors reject before that transaction can commit.
-        return await setPersonalVisibility(entityType, id, body, session, {prepare: prepareVisibility});
-    } catch (error) {
-        if (error instanceof APIError && error.status === 409) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
-        throw error;
-    }
-}
-
-/** Project personal placement once, using a supplied transaction or the ordinary read. */
-async function personalVisibilityResult(reference: ArchiveReference, visibility: PersonalVisibility, session: SessionLike,
-    manager?: EntityManager): Promise<PersonalVisibilityResult> {
-
-    // Recompute placement against current authoritative state after the private write.
-    // The response preserves both concepts instead of presenting "shown" as a shared restore.
-    const presentations = await getArchivePresentations([reference], session, undefined, manager);
-    const archive = presentations.get(archiveKey(reference));
-    return {
-        archive,
-        visibility,
-        overviewHidden: isHiddenInOverview(archive?.archived ?? false, visibility),
-    };
 }
 
 /**

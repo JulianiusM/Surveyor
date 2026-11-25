@@ -8,7 +8,7 @@ import {generateUniqueId} from '../../src/backend/modules/lib/identity/generatio
 import type {TestValueCallback, TestVoidCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {TestPermissionResourceColumn, TestPermissionStorageHandles} from '../../src/types/tests/TestPermissionTypes';
 import type {TestResourceReferenceRow} from '../../src/types/tests/TestDomainTypes';
-import type {EntityManager, QueryRunner} from 'typeorm';
+import type {DataSource, EntityManager, QueryRunner} from 'typeorm';
 import type {IdColumnMetadata} from '../../src/types/server/MigrationTypes';
 import {QueryFailedError} from 'typeorm';
 import type {PermissionCell, PermissionCompiledSourceRow, PermissionPair, PermissionResourceReference, PermissionCellParent, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/server/PermissionTypes';
@@ -25,9 +25,10 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
-import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
+import {EntityPermissions} from '../fixtures/permissions/predecessorEntities';
 import {
     PermissionPersonalPolicy,
 } from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
@@ -50,12 +51,14 @@ import * as policies from '../../src/backend/modules/permissions/management/poli
 import {compilePermissionPolicy, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
+import {lockEvent} from '../../src/backend/modules/database/services/EventService';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
-import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
-import {archiveEntity} from '../../src/backend/modules/entityArchival';
+import {applyPreparedPermissionAssociation, changePermissionAssociation, permissionConnectionUses, readPermissionAssociation,
+    withPreparedPermissionAssociation} from '../../src/backend/modules/event/linkage';
+import {setOwnedSurveyArchive} from '../../src/backend/modules/entityArchival';
 import {
     migrateProfile,
     deactivateProfile,
@@ -64,13 +67,15 @@ import {
 import {cleanupOrphanPermissionState, runPermissionCleanup} from '../../src/backend/modules/permissions/management/cleanup';
 import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
 import {withPermissionIdentityTextStorage, migratePermissionIdentityFixture, expectPermissionIdentityMigrationRefusal} from '../support/permissionIdentityStorage';
 import {replayFixtureImplicitResourceType, snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {createPredecessorPermissionTables, dropPredecessorPermissionTables,
+    openPredecessorPermissionDataSource} from '../support/predecessorPermissionDatabase';
 import {
     isProfileReferenceDiscoveryQuery, isSharedLockQuery, observeQuery, pauseAfterQuery, requireQueryAttempt,
 } from '../support/queryScheduling';
@@ -78,6 +83,7 @@ import {
 const reading: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
 const allowRead = {...reading, value: 'allow'} satisfies PermissionStoredDecision;
+let predecessor: DataSource;
 
 /** Read the actual policy row; a removed parent has no surviving canonical cells. */
 async function policyCells(kind: PermissionCellParent['kind'], id: number | string | undefined, manager = AppDataSource.manager) {
@@ -110,8 +116,10 @@ async function createResource(type: EntityType = 'packing', suppliedOwner?: Prof
 async function deleteManagedResource(resource: PermissionResourceReference, owner: Profile, actorProfileId = owner.id): Promise<void> {
     const actor = {profile: {...owner, id: actorProfileId}, auth: {user: owner.user!}};
     switch (resource.resourceType) {
-        case 'event': await eventController.removeEvent(resource.resourceId, actor); break;
-        case 'activity': await activityController.deleteActivityPlan(resource.resourceId, actor); break;
+        case 'event': await eventController.removePreparedEvent(resource.resourceId,
+            captureApiSessionAdmission(await persistIntegrationPermissionSession(actor.profile))); break;
+        case 'activity': await activityController.removePermissionActivityPlan(resource.resourceId,
+            captureApiSessionAdmission(await persistIntegrationPermissionSession(actor.profile))); break;
         case 'packing': await packingController.deletePackingList(resource.resourceId, actor); break;
         case 'drivers': await driversController.deleteDriversList(resource.resourceId, actor); break;
         case 'survey': await surveyController.deleteSurvey(resource.resourceId, actor); break;
@@ -221,9 +229,12 @@ describe('canonical permission persistence', () => {
      */
     beforeAll(async function preparePermissionStorage() {
 
-        // Runtime service cases use the actual synchronized application schema.
-        // Migration bootstrap equivalence has its own complete physical-schema case.
-        await withIntegrationDatabaseFixture(initializeIntegrationDatabase)();
+        // Runtime cases use the synchronized application schema. Open read/write metadata for the
+        // predecessor sentinels separately and prepare their tables only within the cases using them.
+        await withIntegrationDatabaseFixture(async function openPermissionStorageFixture() {
+            await initializeIntegrationDatabase();
+            predecessor = await openPredecessorPermissionDataSource();
+        })();
     }, 60_000); // Guarded full-schema DDL took 34s on the measured MySQL fixture; case budgets stay unchanged.
     beforeEach(verifyPermissionStorageBaseline);
     afterEach(verifyPermissionStorageBaseline);
@@ -231,7 +242,8 @@ describe('canonical permission persistence', () => {
     /** Drain tracked operations before closing this file’s database owner. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
-        await closeIntegrationDatabase();
+        try { if (predecessor?.isInitialized) await predecessor.destroy(); }
+        finally { await closeIntegrationDatabase(); }
     });
 
     /**
@@ -241,7 +253,8 @@ describe('canonical permission persistence', () => {
     it('discovers every independent source family across root types in one bounded orphan sweep', withIntegrationDatabaseFixture(async () => {
         const live = await createResource('survey');
         const liveSources = await seedSources(live.resource, live.owner.id);
-        await archiveEntity({type: 'survey', id: live.root.id}, {}, {profile: live.owner, auth: {user: live.owner.user!}});
+        await setOwnedSurveyArchive(live.root.id, true, {profile: live.owner, auth: {user: live.owner.user!}});
+        expect((await AppDataSource.getRepository(Survey).findOneByOrFail({id: live.root.id})).archivedAt).not.toBeNull();
 
         // One complete graph owns common parent/FK-child deletion. The five
         // additional references are deliberately disjoint: another family's
@@ -1001,21 +1014,33 @@ describe('canonical permission persistence', () => {
         const first = await createResource('event', owner);
         const next = await createResource('event', owner);
         const actor = {profile: owner, auth: {user: owner.user!}};
-        await changeEntityEvent('packing', root, {eventId: first.root.id, expectedEventId: null}, actor);
+
+        /** Capture the saved association and optional choices for this actor's next deliberate change. */
+        async function currentToken(): Promise<string> {
+            return (await readPermissionAssociation(resource, actor)).editToken;
+        }
+
+        await changePermissionAssociation(resource, {eventId: first.root.id, expectedEventId: null, editToken: await currentToken()}, actor);
         await locked(resource, manager => storage.replacePermissionAcceptedPairs(manager, resource, [reading]));
-        await changeEntityEvent('packing', root, {eventId: first.root.id, expectedEventId: null}, actor);
+        expect(await changePermissionAssociation(resource, {eventId: first.root.id, expectedEventId: null}, actor))
+            .toEqual({changed: false, eventId: first.root.id});
         expect(await AppDataSource.getRepository(PermissionAcceptance).findBy(resource)).toEqual([expect.objectContaining(reading)]);
-        await expect(changeEntityEvent('packing', root, {eventId: next.root.id, expectedEventId: first.root.id}, actor,
-            undefined, undefined, {prepare: async function rejectReceipt() { throw new Error('Reject before commit'); }}))
-            .rejects.toThrow('Reject before commit');
+
+        // Use the same held association effect and fallible completion boundary as a reviewed Save.
+        const move = {eventId: next.root.id, expectedEventId: first.root.id, editToken: await currentToken()};
+        await expect(withPreparedPermissionAssociation(resource, move, actor, async function rejectReceipt(manager, context, effect) {
+            await applyPreparedPermissionAssociation(manager, context, effect);
+            throw new Error('Reject before commit');
+        })).rejects.toThrow('Reject before commit');
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(1);
         expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: root.id})).eventId).toBe(first.root.id);
-        await changeEntityEvent('packing', root, {eventId: next.root.id, expectedEventId: first.root.id}, actor);
+        await changePermissionAssociation(resource, move, actor);
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(0);
-        await changeEntityEvent('packing', root, {eventId: first.root.id, expectedEventId: next.root.id}, actor);
+        await changePermissionAssociation(resource, {eventId: first.root.id, expectedEventId: next.root.id,
+            editToken: await currentToken()}, actor);
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(0);
         await locked(resource, manager => storage.replacePermissionAcceptedPairs(manager, resource, [description]));
-        await changeEntityEvent('packing', root, {eventId: null, expectedEventId: first.root.id}, actor);
+        await changePermissionAssociation(resource, {eventId: null, expectedEventId: first.root.id, editToken: await currentToken()}, actor);
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(0);
     }));
 
@@ -1029,23 +1054,47 @@ describe('canonical permission persistence', () => {
         const next = await createResource('event', owner);
         const actor = {profile: owner, auth: {user: owner.user!}};
         const repository = AppDataSource.getRepository(PermissionAcceptance);
-        await changeEntityEvent('packing', root, {eventId: first.root.id, expectedEventId: null}, actor);
+        const initial = await readPermissionAssociation(resource, actor);
+        await changePermissionAssociation(resource, {eventId: first.root.id, expectedEventId: null, editToken: initial.editToken}, actor);
+        const current = await readPermissionAssociation(resource, actor);
+
+        /** Exercise the physical reset on both real held Event roots and the actual child. */
+        async function resetPhysicalAssociation(manager: EntityManager): Promise<void> {
+            await lifecycle.updateEventAssociation(manager, {type: 'packing', id: root.id}, next.root.id);
+            await storage.clearPermissionAcceptedPairs(manager, resource);
+        }
+
+        /** Read the two fixture decisions in the same semantic order across physical scan plans. */
+        function readPhysicalPairs() {
+            return repository.find({where: {resourceId: root.id}, order: {capability: 'ASC'}});
+        }
 
         // The supported case-only spelling belongs to this root. The accented kind
         // remains separate evidence even though ordinary MariaDB equality matches it.
         await repository.insert([{...resource, resourceId: resource.resourceId.toUpperCase(), ...reading},
             {...resource, resourceType: 'pácking' as EntityType, ...description}]);
         try {
-            await changeEntityEvent('packing', root, {eventId: first.root.id, expectedEventId: null}, actor);
-            expect(await repository.findBy({resourceId: root.id})).toHaveLength(2);
-            await expect(changeEntityEvent('packing', root, {eventId: next.root.id, expectedEventId: first.root.id}, actor,
-                undefined, undefined, {prepare: async function rejectReceipt() { throw new Error('Reject physical reset before commit'); }}))
-                .rejects.toThrow('Reject physical reset before commit');
-            expect(await repository.findBy({resourceId: root.id})).toHaveLength(2);
+            const storedPairs = await readPhysicalPairs();
+            expect(storedPairs).toHaveLength(2);
+            await expect(changePermissionAssociation(resource, {eventId: first.root.id, expectedEventId: null}, actor))
+                .rejects.toMatchObject({status: 503});
+            await expect(changePermissionAssociation(resource, {eventId: next.root.id, expectedEventId: first.root.id,
+                editToken: current.editToken}, actor)).rejects.toMatchObject({status: 503});
+            expect(await readPhysicalPairs()).toEqual(storedPairs);
             expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: root.id})).eventId).toBe(first.root.id);
 
-            await changeEntityEvent('packing', root, {eventId: next.root.id, expectedEventId: first.root.id}, actor);
-            expect(await repository.findBy({resourceId: root.id}))
+            // Preserve the underlying exact-key and rollback witness on malformed input without bypassing the real command refusal.
+            const eventLocks = {additionalEventIds: [first.root.id, next.root.id]};
+            await expect(locked(resource, async function rejectResetBeforeCommit(manager) {
+                await resetPhysicalAssociation(manager);
+                throw new Error('Reject physical reset before commit');
+            }, [], eventLocks)).rejects.toThrow('Reject physical reset before commit');
+            expect(await readPhysicalPairs()).toEqual(storedPairs);
+            expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: root.id})).eventId).toBe(first.root.id);
+
+            await locked(resource, resetPhysicalAssociation, [], eventLocks);
+            expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: root.id})).eventId).toBe(next.root.id);
+            expect(await readPhysicalPairs())
                 .toEqual([expect.objectContaining({resourceType: 'pácking', ...description})]);
         } finally {
             await repository.delete({resourceId: root.id});
@@ -1825,17 +1874,24 @@ describe('canonical permission persistence', () => {
         const marker = sources ? undefined : await seedCleanupMarker(resource);
         const survivor = await createResource(type === 'survey' ? 'packing' : 'survey', owner, undefined, resource.resourceId);
         const survivorMarker = await seedCleanupMarker(survivor.resource);
-        await AppDataSource.getRepository(EntityPermissions).save({entityType: type, entityId: resource.resourceId, audience: 'public', perms: 1});
+        const historical = predecessor.getRepository(EntityPermissions);
+        const scope = {entityType: type, entityId: resource.resourceId, audience: 'public' as const};
+        await createPredecessorPermissionTables(predecessor);
+        try {
+            const sentinelId = (await historical.save({...scope, perms: 1})).id;
 
-        // Ownership is the same UUID identity even when Session spelling differs
-        // from the native FK; every actual hook retains this positive admission.
-        await deleteManagedResource(resource, owner, owner.id.toUpperCase());
-        expect(await lifecycle.getRootRepository(AppDataSource.manager, type).findOneBy({id: resource.resourceId})).toBeNull();
-        if (sources) await expectSourcesRemoved(resource, sources.group.id, sources.link.id);
-        else expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: marker!.id})).toBeNull();
-        expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: survivorMarker.id})).toMatchObject({id: survivorMarker.id});
-        expect(await lifecycle.getRootRepository(AppDataSource.manager, survivor.resource.resourceType).findOneBy({id: survivor.root.id})).not.toBeNull();
-        expect(await AppDataSource.getRepository(EntityPermissions).countBy({entityType: type, entityId: resource.resourceId})).toBe(1);
+            // Ownership is the same UUID identity even when Session spelling differs
+            // from the native FK; every actual hook retains this positive admission.
+            await deleteManagedResource(resource, owner, owner.id.toUpperCase());
+            expect(await lifecycle.getRootRepository(AppDataSource.manager, type).findOneBy({id: resource.resourceId})).toBeNull();
+            if (sources) await expectSourcesRemoved(resource, sources.group.id, sources.link.id);
+            else expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: marker!.id})).toBeNull();
+            expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: survivorMarker.id})).toMatchObject({id: survivorMarker.id});
+            expect(await lifecycle.getRootRepository(AppDataSource.manager, survivor.resource.resourceType).findOneBy({id: survivor.root.id})).not.toBeNull();
+            expect(await historical.findBy(scope)).toEqual([expect.objectContaining({id: sentinelId, perms: 1})]);
+        } finally {
+            await dropPredecessorPermissionTables(predecessor);
+        }
     }));
 
     /**
@@ -1849,8 +1905,8 @@ describe('canonical permission persistence', () => {
         const survivor = await createResource('survey', parent.owner, undefined, child.root.id);
         const survivorMarker = await seedCleanupMarker(survivor.resource);
         await locked(child.resource, manager => storage.replacePermissionAcceptedPairs(manager, child.resource, [reading]));
-        const actor = {profile: parent.owner, auth: {user: parent.owner.user!}};
-        await eventController.deleteEventChild(parent.root.id, type, child.root.id, actor);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(parent.owner));
+        await eventController.deletePreparedEventChild(parent.root.id, type, child.root.id, admission);
         expect(await lifecycle.getRootRepository(AppDataSource.manager, type).findOneBy({id: child.root.id})).toBeNull();
         expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: marker.id})).toBeNull();
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(child.resource)).toBe(0);
@@ -1860,49 +1916,58 @@ describe('canonical permission persistence', () => {
     }));
 
     /**
-     * Pause post-discovery child loading, revoke current registration or relationship and refuse Event-hosted
+     * Hold the actual Event root after child relationship discovery, change registration or association and refuse Event-hosted
      * deletion without changing retained sources.
      */
     it.each(['registration', 'relationship'] as const)('refuses Event-hosted Packing deletion after current %s changed', withIntegrationDatabaseFixture(async change => {
         const parent = await createResource('event');
         const child = await createResource('packing', await persistIntegrationProfile(), parent.root.id);
-        const actor = {profile: child.owner, auth: {user: child.owner.user!}};
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(child.owner));
         const sources = await seedSources(child.resource, child.owner.id);
-        await AppDataSource.getRepository(EntityPermissions).save({entityType: 'event', entityId: parent.root.id,
-            audience: 'public', perms: PERM.ACCESS_ITEMS});
+        await locked(parent.resource, async manager => {
+            await policies.writePermissionDecisions(manager, parent.resource, {kind: 'audience', audience: 'profile'}, [allowRead]);
+            await policies.writePermissionDecisions(manager, parent.resource, {kind: 'audience', audience: 'participant'},
+                [{capability: 'event.attachments.read', responsibility: 'use', value: 'allow'}]);
+        });
         const registrations = AppDataSource.getRepository(EventRegistration);
         const registration = await registrations.save({event: {id: parent.root.id}, profile: {id: child.owner.id},
             arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-
-        // Pause the real post-discovery child read before its current root lock.
-        // The former host admission cannot outlive a lost relationship or attendance.
-        // Native relation loading first selects DISTINCT ids; only its later
-        // full-row result has captured the old relationship used by this case.
-        const held = pauseAfterQuery((query, parameters) => query.includes('FROM `packing_lists`')
-            && query.includes('header_img') && !query.startsWith('SELECT DISTINCT')
-            && !query.includes('FOR UPDATE') && parameters?.includes(child.root.id) === true);
-        const deletion = eventController.deleteEventChild(parent.root.id, 'packing', child.root.id, actor);
-
-        // The complete child read has already returned its old relationship at
-        // this boundary. Its later held Root must reject the relink; attendance
-        // is independently rechecked during the same current admission.
-        const refused = expect(deletion).rejects.toMatchObject({code: change === 'registration' ? 'FORBIDDEN' : 'ENTITY_CONTEXT_CHANGED'});
+        const before = await admin.readPermissionAccess([child.resource], PERMISSION_WORD_COUNT * 4);
+        const fence = AppDataSource.createQueryRunner();
+        let deletion: Promise<void> | undefined;
+        let refused: Promise<void> | undefined;
+        let waiting: ReturnType<typeof observeQuery> | undefined;
         try {
-            await requireQueryAttempt(held.reached, deletion);
-            if (change === 'registration') await registrations.delete(registration.id);
-            else await AppDataSource.createQueryBuilder().relation(PackingList, 'event').of(child.root.id).set(null);
-            const current = await packingService.getPackingListById(child.root.id);
-            const before = await admin.readPermissionAccess([child.resource], PERMISSION_WORD_COUNT * 4);
-            held.release();
+            await fence.connect();
+            await fence.startTransaction();
+            await lockEvent(fence.manager, parent.root.id);
+
+            // The guarded command discovers the child's old parent before it attempts this real Event lock.
+            waiting = observeQuery((query, parameters) => query.includes('FROM `events`') && query.includes('FOR UPDATE')
+                && parameters?.includes(parent.root.id) === true);
+            deletion = eventController.deletePreparedEventChild(parent.root.id, 'packing', child.root.id, admission);
+            refused = expect(deletion).rejects.toMatchObject(change === 'registration'
+                ? {status: 403} : {status: 409, code: 'ENTITY_CONTEXT_CHANGED'});
+            await requireQueryAttempt(waiting.reached, deletion);
+            if (change === 'registration') await fence.manager.getRepository(EventRegistration).delete(registration.id);
+            else await fence.manager.createQueryBuilder().relation(PackingList, 'event').of(child.root.id).set(null);
+            await fence.commitTransaction();
             await refused;
-            expect(await packingService.getPackingListById(child.root.id)).toEqual(current);
+
+            const current = await packingService.getPackingListById(child.root.id);
+            expect(current).toMatchObject({id: child.root.id, ownerId: child.owner.id});
+            expect(current?.eventId ?? null).toBe(change === 'registration' ? parent.root.id : null);
             expect(await admin.readPermissionAccess([child.resource], PERMISSION_WORD_COUNT * 4)).toEqual(before);
             expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: sources.group.id})).not.toBeNull();
             expect(await AppDataSource.getRepository(PermissionLink).findOneBy({id: sources.link.id})).not.toBeNull();
         } finally {
-            held.release();
-            await Promise.allSettled([deletion, refused]);
-            held.stop();
+            try {
+                try { if (fence.isTransactionActive) await fence.rollbackTransaction(); }
+                finally { await fence.release(); }
+            } finally {
+                try { await Promise.allSettled([deletion, refused]); }
+                finally { waiting?.stop(); }
+            }
         }
     }));
 
@@ -2237,7 +2302,17 @@ describe('canonical permission persistence', () => {
         const child = await createResource('packing', first.owner, first.root.id);
         const {group, link} = await seedSources(child.resource, first.owner.id);
         await locked(child.resource, manager => storage.replacePermissionAcceptedPairs(manager, child.resource, [reading]));
-        const actor = {profile: first.owner, auth: {user: first.owner.user!}};
+
+        // Both commands must reach the real Event lock. An independently controlled linker avoids serializing at their actor locks.
+        const linker = await persistIntegrationProfile();
+        const actor = {profile: linker, auth: {user: linker.user!}};
+        const connections = permissionConnectionUses.map(pair => ({...pair, value: 'allow' as const}));
+        for (const resource of [child.resource, next.resource]) {
+            await locked(resource, manager => policies.writePermissionDecisions(manager, resource,
+                {kind: 'personal', profileId: linker.id}, connections), [linker.id]);
+        }
+        const {editToken} = await readPermissionAssociation(child.resource, actor);
+        const draft = {eventId: next.root.id, expectedEventId: first.root.id, editToken};
         if (order === 'delete-first') {
             const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`')
                 && query.includes('FOR UPDATE') && Boolean(parameters?.includes(first.root.id)));
@@ -2248,7 +2323,7 @@ describe('canonical permission persistence', () => {
                 await Promise.race([held.reached, deleting.then(() => { throw new Error('Deletion bypassed its real Event lock'); })]);
                 attempt = observeQuery((query, parameters) => query.includes('FROM `events`')
                     && query.includes('FOR UPDATE') && Boolean(parameters?.includes(first.root.id)));
-                linking = changeEntityEvent('packing', child.root, {eventId: next.root.id, expectedEventId: first.root.id}, actor);
+                linking = changePermissionAssociation(child.resource, draft, actor);
                 const outcomes = Promise.allSettled([deleting, linking]);
                 await requireQueryAttempt(attempt.reached, linking);
                 held.release();
@@ -2271,12 +2346,13 @@ describe('canonical permission persistence', () => {
              * Hold the actual prepared relink before commit so concurrent parent deletion must wait at the
              * existing Event lock.
              */
-            const linking = changeEntityEvent('packing', child.root, {eventId: next.root.id, expectedEventId: first.root.id}, actor,
-                undefined, undefined, {prepare: async function retainRelinkBeforeCommit() {
-                    prepared.resolve();
-                    await release.promise;
-                    return true;
-                }});
+            const linking = withPreparedPermissionAssociation(child.resource, draft, actor,
+                async function retainRelinkBeforeCommit(manager, context, effect) {
+                await applyPreparedPermissionAssociation(manager, context, effect);
+                prepared.resolve();
+                await release.promise;
+                return true;
+            });
 
             // A precommit failure must reject arrival rather than strand this held fixture callback.
             void linking.catch(prepared.reject);

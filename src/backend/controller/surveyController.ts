@@ -38,10 +38,10 @@ import type {
 } from '../../types/shared/ApiSchemas';
 import {hasAccountProfile} from './userController';
 import {QueryFailedError, type EntityManager} from 'typeorm';
-import {entityDuplicateAvailability, normalizeBasicProperties, requireEntityPropertyUpdate} from './entity/properties';
+import {entityDuplicateAvailability, normalizeBasicProperties} from './entity/properties';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 import {
-    archiveEntity, classifyArchiveCommandError, getArchivePresentations, restoreEntity,
+    classifyArchiveCommandError, getArchiveStates, projectArchiveActions, setOwnedSurveyArchive,
 } from '../modules/entityArchival';
 import {comparisonToken, entityTag} from '../modules/api/transport';
 import Joi from 'joi';
@@ -50,7 +50,8 @@ import {SurveyCombination} from '../modules/database/entities/surveys/SurveyComb
 
 import * as surveyService from '../modules/database/services/SurveyService';
 import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
-import {ValidationError} from '../modules/lib/errors';
+import {APIError, ValidationError} from '../modules/lib/errors';
+import {requireSessionProfileId} from '../modules/lib/identity/session';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/files/fileCommons';
 import {ApiProblem} from '../modules/api/errors';
 import {addCombination, submitResponses} from '../modules/survey';
@@ -391,7 +392,12 @@ export function normalizeSurveyMetadataPatch(body: unknown): unknown {
  * root lock. No comparison token is accepted as authority or stale-write evidence. */
 export async function patchSurveyMetadata(id: string, body: SurveyMetadataPatchContract, session: SessionLike) {
     const survey = await requireSurvey(id);
-    await requireEntityPropertyUpdate('survey', survey, body, session);
+    const profileId = requireSessionProfileId(session);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new APIError('Invalid property update.', {}, 400);
+    for (const field of Object.keys(body)) {
+        if (field !== 'title' && field !== 'description') throw new APIError('Unknown entity property.', {field}, 400);
+        if (!sameUuid(profileId, survey.ownerId)) throw new APIError('Not allowed to edit this property.', {field}, 403);
+    }
     const patch = normalizeBasicProperties(body);
     return (await saveSurveyProperties(id, patch, session))!;
 }
@@ -404,7 +410,8 @@ export async function readSurveySettings(id: string, session: SessionLike): Prom
     await requireSurveyOwner(survey, session);
     const duplicate = entityDuplicateAvailability(true, session);
     const reference = {type: 'survey' as const, id};
-    const archive = (await getArchivePresentations([reference], session)).get(archiveKey(reference))!;
+    const archive = (await getArchiveStates([reference])).get(archiveKey(reference))!;
+    const archiveActions = projectArchiveActions(archive, sameUuid(session.profile?.id, archive.ownerId));
 
     // Settings tokens describe the rendered image only. Header writes deliberately
     // retain their existing last-write behavior instead of adding a concurrency rule.
@@ -412,8 +419,8 @@ export async function readSurveySettings(id: string, session: SessionLike): Prom
         settingsToken: comparisonToken('survey-settings', id, session, {header: survey.headerImg ?? null}),
         editableFields: ['title', 'description'], currentEvent: null, access: null,
         capabilities: {editHeader: true, linkEvent: false, managePermissions: false,
-            ...duplicate, remove: true, manageArchive: archive.canManage,
-            archive: archive.canArchive, restore: archive.canRestore},
+            ...duplicate, remove: true, manageArchive: archiveActions.canManage,
+            archive: archiveActions.canArchive, restore: archiveActions.canRestore},
         archive: {direct: archive.directArchived, inherited: false, archivedAt: survey.archivedAt?.toISOString() ?? null,
             autoArchivePaused: false, eventUrl: null}};
 }
@@ -498,11 +505,9 @@ export async function setSurveyArchived(id: string, archived: boolean, session: 
     requireApiProfileId(session);
     try {
 
-        // The existing lifecycle owner performs every decision and persistence
-        // step; this adapter has no separate timestamp or automation policy.
+        // Prepare the established Survey acknowledgement before the lifecycle transaction can write.
         prepare?.({changed: true});
-        if (archived) await archiveEntity({type: 'survey', id}, {}, session);
-        else await restoreEntity({type: 'survey', id}, {}, session);
+        await setOwnedSurveyArchive(id, archived, session);
         return {changed: true};
     } catch (error) {
         throw classifyArchiveCommandError(error, archived);

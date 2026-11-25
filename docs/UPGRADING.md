@@ -5,10 +5,10 @@ documentation-metadata
 audience: operators; site reliability engineers; database administrators; maintainers
 owner: application operators
 status: current
-last-verified: 2026-11-24
+last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: R7 permission conversion procedure and failure handling, with paired file and database rollback constraints
-source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; scripts/convertPermissions.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
+verification-scope: native migration command and paired file and database rollback constraints
+source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
 next-review: release-or-rollback-compatibility-change
 -->
 
@@ -19,10 +19,9 @@ Surveyor does not run database migrations at startup and does not define a zero-
 Perform upgrades in a maintenance window with one application process stopped while the database and persistent files
 are captured and the schema is changed.
 
-Apply only the matching release's ordinary migrations. An approved permission cutover also uses the separate
-[permission conversion](#permission-conversion) step. The
+Apply the matching release's TypeORM migrations through `npm run typeorm:migrate`. The
 [permission plan](permission-rework/IMPLEMENTATION_PLAN.md#p10--lossless-conversion-and-coherent-activation)
-records its scope and the startup migration deferral.
+records the conversion scope and the startup migration deferral.
 
 ## Release units
 
@@ -169,6 +168,12 @@ Verify the checksums before applying a migration. This backup is the primary rol
 
 ### 3. Apply database migrations once
 
+An existing database with noncanonical UUID storage or spelling needs two inputs for the UUID migration. Set
+`SURVEYOR_UUID_MANIFEST` to a new file path outside the database that the migration process can create. Set
+`SURVEYOR_UUID_BACKUP_REFERENCE` to the reference for the verified pre-upgrade backup. The reference records
+the operator's attestation. The migration writes schema definitions and reconciliation digests to the manifest
+before changing UUID storage. Already canonical UUID storage and values require neither input.
+
 From the new version's source migration workspace:
 
 ```bash
@@ -187,21 +192,6 @@ commands on an existing production database.
 
 If migration execution fails, do not start either application version until the schema state is understood. Follow
 [Migration failure](#migration-failure) below.
-
-#### Permission conversion
-
-For an approved permission cutover, keep the application stopped and use the same source checkout, settings,
-verified database target, and backup from the preceding steps. After the ordinary migrations complete, run
-
-```bash
-npm run typeorm:migrate:permissions
-```
-
-Retain its output with the change record. The command requires the schema prerequisites and their TypeORM
-records and runs the conversion in one transaction with its completion record. A second conversion command
-against the same database refuses while the first holds its lock. Keep ordinary schema changes and application
-writers stopped during this step. If it fails, follow [Migration failure](#migration-failure).
-Normal fresh installation continues through the existing bootstrap procedure.
 
 ### 4. Activate the new release
 
@@ -310,10 +300,9 @@ risk, or shows a failure that cannot be corrected safely without additional unre
 Do not assume that switching the release symlink alone is safe after migrations or new-version writes. The previous
 application may not understand the new schema or data.
 
-`AddOrganizerInvoices` refuses reversal while any invoice has a null registration, including organizer expenses. The
-guard does not cover organizer invoices attributed to a participant. Before reverting
-`AddOrganizerInvoices1789603200000`, inspect recorder attribution in all invoice rows, including those with a
-registration:
+`AddOrganizerInvoices1789603200000` refuses reversal before changing the schema if any invoice has a null
+registration or retains a recorder Profile or recorder name. This includes participant-attributed invoices.
+Inspect recorder attribution in all invoice rows before planning a reversal:
 
 ```sql
 SELECT id, registration_id, recorded_by_profile_id, recorded_by_name
@@ -321,8 +310,7 @@ FROM event_invoices
 WHERE recorded_by_profile_id IS NOT NULL OR recorded_by_name IS NOT NULL;
 ```
 
-Reversal removes the recorder columns. Do not downgrade while that audit information must be preserved, even if the
-migration's null-registration guard would allow reversal. Do not delete financial rows or invent participant
+Reversal removes the recorder columns. Do not delete financial rows or invent participant
 attribution to force a downgrade. Keep a compatible release and schema, use a reviewed correction, or follow the full
 backup restoration procedure. Preserve the failed-release state and account for writes since the backup in the
 rollback decision; restoring a pre-upgrade backup does not retain expenses entered afterward.
@@ -362,7 +350,7 @@ back may be sufficient. The operator must prove those conditions; otherwise use 
 
 ## Migration failure
 
-If either `npm run typeorm:migrate` or `npm run typeorm:migrate:permissions` exits unsuccessfully:
+If `npm run typeorm:migrate` exits unsuccessfully:
 
 1. Keep Surveyor stopped.
 2. Save command output, MariaDB logs, migration status, and the exact release/source revisions.
@@ -371,6 +359,9 @@ If either `npm run typeorm:migrate` or `npm run typeorm:migrate:permissions` exi
 5. Determine, from the migration and database transaction state, whether the failed operation rolled back completely.
 6. Either apply a reviewed correction through the same controlled migration path or restore the complete pre-upgrade
    backup set.
+
+When the UUID migration fails after writing its manifest, retain that original manifest and its verified backup.
+Review recovery against both before retrying, even if the columns and foreign keys already look canonical.
 
 Starting the old release against an uncertain or partially upgraded schema is not a recovery procedure.
 

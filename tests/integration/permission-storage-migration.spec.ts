@@ -6,7 +6,7 @@
  */
 import type {PermissionStorageMigrationMode, PermissionStorageMigrationCount} from '../../src/types/tests/TestMigrationTypes';
 import type {IdColumnMetadata, MigrationCheckMetadata} from '../../src/types/server/MigrationTypes';
-import type {QueryRunner, TableColumn} from 'typeorm';
+import type {DataSource, QueryRunner, TableColumn} from 'typeorm';
 import {QueryFailedError, TableForeignKey, TableIndex} from 'typeorm';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -18,8 +18,7 @@ import {DriversList} from '../../src/backend/modules/database/entities/drivers/D
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
-import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
-import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
+import {EntityAdminAssignment, EntityPermissions} from '../fixtures/permissions/predecessorEntities';
 import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
@@ -29,12 +28,16 @@ import {
     withIntegrationDatabaseFixture,
 } from '../support/database';
 import {readPrimaryKeyColumns, replayFixtureImplicitResourceType, snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {createPredecessorPermissionTables, dropPredecessorPermissionTables,
+    openPredecessorPermissionDataSource} from '../support/predecessorPermissionDatabase';
 
 const migration = new CanonicalUuidPermissionStorage1794787200000();
 const permissionTables = ['permission_personal_policies', 'permission_audience_policies', 'permission_groups',
     'permission_group_members', 'permission_acceptances',
     'permission_links', 'permission_link_pairs'];
 let runner: QueryRunner;
+let predecessor: DataSource;
+let ownsPredecessorTables = false;
 let ownerId: string;
 let rootId: string;
 let itemId: string;
@@ -131,9 +134,9 @@ async function expectLegacyPreserved() {
         .toMatchObject({ownerId, title: 'Existing permission root', headerImg: 'uploads/headerImgs/preserved.png'});
     expect(await AppDataSource.getRepository(PackingItem).findOneByOrFail({id: itemId}))
         .toMatchObject({title: 'Existing item', description: 'Exact stored source content'});
-    expect(await AppDataSource.getRepository(EntityPermissions).findOneByOrFail({entityId: rootId, audience: 'public'}))
+    expect(await predecessor.getRepository(EntityPermissions).findOneByOrFail({entityId: rootId, audience: 'public'}))
         .toMatchObject({id: 7001, entityType: 'packing', perms: 123});
-    expect(await AppDataSource.getRepository(EntityAdminAssignment).findOneByOrFail({entityId: rootId}))
+    expect(await predecessor.getRepository(EntityAdminAssignment).findOneByOrFail({entityId: rootId}))
         .toMatchObject({id: 7001, profileId: ownerId, perms: 456, createdBy: 42});
 }
 
@@ -156,9 +159,12 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
          */
         await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
 
-            // Initialization checks the dedicated disposable TEST_DB_NAME. All subsequent DDL uses
-            // that same query runner; schema-sync provides metadata comparison, never migration proof.
+            // The synchronized fixture supplies the receiving schema. Historical rows use a separate
+            // fixture mapping on that same checked database before the actual migration runner starts.
             await initializeIntegrationDatabase();
+            predecessor = await openPredecessorPermissionDataSource();
+            await createPredecessorPermissionTables(predecessor);
+            ownsPredecessorTables = true;
             runner = AppDataSource.createQueryRunner();
             await runner.connect();
             ownerId = (await persistIntegrationProfile()).id;
@@ -182,9 +188,9 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                 entity: root, title: 'Existing item', description: 'Exact stored source content',
             }));
             itemId = item.id;
-            await AppDataSource.getRepository(EntityPermissions).save({id: 7001,
+            await predecessor.getRepository(EntityPermissions).save({id: 7001,
                 entityType: 'packing', entityId: root.id, audience: 'public', perms: 123});
-            await AppDataSource.getRepository(EntityAdminAssignment).save({id: 7001,
+            await predecessor.getRepository(EntityAdminAssignment).save({id: 7001,
                 entityType: 'packing', entityId: root.id, profile: {id: ownerId}, perms: 456, createdBy: 42});
 
         })();
@@ -193,11 +199,16 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     beforeEach(drainIntegrationDatabaseFixtures, 300_000);
     afterEach(drainIntegrationDatabaseFixtures);
 
-    /** Drain fixture work and release the held runner before closing this file’s database owner. */
+    /** Drain migration work, then release both schema owners and only the tables created for this fixture. */
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
-        if (runner && !runner.isReleased) await runner.release();
-        await closeIntegrationDatabase();
+        try {
+            if (runner && !runner.isReleased) await runner.release();
+            if (ownsPredecessorTables) await dropPredecessorPermissionTables(predecessor);
+        } finally {
+            try { if (predecessor?.isInitialized) await predecessor.destroy(); }
+            finally { await closeIntegrationDatabase(); }
+        }
     }, 300_000);
 
     /**
@@ -206,6 +217,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
      */
     it('[mysql] accepts synchronized bootstrap and upgrades the populated preceding schema to equivalent real constraints', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const synchronized = await permissionSchema();
+        const synchronizedDefinitions = await snapshotMigrationDatabase(runner, table => permissionTables.includes(table));
         const existing = await existingDatabaseSnapshot();
         await migration.up(runner);
         await migration.up(runner);
@@ -220,6 +232,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         try {
             await migration.up(runner);
             expect(await permissionSchema()).toEqual(synchronized);
+            expect(await snapshotMigrationDatabase(runner, table => permissionTables.includes(table))).toEqual(synchronizedDefinitions);
             expect(await existingDatabaseSnapshot()).toEqual(existing);
             await expectLegacyPreserved();
             await migration.up(runner);

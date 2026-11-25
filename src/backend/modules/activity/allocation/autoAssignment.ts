@@ -51,6 +51,7 @@ import {
 
 import {requireActivityRequirementWork, requireRequirementConfiguration} from '../participation/requirements';
 import {requireRecommendationContext} from '../participation/context';
+import {assertActivityRoleCapacity, countActivityRoleLinks} from '../participation/roleCapacity';
 
 
 
@@ -521,7 +522,30 @@ export async function applyActivityRecommendationOperations(
         // the resulting write set and applies it in this still-locked transaction.
         const rows: ActivityRoleAssignmentReference[] = [];
         if (additions.length) {
-            const [defaultRole] = await activityService.ensureRoleId(plan.id, 'default', true, undefined, manager);
+            let defaultRole = await activityService.getActivityRoleByName(manager, plan.id, 'default');
+            if (defaultRole) {
+                const roleId = defaultRole.id;
+                const targetIds = [...new Set(additions.map(addition => uuidKey(addition.itemId)))];
+                const configured = await activityService.getConfiguredSlotRoles(manager, targetIds, plan.id);
+                const maxima = new Map(configured.filter(offer => offer.role.id === roleId && offer.maxQty != null)
+                    .map(offer => [uuidKey(offer.itemId), offer.maxQty!]));
+                const roleCounts = new Map<string, number>();
+
+                // Use the same projected removals as slot capacity. A retained assignment consumes only its actual default links.
+                for (const assignment of assignments) {
+                    const slotKey = uuidKey(assignment.item.id);
+                    if (!maxima.has(slotKey) || removals.has(assignment.id)) continue;
+                    roleCounts.set(slotKey, (roleCounts.get(slotKey) ?? 0) + countActivityRoleLinks(assignment, roleId));
+                }
+                for (const addition of additions) {
+                    const slotKey = uuidKey(addition.itemId);
+                    const count = (roleCounts.get(slotKey) ?? 0) + 1;
+                    assertActivityRoleCapacity(count, maxima.get(slotKey), addition);
+                    roleCounts.set(slotKey, count);
+                }
+            } else {
+                [defaultRole] = await activityService.ensureRoleId(plan.id, 'default', true, undefined, manager);
+            }
             for (const addition of additions) rows.push({...addition,
                 itemId: slotById.get(uuidKey(addition.itemId))!.id, roleId: defaultRole.id});
         }

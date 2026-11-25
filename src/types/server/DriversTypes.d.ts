@@ -28,7 +28,6 @@ import type {EntityManager} from 'typeorm';
 import type {VersionedListItemContext} from './ListTypes';
 import type {DriversItem} from '../../backend/modules/database/entities/drivers/DriversItem';
 import type {DriversList} from '../../backend/modules/database/entities/drivers/DriversList';
-import type {PermView} from './PermissionTypes';
 import type {DriversAssignment} from '../../backend/modules/database/entities/drivers/DriversAssignment';
 
 export type DriversItemPosition = {
@@ -47,14 +46,6 @@ export type DirectDriversAssignment = {
  * The shared list owner supplies this exact structure once, without changing driver capacity, command authority, locks or public request shapes.
  */
 export type VersionedDriversAssignment = VersionedListItemContext<'drivers'>;
-
-/**
- * Run the selected Drivers management operation with the current list and permission view after root/parent locking.
- * Use the supplied manager for delegated reads/writes and decide the actual named command from permissions; this
- * callback receives a required list because the controller has already handled missing/invalid root context.
- * Resolve T or reject through the established write scope without creating a separate transaction or actor grant.
- */
-export type DriversManagementAction<T> = (manager: EntityManager, list: DriversList, permissions: PermView) => Promise<T>;
 
 export type DriversAssignedCount = {
     assignedCount: number | null;
@@ -91,10 +82,3 @@ export type DriversItemAssignee = {
     profileId: string,
     name: string,
 }
-
-/** Controller operations and versioned commands share the Drivers controller's method
- * policy. Page admission remains independent of each command's authority. */
-export type DriversMethod = 'selfAssignment' | 'addItem' | 'reorderItems' | 'editDescription'
-    | 'editHeader' | 'changeEvent' | 'managePermissions' | 'duplicate'
-    | 'editItemTitle' | 'editItemDescription' | 'editItemCapacity'
-    | 'editItemAttr' | 'deleteItem' | 'deleteAssignment';

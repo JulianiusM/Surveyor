@@ -44,7 +44,6 @@ import {ActivitySlotRole} from '../entities/activity/ActivitySlotRole';
 import {EventRegistration} from '../entities/event/EventRegistration';
 import {Event} from '../entities/event/Event';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
-import * as entityAdminService from './EntityAdminService';
 import {preparedRootReference} from './EntityLifecycleService';
 import {composedSubquery} from './QueryCompositionService';
 import {RootIdentityScopeError} from '../errors';
@@ -166,10 +165,11 @@ export async function getRegisteredProfileIds(manager: EntityManager, eventId: s
     return registrations.map((registration) => registration.profileId);
 }
 
-/** Load configured role limits under the already-held root/slot locks. */
-export async function getConfiguredSlotRoles(manager: EntityManager, slotId: string, planId?: string): Promise<ActivitySlotRole[]> {
+/** Load configured roles in the requested slots under the caller's existing graph locks. */
+export async function getConfiguredSlotRoles(manager: EntityManager, slotIds: string | readonly string[], planId?: string): Promise<ActivitySlotRole[]> {
+    const id = typeof slotIds === 'string' ? slotIds : In(slotIds);
     const roles = await manager.getRepository(ActivitySlotRole).find({
-        where: {item: {id: slotId}}, relations: {role: true}, lock: {mode: 'pessimistic_write'},
+        where: {item: {id}}, relations: {role: true}, lock: {mode: 'pessimistic_write'},
     });
 
     // Actual slot callers already hold its Root and supply that same physical
@@ -531,14 +531,6 @@ export async function deleteActivityPlanTextField(id: string, manager: EntityMan
 /** Persist only the selected header reference; upload validation and filesystem cleanup belong to the image operation. */
 export async function updateHeaderImage(id: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager): Promise<void> {
     await manager.getRepository(ActivityPlan).update(canonicalUuid(id), {headerImg});
-}
-
-/** Discover plans through the shared ownership/administrator predicate, independently of effective action grants. */
-export async function getManagedPlans(profileId: string) {
-
-    // Ownership and explicit administration assignments define overview membership.
-    // The permission engine separately decides which actions each member may perform.
-    return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(ActivityPlan), 'activity', profileId).getMany();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

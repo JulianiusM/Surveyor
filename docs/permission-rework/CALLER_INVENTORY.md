@@ -50,9 +50,15 @@ qualified consequence review. Event uses participant cards and a separate admini
 The administration list, tool Settings and ordinary Overview cards present their own qualified Duplicate and Delete actions.
 The [authored v1 contract](../../contracts/api/v1/openapi.yaml) and [mounted router](../../src/backend/routes/api/v1.ts)
 own the exact current route inventory.
-The old defaults, administrator and Profile-search HTTP paths are retired. Direct cases still exercise original
-mask behavior for conversion review. Prepared conversion remains unenrolled. The [MC3 amendment](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
-stops future startup migration work until separately reopened.
+The old defaults, administrator and Profile-search HTTP paths are retired. Overview reads use
+[the shared discovery owner](../../src/backend/modules/permissions/delivery/discovery.ts). Visibility rechecks
+the captured Session and current card eligibility, under the same transaction as response preparation.
+Survey eligibility remains native ownership or a saved response. Finance commands use captured Session evidence
+and current organizer or participant admission. The [native converter](../../src/backend/migrations/1795564800000-ConvertPermissions.ts)
+is in the ordinary TypeORM registry. The generated application registry registers the normalized storage. Historical
+row fixtures use the [predecessor test datasource](../../tests/support/predecessorPermissionDatabase.ts).
+The [MC3 amendment](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
+governs startup migration work separately.
 
 ## Pre-CT1 reconciliation baseline
 

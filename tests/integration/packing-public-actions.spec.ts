@@ -3,22 +3,27 @@
  * Stored anonymous context IDs and stateless null context are tested separately from account/Profile actors;
  * public tokens compare only permitted fields and never substitute for a current method grant. Cases cover
  * item edits/order/deletion, audience defaults, one administrator, description, header cleanup and discovery,
- * while detail reads and personal commands stay profile-only. The guarded schema and tracked drain hooks
+ * while ordinary reads can be public and personal commands require a Profile. The guarded schema and tracked drain hooks
  * retain real ORM locks, constraints and writes. Only filesystem unlink is intercepted where explicitly
  * asserted; these direct operation scenarios do not claim HTTP/session-store or browser coverage.
  */
 
 import type {TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription} from '../../src/types/tests/TestDomainTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {ApiActor} from '../../src/types/server/ApiServerTypes';
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
+import type {EntityDescriptionBaselineContract, NormalizedPermissionAccessSaveContract} from '../../src/types/shared/ApiSchemas';
+import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 import {insertListAssignment} from '../../src/backend/modules/database/services/ListService';
-import { normalizeListMetadataPatch } from '../../src/backend/controller/entity/properties';
+import { normalizeListMetadataPatch } from '../../src/backend/modules/entityProperties';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import * as packing from '../../src/backend/controller/packingController';
-import {reviewPreparedPermissionAssociation, searchPreparedPermissionProfiles} from '../../src/backend/controller/entity/access';
+import {deleteEntity as deletePacking, requirePackingCreation} from '../../src/backend/controller/packingController';
+import {deletePreparedList} from '../../src/backend/controller/lists/commands';
+import {
+    readPreparedPermissionPolicy, reviewPreparedEntityAccessMaintenance, reviewPreparedPermissionAssociation,
+    savePreparedEntityAccessMaintenance, searchPreparedPermissionProfiles,
+} from '../../src/backend/controller/entity/access';
 
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
@@ -27,8 +32,16 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
+import {archivePermissionEntity} from '../../src/backend/modules/entityArchival';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {readPermissionListDescription, readPermissionListMetadata, readPermissionListSettings,
+    savePermissionListDescription, savePermissionListMetadata} from '../../src/backend/modules/lists/metadata';
+import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
+import {createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem, patchPermissionListItem, reorderPermissionListItems}
+    from '../../src/backend/modules/lists/management/itemCommands';
+import {setPermissionListSelfAssignment} from '../../src/backend/modules/lists/management/commands';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {ordinaryPermissionSession, readPermissionHeaderPath} from '../../src/backend/modules/permissions/reading/reading';
 import {createApiRequest} from '../factories/apiActionFactory';
 import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
@@ -38,40 +51,46 @@ import {
 
 let owner: Profile;
 let target: Profile;
+const publicRead = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+const publicItemDescription = {capability: 'items.description.edit', responsibility: 'use', value: 'allow'} as const;
 
-/**
- * Project the supplied persisted account Profile and existing User relation into a personal operation actor.
- * This supplies the real owner only where a case needs setup or a contrasting private comparison scope.
- * No Session persistence, login request or cookie is created, and it does not make a public actor personal.
- */
-function profileActor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
+/** Capture a genuine stored anonymous comparison context or a cookie-free new request. */
+async function publicAdmission(kind: TestPackingPublicActionsKind) {
+    if (kind === 'stateless') return captureApiSessionAdmission(createApiRequest());
+    return captureApiSessionAdmission(await persistIntegrationPermissionSession());
+}
 
-/**
- * Build an ApiActor with a fresh stored-context identity or explicitly null stateless context, as requested.
- * The default stored branch intentionally creates a different UUID on every call so borrowed-token cases
- * exercise distinct comparison principals. Neither branch carries a Profile or creates a Session row;
- * method admission and the meaning of the supplied context remain with the production operation.
- */
-function publicActor(kind: TestPackingPublicActionsKind = 'stored'): ApiActor {
-    return {context: kind === 'stored' ? randomUUID() : null};
+/** Persist only the supplied Everyone decisions through the actual root policy writer. */
+function writePublicPackingDecisions(id: string, cells: readonly PermissionCell[]): Promise<void> {
+    const resource = {resourceType: 'packing', resourceId: id} as const;
+    return adminService.withLockedPermissionWrite(resource, [], manager =>
+        writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'everyone'}, cells));
+}
+
+/** Bind the actual Access review and Save to the same actor and sparse policy draft. */
+async function saveReviewedPolicies(resource: PermissionResourceReference, admission: ApiSessionAdmissionEvidence,
+    policies: NormalizedPermissionAccessSaveContract['policies']): Promise<void> {
+    const draft = {policies, groups: []};
+    const {reviewToken, prospectiveGroupIds} = await reviewPreparedEntityAccessMaintenance(resource, admission, draft);
+    await savePreparedEntityAccessMaintenance(resource, admission, draft, {reviewToken, prospectiveGroupIds});
+}
+
+/** Check the same narrow response the mounted writer prepares before commit. */
+function checkDescriptionReceipt(result: EntityDescriptionBaselineContract): void {
+    expect(contractValidator('EntityDescriptionBaseline')(result)).toBe(true);
 }
 
 /**
- * Create a real owner-controlled list with native nonediting public defaults and return its saved items/parent ID.
- * When linked is true, first persist the private parent Event; itemCount selects zero, one or two explicit
- * item inputs before the actual creator runs. Later cases install only the method grants they examine.
- * Snapshot reads use the real manager, and no public authorization or expected projection is fabricated.
+ * Create real list and item rows with the existing lower persistence owner.
+ * An optional private Event supplies the actual relationship. Cases install their own current authority.
  */
 async function fixture(linked = false, itemCount = 2) {
     const eventId = linked ? await createIntegrationEvent(owner.id, 'Private public-action parent') : null;
-    const {id} = await packing.createPackingList({
-        title: 'Private Packing title', description: 'Original root description', eventId,
-        defaultPermissions: {public: DEFAULT_PERM.DEFAULT_ENTITY, guest: 0, authenticated: 0, participant: 0},
-        items: [
-            {title: 'Private first title', description: 'Original first description', maxAssignees: 2, requiredByAll: false},
-            {title: 'Private second title', description: null, maxAssignees: 1, requiredByAll: true},
-        ].slice(0, itemCount),
-    }, undefined, profileActor(owner));
+    const input = [
+        {title: 'Private first title', description: 'Original first description', maxAssignees: 2, requiredByAll: false, pos: 0},
+        {title: 'Private second title', description: null, maxAssignees: 1, requiredByAll: true, pos: 1},
+    ].slice(0, itemCount);
+    const id = await packingService.createPackingListTx(owner.id, 'Private Packing title', 'Original root description', input, eventId);
     const items = await packingService.getPackingSnapshotItems(AppDataSource.manager, id);
     return {id, items, eventId};
 }
@@ -120,10 +139,8 @@ afterAll(
     });
 
 /**
- * Register native-granted public Packing method scenarios in both anonymous and guest contexts.
- * Cases persist explicit legacy masks and inspect real generated metadata, order, assignment, administrator
- * and header operations without turning a public comparison token into authentication or permission.
- * The definition creates no stored public Session; guarded setup and case draining remain with surrounding hooks.
+ * Exercise current Packing actions with actual stored anonymous, stateless and identified actors.
+ * Cases persist explicit normalized policy decisions and check each operation's current admission and comparison.
  */
 describe('native-granted public Packing actions through versioned operations', () => {
 
@@ -134,28 +151,42 @@ describe('native-granted public Packing actions through versioned operations', (
      */
     it.each(['stored'] as const)('denies editing and administration with normal defaults for %s public requests', withIntegrationDatabaseFixture(async kind => {
         const {id, items} = await fixture(false, 1);
-        const actor = publicActor(kind);
+        const current = await publicAdmission(kind);
         await insertListAssignment('packing', items[0].id, target.id);
         const assignment = await AppDataSource.getRepository(PackingAssignment).findOneByOrFail({item: {id: items[0].id}});
 
         // Ordinary public defaults admit no editing baseline or method; inspect both reads and attempted writes.
-        await expect(packing.readPackingItemEditBaseline(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.updatePackingItem(id, items[0].id, {title: 'Denied'}, undefined, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingItemOrderBaseline(id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.reorderPackingItems(id, {itemIds: items.map(item => item.id)}, undefined, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.deletePackingItem(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.deletePackingAssignment(id, String(assignment.id), actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingDefaultsBaseline(id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.updatePackingDefaults(id, {guest: 0}, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingAdminBaseline(id, target.id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.setPackingAdmin(id, target.id, PERM.EDIT_TITLE, actor)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListItemEditBaseline('packing', id, items[0].id, current)).rejects.toMatchObject({status: 403});
+        await expect(patchPermissionListItem('packing', id, items[0].id, {title: 'Denied'}, undefined, current))
+            .rejects.toMatchObject({status: 403});
+        await expect(readPermissionListOrderBaseline('packing', id, current)).rejects.toMatchObject({status: 403});
+        await expect(reorderPermissionListItems('packing', id, {itemIds: items.map(item => item.id)}, undefined, current))
+            .rejects.toMatchObject({status: 403});
+        await expect(deletePermissionListItem('packing', id, items[0].id, current)).rejects.toMatchObject({status: 403});
+        await expect(deletePermissionListAssignment('packing', id, String(assignment.id), current)).rejects.toMatchObject({status: 403});
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const guest = {kind: 'audience', audience: 'guest'} as const;
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const guestBaseline = await readPreparedPermissionPolicy(resource, ownerAdmission, guest);
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        await expect(readPreparedPermissionPolicy(resource, current, guest)).rejects.toMatchObject({status: 403});
+        await expect(saveReviewedPolicies(resource, current, [{target: guest, editToken: guestBaseline.editToken, changes: [read]}]))
+            .rejects.toMatchObject({status: 401});
+        expect(await readPreparedPermissionPolicy(resource, ownerAdmission, guest)).toEqual(guestBaseline);
+        const personal = {kind: 'personal', profileId: target.id} as const;
+        const personalBaseline = await readPreparedPermissionPolicy(resource, ownerAdmission, personal);
+        await expect(readPreparedPermissionPolicy(resource, current, personal)).rejects.toMatchObject({status: 403});
+        await expect(saveReviewedPolicies(resource, current, [{profileId: personal.profileId, entry: 'add',
+            editToken: personalBaseline.editToken, changes: [read]}])).rejects.toMatchObject({status: 401});
+        expect(await readPreparedPermissionPolicy(resource, ownerAdmission, personal)).toEqual(personalBaseline);
         const anonymous = captureApiSessionAdmission(createApiRequest());
         await expect(searchPreparedPermissionProfiles({resourceType: 'packing', resourceId: id}, anonymous,
             {kind: 'personalAdd'}, 'Public Packing')).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingHeaderBaseline(id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.setPackingHeader(id, undefined, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingDescription(id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.patchPackingDescription(id, {description: 'Denied'}, undefined, actor)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionHeaderBaseline('packing', id, current)).rejects.toMatchObject({status: 403});
+        await expect(savePermissionHeader('packing', id, undefined, undefined, current)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListDescription('packing', id, current)).rejects.toMatchObject({status: 403});
+        await expect(savePermissionListDescription('packing', id, {description: 'Denied'}, undefined, current,
+            checkDescriptionReceipt)).rejects.toMatchObject({status: 403});
 
         // Rejected methods must leave the independently reloaded item and assignment intact.
         expect(await packingService.getPackingItemById(items[0].id)).toMatchObject({title: 'Private first title'});
@@ -163,43 +194,54 @@ describe('native-granted public Packing actions through versioned operations', (
     }));
 
     /**
-     * Grant the broad public administrator mask and retain an actor with no Profile.
-     * Detail/settings/header reads, creation and personal/lifecycle commands must still require the feature's
-     * actual personal admission. Include one explicit null-context read so a stored public context cannot
-     * be confused with authentication or a stateless context bypass.
+     * Admit public list and image Read while preserving the separate Profile prerequisites of personal commands.
+     * A public action grant cannot create a Profile or make the caller a controlled owner.
      */
-    it.each(['stored'] as const)('keeps private reads and personal commands profile-only despite broad grants for %s requests', withIntegrationDatabaseFixture(async kind => {
+    it.each(['stored'] as const)('requires a Profile for personal Packing commands despite public grants for %s requests', withIntegrationDatabaseFixture(async kind => {
         const {id, items} = await fixture(false, 1);
-        const actor = publicActor(kind);
-        await adminService.updatePerms('packing', id, {public: DEFAULT_PERM.ADMIN});
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const admission = await publicAdmission(kind);
+        const stateless = await publicAdmission('stateless');
+        const session = ordinaryPermissionSession(admission.identity, admission);
+        const path = 'artifacts/p3/packing-private-header.png';
+        await packingService.updateHeaderImage(id, path);
+        await expect(readPermissionListActionView('packing', id, admission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListActionView('packing', id, stateless)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionHeaderPath({resource, session})).rejects.toMatchObject({status: 403});
+        await writePublicPackingDecisions(id, [publicRead,
+            {capability: 'items.add', responsibility: 'use', value: 'allow'},
+            {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+        ]);
 
-        // Even a public administrator mask supplies no Profile for private views or personal commands.
-        await expect(packing.readPackingList(id, actor)).rejects.toMatchObject({status: 401});
-
-        // Null public context has its own positive comparison/write witnesses
-        // below; one actual profile-required refusal keeps transport adoption.
-        await expect(packing.readPackingList(id, publicActor('stateless'))).rejects.toMatchObject({status: 401});
-        await expect(packing.readPackingMetadata(id, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.readPackingSettings(id, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.readPackingHeaderPath(id, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.patchPackingMetadata(id, {title: 'Denied properties'}, undefined, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.createPackingItem(id, {title: 'Denied Quick Add', description: null, maxAssignees: 1, requiredByAll: false}, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.setPackingSelfAssignment(id, items[0].id, true, actor)).rejects.toMatchObject({status: 401});
-
-        // A public context does not qualify the current association's Profile-bound review.
-        const publicRequest = createApiRequest();
-        publicRequest.sessionID = randomUUID();
-        publicRequest.session.frontendContext = actor.context ?? undefined;
-        const admission = captureApiSessionAdmission(publicRequest);
-        expect(() => reviewPreparedPermissionAssociation({resourceType: 'packing', resourceId: id}, admission,
+        for (const current of [admission, stateless]) {
+            const view = await readPermissionListActionView('packing', id, current);
+            expect(view).toMatchObject({id, capabilities: {addItem: false, selfAssign: false}});
+            expect(view).not.toHaveProperty('description');
+            expect(() => createPermissionListItem('packing', id,
+                {title: 'Denied Quick Add', description: null, maxAssignees: 1, requiredByAll: false}, current))
+                .toThrowError(expect.objectContaining({status: 401}));
+            expect(() => setPermissionListSelfAssignment('packing', id, items[0].id, true, current))
+                .toThrowError(expect.objectContaining({status: 401}));
+        }
+        expect(() => reviewPreparedPermissionAssociation(resource, admission,
             {eventId: null, expectedEventId: null})).toThrowError(expect.objectContaining({status: 401}));
-        await expect(packing.setPackingArchived(id, true, actor)).rejects.toMatchObject({status: 401});
-        await expect(packing.deletePackingList(id, actor)).rejects.toMatchObject({status: 401});
-        expect(() => packing.requirePackingCreation(actor)).toThrowError(expect.objectContaining({status: 401}));
+        expect(() => requirePackingCreation(admission.identity)).toThrowError(expect.objectContaining({status: 401}));
+        await expect(deletePreparedList('packing', id, admission, deletePacking)).rejects.toMatchObject({status: 403});
+        await expect(archivePermissionEntity({type: 'packing', id}, admission)).rejects.toMatchObject({status: 403});
+
+        expect(await readPermissionHeaderPath({resource, session})).toBe(path);
+        await expect(readPermissionListSettings('packing', id, admission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListMetadata('packing', id, admission)).rejects.toMatchObject({status: 403});
+        await expect(savePermissionListMetadata('packing', id, {title: 'Denied properties'}, undefined, admission))
+            .rejects.toMatchObject({status: 403});
+        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Private Packing title', archivedAt: null, headerImg: path});
+        expect(await packingService.getPackingSnapshotItems(AppDataSource.manager, id)).toHaveLength(1);
+        expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: items[0].id}})).toBe(0);
+        await packingService.updateHeaderImage(id, null);
     }));
 
     /**
-     * Grant only one child description and compare the minimal generated baseline and token field inventory.
+     * Grant item description editing and qualify ordinary Read independently before checking the minimal baseline.
      * Reject borrowed stored/personal evidence, another root and an ungranted title before saving a valid edit.
      * Revoke that description grant and require both old-token Save and fresh baseline admission to fail,
      * keeping parent/private values absent throughout the public projection.
@@ -207,36 +249,46 @@ describe('native-granted public Packing actions through versioned operations', (
     it('allows only independently granted item fields and binds baselines to the actual public context', withIntegrationDatabaseFixture(async () => {
         const {id, items, eventId} = await fixture(true);
         const foreign = await fixture();
-        const actor = publicActor();
-        const other = publicActor();
-        await adminService.updatePerms('packing', id, {public: 0});
-        await adminService.updatePerms('packingItem', items[0].id, {public: PERM.EDIT_DESC});
+        const actor = await publicAdmission('stored');
+        const other = await publicAdmission('stored');
+        const stateless = await publicAdmission('stateless');
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        await writePublicPackingDecisions(id, [publicItemDescription]);
+        await expect(readPermissionListItemEditBaseline('packing', id, items[0].id, actor)).rejects.toMatchObject({status: 403});
+        await writePublicPackingDecisions(id, [publicRead]);
+        await writePublicPackingDecisions(foreign.id, [publicRead]);
 
         // Compare only the independently granted child description; validate its generated shape and token field scope.
-        const baseline = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
+        const baseline = await readPermissionListItemEditBaseline('packing', id, items[0].id, actor);
         expect(baseline).toEqual({id: items[0].id, values: {description: 'Original first description'},
             editableFields: ['description'], editToken: expect.any(String)});
         expect(tokenFields(baseline.editToken)).toEqual(['description']);
         expect(contractValidator('PackingItemEditBaseline')(baseline)).toBe(true);
         expect(JSON.stringify(baseline)).not.toContain(eventId!);
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Borrowed token'}, baseline.editToken, other)).rejects.toMatchObject({status: 412});
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Borrowed profile token'},
-            (await packing.readPackingItemEditBaseline(id, items[0].id, profileActor(owner))).editToken, actor)).rejects.toMatchObject({status: 412});
-        await expect(packing.updatePackingItem(id, items[0].id, {title: 'Private field'}, baseline.editToken, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.updatePackingItem(foreign.id, items[0].id, {description: 'Wrong root'}, baseline.editToken, actor)).rejects.toMatchObject({status: 404});
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Different public scope'}, baseline.editToken, {})).rejects.toMatchObject({status: 412});
-        await packing.updatePackingItem(id, items[0].id, {description: 'Publicly reviewed'}, baseline.editToken, actor);
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Borrowed token'}, baseline.editToken, other))
+            .rejects.toMatchObject({status: 412});
+        const ownerToken = (await readPermissionListItemEditBaseline('packing', id, items[0].id, ownerAdmission)).editToken;
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Borrowed profile token'}, ownerToken, actor))
+            .rejects.toMatchObject({status: 412});
+        await expect(patchPermissionListItem('packing', id, items[0].id, {title: 'Private field'}, baseline.editToken, actor))
+            .rejects.toMatchObject({status: 403});
+        await expect(patchPermissionListItem('packing', foreign.id, items[0].id, {description: 'Wrong root'}, baseline.editToken, actor))
+            .rejects.toMatchObject({status: 404});
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Different public scope'}, baseline.editToken, stateless))
+            .rejects.toMatchObject({status: 412});
+        await patchPermissionListItem('packing', id, items[0].id, {description: 'Publicly reviewed'}, baseline.editToken, actor);
         expect(await packingService.getPackingItemById(items[0].id)).toMatchObject({title: 'Private first title', description: 'Publicly reviewed', maxAssignees: 2});
 
         // Grant removal is a current authorization refusal for both Save and baseline read, regardless of old evidence.
-        const latest = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
-        await adminService.updatePerms('packingItem', items[0].id, {public: 0});
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Revoked'}, latest.editToken, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingItemEditBaseline(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
+        const latest = await readPermissionListItemEditBaseline('packing', id, items[0].id, actor);
+        await writePublicPackingDecisions(id, [{...publicItemDescription, value: 'inherit'}]);
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Revoked'}, latest.editToken, actor))
+            .rejects.toMatchObject({status: 403});
+        await expect(readPermissionListItemEditBaseline('packing', id, items[0].id, actor)).rejects.toMatchObject({status: 403});
     }));
 
     /**
-     * Compare plain anonymous and explicit null actors on one granted description without a visitor identity.
+     * Compare independent stateless requests on one granted description without a visitor identity.
      * Stored/personal evidence, another item/root and an ungranted field must not substitute for that baseline.
      * Changing projected grants invalidates old evidence; fresh public evidence permits the exact current edit,
      * and later revocation rejects Save instead of treating the token itself as authority.
@@ -244,39 +296,48 @@ describe('native-granted public Packing actions through versioned operations', (
     it('reviews stateless public fields without a principal and never treats its token as permission', withIntegrationDatabaseFixture(async () => {
         const {id, items} = await fixture(true);
         const foreign = await fixture();
-        const actor = publicActor('stateless');
-        await adminService.updatePerms('packing', id, {public: 0});
-        await adminService.updatePerms('packingItem', items[0].id, {public: PERM.EDIT_DESC});
-        await adminService.updatePerms('packingItem', items[1].id, {public: PERM.EDIT_DESC});
+        const actor = await publicAdmission('stateless');
+        const anotherStateless = await publicAdmission('stateless');
+        await writePublicPackingDecisions(id, [publicRead, publicItemDescription]);
+        await writePublicPackingDecisions(foreign.id, [publicRead]);
 
-        // A public projection has no visitor identity. Its available values and
-        // comparison scope agree for plain anonymous and explicitly null actors.
-        const baseline = await packing.readPackingItemEditBaseline(id, items[0].id, {});
+        // Separate stateless requests share the same field scope without creating an actor identity.
+        const baseline = await readPermissionListItemEditBaseline('packing', id, items[0].id, anotherStateless);
         expect(baseline).toMatchObject({values: {description: 'Original first description'}, editableFields: ['description']});
-        expect((await packing.readPackingItemEditBaseline(id, items[0].id, actor)).editToken).toBe(baseline.editToken);
+        expect((await readPermissionListItemEditBaseline('packing', id, items[0].id, actor)).editToken).toBe(baseline.editToken);
         expect(contractValidator('PackingItemEditBaseline')(baseline)).toBe(true);
         expect(tokenFields(baseline.editToken)).toEqual(['description']);
 
         // Stored/profile comparisons cannot substitute for this public baseline;
         // another resource or an ungranted field still fails its own current check.
-        const stored = await packing.readPackingItemEditBaseline(id, items[0].id, publicActor());
-        const personal = await packing.readPackingItemEditBaseline(id, items[0].id, profileActor(owner));
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Stored scope'}, stored.editToken, actor)).rejects.toMatchObject({status: 412});
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Profile scope'}, personal.editToken, actor)).rejects.toMatchObject({status: 412});
-        await expect(packing.updatePackingItem(id, items[1].id, {description: 'Other item'}, baseline.editToken, actor)).rejects.toMatchObject({status: 412});
-        await expect(packing.updatePackingItem(foreign.id, items[0].id, {description: 'Other root'}, baseline.editToken, actor)).rejects.toMatchObject({status: 404});
-        await expect(packing.updatePackingItem(id, items[0].id, {title: 'Ungrantable field'}, baseline.editToken, actor)).rejects.toMatchObject({status: 403});
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const stored = await readPermissionListItemEditBaseline('packing', id, items[0].id, await publicAdmission('stored'));
+        const personal = await readPermissionListItemEditBaseline('packing', id, items[0].id, ownerAdmission);
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Stored scope'}, stored.editToken, actor))
+            .rejects.toMatchObject({status: 412});
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Profile scope'}, personal.editToken, actor))
+            .rejects.toMatchObject({status: 412});
+        await expect(patchPermissionListItem('packing', id, items[1].id, {description: 'Other item'}, baseline.editToken, actor))
+            .rejects.toMatchObject({status: 412});
+        await expect(patchPermissionListItem('packing', foreign.id, items[0].id, {description: 'Other root'}, baseline.editToken, actor))
+            .rejects.toMatchObject({status: 404});
+        await expect(patchPermissionListItem('packing', id, items[0].id, {title: 'Ungrantable field'}, baseline.editToken, actor))
+            .rejects.toMatchObject({status: 403});
 
         // Changing the available public fields retires that projection's token.
         // A fresh matching token permits only the current grant, without a profile.
-        await adminService.updatePerms('packingItem', items[0].id, {public: PERM.EDIT_DESC | PERM.EDIT_META});
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Old projection'}, baseline.editToken, actor)).rejects.toMatchObject({status: 412});
-        const latest = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
-        await packing.updatePackingItem(id, items[0].id, {description: 'Stateless public edit'}, latest.editToken, {});
+        await writePublicPackingDecisions(id, [{capability: 'items.title.edit', responsibility: 'use', value: 'allow'}]);
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Old projection'}, baseline.editToken, actor))
+            .rejects.toMatchObject({status: 412});
+        const latest = await readPermissionListItemEditBaseline('packing', id, items[0].id, actor);
+        expect(latest.editableFields).toEqual(['title', 'description']);
+        await patchPermissionListItem('packing', id, items[0].id, {description: 'Stateless public edit'}, latest.editToken, anotherStateless);
         expect(await packingService.getPackingItemById(items[0].id)).toMatchObject({title: 'Private first title', description: 'Stateless public edit'});
-        const reviewed = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
-        await adminService.updatePerms('packingItem', items[0].id, {public: 0});
-        await expect(packing.updatePackingItem(id, items[0].id, {description: 'Revoked'}, reviewed.editToken, actor)).rejects.toMatchObject({status: 403});
+        const reviewed = await readPermissionListItemEditBaseline('packing', id, items[0].id, actor);
+        await writePublicPackingDecisions(id, [{...publicItemDescription, value: 'inherit'}]);
+        await expect(patchPermissionListItem('packing', id, items[0].id, {description: 'Revoked'}, reviewed.editToken, actor))
+            .rejects.toMatchObject({status: 403});
+        expect((await readPermissionListItemEditBaseline('packing', id, items[0].id, actor)).editableFields).toEqual(['title']);
     }));
 
     /**
@@ -286,25 +347,39 @@ describe('native-granted public Packing actions through versioned operations', (
      */
     it('retains item counts without a personal profile and independently reviews the public order', withIntegrationDatabaseFixture(async () => {
         const {id, items} = await fixture(true);
-        const actor = publicActor();
-        await adminService.updatePerms('packing', id, {public: PERM.ITEM_EDIT});
+        const orderGrant = {capability: 'packing.items.order', responsibility: 'use', value: 'allow'} as const;
+        await writePublicPackingDecisions(id, [publicRead, orderGrant,
+            {capability: 'items.title.edit', responsibility: 'use', value: 'allow'},
+            {capability: 'packing.items.capacity', responsibility: 'use', value: 'allow'},
+            {capability: 'packing.requiredByAll.edit', responsibility: 'use', value: 'allow'},
+        ]);
+        const admission = await publicAdmission('stored');
+        const other = await publicAdmission('stored');
         await insertListAssignment('packing', items[0].id, owner.id);
         await insertListAssignment('packing', items[0].id, target.id);
-        const baseline = await packing.readPackingItemEditBaseline(id, items[0].id, actor);
-        const order = await packing.readPackingItemOrderBaseline(id, actor);
+        const baseline = await readPermissionListItemEditBaseline('packing', id, items[0].id, admission);
+        const order = await readPermissionListOrderBaseline('packing', id, admission);
         expect(order).toEqual({items: items.map(item => ({id: item.id, position: item.pos})), orderToken: expect.any(String)});
         expect(contractValidator('ListOrderBaseline')(order)).toBe(true);
-        await packing.updatePackingItem(id, items[0].id, {title: 'Reviewed title', maxAssignees: 1, requiredByAll: true}, baseline.editToken, actor);
+        await patchPermissionListItem('packing', id, items[0].id, {title: 'Reviewed title', maxAssignees: 1, requiredByAll: true},
+            baseline.editToken, admission);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: items[0].id}})).toBe(2);
+        const saved = await packingService.getPackingItemById(items[0].id);
+        expect(saved).toMatchObject({title: 'Reviewed title', maxAssignees: 1});
+        expect(Boolean(saved?.requiredByAll)).toBe(true);
 
         // Order has its own reviewed collection and context; a token cannot move to another stored anonymous actor.
         const reversed = order.items.map(item => item.id).reverse();
-        await expect(packing.reorderPackingItems(id, {itemIds: reversed}, order.orderToken, publicActor())).rejects.toMatchObject({status: 412});
-        await packing.reorderPackingItems(id, {itemIds: reversed}, order.orderToken, actor);
+        await expect(reorderPermissionListItems('packing', id, {itemIds: reversed}, order.orderToken, other))
+            .rejects.toMatchObject({status: 412});
+        await reorderPermissionListItems('packing', id, {itemIds: reversed}, order.orderToken, admission);
         expect((await packingService.getPackingSnapshotItems(AppDataSource.manager, id)).map(item => item.id)).toEqual(reversed);
-        await expect(packing.reorderPackingItems(id, {itemIds: reversed}, order.orderToken, actor)).rejects.toMatchObject({status: 412});
-        await adminService.updatePerms('packing', id, {public: 0});
-        await expect(packing.readPackingItemOrderBaseline(id, actor)).rejects.toMatchObject({status: 403});
+        await expect(reorderPermissionListItems('packing', id, {itemIds: reversed}, order.orderToken, admission))
+            .rejects.toMatchObject({status: 412});
+        await writePublicPackingDecisions(id, [{...orderGrant, value: 'inherit'}]);
+        await expect(readPermissionListOrderBaseline('packing', id, admission)).rejects.toMatchObject({status: 403});
+        await expect(reorderPermissionListItems('packing', id, {itemIds: reversed}, order.orderToken, admission))
+            .rejects.toMatchObject({status: 403});
     }));
 
     /**
@@ -315,91 +390,139 @@ describe('native-granted public Packing actions through versioned operations', (
     it('removes only a method-authorized assignment or item within the requested root', withIntegrationDatabaseFixture(async () => {
         const {id, items} = await fixture();
         const foreign = await fixture();
-        const actor = publicActor();
+        const actor = await publicAdmission('stored');
         await insertListAssignment('packing', items[0].id, target.id);
         const assignment = await AppDataSource.getRepository(PackingAssignment).findOneByOrFail({item: {id: items[0].id}});
 
-        // Assignment management alone cannot delete the item; root containment is checked before the permitted removal.
-        await adminService.updatePerms('packing', id, {public: PERM.MANAGE_ASSIGNMENTS});
-        await expect(packing.deletePackingAssignment(foreign.id, String(assignment.id), actor)).rejects.toMatchObject({status: 404});
-        await expect(packing.deletePackingItem(id, items[0].id, actor)).rejects.toMatchObject({status: 403});
-        await packing.deletePackingAssignment(id, String(assignment.id), actor);
+        // Foreign handles stay concealed even after current authority on the other root.
+        const coordinate = {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'} as const;
+        await writePublicPackingDecisions(id, [publicRead, coordinate]);
+        await expect(deletePermissionListAssignment('packing', foreign.id, String(assignment.id), actor)).rejects.toMatchObject({status: 403});
+        await writePublicPackingDecisions(foreign.id, [publicRead, coordinate]);
+        await expect(deletePermissionListAssignment('packing', foreign.id, String(assignment.id), actor)).rejects.toMatchObject({status: 403});
+        expect(await packingService.getPackingAssignmentById(assignment.id)).not.toBeNull();
+        await expect(deletePermissionListItem('packing', id, items[0].id, actor)).rejects.toMatchObject({status: 403});
+        await deletePermissionListAssignment('packing', id, String(assignment.id), actor);
         expect(await packingService.getPackingAssignmentById(assignment.id)).toBeNull();
 
         // Grant item deletion separately and reload the real assignment cascade rather than assuming removal from status.
-        await adminService.updatePerms('packing', id, {public: PERM.ITEM_DELETE});
+        await writePublicPackingDecisions(id, [{...coordinate, value: 'inherit'},
+            {capability: 'items.remove', responsibility: 'use', value: 'allow'}]);
         await insertListAssignment('packing', items[0].id, target.id);
-        await packing.deletePackingItem(id, items[0].id, actor);
+        await deletePermissionListItem('packing', id, items[0].id, actor);
         expect(await packingService.getPackingItemById(items[0].id)).toBeNull();
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: items[0].id}})).toBe(0);
     }));
 
     /**
-     * For stored and stateless public actors, expose only audience defaults and their field-comparison evidence.
-     * Reject another context, permit independent audience edits from one baseline and reject a stale same-field edit.
-     * Reload exact numeric masks, then remove the method grant so previous evidence cannot authorize another Save.
+     * Compare separate audience targets under a qualified Profile and keep public ordinary Read separate from Access.
+     * Check actor-bound evidence, independent sparse edits, stale same-target evidence and exact Share revocation.
      */
     it('compares independent defaults in both actual public contexts', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const guest = {kind: 'audience', audience: 'guest'} as const;
+        const participant = {kind: 'audience', audience: 'participant'} as const;
+        const editor = {kind: 'personal', profileId: target.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const order = {capability: 'packing.items.order', responsibility: 'use', value: 'allow'} as const;
+        const shares = [{...read, responsibility: 'share'}, {...order, responsibility: 'share'}] as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        await adminService.withLockedPermissionWrite(resource, [target.id], async manager => {
+            await writePermissionDecisions(manager, resource, everyone, [read]);
+            await writePermissionDecisions(manager, resource, editor, [read, order, ...shares]);
+        });
         for (const kind of ['stored', 'stateless'] as const) {
-            const actor = publicActor(kind);
-            await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS, guest: 0, authenticated: 0, participant: 0});
-
-            // Audience fields compare independently; one reviewed audience does not invalidate another unchanged audience.
-            const baseline = await packing.readPackingDefaultsBaseline(id, actor);
-            expect(Object.keys(baseline)).toEqual(['defaultPermissions', 'editToken']);
-            expect(tokenFields(baseline.editToken).sort()).toEqual(['default:authenticated', 'default:guest', 'default:participant', 'default:public']);
-            expect(contractValidator('EntityPermissionDefaultsBaseline')(baseline)).toBe(true);
-            await expect(packing.updatePackingDefaults(id, {guest: PERM.ITEM_EDIT}, publicActor(), baseline.editToken)).rejects.toMatchObject({status: 412});
-            await packing.updatePackingDefaults(id, {guest: PERM.ITEM_EDIT}, actor, baseline.editToken);
-            await packing.updatePackingDefaults(id, {participant: PERM.ACCESS_VIEW}, actor, baseline.editToken);
-            await expect(packing.updatePackingDefaults(id, {guest: 0}, actor, baseline.editToken)).rejects.toMatchObject({status: 412});
-            expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.MANAGE_PERMISSIONS, guest: PERM.ITEM_EDIT, participant: PERM.ACCESS_VIEW});
-            await adminService.updatePerms('packing', id, {public: 0});
-            await expect(packing.updatePackingDefaults(id, {participant: 0}, actor, baseline.editToken)).rejects.toMatchObject({status: 403});
+            await expect(readPreparedPermissionPolicy(resource, await publicAdmission(kind), guest)).rejects.toMatchObject({status: 403});
         }
+
+        const guestBefore = await readPreparedPermissionPolicy(resource, admission, guest);
+        const participantBefore = await readPreparedPermissionPolicy(resource, admission, participant);
+        const everyoneBefore = await readPreparedPermissionPolicy(resource, ownerAdmission, everyone);
+        expect(guestBefore).toEqual({target: guest, exists: false, cells: [], editToken: expect.any(String)});
+        expect(participantBefore).toEqual({target: participant, exists: false, cells: [], editToken: expect.any(String)});
+        const guestEdit = {target: guest, editToken: guestBefore.editToken, changes: [order]};
+        await expect(saveReviewedPolicies(resource, ownerAdmission, [guestEdit])).rejects.toMatchObject({status: 412});
+        await saveReviewedPolicies(resource, admission, [guestEdit]);
+        await saveReviewedPolicies(resource, admission, [{target: participant, editToken: participantBefore.editToken, changes: [read]}]);
+        await expect(saveReviewedPolicies(resource, admission, [{...guestEdit, changes: [{...order, value: 'inherit'}]}]))
+            .rejects.toMatchObject({status: 412});
+        const guestSaved = await readPreparedPermissionPolicy(resource, admission, guest);
+        const participantSaved = await readPreparedPermissionPolicy(resource, admission, participant);
+        expect(guestSaved.cells).toEqual([order]);
+        expect(participantSaved.cells).toEqual([read]);
+        expect(await readPreparedPermissionPolicy(resource, ownerAdmission, everyone)).toEqual(everyoneBefore);
+
+        await adminService.withLockedPermissionWrite(resource, [target.id], manager => writePermissionDecisions(
+            manager, resource, editor, shares.map(cell => ({...cell, value: 'inherit'}))));
+        await expect(readPreparedPermissionPolicy(resource, admission, participant)).rejects.toMatchObject({status: 403});
+        await expect(saveReviewedPolicies(resource, admission, [{target: participant, editToken: participantSaved.editToken,
+            changes: [{...read, value: 'inherit'}]}])).rejects.toMatchObject({status: 403});
+        expect((await readPreparedPermissionPolicy(resource, ownerAdmission, editor)).cells).toEqual([read, order]);
+        expect((await readPreparedPermissionPolicy(resource, ownerAdmission, participant)).cells).toEqual([read]);
     }));
 
     /**
-     * Review one known target's absent grant without disclosing a roster, then distinguish zero from no row.
-     * Wrong targets/contexts and stale add/edit/remove tokens reject; fresh removal remains idempotent.
-     * Regrant after removal and revoke public permission at the end so neither baseline reads nor old Save
-     * evidence outlive actual method authority.
+     * Read one selected Personal policy without disclosing a roster, distinguishing absence from an empty entry.
+     * Check missing candidates, actor-bound evidence, stale comparisons, explicit removal and a fresh grant.
+     * A saved acknowledgement must lose write authority when the delegate loses Share.
      */
     it('reviews one administrator without roster disclosure and preserves zero, add, remove and regrant semantics', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
-        const actor = publicActor();
-        await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS});
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const personal = {kind: 'personal', profileId: target.id} as const;
+        const missing = {kind: 'personal', profileId: randomUUID()} as const;
+        const delegate = await persistIntegrationProfile({name: 'Packing Personal delegate'});
+        const delegatePolicy = {kind: 'personal', profileId: delegate.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const description = {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'} as const;
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
+        const shares = [{...read, responsibility: 'share'}, {...title, responsibility: 'share'}] as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const delegateAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(delegate));
+        await adminService.withLockedPermissionWrite(resource, [delegate.id], manager =>
+            writePermissionDecisions(manager, resource, delegatePolicy, [read, title, ...shares]));
 
-        // Absent and zero-valued administrator rows have different comparison fields and persistence identities.
-        const empty = await packing.readPackingAdminBaseline(id, target.id, actor);
-        expect(empty).toEqual({mask: null, editToken: expect.any(String)});
-        expect(tokenFields(empty.editToken)).toEqual(['newAdmin']);
-        expect(contractValidator('EntityAdministratorBaseline')(empty)).toBe(true);
-        await expect(packing.setPackingAdmin(id, randomUUID(), 0, actor)).rejects.toMatchObject({status: 404});
-        await expect(packing.setPackingAdmin(id, target.id, 0, publicActor(), empty.editToken)).rejects.toMatchObject({status: 412});
-        await packing.setPackingAdmin(id, target.id, 0, actor, empty.editToken);
-        expect(await adminService.getAdminGrant('packing', id, target.id)).toMatchObject({perms: 0});
-        await expect(packing.setPackingAdmin(id, target.id, 0, actor, empty.editToken)).rejects.toMatchObject({status: 412});
+        const absent = await readPreparedPermissionPolicy(resource, admission, personal);
+        const missingBaseline = await readPreparedPermissionPolicy(resource, admission, missing);
+        expect(absent).toEqual({target: personal, exists: false, cells: [], editToken: expect.any(String)});
+        await expect(saveReviewedPolicies(resource, admission, [{profileId: missing.profileId, entry: 'add',
+            editToken: missingBaseline.editToken, changes: []}])).rejects.toMatchObject({status: 404, code: 'NOT_FOUND'});
+        expect(await readPreparedPermissionPolicy(resource, admission, missing)).toEqual(missingBaseline);
+        const add = {profileId: target.id, entry: 'add' as const, editToken: absent.editToken, changes: []};
+        await expect(saveReviewedPolicies(resource, delegateAdmission, [add])).rejects.toMatchObject({status: 412});
+        await saveReviewedPolicies(resource, admission, [add]);
+        const empty = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(empty).toMatchObject({target: personal, exists: true, cells: []});
+        expect(empty.editToken).not.toBe(absent.editToken);
+        await expect(saveReviewedPolicies(resource, admission, [add])).rejects.toMatchObject({status: 412});
 
-        // A fresh zero-row baseline permits editing its mask; stale evidence cannot remove the newly edited grant.
-        const zero = await packing.readPackingAdminBaseline(id, target.id, actor);
-        expect(zero.mask).toBe(0);
-        expect(tokenFields(zero.editToken)).toEqual(['mask']);
-        await packing.setPackingAdmin(id, target.id, PERM.EDIT_DESC, actor, zero.editToken);
-        await expect(packing.setPackingAdmin(id, target.id, null, actor, zero.editToken)).rejects.toMatchObject({status: 412});
-        const updated = await packing.readPackingAdminBaseline(id, target.id, actor);
-        await packing.setPackingAdmin(id, target.id, null, actor, updated.editToken);
-        expect(await adminService.getAdminGrant('packing', id, target.id)).toBeNull();
+        await saveReviewedPolicies(resource, admission, [{target: personal, editToken: empty.editToken, changes: [description]}]);
+        await expect(saveReviewedPolicies(resource, admission, [{target: personal, editToken: empty.editToken, changes: [title]}]))
+            .rejects.toMatchObject({status: 412});
+        const remove = {profileId: target.id, entry: 'remove', editToken: empty.editToken} as const;
+        await expect(saveReviewedPolicies(resource, admission, [{...remove, changes: []}])).rejects.toMatchObject({status: 412});
+        const edited = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(edited.cells).toEqual([description]);
+        await saveReviewedPolicies(resource, admission, [{...remove, editToken: edited.editToken, changes: []}]);
+        expect(await readPreparedPermissionPolicy(resource, admission, personal)).toEqual(absent);
+        await expect(saveReviewedPolicies(resource, admission, [{...remove, editToken: absent.editToken, changes: []}]))
+            .rejects.toMatchObject({status: 404});
+        await saveReviewedPolicies(resource, admission, [{...add, changes: [title]}]);
+        const granted = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(granted.cells).toEqual([title]);
 
-        // Removing an already absent grant is unchanged; a fresh add remains distinct from updating a present row.
-        const removed = await packing.readPackingAdminBaseline(id, target.id, actor);
-        await expect(packing.setPackingAdmin(id, target.id, null, actor, removed.editToken)).resolves.toEqual({changed: false});
-        await packing.setPackingAdmin(id, target.id, PERM.EDIT_TITLE, actor, removed.editToken);
-        expect(await adminService.getAdminGrant('packing', id, target.id)).toMatchObject({perms: PERM.EDIT_TITLE});
-        await adminService.updatePerms('packing', id, {public: 0});
-        await expect(packing.readPackingAdminBaseline(id, target.id, actor)).rejects.toMatchObject({status: 403});
-        await expect(packing.setPackingAdmin(id, target.id, null, actor, removed.editToken)).rejects.toMatchObject({status: 403});
+        const delegated = await readPreparedPermissionPolicy(resource, delegateAdmission, personal);
+        const draft: NormalizedPermissionAccessSaveContract = {policies: [{...remove, editToken: delegated.editToken, changes: []}], groups: []};
+        const {reviewToken, prospectiveGroupIds} = await reviewPreparedEntityAccessMaintenance(resource, delegateAdmission, draft);
+        await adminService.withLockedPermissionWrite(resource, [delegate.id], manager => writePermissionDecisions(
+            manager, resource, delegatePolicy, shares.map(cell => ({...cell, value: 'inherit'}))));
+        await expect(readPreparedPermissionPolicy(resource, delegateAdmission, personal)).rejects.toMatchObject({status: 403});
+        await expect(savePreparedEntityAccessMaintenance(resource, delegateAdmission, draft, {reviewToken, prospectiveGroupIds}))
+            .rejects.toMatchObject({status: 403});
+        expect(await readPreparedPermissionPolicy(resource, admission, personal)).toEqual(granted);
     }));
 
     /**
@@ -410,12 +533,18 @@ describe('native-granted public Packing actions through versioned operations', (
      */
     it('supplies only header hashes to public writers and retains committed replacement cleanup', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture(false, 0);
-        const actor = publicActor();
-        await adminService.updatePerms('packing', id, {public: PERM.EDIT_META});
+        const admission = await publicAdmission('stored');
+        const other = await publicAdmission('stored');
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const headerEdit = {capability: 'resource.header.edit', responsibility: 'use', value: 'allow'} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        await adminService.withLockedPermissionWrite(resource, [], manager =>
+            writePermissionDecisions(manager, resource, everyone, [read, headerEdit]));
         const oldPath = 'uploads/private-public-action-header.png';
         const newPath = 'uploads/reviewed-public-action-header.png';
         await packingService.updateHeaderImage(id, oldPath);
-        const baseline = await packing.readPackingHeaderBaseline(id, actor);
+        const baseline = await readPermissionHeaderBaseline('packing', id, admission);
         expect(baseline).toEqual({editToken: expect.any(String)});
         expect(tokenFields(baseline.editToken)).toEqual(['header']);
         expect(JSON.stringify(baseline)).not.toContain(oldPath);
@@ -425,53 +554,71 @@ describe('native-granted public Packing actions through versioned operations', (
         // comparison and persisted replacement all use the production operation.
         const unlink = vi.spyOn(fs.promises, 'unlink').mockResolvedValue(undefined);
         try {
-            await expect(packing.setPackingHeader(id, undefined, publicActor(), baseline.editToken)).rejects.toMatchObject({status: 412});
+            await expect(savePermissionHeader('packing', id, undefined, baseline.editToken, other)).rejects.toMatchObject({status: 412});
             expect(unlink).not.toHaveBeenCalled();
-            await packing.setPackingHeader(id, {path: newPath, mimetype: 'image/png'} as Express.Multer.File, actor, baseline.editToken);
+            await savePermissionHeader('packing', id, {path: newPath, mimetype: 'image/png'} as Express.Multer.File, baseline.editToken, admission);
             expect(await packingService.getPackingListById(id)).toMatchObject({headerImg: newPath});
             expect(unlink).toHaveBeenCalledWith(oldPath);
-            const latest = await packing.readPackingHeaderBaseline(id, actor);
-            await packing.setPackingHeader(id, undefined, actor, latest.editToken);
+            const latest = await readPermissionHeaderBaseline('packing', id, admission);
+            await savePermissionHeader('packing', id, undefined, latest.editToken, admission);
             expect(await packingService.getPackingListById(id)).toMatchObject({headerImg: null});
             expect(unlink).toHaveBeenCalledWith(newPath);
-            const empty = await packing.readPackingHeaderBaseline(id, actor);
-            await expect(packing.setPackingHeader(id, undefined, actor, empty.editToken)).resolves.toEqual({changed: false});
-            await adminService.updatePerms('packing', id, {public: 0});
-            await expect(packing.setPackingHeader(id, undefined, actor, empty.editToken)).rejects.toMatchObject({status: 403});
+            const empty = await readPermissionHeaderBaseline('packing', id, admission);
+            await expect(savePermissionHeader('packing', id, undefined, empty.editToken, admission)).resolves.toEqual({changed: false});
+            await adminService.withLockedPermissionWrite(resource, [], manager =>
+                writePermissionDecisions(manager, resource, everyone, [{...headerEdit, value: 'inherit'}]));
+            await expect(readPermissionHeaderBaseline('packing', id, admission)).rejects.toMatchObject({status: 403});
+            await expect(savePermissionHeader('packing', id, undefined, empty.editToken, admission)).rejects.toMatchObject({status: 403});
         } finally {
             unlink.mockRestore();
         }
     }));
 
     /**
-     * For both stored and stateless contexts, grant only description and validate the minimal generated baseline.
+     * For both stored and stateless contexts, grant description editing with its required Reads and validate the minimal baseline.
      * Reject borrowed and stale evidence, save a reviewed description and normalize an empty string to null.
      * Reload the unchanged title/parent/lifecycle fields and reject a read after replacing the description grant.
      */
     it('retains native description and private-field isolation in both public contexts', withIntegrationDatabaseFixture(async () => {
         const {id, eventId} = await fixture(true, 0);
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const other = await publicAdmission('stored');
         for (const kind of ['stored', 'stateless'] as const) {
             await packingService.updatePackingListDescription(id, 'Original root description');
-            const actor = publicActor(kind);
-            await adminService.updatePerms('packing', id, {public: PERM.EDIT_DESC});
-            const baseline = await packing.readPackingDescription(id, actor);
+            const actor = await publicAdmission(kind);
+            await adminService.withLockedPermissionWrite(resource, [], manager =>
+                writePermissionDecisions(manager, resource, everyone, [
+                    {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                    {capability: 'description.read', responsibility: 'use', value: 'allow'},
+                    {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'},
+                    {capability: 'resource.title.edit', responsibility: 'use', value: 'inherit'},
+                ]));
+            const baseline = await readPermissionListDescription('packing', id, actor);
             expect(baseline).toEqual({description: 'Original root description', editToken: expect.any(String)});
             expect(tokenFields(baseline.editToken)).toEqual(['description']);
             expect(contractValidator('EntityDescriptionBaseline')(baseline)).toBe(true);
-            await expect(packing.patchPackingDescription(id, {description: 'Borrowed'}, baseline.editToken, publicActor())).rejects.toMatchObject({status: 412});
-            const updated = await packing.patchPackingDescription(id, {description: 'Reviewed public description'}, baseline.editToken, actor);
+            await expect(savePermissionListDescription('packing', id, {description: 'Borrowed'}, baseline.editToken, other,
+                checkDescriptionReceipt)).rejects.toMatchObject({status: 412});
+            const updated = await savePermissionListDescription('packing', id, {description: 'Reviewed public description'},
+                baseline.editToken, actor, checkDescriptionReceipt);
             expect(updated.description).toBe('Reviewed public description');
-            await expect(packing.patchPackingDescription(id, {description: 'Stale'}, baseline.editToken, actor)).rejects.toMatchObject({status: 412});
+            await expect(savePermissionListDescription('packing', id, {description: 'Stale'}, baseline.editToken, actor,
+                checkDescriptionReceipt)).rejects.toMatchObject({status: 412});
             const normalized = normalizeListMetadataPatch({description: ''}) as PackingPublicActionsNormalizedDescription;
-            await packing.patchPackingDescription(id, normalized, updated.editToken, actor);
+            await savePermissionListDescription('packing', id, normalized, updated.editToken, actor, checkDescriptionReceipt);
             expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Private Packing title', description: null, eventId, archivedAt: null});
-            await adminService.updatePerms('packing', id, {public: PERM.EDIT_META});
-            await expect(packing.readPackingDescription(id, actor)).rejects.toMatchObject({status: 403});
+            await adminService.withLockedPermissionWrite(resource, [], manager =>
+                writePermissionDecisions(manager, resource, everyone, [
+                    {capability: 'resource.description.edit', responsibility: 'use', value: 'inherit'},
+                    {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+                ]));
+            await expect(readPermissionListDescription('packing', id, actor)).rejects.toMatchObject({status: 403});
         }
     }));
 
     /**
-     * Keep Personal candidate discovery tied to current named authority even with broad legacy public management.
+     * Keep Personal candidate discovery tied to a controlled Profile even with public Read and Share.
      * A qualified account Session can find the matching account, with no contact fields or matching Guest.
      * Remove only the matching Share grant and reject a fresh search from that same Session.
      */
@@ -480,15 +627,14 @@ describe('native-granted public Packing actions through versioned operations', (
         const resource = {resourceType: 'packing', resourceId: id} as const;
         const editor = await persistIntegrationProfile({name: 'Scoped search editor'});
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
-        const anonymous = captureApiSessionAdmission(createApiRequest());
+        const anonymous = await publicAdmission('stored');
         const guest = await userService.createGuest('Public Packing guest must remain undiscoverable');
         const personal = {kind: 'personal', profileId: editor.id} as const;
         const purpose = {kind: 'personalAdd'} as const;
         const shareRead = {capability: 'resource.read', responsibility: 'share'} as const;
-        await adminService.updatePerms('packing', id, {public: PERM.MANAGE_PERMISSIONS});
-
-        // The superseded public mask supplies neither a controlled Profile nor normalized Personal maintenance authority.
+        await writePublicPackingDecisions(id, [publicRead, {...shareRead, value: 'allow'}]);
         await expect(searchPreparedPermissionProfiles(resource, anonymous, purpose, 'Public Packing')).rejects.toMatchObject({status: 403});
+        await writePublicPackingDecisions(id, [{...shareRead, value: 'inherit'}]);
         await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
             writePermissionDecisions(manager, resource, personal, [
                 {capability: 'resource.read', responsibility: 'use', value: 'allow'},

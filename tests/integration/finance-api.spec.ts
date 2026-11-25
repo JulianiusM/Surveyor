@@ -7,6 +7,7 @@
  */
 
 import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
+import type {FinanceViewContract} from '../../src/types/shared/ApiSchemas';
 import type {Request, Router} from 'express';
 import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -24,9 +25,10 @@ import * as invoiceService from '../../src/backend/modules/database/services/Eve
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {readPermissionEventFinance, readPermissionEventInvoiceProof} from '../../src/backend/modules/invoice/reading/reading';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
+import {captureApiActor, captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {decodeApiMultipartData} from '../../src/backend/modules/api/transport';
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import settings from '../../src/backend/modules/settings';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
@@ -34,7 +36,7 @@ import {createTranslator} from '../../src/common/localization/translator';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import mailer from '../../src/backend/modules/email';
 import {createInvoiceSubmissionCase} from '../factories/invoiceFactory';
-import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
@@ -60,6 +62,25 @@ function actor(profile: Profile): SessionLike { return {profile, auth: {user: pr
 /** Adapt that same saved actor to the native operation's Session-shaped input, preserving its existing identity fields. */
 function nativeActor(profile: Profile): Request['session'] { return actor(profile) as Request['session']; }
 
+/** Prepare the same current actor and Session evidence as a mounted Finance request. */
+async function financeActor(profile?: Profile) {
+    const request = profile ? await persistIntegrationPermissionSession(profile) : {session: {}, headers: {}} as Request;
+    const admission = captureApiSessionAdmission(request);
+    return {actor: await captureApiActor(request), admission};
+}
+
+/** Read the same selected Finance audience as the mounted route on a stored Session. */
+async function readFinance(eventId: string, profile: Profile, audience: FinanceViewContract['audience'] = 'participant', locale?: string) {
+    const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(profile));
+    return readPermissionEventFinance(eventId, admission, audience, locale);
+}
+
+/** Resolve the same named Event proof as the mounted route on a stored Session. */
+async function readProof(eventId: string, poolId: string, invoiceId: number, profile: Profile) {
+    const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(profile));
+    return readPermissionEventInvoiceProof(eventId, poolId, invoiceId, admission);
+}
+
 /** Persist an owner Event and two independent participant registrations, returning the actual loaded root. */
 async function eventFixture() {
     const id = await createIntegrationEvent(owner.id, 'Saved finance projection');
@@ -72,6 +93,8 @@ async function eventFixture() {
 /** Add a real assign-all equal-distribution pool to the Event fixture without calculating shares or submitting evidence. */
 async function fixture() {
     const base = await eventFixture();
+    await setParticipantEventRead(base.id, participant, 'allow');
+    await setParticipantEventRead(base.id, other, 'allow');
     const poolId = await invoices.createInvoicePool(base.event, {name: 'Shared groceries', distribution: 'EQUAL', assignAll: true});
     return {...base, poolId};
 }
@@ -128,12 +151,18 @@ async function openFinanceHttpFixture(profiles: readonly Profile[]) {
     return {origin, requestHeaders, close};
 }
 
-/** Change the given Profile's Event Read through the same held permission owner as ordinary Finance admission. */
-function setParticipantEventRead(eventId: string, profile: Profile, value: PermissionStoredDecision['value']) {
+/** Change a private or Everyone Event grant through the existing held permission writer. */
+function setFinanceEventGrant(eventId: string, profile: Profile | null, capability: PermissionCapabilityId,
+    value: PermissionStoredDecision['value']) {
     const resource = {resourceType: 'event', resourceId: eventId} as const;
-    return adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
-        writePermissionDecisions(manager, resource, {kind: 'personal', profileId: profile.id},
-            [{capability: 'resource.read', responsibility: 'use', value}]));
+    const header = profile ? {kind: 'personal', profileId: profile.id} as const : {kind: 'audience', audience: 'everyone'} as const;
+    return adminService.withLockedPermissionWrite(resource, profile ? [profile.id] : [], manager =>
+        writePermissionDecisions(manager, resource, header, [{capability, responsibility: 'use', value}]));
+}
+
+/** Set the participant's distinct ordinary Event Read prerequisite. */
+function setParticipantEventRead(eventId: string, profile: Profile, value: PermissionStoredDecision['value']) {
+    return setFinanceEventGrant(eventId, profile, 'resource.read', value);
 }
 
 /** Persist real evidence through the shared submission operation and retain only this fixture's proof for teardown. */
@@ -236,16 +265,16 @@ describe('versioned finance shared ownership and private saved projections', () 
         const originalLogQuery = logger.logQuery;
         let poolLoads = 0;
 
-        /** Count only real pool SELECT dispatches and forward original logging without retaining payloads or substituting queries. */
+        /** Count hydrated pool graphs, including the saved snapshot column. The normalized source check loads only pool identities. */
         const observe = vi.spyOn(logger, 'logQuery').mockImplementation(function countPoolLoads(query, parameters, runner) {
-            if (/\bFROM\s+(?:`[^`]+`\.)?`event_invoice_pools`\s/iu.test(query)) poolLoads++;
+            if (/\bFROM\s+(?:`[^`]+`\.)?`event_invoice_pools`\s/iu.test(query) && /`calculation_snapshot`/u.test(query)) poolLoads++;
             originalLogQuery.call(logger, query, parameters, runner);
         });
 
         /** Read this saved Profile's fresh versioned projection and require exactly one real pool-graph dispatch for that request. */
         async function readParticipant(profile: Profile) {
             const before = poolLoads;
-            const result = await invoices.readEventFinance(id, actor(profile));
+            const result = await readFinance(id, profile);
             expect(poolLoads - before).toBe(1);
             return result;
         }
@@ -277,16 +306,17 @@ describe('versioned finance shared ownership and private saved projections', () 
         }
     }));
 
-    /** Preview real saved costs in German under the independent method grant and compare literal rounded totals/labels.
-     * Preview must neither write shares/revision nor send mail, and does not imply organizer-page or foreign-Event access. */
-    it('projects one localized reviewed calculation without writes and preserves the independent preview method grant', withIntegrationDatabaseFixture(async () => {
+    /** Preview real saved costs in German under the same authority as organizer Finance. */
+    it('projects one localized reviewed calculation without writes under the organizer Finance grant', withIntegrationDatabaseFixture(async () => {
         const {id, event, poolId} = await fixture();
         await invoices.addOrganizerInvoice(event, poolId, {amount: 27.51, description: 'Preview source'}, nativeActor(owner));
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         sendEmail.mockClear();
-        await expect(invoices.previewEventFinancePool(id, poolId, actor(participant))).rejects.toMatchObject({status: 403});
-        await adminService.addAdmin('event', id, editor.id, PERM.MANAGE_ASSIGNMENTS);
-        const preview = await invoices.previewEventFinancePool(id, poolId, actor(editor), 'de');
+        await expect(invoices.previewEventFinancePool(id, poolId, await financeActor(participant))).rejects.toMatchObject({status: 403});
+        await setParticipantEventRead(id, editor, 'allow');
+        await expect(invoices.previewEventFinancePool(id, poolId, await financeActor(editor))).rejects.toMatchObject({status: 403});
+        await setFinanceEventGrant(id, editor, 'event.configure', 'allow');
+        const preview = await invoices.previewEventFinancePool(id, poolId, await financeActor(editor), 'de');
         const validate = contractValidator('FinancePreview');
         expect(validate(preview), JSON.stringify(validate.errors)).toBe(true);
         expect(preview.revision).toBe(before.calculationRevision);
@@ -298,14 +328,14 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(JSON.stringify(preview)).not.toContain(participant.user!.email);
         expect(sendEmail).not.toHaveBeenCalled();
 
-        // Method admission grants preview without silently admitting the private organizer page.
-        await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
+        expect((await readFinance(id, editor, 'organizer')).pools.some(pool => pool.id === poolId)).toBe(true);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares).toEqual(before.shares);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision).toBe(before.calculationRevision);
-        const foreign = await fixture();
-        await expect(invoices.previewEventFinancePool(foreign.id, poolId, actor(owner))).rejects.toMatchObject({status: 404});
-        await adminService.updatePerms('event', id, {public: PERM.MANAGE_ASSIGNMENTS});
-        expect((await invoices.previewEventFinancePool(id, poolId, {})).revision).toBe(before.calculationRevision);
+        const foreignId = await createIntegrationEvent(owner.id, 'Unrelated Event for Finance preview');
+        await expect(invoices.previewEventFinancePool(foreignId, poolId, await financeActor(owner))).rejects.toMatchObject({status: 404});
+        await setFinanceEventGrant(id, null, 'resource.read', 'allow');
+        await setFinanceEventGrant(id, null, 'event.configure', 'allow');
+        expect((await invoices.previewEventFinancePool(id, poolId, await financeActor())).revision).toBe(before.calculationRevision);
     }));
 
     /** Invalidate an old preview, calculate a fresh one and record both payment/refund settlement before pending local edits.
@@ -314,37 +344,37 @@ describe('versioned finance shared ownership and private saved projections', () 
         const {id, event, poolId} = await fixture();
         const cost = await submit(event, poolId, participant, 'Calculation source', 40);
         await invoices.approveInvoice(event, poolId, String(cost.id), {}, nativeActor(owner));
-        const first = await invoices.previewEventFinancePool(id, poolId, actor(owner));
-        await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'New input', sendCalculationEmails: false, roundUpShares: true}, actor(owner));
-        await expect(invoices.calculateEventFinancePool(id, poolId, {expectedRevision: first.revision, sendEmails: false}, actor(owner), false))
+        const first = await invoices.previewEventFinancePool(id, poolId, await financeActor(owner));
+        await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'New input', sendCalculationEmails: false, roundUpShares: true}, await financeActor(owner));
+        await expect(invoices.calculateEventFinancePool(id, poolId, {expectedRevision: first.revision, sendEmails: false}, await financeActor(owner), false))
             .rejects.toMatchObject({code: 'FINANCE_THE_PREVIEW_IS_OUT_OF_DATE_PREVIEW_THE_CALCULATION_409', status: 409});
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares).toEqual([]);
 
         // Only a newly reviewed revision can create the first applied ledger.
-        const reviewed = await invoices.previewEventFinancePool(id, poolId, actor(owner));
+        const reviewed = await invoices.previewEventFinancePool(id, poolId, await financeActor(owner));
         sendEmail.mockClear();
-        await invoices.calculateEventFinancePool(id, poolId, {expectedRevision: reviewed.revision, sendEmails: false}, actor(owner), false);
+        await invoices.calculateEventFinancePool(id, poolId, {expectedRevision: reviewed.revision, sendEmails: false}, await financeActor(owner), false);
         expect(sendEmail).not.toHaveBeenCalled();
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
         const refund = saved.shares.find(row => Number(row.shareAmount) < 0)!;
         const payment = saved.shares.find(row => Number(row.shareAmount) > 0)!;
-        await invoices.settleEventFinanceShare(id, poolId, String(refund.id), true, actor(owner));
-        await invoices.settleEventFinanceShare(id, poolId, String(payment.id), true, actor(owner));
-        await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'Pending local edit', sendCalculationEmails: false, roundUpShares: false}, actor(owner));
+        await invoices.settleEventFinanceShare(id, poolId, String(refund.id), true, await financeActor(owner));
+        await invoices.settleEventFinanceShare(id, poolId, String(payment.id), true, await financeActor(owner));
+        await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'Pending local edit', sendCalculationEmails: false, roundUpShares: false}, await financeActor(owner));
         const pending = (await invoiceService.getPoolWithInvoices(poolId))!;
 
         // A stale source calculation remains payable; recording/reversing uses its saved signed balance.
-        await invoices.settleEventFinanceShare(id, poolId, String(payment.id), false, actor(owner));
-        await invoices.settleEventFinanceShare(id, poolId, String(payment.id), true, actor(owner));
+        await invoices.settleEventFinanceShare(id, poolId, String(payment.id), false, await financeActor(owner));
+        await invoices.settleEventFinanceShare(id, poolId, String(payment.id), true, await financeActor(owner));
         expect((await invoiceService.getPoolWithInvoices(poolId))!.needsRecalculation).toBeTruthy();
-        const restored = await invoices.rollbackEventFinancePool(id, poolId, {}, actor(owner));
+        const restored = await invoices.rollbackEventFinancePool(id, poolId, {}, await financeActor(owner));
         expect(restored).toEqual({needsRecalculation: false, externalChanges: false});
         const afterRollback = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(afterRollback.description).toBe('New input');
         expect(afterRollback.shares.map(row => [row.id, row.shareAmount, row.isPaid])).toEqual(pending.shares.map(row => [row.id, row.shareAmount, row.isPaid]));
-        const again = await invoices.previewEventFinancePool(id, poolId, actor(owner));
+        const again = await invoices.previewEventFinancePool(id, poolId, await financeActor(owner));
         expect(again.shares.map(row => row.paymentCreditAmount).sort()).toEqual(['-20.00', '20.00']);
-        await invoices.calculateEventFinancePool(id, poolId, {expectedRevision: again.revision, sendEmails: false}, actor(owner), true);
+        await invoices.calculateEventFinancePool(id, poolId, {expectedRevision: again.revision, sendEmails: false}, await financeActor(owner), true);
         const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(recalculated.shares.map(row => Number(row.shareAmount))).toEqual([0, 0]);
         expect(recalculated.shares.map(row => Number(row.paymentCreditAmount)).sort((a, b) => a - b)).toEqual([-20, 20]);
@@ -356,15 +386,15 @@ describe('versioned finance shared ownership and private saved projections', () 
     it('queues optional settlement notices from the complete saved ledger and preserves PDF snapshot privacy', withIntegrationDatabaseFixture(async () => {
         const {id, event, poolId} = await fixture();
         await invoices.addOrganizerInvoice(event, poolId, {amount: 28, description: 'Mail and output source'}, nativeActor(owner));
-        const reviewed = await invoices.previewEventFinancePool(id, poolId, actor(owner));
+        const reviewed = await invoices.previewEventFinancePool(id, poolId, await financeActor(owner));
         sendEmail.mockClear();
-        await invoices.calculateEventFinancePool(id, poolId, {expectedRevision: reviewed.revision, sendEmails: true}, actor(owner), false);
+        await invoices.calculateEventFinancePool(id, poolId, {expectedRevision: reviewed.revision, sendEmails: true}, await financeActor(owner), false);
         expect(sendEmail).toHaveBeenCalledTimes(2);
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
-        await expect(invoices.notifyEventFinancePool(id, poolId, {expectedRevision: reviewed.revision}, actor(owner)))
+        await expect(invoices.notifyEventFinancePool(id, poolId, {expectedRevision: reviewed.revision}, await financeActor(owner)))
             .rejects.toMatchObject({code: 'FINANCE_THE_SETTLEMENT_CHANGED_RELOAD_BEFORE_SENDING_EMAILS_409', status: 409});
         sendEmail.mockClear();
-        expect(await invoices.notifyEventFinancePool(id, poolId, {}, actor(owner))).toEqual({count: 2});
+        expect(await invoices.notifyEventFinancePool(id, poolId, {}, await financeActor(owner))).toEqual({count: 2});
         expect(sendEmail).toHaveBeenCalledTimes(2);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares).toEqual(saved.shares);
 
@@ -375,7 +405,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(compact.shares).toEqual(full.shares);
         expect(full.pdfOptions?.includeExampleCalculation).toBe(true);
         expect(compact.pdfOptions?.includeExampleCalculation).toBe(false);
-        const personal = await invoices.readEventFinance(id, actor(participant));
+        const personal = await readFinance(id, participant);
         expect(personal.pools[0].summary).toBeNull();
         expect(personal.pools[0].canRollback).toBeUndefined();
         expect(JSON.stringify(personal)).not.toContain(other.user!.email);
@@ -643,21 +673,23 @@ describe('versioned finance shared ownership and private saved projections', () 
         }
     }), 30_000);
 
-    /** Compare page/admin versus management-method grants, real pool creation and Event-scoped settings/allocation commands.
-     * Current submission-state revisions protect changes independently of page admission or financial reopening. */
-    it('keeps organizer command grants independent from page reads and bounds every pool to its Event', withIntegrationDatabaseFixture(async () => {
+    /** Compare Read alone with organizer Finance authority for creation and Event-scoped settings and assignments. */
+    it('requires organizer Finance authority for pool commands and bounds each pool to its Event', withIntegrationDatabaseFixture(async () => {
         const {id, event, poolId} = await fixture();
-        const foreign = await fixture();
+        const foreignId = await createIntegrationEvent(owner.id, 'Unrelated Event for Finance updates');
+        const foreignEvent = (await eventService.getEventById(foreignId))!;
+        const foreignPoolId = await invoices.createInvoicePool(foreignEvent,
+            {name: 'Unrelated Finance pool', distribution: 'EQUAL', assignAll: true});
         const input = {name: 'Versioned organizer pool', distribution: 'NIGHTS', description: 'Separate saved settings',
             status: 'ORGANIZER_ONLY', assignAll: true, isDefault: false, subtractPersonalInvoices: true,
             roundUpShares: false, sendCalculationEmails: false};
 
-        // A method grant cannot be inferred from registration, page access or a visible control.
-        await expect(invoices.createEventFinancePool(id, input, actor(participant))).rejects.toMatchObject({status: 403});
-        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_ADMIN);
-        await expect(invoices.createEventFinancePool(id, input, actor(editor))).rejects.toMatchObject({status: 403});
-        await adminService.updateAdminPerms('event', id, editor.id, PERM.MANAGE_ASSIGNMENTS);
-        const createdId = await invoices.createEventFinancePool(id, input, actor(editor));
+        // Neither registration nor ordinary Event Read confers organizer Finance authority.
+        await expect(invoices.createEventFinancePool(id, input, await financeActor(participant))).rejects.toMatchObject({status: 403});
+        await setParticipantEventRead(id, editor, 'allow');
+        await expect(invoices.createEventFinancePool(id, input, await financeActor(editor))).rejects.toMatchObject({status: 403});
+        await setFinanceEventGrant(id, editor, 'event.configure', 'allow');
+        const createdId = await invoices.createEventFinancePool(id, input, await financeActor(editor));
         const created = (await invoiceService.getPoolWithInvoices(createdId))!;
         expect(created).toMatchObject({name: input.name, description: input.description, status: 'ORGANIZER_ONLY', distributionMethod: 'NIGHTS'});
         expect([created.assignAll, created.isDefault, created.subtractPersonalInvoices, created.roundUpShares, created.sendCalculationEmails]
@@ -665,27 +697,27 @@ describe('versioned finance shared ownership and private saved projections', () 
 
         // Assign-all membership is derived from current Event registrations;
         // creation need not persist redundant explicit assignment rows.
-        expect((await invoices.readEventFinance(id, actor(owner), 'organizer')).pools.find(pool => pool.id === createdId)?.assignedCount).toBe(2);
-        await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
-        expect((await invoices.admitEventFinanceOrganizer(id, actor(editor))).id).toBe(event.id);
-        await expect(invoices.admitEventFinanceOrganizer(id, {})).rejects.toMatchObject({status: 403});
+        expect((await readFinance(id, owner, 'organizer')).pools.find(pool => pool.id === createdId)?.assignedCount).toBe(2);
+        expect((await readFinance(id, editor, 'organizer')).pools.some(pool => pool.id === createdId)).toBe(true);
+        expect((await invoices.admitEventFinanceOrganizer(id, await financeActor(editor))).id).toBe(event.id);
+        await expect(invoices.admitEventFinanceOrganizer(id, await financeActor())).rejects.toMatchObject({status: 403});
 
         // The admitted Event remains the owner even when a valid pool ID belongs to another root.
-        const foreignBefore = (await invoiceService.getPoolWithInvoices(foreign.poolId))!;
-        await expect(invoices.updateEventFinanceSettings(id, foreign.poolId,
-            {distribution: 'EQUAL', description: 'Forged cross-Event edit'}, actor(owner))).rejects.toMatchObject({status: 404});
-        await expect(invoices.updateEventFinanceAssignments(id, foreign.poolId,
-            {assignAll: true, registrations: []}, actor(owner))).rejects.toMatchObject({status: 404});
-        expect((await invoiceService.getPoolWithInvoices(foreign.poolId))!.calculationRevision).toBe(foreignBefore.calculationRevision);
+        const foreignBefore = (await invoiceService.getPoolWithInvoices(foreignPoolId))!;
+        await expect(invoices.updateEventFinanceSettings(id, foreignPoolId,
+            {distribution: 'EQUAL', description: 'Forged cross-Event edit'}, await financeActor(owner))).rejects.toMatchObject({status: 404});
+        await expect(invoices.updateEventFinanceAssignments(id, foreignPoolId,
+            {assignAll: true, registrations: []}, await financeActor(owner))).rejects.toMatchObject({status: 404});
+        expect((await invoiceService.getPoolWithInvoices(foreignPoolId))!.calculationRevision).toBe(foreignBefore.calculationRevision);
 
         // Submission access has its existing reviewed revision and never becomes financial reopening.
         const revision = (await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision;
-        await invoices.changeEventFinanceSubmissionState(id, poolId, {status: 'ORGANIZER_ONLY', expectedRevision: revision}, actor(owner));
+        await invoices.changeEventFinanceSubmissionState(id, poolId, {status: 'ORGANIZER_ONLY', expectedRevision: revision}, await financeActor(owner));
         await expect(invoices.changeEventFinanceSubmissionState(id, poolId,
-            {status: 'OPEN', expectedRevision: revision}, actor(owner))).rejects.toMatchObject({status: 409});
+            {status: 'OPEN', expectedRevision: revision}, await financeActor(owner))).rejects.toMatchObject({status: 409});
         expect((await invoiceService.getPoolWithInvoices(poolId))!.status).toBe('ORGANIZER_ONLY');
         await invoices.changeEventFinanceSubmissionState(id, poolId,
-            {status: 'OPEN', expectedRevision: revision + 1}, actor(owner));
+            {status: 'OPEN', expectedRevision: revision + 1}, await financeActor(owner));
         expect((await invoiceService.getPoolWithInvoices(poolId))!.status).toBe('OPEN');
     }));
 
@@ -697,12 +729,12 @@ describe('versioned finance shared ownership and private saved projections', () 
 
         // Acceptance writes effective overrides while preserving proof and original submitted fields.
         await invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'approve',
-            {correctedAmount: 35, correctedDescription: 'Accepted effective receipt'}, actor(owner));
+            {correctedAmount: 35, correctedDescription: 'Accepted effective receipt'}, await financeActor(owner));
         await invoices.reviewEventFinanceInvoice(id, poolId, String(rejected.id), 'decline',
-            {rejectionReason: 'Paid outside this pool'}, actor(owner));
-        await expect(invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'approve', {}, actor(owner)))
+            {rejectionReason: 'Paid outside this pool'}, await financeActor(owner));
+        await expect(invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'approve', {}, await financeActor(owner)))
             .rejects.toMatchObject({status: 409});
-        await invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'close', {}, actor(owner));
+        await invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'close', {}, await financeActor(owner));
         const closedInvoice = (await invoiceService.getPoolWithInvoices(poolId))!.invoices.find(row => row.id === invoice.id)!;
         expect(closedInvoice).toMatchObject({status: 'CLOSED', amount: '40.00', description: 'Immutable submitted receipt',
             correctedAmount: '35.00', correctedDescription: 'Accepted effective receipt', proofPath: invoice.proofPath});
@@ -717,26 +749,26 @@ describe('versioned finance shared ownership and private saved projections', () 
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
         const reviewed = {confirmed: true, expectedRevision: saved.calculationRevision,
             correctedAmount: 31, correctedDescription: 'Retroactive reviewed receipt'};
-        await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'Concurrent saved setting'}, actor(owner));
-        await expect(invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'revise', reviewed, actor(owner)))
+        await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'Concurrent saved setting'}, await financeActor(owner));
+        await expect(invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'revise', reviewed, await financeActor(owner)))
             .rejects.toMatchObject({status: 409});
         const afterConflict = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(afterConflict.invoices.find(row => row.id === invoice.id)?.correctedAmount).toBe('35.00');
         await invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'revise',
-            {...reviewed, expectedRevision: afterConflict.calculationRevision}, actor(owner));
+            {...reviewed, expectedRevision: afterConflict.calculationRevision}, await financeActor(owner));
         const revised = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(revised.invoices.find(row => row.id === invoice.id)).toMatchObject({amount: '40.00',
             description: 'Immutable submitted receipt', correctedAmount: '31.00', correctedDescription: 'Retroactive reviewed receipt',
             proofPath: invoice.proofPath, status: 'CLOSED'});
         await invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'reject',
-            {confirmed: true, expectedRevision: revised.calculationRevision, rejectionReason: 'Counted cost removed after review'}, actor(owner));
+            {confirmed: true, expectedRevision: revised.calculationRevision, rejectionReason: 'Counted cost removed after review'}, await financeActor(owner));
         const final = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(Boolean(final.needsRecalculation)).toBe(true);
         expect(final.shares).toEqual(saved.shares);
         expect(final.calculationSnapshot).toEqual(saved.calculationSnapshot);
         expect(final.invoices.find(row => row.id === invoice.id)).toMatchObject({status: 'REJECTED', amount: '40.00',
             description: 'Immutable submitted receipt', proofPath: invoice.proofPath, rejectionReason: 'Counted cost removed after review'});
-        expect(await invoices.readEventInvoiceProof(id, poolId, String(invoice.id), actor(participant))).toBeTruthy();
+        expect(await readProof(id, poolId, invoice.id, participant)).toBeTruthy();
     }));
 
     /** Record both pool-only and participant-attributed organizer costs, rejecting foreign-Event attribution.
@@ -744,15 +776,16 @@ describe('versioned finance shared ownership and private saved projections', () 
     it('keeps organizer recorder, attributed participant, pool cost and proof ownership distinct without creating attendance', withIntegrationDatabaseFixture(async () => {
         const {id, event, poolId} = await fixture();
         const registration = (await eventService.getRegistrationFor(participant.id, id))!;
-        const foreign = await fixture();
-        const foreignRegistration = (await eventService.getRegistrationFor(participant.id, foreign.id))!;
-        const admitted = await invoices.admitEventFinanceOrganizer(id, actor(owner));
+        const foreignId = await createIntegrationEvent(owner.id, 'Unrelated Event for Finance attribution');
+        await eventService.register(foreignId, '2027-06-01', '2027-06-03', participant.id);
+        const foreignRegistration = (await eventService.getRegistrationFor(participant.id, foreignId))!;
+        const admitted = await invoices.admitEventFinanceOrganizer(id, await financeActor(owner));
         await invoices.recordEventOrganizerInvoice(admitted, poolId,
-            {amount: 18, description: 'Versioned shared pool-only expense'}, actor(owner));
+            {amount: 18, description: 'Versioned shared pool-only expense'}, await financeActor(owner));
         await invoices.recordEventOrganizerInvoice(admitted, poolId,
-            {amount: 6, description: 'Versioned participant-paid expense', registrationId: registration.id}, actor(owner));
+            {amount: 6, description: 'Versioned participant-paid expense', registrationId: registration.id}, await financeActor(owner));
         await expect(invoices.recordEventOrganizerInvoice(admitted, poolId,
-            {amount: 6, description: 'Foreign paid-by attribution', registrationId: foreignRegistration.id}, actor(owner)))
+            {amount: 6, description: 'Foreign paid-by attribution', registrationId: foreignRegistration.id}, await financeActor(owner)))
             .rejects.toMatchObject({status: 400});
         expect(await eventService.getRegistrationFor(owner.id, id)).toBeNull();
         const stored = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -762,11 +795,13 @@ describe('versioned finance shared ownership and private saved projections', () 
             recordedByProfileId: owner.id, recordedByName: owner.name});
         expect(stored.invoices.find(row => row.id === attributedId)).toMatchObject({status: 'APPROVED', registrationId: registration.id,
             recordedByProfileId: owner.id, recordedByName: owner.name});
-        const personal = await invoices.readEventFinance(id, actor(participant));
+        const personal = await readFinance(id, participant);
         expect(personal.invoices.map(row => row.id)).toContain(String(attributedId));
         expect(personal.invoices.map(row => row.id)).not.toContain(String(sharedId));
-        expect(personal.invoices.find(row => row.id === String(attributedId))).toMatchObject({recordedByName: owner.name,
-            participantName: participant.name, participantEmail: null, canClose: true, canRetract: false});
+        const attributed = personal.invoices.find(row => row.id === String(attributedId));
+        expect(attributed).toMatchObject({recordedByName: owner.name,
+            participantName: participant.name, canClose: true, canRetract: false});
+        expect(attributed).not.toHaveProperty('participantEmail');
         expect(stored.invoices).toHaveLength(2);
         expect(event.id).toBe(admitted.id);
     }));
@@ -780,19 +815,19 @@ describe('versioned finance shared ownership and private saved projections', () 
         await invoices.addOrganizerInvoice(event, poolId, {amount: 40, description: 'Saved cost before P8 edits'}, nativeActor(owner));
         await invoices.closePool(event, poolId, {sendEmails: false}, nativeActor(owner));
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
-        await invoices.recordEventOrganizerInvoice(await invoices.admitEventFinanceOrganizer(id, actor(owner)), poolId,
-            {amount: 4, description: 'Additional cost after financial closure'}, actor(owner));
+        await invoices.recordEventOrganizerInvoice(await invoices.admitEventFinanceOrganizer(id, await financeActor(owner)), poolId,
+            {amount: 4, description: 'Additional cost after financial closure'}, await financeActor(owner));
 
         // Per-form updates affect current allocation inputs only; a zero factor and exemption are separate choices.
         await invoices.updateEventFinanceAssignments(id, poolId, {assignAll: false, isDefault: true, subtractPersonalInvoices: false,
             registrations: [registration.id, otherRegistration.id], exemptions: [otherRegistration.id],
-            participantFactors: {[registration.id]: 0, [otherRegistration.id]: 1.0001}}, actor(owner));
+            participantFactors: {[registration.id]: 0, [otherRegistration.id]: 1.0001}}, await financeActor(owner));
         await invoices.addEventFinanceAdjustment(id, poolId, {registrationId: registration.id, amount: -3.25,
-            note: 'Reviewed redistribution rebate', subtractFromPool: true}, actor(owner));
+            note: 'Reviewed redistribution rebate', subtractFromPool: true}, await financeActor(owner));
         await invoices.addEventFinanceAdjustment(id, poolId, {registrationId: otherRegistration.id, amount: 2.5,
-            note: 'Additional fixed charge', subtractFromPool: false}, actor(owner));
+            note: 'Additional fixed charge', subtractFromPool: false}, await financeActor(owner));
         await invoices.updateEventFinanceTakeovers(id, poolId,
-            {payerId: registration.id, beneficiaries: [otherRegistration.id]}, actor(owner), true);
+            {payerId: registration.id, beneficiaries: [otherRegistration.id]}, await financeActor(owner), true);
         const changed = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect([changed.assignAll, changed.isDefault, changed.subtractPersonalInvoices, changed.needsRecalculation].map(Boolean))
             .toEqual([false, true, false, true]);
@@ -804,21 +839,21 @@ describe('versioned finance shared ownership and private saved projections', () 
         ]));
         expect(changed.shares).toEqual(saved.shares);
         expect(changed.calculationSnapshot).toEqual(saved.calculationSnapshot);
-        const organizer = await invoices.readEventFinance(id, actor(owner), 'organizer');
+        const organizer = await readFinance(id, owner, 'organizer');
         expect(organizer.pools.find(row => row.id === poolId)).toMatchObject({coverageGroups: [], hasPendingTakeovers: true,
             pendingCoverageGroups: [{payerId: String(registration.id), beneficiaries: [{id: String(otherRegistration.id), name: other.name}]}]});
 
         // Invalid values cannot partially change current inputs; deletion retains the saved share boundary too.
         await expect(invoices.updateEventFinanceAssignments(id, poolId, {assignAll: false, registrations: [registration.id],
-            participantFactors: {[registration.id]: 0.00001}}, actor(owner))).rejects.toMatchObject({status: 400});
+            participantFactors: {[registration.id]: 0.00001}}, await financeActor(owner))).rejects.toMatchObject({status: 400});
         await expect(invoices.addEventFinanceAdjustment(id, poolId, {registrationId: registration.id, amount: 0,
-            note: 'Zero is invalid', subtractFromPool: true}, actor(owner))).rejects.toMatchObject({status: 400});
-        await invoices.removeEventFinanceAdjustment(id, poolId, String(changed.surcharges[0].id), actor(owner));
+            note: 'Zero is invalid', subtractFromPool: true}, await financeActor(owner))).rejects.toMatchObject({status: 400});
+        await invoices.removeEventFinanceAdjustment(id, poolId, String(changed.surcharges[0].id), await financeActor(owner));
         const afterDelete = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(afterDelete.surcharges).toHaveLength(1);
         expect(afterDelete.shares).toEqual(saved.shares);
         await expect(invoices.changeEventFinanceSubmissionState(id, poolId,
-            {status: 'OPEN', expectedRevision: afterDelete.calculationRevision}, actor(owner))).rejects.toMatchObject({status: 409});
+            {status: 'OPEN', expectedRevision: afterDelete.calculationRevision}, await financeActor(owner))).rejects.toMatchObject({status: 409});
     }));
 
     /** Try forged participant payer selection, invalid reciprocal coverage and organizer-only reassignments on saved registrations.
@@ -830,22 +865,22 @@ describe('versioned finance shared ownership and private saved projections', () 
 
         // The participant adapter never gains the organizer's payer selection through its body.
         await expect(invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: [registration.id]},
-            actor(participant), false)).rejects.toMatchObject({status: 403});
-        await invoices.updateEventFinanceTakeovers(id, poolId, {beneficiaries: [otherRegistration.id]}, actor(participant), false);
-        await expect(invoices.updateEventFinanceTakeovers(id, poolId, {beneficiaries: [registration.id]}, actor(other), false))
+            await financeActor(participant), false)).rejects.toMatchObject({status: 403});
+        await invoices.updateEventFinanceTakeovers(id, poolId, {beneficiaries: [otherRegistration.id]}, await financeActor(participant), false);
+        await expect(invoices.updateEventFinanceTakeovers(id, poolId, {beneficiaries: [registration.id]}, await financeActor(other), false))
             .rejects.toMatchObject({status: 400});
-        await expect(invoices.updateEventFinanceTakeovers(id, poolId, {payerId: registration.id, beneficiaries: []}, actor(other), true))
+        await expect(invoices.updateEventFinanceTakeovers(id, poolId, {payerId: registration.id, beneficiaries: []}, await financeActor(other), true))
             .rejects.toMatchObject({status: 403});
 
         // Managers may clear another payer's inputs and then establish the opposite valid relationship.
-        await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: registration.id, beneficiaries: []}, actor(owner), true);
-        await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: [registration.id]}, actor(owner), true);
+        await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: registration.id, beneficiaries: []}, await financeActor(owner), true);
+        await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: [registration.id]}, await financeActor(owner), true);
         const planning = (await invoiceService.getPoolWithInvoices(poolId))!;
         await invoices.changeEventFinanceSubmissionState(id, poolId,
-            {status: 'ORGANIZER_ONLY', expectedRevision: planning.calculationRevision}, actor(owner));
-        await expect(invoices.updateEventFinanceTakeovers(id, poolId, {beneficiaries: []}, actor(other), false))
+            {status: 'ORGANIZER_ONLY', expectedRevision: planning.calculationRevision}, await financeActor(owner));
+        await expect(invoices.updateEventFinanceTakeovers(id, poolId, {beneficiaries: []}, await financeActor(other), false))
             .rejects.toMatchObject({status: 409});
-        await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: []}, actor(owner), true);
+        await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: []}, await financeActor(owner), true);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.takeovers).toEqual([]);
         expect(event.id).toBe(id);
     }));
@@ -910,7 +945,7 @@ describe('versioned finance shared ownership and private saved projections', () 
     }), 30_000);
 
     /** Compare participant and organizer projections over own, other, attributed and pool-only invoices.
-     * Literal secret/handle exclusions protect personal history; method-only proof access remains separate from organizer-page admission. */
+     * Preserve private history, separately qualified contact fields and the participant's independent own-proof path. */
     it('separates own history from organizer costs, attributed invoices and contact disclosure', withIntegrationDatabaseFixture(async () => {
         const {id, event, poolId} = await fixture();
         const own = await submit(event, poolId, participant, 'Own submitted evidence');
@@ -920,31 +955,42 @@ describe('versioned finance shared ownership and private saved projections', () 
         const attributedId = await invoices.addOrganizerInvoice(event, poolId,
             {amount: 8, description: 'Attributed organizer evidence', registrationId: registration.id}, nativeActor(owner));
 
-        const personal = await invoices.readEventFinance(id, actor(participant));
+        const personal = await readFinance(id, participant);
         expect(contractValidator('FinanceView')(personal)).toBe(true);
         expect(personal.invoices.map(row => row.id)).toEqual(expect.arrayContaining([String(own.id), String(attributedId)]));
         expect(personal.invoices).toHaveLength(2);
-        expect(personal.invoices.find(row => row.id === String(attributedId))).toMatchObject({organizerRecorded: true,
-            recordedByName: owner.name, participantName: participant.name, participantEmail: null, proofUrl: null,
+        const attributed = personal.invoices.find(row => row.id === String(attributedId));
+        expect(attributed).toMatchObject({organizerRecorded: true,
+            recordedByName: owner.name, participantName: participant.name, proofUrl: null,
             canClose: true, canRetract: false});
+        expect(attributed).not.toHaveProperty('participantEmail');
         expect(personal.pools[0]).toMatchObject({canSubmit: true, summary: null, calculation: null, exampleCalculation: null});
         for (const secret of ['PRIVATE', other.id, 'password', 'proofPath', 'recordedByProfileId']) {
             expect(JSON.stringify(personal)).not.toContain(secret);
         }
-        const organizer = await invoices.readEventFinance(id, actor(owner), 'organizer');
+        const organizer = await readFinance(id, owner, 'organizer');
         expect(contractValidator('FinanceView')(organizer)).toBe(true);
         expect(organizer.invoices).toHaveLength(4);
         expect(organizer.pools[0].summary?.primary.length).toBeGreaterThan(0);
         expect(organizer.invoices.find(row => row.id === String(own.id))?.participantEmail).toBe(participant.user!.email);
-        await expect(invoices.readEventFinance(id, actor(editor))).rejects.toMatchObject({status: 403});
-        await expect(invoices.readEventFinance(id, {})).rejects.toMatchObject({status: 401});
-        await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_ADMIN);
-        await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
-        await adminService.updateAdminPerms('event', id, editor.id, PERM.MANAGE_ASSIGNMENTS);
-        await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
+        await expect(readFinance(id, editor)).rejects.toMatchObject({status: 403});
+        expect(() => readPermissionEventFinance(id, {})).toThrow(expect.objectContaining({status: 401}));
+        await setParticipantEventRead(id, editor, 'allow');
+        await expect(readFinance(id, editor, 'organizer')).rejects.toMatchObject({status: 403});
+        await expect(readProof(id, poolId, own.id, editor)).rejects.toMatchObject({status: 404});
 
-        // The independently granted proof method remains usable without organizer-page admission.
-        expect(await invoices.readEventInvoiceProof(id, poolId, String(own.id), actor(editor))).toBeTruthy();
+        // A shared organizer grant admits the Finance view and foreign proof. Contact disclosure still requires its own grant.
+        await setFinanceEventGrant(id, editor, 'event.configure', 'allow');
+        const delegated = await readFinance(id, editor, 'organizer');
+        const delegatedInvoice = delegated.invoices.find(row => row.id === String(own.id));
+        expect(delegatedInvoice).toBeDefined();
+        expect(delegatedInvoice).not.toHaveProperty('participantEmail');
+        await expect(readProof(id, poolId, own.id, editor)).resolves.toBeTruthy();
+
+        // The saved payer's proof survives loss of ordinary Finance admission.
+        await setParticipantEventRead(id, participant, 'deny');
+        await expect(readFinance(id, participant)).rejects.toMatchObject({status: 403});
+        await expect(readProof(id, poolId, own.id, participant)).resolves.toBeTruthy();
     }));
 
     /** Review preseeded evidence into accepted/rejected/pending states and retract only the actual submitter's current row.
@@ -954,24 +1000,24 @@ describe('versioned finance shared ownership and private saved projections', () 
         const {id, event, poolId, retracted, accepted, rejected, pending} = retainedReviewStatesInput;
         await invoices.approveInvoice(event, poolId, String(accepted.id), {correctedAmount: 35, correctedDescription: 'Corrected saved'}, nativeActor(owner));
         await invoices.declineInvoice(event, poolId, String(rejected.id), {rejectionReason: 'Saved rejection reason'}, nativeActor(owner));
-        const revision = (await invoices.readEventFinance(id, actor(participant))).pools[0].revision;
-        await expect(invoices.retractEventInvoice(id, poolId, String(retracted.id), {confirmed: true, expectedRevision: revision - 1}, actor(participant)))
+        const revision = (await readFinance(id, participant)).pools[0].revision;
+        await expect(invoices.retractEventInvoice(id, poolId, String(retracted.id), {confirmed: true, expectedRevision: revision - 1}, await financeActor(participant)))
             .rejects.toMatchObject({status: 409, code: 'FINANCE_THE_POOL_CHANGED_RELOAD_AND_REVIEW_THE_INVOICE_AGAIN_409'});
-        await invoices.retractEventInvoice(id, poolId, String(retracted.id), {confirmed: true, expectedRevision: revision}, actor(participant));
-        await expect(invoices.closeEventInvoice(id, poolId, String(accepted.id), actor(other))).rejects.toMatchObject({status: 403});
-        await invoices.closeEventInvoice(id, poolId, String(accepted.id), actor(participant));
-        await invoices.closeEventInvoice(id, poolId, String(accepted.id), actor(participant));
-        await expect(invoices.closeEventInvoice(id, poolId, String(accepted.id), actor(other))).rejects.toMatchObject({status: 403});
+        await invoices.retractEventInvoice(id, poolId, String(retracted.id), {confirmed: true, expectedRevision: revision}, await financeActor(participant));
+        await expect(invoices.closeEventInvoice(id, poolId, String(accepted.id), await financeActor(other))).rejects.toMatchObject({status: 403});
+        await invoices.closeEventInvoice(id, poolId, String(accepted.id), await financeActor(participant));
+        await invoices.closeEventInvoice(id, poolId, String(accepted.id), await financeActor(participant));
+        await expect(invoices.closeEventInvoice(id, poolId, String(accepted.id), await financeActor(other))).rejects.toMatchObject({status: 403});
 
-        const personal = await invoices.readEventFinance(id, actor(participant));
+        const personal = await readFinance(id, participant);
         expect(personal.invoices.find(row => row.id === String(retracted.id))).toMatchObject({status: 'RETRACTED', canRetract: false});
         expect(personal.invoices.find(row => row.id === String(accepted.id))).toMatchObject({status: 'CLOSED', amount: '40.00',
             description: 'Corrected original', correctedAmount: '35.00', correctedDescription: 'Corrected saved', canClose: false});
         expect(personal.invoices.find(row => row.id === String(rejected.id))).toMatchObject({status: 'REJECTED', rejectionReason: 'Saved rejection reason'});
         expect(personal.invoices.find(row => row.id === String(pending.id))).toMatchObject({status: 'NEW', canRetract: true});
-        expect(await invoices.readEventInvoiceProof(id, poolId, String(retracted.id), actor(participant))).toBeTruthy();
-        await expect(invoices.readEventInvoiceProof(id, poolId, String(retracted.id), actor(other))).rejects.toMatchObject({status: 404});
-        await expect(invoices.retractEventInvoice(id, poolId, String(pending.id), {confirmed: true, expectedRevision: personal.pools[0].revision}, actor(other)))
+        expect(await readProof(id, poolId, retracted.id, participant)).toBeTruthy();
+        await expect(readProof(id, poolId, retracted.id, other)).rejects.toMatchObject({status: 404});
+        await expect(invoices.retractEventInvoice(id, poolId, String(pending.id), {confirmed: true, expectedRevision: personal.pools[0].revision}, await financeActor(other)))
             .rejects.toMatchObject({status: 403});
     }));
 
@@ -984,20 +1030,20 @@ describe('versioned finance shared ownership and private saved projections', () 
         // Pending future coverage must not rewrite the frozen payer rows or widen a personal history-only pool's roster.
         await invoices.updateTakeovers(event, poolId, {payerId: otherRegistration.id, beneficiaries: [ownRegistration.id]}, nativeActor(owner), true);
         const stored = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const personal = await invoices.readEventFinance(id, actor(participant));
+        const personal = await readFinance(id, participant);
         expect(personal.shares).toHaveLength(1);
         expect(personal.shares[0]).toMatchObject({amount: '-20.00', status: 'refund', isPaid: false});
-        const breakdown = await invoices.readEventFinanceBreakdown(id, poolId, personal.shares[0].id, actor(participant), 'participant');
+        const breakdown = await invoices.readEventFinanceBreakdown(id, poolId, personal.shares[0].id, await financeActor(participant), 'participant');
         const validate = contractValidator('FinanceBreakdown');
         expect(validate(breakdown), JSON.stringify(validate.errors)).toBe(true);
         expect(JSON.stringify(breakdown)).not.toContain(other.name);
         expect(breakdown.components.find(row => row.key === 'shareAmount')?.amount).toBe('-20.00');
-        const german = await invoices.readEventFinance(id, actor(participant), 'participant', 'de');
+        const german = await readFinance(id, participant, 'participant', 'de');
         expect(german.shares[0].caption).toBe('Zu erhaltende Erstattung');
-        const germanBreakdown = await invoices.readEventFinanceBreakdown(id, poolId, personal.shares[0].id, actor(participant), 'participant', 'de');
+        const germanBreakdown = await invoices.readEventFinanceBreakdown(id, poolId, personal.shares[0].id, await financeActor(participant), 'participant', 'de');
         expect(germanBreakdown.calculation.title).toBe('Berechnungserklärung');
-        expect((await invoices.readEventFinance(id, actor(participant))).shares[0].caption).toBe('Refund to receive');
-        const organizer = await invoices.readEventFinance(id, actor(owner), 'organizer');
+        expect((await readFinance(id, participant)).shares[0].caption).toBe('Refund to receive');
+        const organizer = await readFinance(id, owner, 'organizer');
         expect(organizer.shares).toHaveLength(2);
         expect(organizer.pools[0].calculation).toBeTruthy();
         expect(organizer.pools[0].exampleCalculation).toBeTruthy();
@@ -1006,12 +1052,12 @@ describe('versioned finance shared ownership and private saved projections', () 
                 beneficiaries: [{id: String(ownRegistration.id), name: participant.name}]}]});
         expect(personal.pools[0]).toMatchObject({coverageKnown: false, coverageGroups: [], pendingCoverageGroups: [], assignedCount: 0, assignAll: false});
         const otherShare = organizer.shares.find(row => row.id !== personal.shares[0].id)!;
-        await expect(invoices.readEventFinanceBreakdown(id, poolId, otherShare.id, actor(participant), 'participant')).rejects.toMatchObject({status: 403});
+        await expect(invoices.readEventFinanceBreakdown(id, poolId, otherShare.id, await financeActor(participant), 'participant')).rejects.toMatchObject({status: 403});
         const afterRead = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(afterRead.calculationRevision).toBe(stored.calculationRevision);
         expect(afterRead.calculationSnapshot).toEqual(stored.calculationSnapshot);
         expect(afterRead.shares).toEqual(stored.shares);
-        expect((await invoices.readEventFinance(id, actor(participant))).pools[0].canSubmit).toBe(false);
+        expect((await readFinance(id, participant)).pools[0].canSubmit).toBe(false);
     }));
 
     /** Compare default/explicit enrollment and OPEN-state submission choices using real registered participants.
@@ -1021,15 +1067,15 @@ describe('versioned finance shared ownership and private saved projections', () 
         const registration = (await eventService.getRegistrationFor(participant.id, id))!;
         const otherRegistration = (await eventService.getRegistrationFor(other.id, id))!;
         await invoices.updateTakeovers(event, defaultPoolId, {beneficiaries: [otherRegistration.id]}, nativeActor(participant), false);
-        expect((await invoices.readEventFinance(id, actor(participant))).pools.find(row => row.id === defaultPoolId)).toMatchObject({assignedCount: 2, assignAll: true,
+        expect((await readFinance(id, participant)).pools.find(row => row.id === defaultPoolId)).toMatchObject({assignedCount: 2, assignAll: true,
             coverageGroups: [{payerId: String(registration.id), payerName: participant.name,
                 beneficiaries: [{id: String(otherRegistration.id), name: other.name}]}], pendingCoverageGroups: []});
         const poolId = await invoices.createInvoicePool(event, {name: 'Assigned only', distribution: 'EQUAL', registrations: [registration.id]});
-        expect((await invoices.readEventFinance(id, actor(participant))).pools.find(row => row.id === poolId)?.canSubmit).toBe(true);
-        expect((await invoices.readEventFinance(id, actor(other))).pools.find(row => row.id === poolId)).toBeUndefined();
+        expect((await readFinance(id, participant)).pools.find(row => row.id === poolId)?.canSubmit).toBe(true);
+        expect((await readFinance(id, other)).pools.find(row => row.id === poolId)).toBeUndefined();
         const revision = (await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision;
         await invoices.changePoolSubmissionState(event, poolId, {status: 'ORGANIZER_ONLY', expectedRevision: revision});
-        expect((await invoices.readEventFinance(id, actor(participant))).pools.find(row => row.id === poolId)).toBeUndefined();
-        await expect(invoices.admitEventFinanceParticipant(id, actor(editor))).rejects.toMatchObject({status: 403});
+        expect((await readFinance(id, participant)).pools.find(row => row.id === poolId)).toBeUndefined();
+        await expect(invoices.admitEventFinanceParticipant(id, await financeActor(editor))).rejects.toMatchObject({status: 403});
     }));
 });

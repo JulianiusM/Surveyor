@@ -326,7 +326,25 @@ jobs:
       - *verify-build
       - *prepare-database
       - name: Exercise retained engine-sensitive cases without replaying domain journeys
-        run: npm run test:mysql -- --prepared --reporter=default --reporter=junit --outputFile.junit=artifacts/junit-mysql.xml
+        shell: bash
+        run: |
+          # The native registry fixture installs historical triggers. Give only
+          # that file the disposable service's existing DDL administrator.
+          SURVEYOR_TEST_DDL_MANIFEST=$(mktemp "$RUNNER_TEMP/surveyor-mysql-ddl.XXXXXX")
+          export SURVEYOR_TEST_DDL_MANIFEST
+          trap 'rm -f -- "$SURVEYOR_TEST_DDL_MANIFEST"' EXIT
+          node <<'NODE'
+          const {writeFileSync} = require('node:fs');
+          writeFileSync(process.env.SURVEYOR_TEST_DDL_MANIFEST, JSON.stringify({
+            version: 1,
+            repository: process.cwd(),
+            target: {type: 'mysql', host: '127.0.0.1', port: '3306', database: 'surveyor_test'},
+            normal: {user: 'surveyor', password: 'surveyor'},
+            ddl: {user: 'root', password: 'root'},
+            files: ['tests/integration/permission-conversion-preflight.spec.ts'],
+          }));
+          NODE
+          npm run test:mysql -- --prepared --reporter=default --reporter=junit --outputFile.junit=artifacts/junit-mysql.xml
       - name: Archive MySQL diagnostics
         if: always()
         run: |

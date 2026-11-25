@@ -7,7 +7,7 @@
 
 import type {EventViewContract, OverviewRegionContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import {
-    expect, test, type APIRequestContext, type Locator, type Page, type Response, type Route, type TestInfo,
+    expect, test, type APIRequestContext, type Locator, type Page, type Request, type Route, type TestInfo,
 } from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -414,20 +414,25 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
         }
         const card = owner.locator(`.js-item[data-type="${resource.type}"][data-id="${resource.id}"]`);
         await expect(card).toBeVisible();
+        let deletionConfirmed = false;
         const deleted = page.waitForResponse(response => response.request().method() === 'DELETE'
-            && new URL(response.url()).pathname === resource.endpoint);
+            && new URL(response.url()).pathname === resource.endpoint).then(response => {
+            expect(response.status()).toBe(200);
+            deletionConfirmed = true;
+        });
 
-        // Require the deletion's immediate reconciliation; the ordinary 30-second
-        // Overview poll must not make a missing follow-up read appear correct.
-        const reconciled = page.waitForResponse(readDeletedDefault, {timeout: 5000});
+        // Require the confirmed deletion to dispatch its follow-up read within
+        // five seconds of the gesture. The ordinary poll runs every 30 seconds.
+        const reconciled = page.waitForRequest(readDeletedDefault, {timeout: 5000});
 
         // Confirmation sends the actual generated command once. A later GET is
         // persistence evidence; no optimistic fixture or fabricated body can
         // remove the old card or satisfy this saved-projection assertion.
         page.once('dialog', confirmation => confirmation.accept());
-        await card.getByRole('button', {name: 'Delete', exact: true}).click();
-        expect((await deleted).status()).toBe(200);
-        const projection = await (await reconciled).json() as OverviewRegionContract;
+        const [, request] = await Promise.all([deleted, reconciled, card.getByRole('button', {name: 'Delete', exact: true}).click()]);
+        const response = await request.response();
+        expect(response?.status()).toBe(200);
+        const projection = await response!.json() as OverviewRegionContract;
         await expect(page).toHaveURL('/users/dashboard');
         await expect(owner.locator(`.js-item[data-id="${resource.id}"]`)).toHaveCount(0);
         await expect(owner.locator('.js-item')).toHaveCount(2 - index);
@@ -446,15 +451,12 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
         expect(deletes).toEqual(selected.slice(0, index + 1).map(removed => removed.endpoint));
         expect(documents).toEqual([]);
 
-        /** Accept only a new genuine default-region read after persistence. A
-         * preceding poll still containing this root cannot satisfy the journey. */
-        async function readDeletedDefault(response: Response): Promise<boolean> {
-            const url = new URL(response.url());
-            if (response.request().method() !== 'GET' || response.status() !== 200 || url.pathname !== '/api/v1/overview'
-                || url.searchParams.get('collection') !== 'owner' || url.searchParams.get('region') !== 'main'
-                || url.searchParams.get('q') || url.searchParams.get('eventId')) return false;
-            const projection = await response.json() as OverviewRegionContract;
-            return !projection.items.some(item => item.type === resource.type && item.id === resource.id);
+        /** Identify the exact default-region request dispatched after the server confirms this deletion. */
+        function readDeletedDefault(request: Request): boolean {
+            const url = new URL(request.url());
+            return deletionConfirmed && request.method() === 'GET' && url.pathname === '/api/v1/overview'
+                && url.searchParams.get('collection') === 'owner' && url.searchParams.get('region') === 'main'
+                && !url.searchParams.get('q') && !url.searchParams.get('eventId');
         }
     }
 

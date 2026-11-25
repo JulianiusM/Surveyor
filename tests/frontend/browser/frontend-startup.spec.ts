@@ -298,7 +298,8 @@ async function startupEventDocument(page: Page, locale: Session['locale'], admin
     const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
         context: 'event-heading-context-1234567890', csrfToken: 'event-heading-csrf-1234567890'};
     const baseline = createFrontendEventView();
-    const event = createFrontendEventView({id, title,
+    const information = {participants: false, attachments: admin, exportParticipants: false, organizerFinance: false};
+    const event = createFrontendEventView({id, title, information,
         capabilities: {...baseline.capabilities, admin, settings, register: !admin}});
     const eventEntry: EventResourceEntryContract = {entry: {kind: 'render'}, guest: null};
     const delivery = await startupDocument(page, `/event/${id}${admin ? '/admin' : ''}?locale=${locale}`,
@@ -315,7 +316,7 @@ async function startupEventDocument(page: Page, locale: Session['locale'], admin
         await route.fulfill({status: 200, contentType: 'application/json',
             headers: {'X-Surveyor-Context': session.context!}, body: JSON.stringify(data)});
     });
-    return {delivery, event, session};
+    return {delivery, event, information, session};
 }
 
 /** Hold the first real module request so static Help can be edited before failure.
@@ -1831,8 +1832,8 @@ test('client startup preserves an explicitly supplied recovery completion and re
  * persisted financial state or server command is manufactured for a layout test.
  * The shared built-document fixture still owns SSR, assets and denied commands. */
 async function startupFinanceDocument(page: Page, admin: boolean, threePayers = false) {
-    const {delivery, event, session} = await startupEventDocument(page, 'en', admin, 'Finance layout fixture', false);
-    event.capabilities.manageAssignments = admin;
+    const {delivery, event, information, session} = await startupEventDocument(page, 'en', admin, 'Finance layout fixture', false);
+    information.organizerFinance = admin;
     event.hasInvoicePools = true;
     event.registration = {id: '1', arrivalDate: event.startDate, departureDate: event.endDate,
         dietary: ['MEAT'], allergyNotes: '', dietComment: ''};

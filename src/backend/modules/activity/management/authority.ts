@@ -2,7 +2,7 @@
  * Owns prepared normalized Activity action admission through its existing transaction and graph locks.
  * Exact stored Session generation precedes current actor control, then Event and sorted sibling Activity
  * roots fence fresh complete permission authority and ordinary Read. Slot, text and role commands consume
- * this held manager; this owner adds no target Profile gate, transaction nesting, legacy fallback or live activation.
+ * this held manager. Feature commands qualify their submitted Profile references against the admitted source.
  */
 
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
@@ -23,17 +23,18 @@ import {requireRecommendationContext} from '../participation/context';
 /**
  * Admit a captured operation through the existing Activity transaction and its safe lock order.
  * Detach original Session evidence before waiting, compare its exact current generation first, then
- * require current actor control and declared actual FK-write references before Event and sorted sibling graph locks. Resolve fresh complete
- * permission pairs on that held manager and require ordinary Read before feature content is consumed.
- * No target permission/namespace qualification, generic root-first wrapper, nested transaction or late lock is added.
+ * lock the current actor and declared Profile references before Event and sorted sibling graph locks. Resolve complete
+ * permission pairs on that held manager and require ordinary Read before yielding the Profile evidence to the feature.
  */
 export function withPermissionActivityAction<Result>(planId: string, input: ApiSessionAdmissionEvidence,
-    action: PermissionActivityAction<Result>, referencedProfileIds: readonly string[] = []): Promise<Result> {
+    action: PermissionActivityAction<Result>, referencedProfileIds: readonly string[] = [],
+    candidateProfileIds: readonly string[] = []): Promise<Result> {
     const resource = normalizePermissionResource({resourceType: 'activity', resourceId: planId});
     const evidence = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
     const actor = capturePermissionOperationActor(evidence);
     const {session, recipient} = actor;
     const references = [...referencedProfileIds];
+    const candidates = [...candidateProfileIds];
 
     /** Recheck Session before entering the existing actor and Activity graph lock owners. */
     async function runAction(manager: EntityManager): Promise<Result> {
@@ -51,10 +52,10 @@ export function withPermissionActivityAction<Result>(planId: string, input: ApiS
                 allowedPairs: authority.filter(pair => pair.effectiveValue === 'allow')
                     .map(pair => ({capability: pair.capability, responsibility: pair.responsibility}))};
             if (!permissionOperationAllowed(read, 'resource.read')) throw new ApiProblem('FORBIDDEN');
-            return action(manager, {session, read, plan});
+            return action(manager, {session, read, plan}, facts);
         }
         const profileIds = recipient.profileId === null ? references : [recipient.profileId, ...references];
-        return withProfileReferenceLocks(manager, profileIds, admitAction);
+        return withProfileReferenceLocks(manager, profileIds, admitAction, candidates);
     }
     return withActivityTransaction(runAction);
 }

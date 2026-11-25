@@ -5,7 +5,7 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-24
+last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: CT1 release-source adoption, PV1 and AL1 presentation boundaries, and MC3 startup deferral
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/history/HISTORY.md
@@ -16,6 +16,90 @@ This record identifies actual maintainer decisions and their current scope. Date
 original conversation, not another answer with the same identifier. An agent's interpretation, source change or passing
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
+
+## Operative amendment: R18 rejected and one more full verification — 2026-11-25
+
+The maintainer rejected accepting the failed R17 run together with focused results in place of a passing full
+verification. CI must succeed with its full test workload. The maintainer authorized one additional verification
+run. Admit a reviewed and frozen full candidate, retain the prior verdicts and attempt history, and collect the
+native results and fixture cleanup. Installed migration and deployment retain their separate approval requirements.
+
+## Operative amendment: R17 single integration lane — 2026-11-25
+
+The maintainer approved one complete `npm run test:all` with one integration lane and a 120-minute relative
+allowance. The run uses a guarded disposable MariaDB server with separate integration and browser schemas.
+Investigate the remaining failures and test design against the current workstation's performance. Obtain critical
+independent review and resolve substantive findings before generating, freezing, and admitting the candidate.
+The allowance starts at actual command execution. Let the admitted run finish and retain the native reports,
+fingerprint comparison and cleanup evidence. Earlier run and focused-attempt consumption stays recorded.
+Installed migration and deployment retain their separate approval requirements.
+
+## Operative amendment: R16 full verification — 2026-11-25
+
+The maintainer replied **R16: approved**. One additional `npm run test:all:isolated` run may start after
+independent review, generation, freeze and admission of the repaired candidate. The 60-minute relative allowance
+starts at actual command execution. Let the active run finish and retain its reports, source and registry identities,
+and fixture cleanup evidence. Prior full runs and focused attempts remain counted. Installed migration and deployment
+retain their separate approval requirements.
+
+## Operative clarification: R15 rejected — 2026-11-25
+
+The maintainer rejected R15. Permission evaluation governs authorization, including authorization based on
+ownership. The actual resource owner automatically receives Allow for every applicable permission. Apply the
+existing complete-evidence requirement and use the evaluator's protected-owner result for owner-only deletion.
+Keep the separately applicable lifecycle, containment and business checks.
+
+## Operative amendment: R14 continuation — 2026-11-25
+
+The maintainer resumed predecessor retirement and replied **R14: approved**. One additional full verification run
+may start after the completed candidate has passed independent review, been frozen and been admitted under the
+60-minute relative allowance. Let the admitted run finish and retain its reports and cleanup evidence. The R13
+fourth focused migration attempt and earlier full allowance are consumed. The request separately requires populated
+upgrade and fresh synchronization proof on disposable MariaDB and MySQL. Installed execution and deployment
+require separate authorization.
+
+## Operative amendment: R13 and baseline-to-current independent review — 2026-11-25
+
+The maintainer approved one fourth invocation of the existing populated ordinary TypeORM upgrade case on
+disposable MariaDB. The existing test assertions and time limits apply. The maintainer also granted one full
+verification run. Preserve consumed attempts and use the applicable run admission rules.
+Independently compare the complete rework with the original baseline. For each material retained change, identify
+the exact applicable approval or requirement and challenge actual runtime behavior. Restore unsupported deviations
+within the existing requirements or obtain a separate decision. Continue independent work while a decision is
+pending. Event and Finance retain their non-permission behavior.
+
+## Operative amendment: R12 verified live item permission disposition — 2026-11-25
+
+The maintainer approved retiring the original permission rows, including their masks and metadata, in either
+predecessor permission table for a verified live Packing item, Drivers item or Activity slot. Verify the item's
+canonical identity and actual parent of the expected type. Unverified or invalid references still refuse conversion.
+Remove only the covered permission rows in the same transaction that reconciles supported permissions. Keep the
+items, ownership and assignments. Authority granted only by a retired mask ends. Operations continue under the
+approved ownership, containing-resource permissions and business checks. R12 supersedes M7's retention requirement
+for these rows. R9 and PC01 still prohibit item policies and promotion to a parent. O1 remains a separate exception
+for verified absence. Approval covers the native conversion and disposable verification only.
+
+## Operative amendment: migration utilities, fresh sync and Activity role limits — 2026-11-25
+
+Restore shared migration utilities to the established `src/backend/modules/database/utils/migrations`.
+R9 rejects adding item-level permissions to the new storage or evaluator. Preserve actual item ownership and
+business records under the existing conversion rules.
+R10 approves the guards needed by the existing Profile and Tracking migrations. Verify the full native migration
+sequence on a prepared database created by current TypeORM synchronization. Repeat the sequence and verify
+that pre-existing data survives. The production migration target remains the configured installed database.
+R11 rejects removing the existing Activity role-capacity trigger. The shared application writers and the
+database trigger both enforce the role limit.
+
+## Operative amendment: native permission migration replacement — 2026-11-25
+
+The maintainer rejected R8 and withdrew all approvals for departures from the normal TypeORM migration workflow.
+Replace the prior permission conversion procedure with one migration in the normal `typeorm:migrate` inventory.
+Preserve the existing permission mapping rules, in-place upgrade, recovery to a known state and repeat safety.
+The completed database must match the synchronized entity schema apart from data and TypeORM's own tracking.
+No application migration history, extra evidence store, predecessor tables or runtime predecessor permissions
+remain in the completed release. Keep each migration's single-use implementation in its own file. Shared
+migration utilities belong under `src/backend/modules/database/utils/migrations`. This source and fixture direction grants
+no execution against an installed database.
 
 ## Operative amendment: R7 operator permission conversion — 2026-11-24
 

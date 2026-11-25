@@ -28,8 +28,6 @@ import {PermissionGroupMember} from '../../src/backend/modules/database/entities
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
 import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
-import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
-import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {permissionCanonicalDocument} from '../../src/backend/modules/database/services/PermissionStorageService';
@@ -77,14 +75,11 @@ async function grant(resource: PermissionResourceReference, profile: Profile, ce
 async function retainedState(resource: PermissionResourceReference) {
     const groups = await AppDataSource.getRepository(PermissionGroup).findBy(resource);
     const links = await AppDataSource.getRepository(PermissionLink).findBy(resource);
-    const legacy = {entityType: resource.resourceType, entityId: resource.resourceId};
     return {personal: await AppDataSource.getRepository(PermissionPersonalPolicy).findBy(resource),
         audiences: await AppDataSource.getRepository(PermissionAudiencePolicy).findBy(resource), groups, links,
         members: await AppDataSource.getRepository(PermissionGroupMember).findBy({groupId: In(groups.map(group => group.id))}),
         pairs: await AppDataSource.getRepository(PermissionLinkPair).findBy({linkId: In(links.map(link => link.id))}),
-        accepted: await AppDataSource.getRepository(PermissionAcceptance).findBy(resource),
-        legacyPersonal: await AppDataSource.getRepository(EntityAdminAssignment).findBy(legacy),
-        legacyAudience: await AppDataSource.getRepository(EntityPermissions).findBy(legacy)};
+        accepted: await AppDataSource.getRepository(PermissionAcceptance).findBy(resource)};
 }
 
 /** Seed each independent orphan family directly, including deliberately empty/zero/revoked source evidence. */
@@ -112,13 +107,6 @@ async function retainFamily(family: string, resource: PermissionResourceReferenc
             await AppDataSource.getRepository(PermissionLinkPair).insert({linkId: id, capability: read.capability, responsibility: read.responsibility});
             break;
         }
-        case 'legacy-personal':
-            await AppDataSource.getRepository(EntityAdminAssignment).insert({entityType: resource.resourceType, entityId: resource.resourceId,
-                profile: {id: subject.id}, perms: 0});
-            break;
-        case 'legacy-audience':
-            await AppDataSource.getRepository(EntityPermissions).insert({entityType: resource.resourceType, entityId: resource.resourceId, audience: 'public', perms: 0});
-            break;
         default: throw new Error('Unknown retained-state fixture');
     }
 }
@@ -184,8 +172,6 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         expect(state.personal[0]).toMatchObject({profileId: subject.id, createdBy: owner.user!.id});
         expect(permissionCanonicalDocument(state.personal[0].policyData.canonical).cells).toEqual([{...read, value: 'deny'}]);
         expect(state.members).toMatchObject([{profileId: member.id}]);
-        expect(state.legacyAudience).toEqual([]);
-        expect(state.legacyPersonal).toEqual([]);
         expect(await AppDataSource.getRepository(Session).findOneByOrFail({id: request.sessionID})).toEqual(stored);
 
         // The other actual feature writers join the same initializer; no alternate
@@ -231,7 +217,7 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         expect(await events.existsBy({id: rejectedId})).toBe(false);
         expect((await retainedState({resourceType: 'event', resourceId: rejectedId})).audiences).toEqual([]);
 
-        // The same accepted draft initializes the Event's own current policy and no legacy rows or parent acceptance.
+        // The same accepted draft initializes the Event's own current policy without parent acceptance.
         const {id} = await createPreparedEvent(body, undefined, admission, () => undefined);
         const root = await events.findOneByOrFail({id});
         expect(root).toMatchObject({title: 'Prepared Event', ownerId: owner.id, startDate: body.startDate,
@@ -246,7 +232,6 @@ describe('prepared normalized atomic creation and Duplicate', () => {
                 .toEqual(policy.cells.filter(cell => cell.value !== 'inherit'));
         }
         expect(saved.accepted).toEqual([]);
-        expect(saved.legacyAudience).toEqual([]);
         expect(readPreparedCreationContext('event', request.session)).toEqual(context);
         expect(() => createPreparedEvent({...body, permissions: {...body.permissions, optionalPairs: []}}, undefined,
             admission, () => undefined)).toThrow('Event creation cannot accept parent Event pairs');
@@ -308,7 +293,7 @@ describe('prepared normalized atomic creation and Duplicate', () => {
             expect(resourceId).not.toBe('');
             expect(await getRootRepository(AppDataSource.manager, resourceType).existsBy({id: resourceId})).toBe(false);
             expect(await retainedState({resourceType, resourceId})).toEqual({personal: [], audiences: [], groups: [], links: [],
-                members: [], pairs: [], accepted: [], legacyPersonal: [], legacyAudience: []});
+                members: [], pairs: [], accepted: []});
         }
         expect(await AppDataSource.getRepository(PackingItem).countBy({entity: {id: packingId}})).toBe(0);
         expect(await AppDataSource.getRepository(ActivitySlot).countBy({entity: {id: activityId}})).toBe(0);
@@ -377,6 +362,7 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         expect(profileLocks.every(index => index > sessionLock && index < eventLock)).toBe(true);
         expect(birth).toBeGreaterThan(eventLock);
         expect(queries.slice(0, birth).some(query => query.includes('FROM `packing_lists`'))).toBe(false);
+        expect(queries.some(query => /`entity_(?:admin_assignments|permissions)`/u.test(query))).toBe(false);
         const accepted = await AppDataSource.getRepository(PermissionAcceptance).findBy({resourceType: 'packing', resourceId: created.id});
         expect(accepted.map(pair => `${pair.capability}:${pair.responsibility}`).sort()).toEqual(
             createPermissionInheritanceDefaults('packing').optionalPairs.map(pair => `${pair.capability}:${pair.responsibility}`).sort());
@@ -385,7 +371,7 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         expect(await AppDataSource.getRepository(PermissionAcceptance).countBy({resourceType: 'drivers', resourceId: empty.id})).toBe(0);
     }));
 
-    it.each(['personal', 'audience', 'group', 'acceptance', 'link', 'legacy-personal', 'legacy-audience'])
+    it.each(['personal', 'audience', 'group', 'acceptance', 'link'])
         ('refuses postbirth retained %s state without changing it or leaving new root/children', withIntegrationDatabaseFixture(async family => {
             const [owner, , oldSubject] = profiles;
             const resource: PermissionResourceReference = {resourceType: 'packing', resourceId: randomUUID()};
@@ -401,7 +387,7 @@ describe('prepared normalized atomic creation and Duplicate', () => {
             expect(await retainedState(resource)).toEqual(before);
         }));
 
-    it('leaves native PK collisions and unrelated typed/item evidence with their existing owners', withIntegrationDatabaseFixture(async () => {
+    it('leaves native PK collisions and other resource types with their existing owners', withIntegrationDatabaseFixture(async () => {
         const [owner] = profiles;
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const id = randomUUID();
@@ -414,13 +400,11 @@ describe('prepared normalized atomic creation and Duplicate', () => {
         const another = randomUUID();
         await AppDataSource.getRepository(PermissionGroup).insert({id: randomUUID(), resourceType: 'survey', resourceId: another,
             name: 'Other exact type', policyData: inlinePolicyData('survey')});
-        await AppDataSource.getRepository(EntityPermissions).insert({entityType: 'packingItem', entityId: another, audience: 'public', perms: 0});
         forced = vi.spyOn(generation, 'generateUniqueId').mockReturnValueOnce(another);
         operation = createPreparedPacking(packingInput(), undefined, admission, () => undefined);
         forced.mockRestore();
         expect((await operation).id).toBe(another);
         expect(await AppDataSource.getRepository(PermissionGroup).countBy({resourceType: 'survey', resourceId: another})).toBe(1);
-        expect(await AppDataSource.getRepository(EntityPermissions).countBy({entityType: 'packingItem', entityId: another})).toBe(1);
     }));
 
     it('copies only readable finite source content and always supplies fresh destination defaults', withIntegrationDatabaseFixture(async () => {

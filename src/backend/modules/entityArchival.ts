@@ -10,8 +10,8 @@
  * Pure archive policy owns inheritance/cutoffs; the DBAL owns coherent snapshots, lock order and writes.
  * This feature checks current root/parent authority and prepares requested receipts before commit,
  * keeping private placement, automatic scheduling and permanent deletion as distinct operations.
- * Prepared normalized entries recheck original Session and finite archival authority, while native
- * callers retain their existing owner/legacy admission and default postcommit lifecycle presentation.
+ * The operational commands recheck the original Session and current archival authority. Survey retains
+ * its native owner-only admission and uses the same archive and restore persistence.
  */
 
 import Joi from 'joi';
@@ -19,20 +19,17 @@ import type {EntityManager} from 'typeorm';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 import type {MutationResultContract} from '../../types/shared/ApiSchemas';
-import {archiveKey, automaticArchiveCutoff, isEffectivelyArchived, validateArchiveAfterDays} from './archive/policy';
+import {automaticArchiveCutoff, isEffectivelyArchived, validateArchiveAfterDays} from './archive/policy';
 import {ApiProblem} from './api/errors';
 import {declaredApiProblem} from './api/problem';
 import {APIError} from './lib/errors';
 import {requireSessionProfileId} from './lib/identity/session';
-import {entityPermissionKey, evaluateEntities} from './permissions/legacy/evaluation';
 import {sameUuid, uuidKey} from '../../common/lib/uuid';
 import {createHourlyJob} from './lib/jobs';
 import * as lifecycleService from './database/services/EntityLifecycleService';
-import * as userService from './database/services/UserService';
-import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, ArchiveState, ArchiveTarget, LockedArchiveContext, PersonalVisibility, ArchiveAutomationPatch, PermissionArchiveReference} from '../../types/server/ArchiveTypes';
-import type {EntityDescriptor, PermView, SessionLike, PermissionAuthorityAction} from '../../types/server/PermissionTypes';
-import type {EntityMutationCompletion, EntityMutationOutcome} from '../../types/server/EntityTypes';
-import type {Entity} from '../../types/server/UserTypes';
+import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, ArchiveState, ArchiveTarget, LockedArchiveContext, ArchiveAutomationPatch, PermissionArchiveReference} from '../../types/server/ArchiveTypes';
+import type {SessionLike, PermissionAuthorityAction} from '../../types/server/PermissionTypes';
+import type {EntityMutationOutcome} from '../../types/server/EntityTypes';
 import settings from './settings';
 import {permissionAuthorityReadContext, withPermissionOperationAuthority} from './permissions/management/administration';
 import {permissionOperationAllowed} from './permissions/reading/reading';
@@ -91,38 +88,10 @@ export function requireLockedArchiveRoot(context: LockedArchiveContext): Archive
     return root;
 }
 
-/** Save private placement only after its current target and overview membership
- * have been checked under the caller's existing lifecycle lock and manager. */
-export async function savePersonalVisibility(profileId: string, reference: ArchiveReference, visibility: PersonalVisibility,
-    manager: EntityManager, context: LockedArchiveContext): Promise<void> {
-
-    // A previously rendered card supplies no authority after deletion or membership
-    // loss. These checks still precede the only preference write on this transaction.
-    const root = requireLockedArchiveRoot(context);
-    if (!await userService.isOverviewMember(profileId, {...reference, id: root.id}, manager)) throw new APIError('This entity is not in your overview', {}, 403, {cause: 'OVERVIEW_MEMBERSHIP_LOST'});
-    await userService.setVisibility(profileId, reference, visibility, manager);
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared entity lifecycle administration
 // Archival changes discovery, while deletion remains a separate owner action.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Resolve archival authority for an existing root, using the same rule for pages and commands.
- * Surveys deliberately retain their owner-only administration model. Other roots use
- * the permission engine's effective EDIT_META grant, which already includes ownership.
- * Anonymous viewers may read an archival notice but must never receive management controls.
- */
-function mayManageArchival(reference: ArchiveReference, state: ArchiveState, session: SessionLike, permissions?: PermView): boolean {
-    if (!session.profile) {
-        return false;
-    }
-    if (reference.type === 'survey') {
-        return sameUuid(session.profile.id, state.ownerId);
-    }
-    return permissions?.has('EDIT_META') ?? false;
-}
 
 /**
  * Derive lifecycle policy from raw, coherent reads. The DBAL supplies both timestamps;
@@ -155,110 +124,6 @@ export function projectArchiveActions(state: ArchiveState, canManage: boolean): 
 }
 
 /**
- * Build card and page capabilities from one lifecycle snapshot and batched permissions.
- * The result is keyed by archiveKey(type + id), so callers can join it to heterogeneous
- * overview cards without making their templates interpret permissions or inherited state.
- * Only requested roots are returned; additional parent events are internal permission inputs.
- */
-export async function getArchivePresentations(
-    references: ArchiveReference[],
-    session: SessionLike,
-    snapshot?: Map<string, ArchiveSnapshotEntry>,
-    manager?: EntityManager,
-): Promise<Map<string, ArchivePresentation>> {
-
-    // Reuse an existing overview/transaction snapshot. Without one, direct callers
-    // keep their ordinary reads; a supplied manager keeps lifecycle and grants in
-    // the versioned caller's same transaction, rather than starting a second read.
-    const currentSnapshot = snapshot ?? await lifecycleService.getArchiveSnapshot(references, manager);
-    const states = await getArchiveStates(references, currentSnapshot);
-
-    // Linked events are internal permission inputs, including when discovery
-    // selected only a child. Parent restoration links require their own view grant.
-    const permissionTargets = new Map<string, ArchiveReference>();
-    for (const reference of references) {
-
-        // Queries resolve equivalent UUID spellings to one stored row. Use that
-        // exact descriptor ID for permission inputs rather than the caller's alias.
-        const stored = currentSnapshot.get(archiveKey(reference))?.reference;
-        if (stored) permissionTargets.set(archiveKey(stored), stored);
-    }
-    for (const state of states.values()) {
-        if (state.eventId) {
-            const event: ArchiveReference = {type: 'event', id: state.eventId};
-            const stored = currentSnapshot.get(archiveKey(event))?.reference;
-            if (stored) permissionTargets.set(archiveKey(stored), stored);
-        }
-    }
-
-    // Describe each existing root once for the shared permission evaluator. Surveys bypass
-    // this path because their archival authority comes from ownership, not shared ACL grants.
-    // For an event, its own ID supplies participant-audience membership; children use eventId.
-    const descriptors: EntityDescriptor[] = [];
-    for (const [key, reference] of permissionTargets) {
-        const state = states.get(key);
-        if (!state || reference.type === 'survey') {
-            continue;
-        }
-        descriptors.push({
-            entityType: reference.type,
-            entityId: reference.id,
-            ownerId: state.ownerId,
-            eventId: reference.type === 'event' ? reference.id : state.eventId,
-        });
-    }
-    const permissions = descriptors.length ? await evaluateEntities(descriptors, session, manager) : undefined;
-
-    const presentations = new Map<string, ArchivePresentation>();
-    for (const reference of references) {
-        const key = archiveKey(reference);
-        const state = states.get(key);
-        if (!state) {
-
-            // A root deleted after overview discovery must not leave behind an actionable card.
-            continue;
-        }
-        const stored = permissionTargets.get(key)!;
-        const canManage = mayManageArchival(reference, state, session,
-            permissions?.get(entityPermissionKey(stored.type, stored.id)));
-
-        // Keep authority distinct from currently available commands. An inherited archive
-        // still allows a child to gain its own archive marker, but only restoring the parent
-        // can remove inheritance. Automation controls exist only for independently dated roots.
-        const presentation: ArchivePresentation = {...state, ...projectArchiveActions(state, canManage)};
-
-        // Explain the governing event only to a viewer who may open it. Do not expose an
-        // actionable parent link merely because the child is visible or independently owned.
-        if (state.inheritedFromEventId) {
-            const event = permissionTargets.get(archiveKey({type: 'event', id: state.inheritedFromEventId}));
-            if (event && permissions?.get(entityPermissionKey(event.type, event.id))?.has('ACCESS_VIEW')) {
-                presentation.eventUrl = `/event/${state.inheritedFromEventId}`;
-            }
-        }
-        presentations.set(key, presentation);
-    }
-    return presentations;
-}
-
-/**
- * Prepare explicit renderer data for an entity page and its attached overview cards.
- * One presentation read gives the root notice and children a consistent lifecycle snapshot
- * during concurrent event archival. Missing children are omitted after permanent deletion;
- * the caller's original entity/card objects are left unchanged.
- */
-export async function getArchiveView(reference: ArchiveReference, related: Entity[], session: SessionLike) {
-    const states = await getArchivePresentations([reference, ...related], session);
-    const relatedEntities: Entity[] = [];
-    for (const item of related) {
-        const archive = states.get(archiveKey(item));
-        if (archive) {
-            relatedEntities.push({...item, archive});
-        }
-    }
-    return {archive: states.get(archiveKey(reference)), relatedEntities};
-}
-
-/**
  * Validate a command's narrow JSON contract, never a patch to persisted lifecycle fields.
  * Callers supply schemas that reject unknown keys. Disable coercion so values such as
  * "false" cannot silently become an accepted automation choice; absent bodies become {}.
@@ -271,13 +136,9 @@ function validateArchiveBody<T>(schema: Joi.ObjectSchema<T>, body: unknown): T {
     return value;
 }
 
-/** Check current authority against the locked root, using only ownership for a Survey. */
-async function requireArchiveManagement(reference: ArchiveReference, root: ArchiveTarget, session: SessionLike, manager: EntityManager): Promise<void> {
-    const descriptors: EntityDescriptor[] = [{entityType: reference.type, entityId: root.id, ownerId: root.ownerId,
-        eventId: reference.type === 'event' ? root.id : root.eventId}];
-    const allowed = reference.type === 'survey' ? sameUuid(session.profile?.id, root.ownerId)
-        : (await evaluateEntities(descriptors, session, manager)).get(entityPermissionKey(reference.type, root.id))?.has('EDIT_META');
-    if (!allowed) throw new APIError('Not allowed to manage archival', {}, 403);
+/** Check inherent Survey ownership on the current locked root. */
+function requireSurveyArchiveOwner(root: ArchiveTarget, profileId?: string): void {
+    if (!sameUuid(profileId, root.ownerId)) throw new APIError('Not allowed to manage archival', {}, 403);
 }
 
 /** Independent schedules exist only for standalone Event/Activity roots; this feature interprets the stored parent relation without writing it. */
@@ -304,110 +165,26 @@ async function restoreRoot(manager: EntityManager, reference: ArchiveReference, 
     return {changed: true, root: {...root, ...patch}};
 }
 
+/** Use shared archival persistence for a standalone Survey after rechecking its locked owner. */
+export async function setOwnedSurveyArchive(id: string, archived: boolean, session: SessionLike): Promise<void> {
+    const reference: ArchiveReference = {type: 'survey', id};
+    const archivedAt = archived ? new Date() : undefined;
+    requireSessionProfileId(session);
+    await lifecycleService.withLockedArchiveTarget(reference, async function changeOwnedSurveyArchive(manager, context) {
+        const root = requireLockedArchiveRoot(context);
+        requireSurveyArchiveOwner(root, session.profile?.id);
+
+        // Capture the archive time before waiting. Restore keeps the shared unconditional marker write.
+        if (archivedAt) await archiveRoot(manager, reference, root, archivedAt);
+        else await restoreRoot(manager, reference, context);
+    });
+}
+
 /** Persist the supported schedule pause without changing the archive timestamp or inventing linked-root schedules. */
 async function pauseRoot(manager: EntityManager, reference: ArchiveReference, root: ArchiveTarget, paused: boolean): Promise<EntityMutationOutcome> {
     if (!hasIndependentSchedule(reference, root)) throw new APIError('Automatic archival is controlled by an event or a standalone activity plan.', {}, 409, {cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
     await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {autoArchivePaused: paused});
     return {changed: root.autoArchivePaused !== paused, root: {...root, autoArchivePaused: paused}};
-}
-
-/** Set only direct archival; retries preserve the first timestamp and never copy it to children. */
-export function archiveEntity(reference: ArchiveReference, body: unknown, session: SessionLike,
-    now?: Date): Promise<ArchivePresentation | undefined>;
-
-/** A feature can prepare its receipt under the existing archive lock without requesting shared presentation. */
-export function archiveEntity<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
-    now: Date | undefined, completion: EntityMutationCompletion<Result>): Promise<Result>;
-
-/** Share archival policy and persistence, selecting prepared completion only when explicitly requested. */
-export async function archiveEntity<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
-    now: Date = new Date(), completion?: EntityMutationCompletion<Result>): Promise<ArchivePresentation | undefined | Result> {
-
-    // Preserve command/profile/clock admission before the DBAL obtains lifecycle locks.
-    validateArchiveBody(Joi.object({}).unknown(false), body);
-    requireSessionProfileId(session);
-    if (!Number.isFinite(now.getTime())) throw new APIError('Invalid archival time.', {}, 400);
-
-    /** Authorize the current root and prepare a requested receipt before the direct marker commits. */
-    async function archiveLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
-        const root = requireLockedArchiveRoot(context);
-        await requireArchiveManagement(reference, root, session, manager);
-
-        // Repeated archive commands retain the first timestamp and perform no additional write.
-        const outcome = await archiveRoot(manager, reference, root, now);
-        return completion ? completion.prepare(manager, outcome) : undefined;
-    }
-    const prepared = await lifecycleService.withLockedArchiveTarget(reference, archiveLocked);
-
-    // Explicit feature receipts already passed their fallible preparation before commit.
-    // The original presentation read remains the default for direct archive callers.
-    if (completion) return prepared as Result;
-    return (await getArchivePresentations([reference], session)).get(archiveKey(reference));
-}
-
-/**
- * A child cannot undo its parent's archive. Restoration also pauses an independent automatic
- * schedule in the same write, so the next sweep cannot immediately undo this explicit action.
- */
-export function restoreEntity(reference: ArchiveReference, body: unknown, session: SessionLike): Promise<ArchivePresentation | undefined>;
-
-/** Prepare an explicit feature receipt inside the shared restoration transaction. */
-export function restoreEntity<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
-    completion: EntityMutationCompletion<Result>): Promise<Result>;
-
-/** Keep restoration presentation compatible while allowing precommit feature completion. */
-export async function restoreEntity<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
-    completion?: EntityMutationCompletion<Result>): Promise<ArchivePresentation | undefined | Result> {
-
-    // Restoration accepts only its existing narrow command and an admitted profile.
-    validateArchiveBody(Joi.object({}).unknown(false), body);
-    requireSessionProfileId(session);
-
-    /** Recheck parent inheritance, perform the established patch and prepare its receipt under the lock. */
-    async function restoreLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
-        const root = requireLockedArchiveRoot(context);
-        await requireArchiveManagement(reference, root, session, manager);
-
-        // The same held restoration implementation supplies both direct and prepared operation outcomes.
-        const outcome = await restoreRoot(manager, reference, context);
-        return completion ? completion.prepare(manager, outcome) : undefined;
-    }
-    const prepared = await lifecycleService.withLockedArchiveTarget(reference, restoreLocked);
-
-    // The explicit completion replaces only unused postcommit presentation; direct defaults remain intact.
-    if (completion) return prepared as Result;
-    return (await getArchivePresentations([reference], session)).get(archiveKey(reference));
-}
-
-/** Direct pause/resume retains its existing postcommit presentation. */
-export function setAutomaticArchival(reference: ArchiveReference, body: unknown, session: SessionLike): Promise<ArchivePresentation | undefined>;
-
-/** A scoped adapter can prepare its acknowledgement under the existing lifecycle locks. */
-export function setAutomaticArchival<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
-    completion: EntityMutationCompletion<Result>): Promise<Result>;
-
-/** Explicit pause/resume affects scheduling only, never the current archive timestamp. */
-export async function setAutomaticArchival<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
-    completion?: EntityMutationCompletion<Result>): Promise<ArchivePresentation | undefined | Result> {
-
-    // Admission and the schedule rule remain in their existing feature owner.
-    const schema = Joi.object<ArchiveAutomationPatch>({paused: Joi.boolean().required()}).unknown(false);
-    const value = validateArchiveBody(schema, body);
-    requireSessionProfileId(session);
-
-    /** Check the locked root and schedule, persist only its pause flag, then prepare an optional result before this transaction commits. */
-    async function setPauseLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
-        const root = requireLockedArchiveRoot(context);
-        await requireArchiveManagement(reference, root, session, manager);
-        const outcome = await pauseRoot(manager, reference, root, value.paused);
-
-        // The feature can recheck its captured parent scope and serialize a reply
-        // before commit; direct callers keep their original presentation below.
-        return completion ? completion.prepare(manager, outcome) : undefined;
-    }
-    const prepared = await lifecycleService.withLockedArchiveTarget(reference, setPauseLocked);
-    if (completion) return prepared as Result;
-    return (await getArchivePresentations([reference], session)).get(archiveKey(reference));
 }
 
 /**
@@ -430,7 +207,7 @@ function withArchiveAuthority<Result>(reference: PermissionArchiveReference, inp
 }
 
 /**
- * Archive one adopted root through the same direct-marker implementation as the native lifecycle entry.
+ * Archive one root through the shared direct-marker implementation.
  * Detach the new entry's clock before locks can wait. Retry retains the first timestamp and false changed
  * outcome, and fallible receipt preparation stays before commit. No records, files, policies or ordinary
  * actions are removed, and private parent identity is absent from the generated mutation result.
@@ -458,7 +235,7 @@ export async function archivePermissionEntity(reference: PermissionArchiveRefere
 /**
  * Restore direct state under current archival authority while retaining inherited-parent and schedule rules.
  * The shared writer keeps the native unconditional changed acknowledgement and pauses only an existing
- * independent Event/Activity schedule. Translate the original inherited conflict through its established
+ * independent Event/Activity schedule. Translate the inherited conflict through its established
  * safe classifier, without turning it into parent Read/connection authority or revealing a parent link.
  */
 export async function restorePermissionEntity(reference: PermissionArchiveReference, input: ApiSessionAdmissionEvidence,
@@ -481,7 +258,7 @@ export async function restorePermissionEntity(reference: PermissionArchiveRefere
  * Pause/resume an actual independent schedule through the native held writer and narrow boolean grammar.
  * Linked Activity and undated Packing/Drivers retain the existing unavailable-schedule refusal. The
  * current archive timestamp and business sources survive; preparation can roll back this same write,
- * and the reply supplies no postcommit legacy permission projection or protected Event context.
+ * and the reply contains only the saved mutation outcome.
  */
 export async function setPermissionAutomaticArchival(reference: PermissionArchiveReference, body: unknown,
     input: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<MutationResultContract>,

@@ -5,7 +5,6 @@
  * retain their localized document boundary rather than creating another admission implementation.
  */
 
-import {getEntityViewAdmission} from '../modules/event/linkage';
 import {readPermissionEventPickerOptions} from '../modules/event/reading/discovery';
 import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
 import {createPreparedPacking, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
@@ -31,10 +30,8 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
         return service.withPackingReadSnapshot(id, (manager, root) => operation(root, manager));
     },
 
-    /** Evaluate Packing/Event entry on the same root/membership/grant snapshot supplied above. */
-    pageAdmission(root, actor, manager) { return getEntityViewAdmission('packing', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
-    profiles: {detail: true, duplicate: false, header: true},
+    duplicateRequiresProfile: false,
 
     /** Bind the shared list projection to the requested Packing resource. */
     ordinaryDetail(id, reader) { return readPermissionListActionView('packing', id, reader); },
@@ -45,12 +42,6 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
     create: (input, file, _actor, {prepare}, admission) => createPreparedPacking(input, file, admission, prepare),
     creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: true},
     duplicate: (id, actor, eventId, admission) => readPreparedDuplicate('packing', id, ordinaryPermissionSession(actor, admission), eventId),
-    detail: controller.readPackingList,
-    header: controller.readPackingHeaderPath,
-
-    /** Complete the shared owned-list deletion before the factory builds its existing after-success receipt. */
-    remove(id, actor) { return controller.deletePackingList(id, actor); },
-    deletion: {profile: true, receipt: 'after-success'},
     operations: {
         createEntry: guestFlowResponse('getPackingCreateEntry', 200),
         resourceEntry: guestFlowResponse('getPackingResourceEntry', 200),

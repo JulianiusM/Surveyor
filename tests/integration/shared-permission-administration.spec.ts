@@ -1,24 +1,27 @@
 
 /**
- * Exercises existing feature administration over real legacy grants, persisted domain roots and reviewed comparison
- * tokens. UUID aliases identify the same stored target; absent and zero grants remain different evidence. These
- * direct controller calls retain method-specific public admission and required receipt transactions. The parent
- * alias case exercises the canonical reviewed association through its controller without sending HTTP.
+ * Exercises current feature administration over persisted policy rows, roots and reviewed comparisons.
+ * UUID aliases identify the same stored target while an absent Personal policy and an empty one retain distinct evidence.
+ * These direct calls exercise the current admission owners and receipt transactions.
  */
-import type {PermissionDefaultsPatchContract} from '../../src/types/shared/ApiSchemas';
+import type {NormalizedPermissionAccessSaveContract} from '../../src/types/shared/ApiSchemas';
 import type {SharedPermissionAdministrationPermissionFeature as PermissionFeature} from '../../src/types/tests/TestPermissionTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import * as packing from '../../src/backend/controller/packingController';
-import {reviewPreparedPermissionAssociation, savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
+import {readPreparedEntityAccess, readPreparedPermissionPolicy, reviewPreparedEntityAccessMaintenance, reviewPreparedPermissionAssociation,
+    savePreparedEntityAccessMaintenance, savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import * as drivers from '../../src/backend/controller/driversController';
-import * as events from '../../src/backend/controller/eventController';
-import * as activity from '../../src/backend/controller/activityController';
-import {eventFlow} from '../../src/backend/routes/eventFlow';
+import {readPermissionEventOrganizerEntry, readPermissionEventParticipantsView, readPermissionEventSettings} from '../../src/backend/modules/event/reading/reading';
+import {readPermissionActivitySettings} from '../../src/backend/modules/activity/reading/reading';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {readPermissionListMetadata, readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
+import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
+import {setPermissionListSelfAssignment} from '../../src/backend/modules/lists/management/commands';
+import {createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem,
+    patchPermissionListItem, reorderPermissionListItems} from '../../src/backend/modules/lists/management/itemCommands';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
@@ -27,8 +30,7 @@ import {PackingAssignment} from '../../src/backend/modules/database/entities/pac
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
-import {buildPermBundle, evaluateEntities, entityPermissionKey} from '../../src/backend/modules/permissions/legacy/evaluation';
-import {PERM} from '../../src/backend/modules/lib/permissions';
+import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
     persistIntegrationPermissionSession, persistIntegrationProfile,
@@ -42,11 +44,6 @@ const features: PermissionFeature[] = ['packing', 'drivers', 'event', 'activity'
 let owner: Profile;
 let target: Profile;
 
-/** Construct captured account/Profile authority from the saved test actor rather than submitted identity claims. */
-function actor(profile: Profile): SessionLike {
-    return {profile, auth: {user: profile.user!}};
-}
-
 /** Each fixture uses the production feature creator and real ORM metadata. */
 async function fixture(type: PermissionFeature): Promise<string> {
     switch (type) {
@@ -54,71 +51,6 @@ async function fixture(type: PermissionFeature): Promise<string> {
         case 'drivers': return (await createDriversListWithItem(owner.id))[0];
         case 'event': return createIntegrationEvent(owner.id, 'Shared administration');
         case 'activity': return createActivityPlanWithSlot(owner.id);
-    }
-}
-
-/** Read the selected feature’s narrow defaults baseline through its real public method admission. */
-function readDefaults(type: PermissionFeature, id: string, session: SessionLike) {
-    switch (type) {
-        case 'packing': return packing.readPackingDefaultsBaseline(id, session);
-        case 'drivers': return drivers.readDriversDefaultsBaseline(id, session);
-        case 'event': return events.readEventDefaultsBaseline(id, session);
-        case 'activity': return activity.readActivityDefaultsBaseline(id, session);
-    }
-}
-
-/** Read full settings through the feature’s independent page/actor admission and comparison projection. */
-function readSettings(type: PermissionFeature, id: string, session: SessionLike) {
-    switch (type) {
-        case 'packing': return packing.readPackingSettings(id, session);
-        case 'drivers': return drivers.readDriversSettings(id, session);
-        case 'event': return events.readEventSettings(id, session);
-        case 'activity': return activity.readActivitySettings(id, session);
-    }
-}
-
-/** Clear a header through the actual feature method using its supplied sparse/full comparison evidence. */
-function clearHeader(type: PermissionFeature, id: string, session: SessionLike, token: string) {
-    switch (type) {
-        case 'packing': return packing.setPackingHeader(id, undefined, session, token);
-        case 'drivers': return drivers.setDriversHeader(id, undefined, session, token);
-        case 'event': return events.setEventHeader(id, undefined, session, token);
-        case 'activity': return activity.setActivityHeader(id, undefined, session, token);
-    }
-}
-
-/** Apply only supplied audience fields through the feature’s reviewed defaults transaction. */
-function updateDefaults(type: PermissionFeature, id: string, body: PermissionDefaultsPatchContract,
-    session: SessionLike, token: string) {
-    switch (type) {
-        case 'packing': return packing.updatePackingDefaults(id, body, session, token);
-        case 'drivers': return drivers.updateDriversDefaults(id, body, session, token);
-        case 'event': return events.updateEventDefaults(id, body, session, token);
-        case 'activity': return activity.setActivityDefaults(id, body, session, token);
-    }
-}
-
-/** Read one target Profile’s narrow administrator evidence through actual method admission. */
-function readAdmin(type: PermissionFeature, id: string, profileId: string, session: SessionLike) {
-    switch (type) {
-        case 'packing': return packing.readPackingAdminBaseline(id, profileId, session);
-        case 'drivers': return drivers.readDriversAdminBaseline(id, profileId, session);
-        case 'event': return events.readEventAdminBaseline(id, profileId, session);
-        case 'activity': return activity.readActivityAdminBaseline(id, profileId, session);
-    }
-}
-
-/**
- * Create/change/remove a real administrator grant, preserving absent-versus-zero semantics and the caller’s reviewed
- * token.
- */
-function setAdmin(type: PermissionFeature, id: string, profileId: string, mask: number | null,
-    session: SessionLike, token?: string) {
-    switch (type) {
-        case 'packing': return packing.setPackingAdmin(id, profileId, mask, session, token);
-        case 'drivers': return drivers.setDriversAdmin(id, profileId, mask, session, token);
-        case 'event': return events.setEventAdmin(id, profileId, mask, session, token);
-        case 'activity': return activity.setActivityAdmin(id, profileId, mask, session, token);
     }
 }
 
@@ -155,9 +87,9 @@ describe('shared permission administration through actual feature controllers', 
      */
     it.each(['packing', 'drivers'] as const)('%s resolves UUID aliases across item reads, commands and actual membership removal', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
-        const session = actor(owner);
-        const read = type === 'packing' ? packing.readPackingList : drivers.readDriversList;
-        const first = (await read(id, session)).data.items[0]!;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const participant = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+        const first = (await readPermissionListActionView(type, id, admission)).items[0]!;
         const upperRoot = id.toUpperCase();
         const upperItem = first.id.toUpperCase();
         const roots = AppDataSource.getRepository<PackingList | DriversList>(type === 'packing' ? PackingList : DriversList);
@@ -170,35 +102,35 @@ describe('shared permission administration through actual feature controllers', 
         const storedItem = (await items.findOneByOrFail({id: upperItem})).id;
         expect(storedRoot).toBe(id);
         expect(storedItem).toBe(first.id);
-        const baseline = type === 'packing' ? packing.readPackingItemEditBaseline : drivers.readDriversItemEditBaseline;
-        const patch = type === 'packing' ? packing.updatePackingItem : drivers.updateDriversItem;
-        const remove = type === 'packing' ? packing.deletePackingItem : drivers.deleteDriversItem;
-        const membership = type === 'packing' ? packing.setPackingSelfAssignment : drivers.setDriversSelfAssignment;
-        const removeAssignment = type === 'packing' ? packing.deletePackingAssignment : drivers.deleteDriversAssignment;
-        const review = await baseline(upperRoot, upperItem, session);
+        const review = await readPermissionListItemEditBaseline(type, upperRoot, upperItem, admission);
         expect(review.id).toBe(storedItem);
-        await patch(upperRoot, upperItem, {description: 'Reviewed through UUID aliases'}, review.editToken, session);
+        await patchPermissionListItem(type, upperRoot, upperItem, {description: 'Reviewed through UUID aliases'}, review.editToken, admission);
         expect((await items.findOneByOrFail({id: first.id})).description).toBe('Reviewed through UUID aliases');
-        await expect(patch(id, first.id, {description: 'Stale'}, review.editToken, session)).rejects.toMatchObject({status: 412});
+        await expect(patchPermissionListItem(type, id, first.id, {description: 'Stale'}, review.editToken, admission))
+            .rejects.toMatchObject({status: 412});
 
-        await adminService.updatePerms(type, id, {public: 0, guest: 0, authenticated: 0, participant: 0});
-        await adminService.addAdmin(type, id, target.id, PERM.ACCESS_VIEW);
-        await membership(upperRoot, upperItem, true, actor(target));
+        const resource = {resourceType: type, resourceId: id};
+        await adminService.withLockedPermissionWrite(resource, [target.id], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: target.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+            ]));
+        await setPermissionListSelfAssignment(type, upperRoot, upperItem, true, participant);
         expect(await assignments.findOneBy({item: {id: storedItem}, profile: {id: target.id}})).not.toBeNull();
-        await membership(id, upperItem, false, actor(target));
+        await setPermissionListSelfAssignment(type, id, upperItem, false, participant);
         expect(await assignments.findOneBy({item: {id: storedItem}, profile: {id: target.id}})).toBeNull();
-        await membership(upperRoot, storedItem, true, actor(target));
+        await setPermissionListSelfAssignment(type, upperRoot, storedItem, true, participant);
         const saved = await assignments.findOneByOrFail({item: {id: storedItem}, profile: {id: target.id}});
-        await removeAssignment(upperRoot, String(saved.id), session);
+        await deletePermissionListAssignment(type, upperRoot, String(saved.id), admission);
         expect(await assignments.findOneBy({id: saved.id})).toBeNull();
 
         const foreign = await fixture(type);
-        await expect(baseline(foreign.toUpperCase(), storedItem, session)).rejects.toMatchObject({status: 404});
-        await expect(baseline(id, randomUUID(), session)).rejects.toMatchObject({status: 404});
-        await expect(baseline(id, storedItem, actor(target))).rejects.toMatchObject({status: 403});
-        await expect(remove(id, storedItem, actor(target))).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListItemEditBaseline(type, foreign.toUpperCase(), storedItem, admission)).rejects.toMatchObject({status: 404});
+        await expect(readPermissionListItemEditBaseline(type, id, randomUUID(), admission)).rejects.toMatchObject({status: 404});
+        await expect(readPermissionListItemEditBaseline(type, id, storedItem, participant)).rejects.toMatchObject({status: 403});
+        await expect(deletePermissionListItem(type, id, storedItem, participant)).rejects.toMatchObject({status: 403});
         expect(await items.findOneBy({id: storedItem})).not.toBeNull();
-        await remove(upperRoot, upperItem, session);
+        await deletePermissionListItem(type, upperRoot, upperItem, admission);
         expect(await items.findOneBy({id: storedItem})).toBeNull();
     }));
 
@@ -234,61 +166,95 @@ describe('shared permission administration through actual feature controllers', 
      */
     it.each(['packing', 'drivers'] as const)('%s complete ordering resolves actual IDs and still rejects semantic duplicates', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
-        const session = actor(owner);
-        if (type === 'packing') await packing.createPackingItem(id, {title: 'Second', description: null, maxAssignees: 2, requiredByAll: false}, session);
-        else await drivers.createDriversItem(id, {title: 'Second', description: 'Second ride', maxAssignees: 2}, session);
-        const baseline = type === 'packing' ? packing.readPackingItemOrderBaseline : drivers.readDriversItemOrderBaseline;
-        const reorder = type === 'packing' ? packing.reorderPackingItems : drivers.reorderDriversItems;
-        const current = await baseline(id, session);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        if (type === 'packing') await createPermissionListItem(type, id, {title: 'Second', description: null, maxAssignees: 2, requiredByAll: false}, admission);
+        else await createPermissionListItem(type, id, {title: 'Second', description: 'Second ride', maxAssignees: 2}, admission);
+        const current = await readPermissionListOrderBaseline(type, id, admission);
         const [first, second] = current.items;
-        expect((await reorder(id.toUpperCase(), {itemIds: current.items.map(item => item.id.toUpperCase())}, current.orderToken, session)).changed).toBe(false);
-        await expect(reorder(id.toUpperCase(), {itemIds: [first!.id, first!.id.toUpperCase()]}, current.orderToken, session))
+        expect((await reorderPermissionListItems(type, id.toUpperCase(), {itemIds: current.items.map(item => item.id.toUpperCase())},
+            current.orderToken, admission)).changed).toBe(false);
+        await expect(reorderPermissionListItems(type, id.toUpperCase(), {itemIds: [first!.id, first!.id.toUpperCase()]},
+            current.orderToken, admission))
             .rejects.toMatchObject({status: 409});
-        expect((await baseline(id, session)).items).toEqual(current.items);
-        await reorder(id.toUpperCase(), {itemIds: [second!.id.toUpperCase(), first!.id.toUpperCase()]}, current.orderToken, session);
-        expect((await baseline(id, session)).items.map(item => item.id)).toEqual([second!.id, first!.id]);
+        expect((await readPermissionListOrderBaseline(type, id, admission)).items).toEqual(current.items);
+        await reorderPermissionListItems(type, id.toUpperCase(), {itemIds: [second!.id.toUpperCase(), first!.id.toUpperCase()]},
+            current.orderToken, admission);
+        expect((await readPermissionListOrderBaseline(type, id, admission)).items.map(item => item.id)).toEqual([second!.id, first!.id]);
     }));
 
-    /** Resolve the individual item grant across UUID spellings without granting the root or another item. */
-    it('retains an individually granted item across UUID aliases without copying its grant to another item', withIntegrationDatabaseFixture(async () => {
-        const [id, item] = await createPackingListWithItem(owner.id);
-        const itemId = item.id;
-        await adminService.updatePerms('packing', id, {public: 0, guest: 0, authenticated: 0, participant: 0});
-        await adminService.addAdmin('packingItem', itemId.toUpperCase(), target.id.toUpperCase(), PERM.EDIT_DESC);
-        const bundle = await buildPermBundle({entityType: 'packing', entityId: id, ownerId: owner.id},
-            [{entityType: 'packingItem', entityId: itemId, ownerId: owner.id}], actor(target));
-        expect(bundle.item(itemId.toUpperCase()).has('EDIT_DESC')).toBe(true);
-        expect(bundle.item(randomUUID()).has('EDIT_DESC')).toBe(false);
-        expect(bundle.entity.has('EDIT_DESC')).toBe(false);
-        const views = await evaluateEntities([{entityType: 'packing', entityId: id.toUpperCase(), ownerId: owner.id}], actor(target));
-        expect(views.get(entityPermissionKey('packing', id))).toBeDefined();
+    /** Scope own-item authority to actual saved Packing attribution across root and item UUID spellings. */
+    it('retains own Packing item editing across UUID aliases without granting other items or the list', withIntegrationDatabaseFixture(async () => {
+        const [id, sibling] = await createPackingListWithItem(owner.id);
+        const repository = AppDataSource.getRepository(PackingItem);
+        const owned = await repository.save({...createPackingItemEntity({profile: target, title: 'Owned Packing item',
+            description: 'Original owned description', pos: sibling.pos + 1}), entity: {id}});
+        const resource = {resourceType: 'packing', resourceId: id} as const;
+        await adminService.withLockedPermissionWrite(resource, [target.id], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'personal', profileId: target.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'items.own.manage', responsibility: 'use', value: 'allow'},
+            ]));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+        const baseline = await readPermissionListItemEditBaseline('packing', id, owned.id, admission);
+        expect(baseline.values.description).toBe('Original owned description');
+        expect(await readPermissionListItemEditBaseline('packing', id.toUpperCase(), owned.id.toUpperCase(), admission)).toEqual(baseline);
+        await patchPermissionListItem('packing', id.toUpperCase(), owned.id.toUpperCase(), {description: 'Only the owned item changed'},
+            baseline.editToken, admission);
+        await expect(readPermissionListItemEditBaseline('packing', id, sibling.id, admission)).rejects.toMatchObject({status: 403});
+        await expect(patchPermissionListItem('packing', id, sibling.id, {description: 'Forbidden'}, baseline.editToken, admission))
+            .rejects.toMatchObject({status: 403});
+        await expect(readPermissionListMetadata('packing', id, admission)).rejects.toMatchObject({status: 403});
+        expect((await repository.findOneByOrFail({id: owned.id})).description).toBe('Only the owned item changed');
+        expect((await repository.findOneByOrFail({id: sibling.id})).description).toBe(sibling.description);
     }));
 
-    /**
-     * Refuse unauthorized private evidence first, then retain the existing public manage-permissions grant and
-     * sparse audience writes.
-     */
-    it.each(features)('%s checks authority before evidence and retains public sparse-audience management', withIntegrationDatabaseFixture(async type => {
+    it.each(features)('%s qualifies Access before private evidence and preserves sparse audience changes', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
+        const resource = {resourceType: type, resourceId: id};
         const missingProfile = randomUUID();
-        await adminService.updatePerms(type, id, {public: 0, guest: 0, authenticated: 0, participant: 0});
-
-        // Neither an absent profile nor absent comparison evidence may disclose
-        // private grants to an actor lacking the method's own public permission.
-        await expect(readDefaults(type, id, {})).rejects.toMatchObject({status: 403});
-        await expect(readAdmin(type, id, missingProfile, {})).rejects.toMatchObject({status: 403});
-        await expect(setAdmin(type, id, missingProfile, 0, {})).rejects.toMatchObject({status: 403});
-
-        // Page/profile admission stays independent from the existing public
-        // manage-permissions grant. Omitted audiences retain their saved values.
-        await adminService.updatePerms(type, id, {public: PERM.MANAGE_PERMISSIONS, authenticated: PERM.EDIT_DESC});
-        const baseline = await readDefaults(type, id, {});
-        await updateDefaults(type, id, {guest: PERM.ACCESS_VIEW}, {}, baseline.editToken);
-        expect(await adminService.getDefaultPerms(type, id)).toMatchObject({
-            public: PERM.MANAGE_PERMISSIONS, authenticated: PERM.EDIT_DESC, guest: PERM.ACCESS_VIEW, participant: 0,
+        const protectedPolicy = {kind: 'personal', profileId: owner.id} as const;
+        const delegate = {kind: 'personal', profileId: target.id} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const fullAccount = {kind: 'audience', audience: 'fullAccount'} as const;
+        const guest = {kind: 'audience', audience: 'guest'} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        await adminService.withLockedPermissionWrite(resource, [owner.id, target.id], async manager => {
+            await writePermissionDecisions(manager, resource, protectedPolicy, [read]);
+            await writePermissionDecisions(manager, resource, delegate, [read]);
+            await writePermissionDecisions(manager, resource, everyone, [read]);
+            await writePermissionDecisions(manager, resource, fullAccount,
+                [{capability: 'description.read', responsibility: 'use', value: 'allow'}]);
         });
-        await expect(updateDefaults(type, id, {guest: 0}, {}, baseline.editToken)).rejects.toMatchObject({status: 412});
-        expect((await adminService.getDefaultPerms(type, id)).guest).toBe(PERM.ACCESS_VIEW);
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const delegateAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+        const anonymous = captureApiSessionAdmission(await persistIntegrationPermissionSession());
+        const protectedBaseline = await readPreparedPermissionPolicy(resource, ownerAdmission, protectedPolicy);
+        const publicBefore = await readPreparedPermissionPolicy(resource, ownerAdmission, everyone);
+        const separateBefore = await readPreparedPermissionPolicy(resource, ownerAdmission, fullAccount);
+        expect(protectedBaseline).toMatchObject({exists: true, cells: [read]});
+
+        // Ordinary Read leaves private evidence unavailable without a qualified, controlled Profile.
+        await expect(readPreparedPermissionPolicy(resource, anonymous, protectedPolicy)).rejects.toMatchObject({status: 403});
+        await expect(readPreparedPermissionPolicy(resource, delegateAdmission, protectedPolicy)).rejects.toMatchObject({status: 403});
+        for (const profileId of [owner.id, missingProfile]) {
+            const draft = {groups: [], policies: [{profileId, entry: 'add' as const, changes: [], editToken: protectedBaseline.editToken}]};
+            await expect(reviewPreparedEntityAccessMaintenance(resource, delegateAdmission, draft)).rejects.toMatchObject({status: 403});
+        }
+
+        await adminService.withLockedPermissionWrite(resource, [target.id], manager =>
+            writePermissionDecisions(manager, resource, delegate, [{...read, responsibility: 'share'}]));
+        const baseline = await readPreparedPermissionPolicy(resource, delegateAdmission, guest);
+        const draft = {groups: [], policies: [{target: guest, changes: [read], editToken: baseline.editToken}]};
+        const acknowledgement = await reviewPreparedEntityAccessMaintenance(resource, delegateAdmission, draft);
+        await savePreparedEntityAccessMaintenance(resource, delegateAdmission, draft,
+            {reviewToken: acknowledgement.reviewToken, prospectiveGroupIds: acknowledgement.prospectiveGroupIds});
+        await expect(reviewPreparedEntityAccessMaintenance(resource, delegateAdmission, {groups: [], policies: [
+            {target: guest, changes: [{...read, value: 'inherit'}], editToken: baseline.editToken},
+        ]})).rejects.toMatchObject({status: 412});
+        expect((await readPreparedPermissionPolicy(resource, ownerAdmission, guest)).cells).toEqual([read]);
+        expect(await readPreparedPermissionPolicy(resource, ownerAdmission, protectedPolicy)).toEqual(protectedBaseline);
+        expect(await readPreparedPermissionPolicy(resource, ownerAdmission, everyone)).toEqual(publicBefore);
+        expect(await readPreparedPermissionPolicy(resource, ownerAdmission, fullAccount)).toEqual(separateBefore);
     }));
 
     /**
@@ -297,163 +263,203 @@ describe('shared permission administration through actual feature controllers', 
      */
     it.each(features)('%s shares UUID identity across full settings, audience writes and header writes', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
-        const session = actor(owner);
-        if (type === 'activity') await adminService.updatePerms(type, id, {public: PERM.ACCESS_VIEW, guest: 0});
-        const baseline = await readDefaults(type, id, session);
         const upperId = id.toUpperCase();
-        const upper = await readDefaults(type, upperId, session);
+        const resource = {resourceType: type, resourceId: id};
+        const upperResource = {...resource, resourceId: upperId};
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const guest = {kind: 'audience', audience: 'guest'} as const;
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        await adminService.withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, everyone, [read]));
+        const header = await readPermissionHeaderBaseline(type, upperId, admission);
 
-        // Typed resource components align across full/narrow producers and writes;
-        // unrelated field changes still do not invalidate a sparse header comparison.
-        expect(upper.editToken).toBe(baseline.editToken);
-        const full = await readSettings(type, upperId, session);
-        expect(full.settingsToken).toBe((await readSettings(type, id, session)).settingsToken);
-        if (type === 'activity') expect(baseline.defaultPermissions).toEqual(full.access!.defaults);
-        if (type === 'event') {
-            expect(baseline.editToken).toBe((await events.readEventSettings(id, session)).settingsToken);
+        /** Reuse the mounted Settings projection for this host and the same saved owner. */
+        function settingsFor(rootId: string) {
+            if (type === 'event') return readPermissionEventSettings(rootId, admission);
+            if (type === 'activity') return readPermissionActivitySettings(rootId, admission);
+            return readPermissionListSettings(type, rootId, admission);
         }
-        const guest = baseline.defaultPermissions.guest === 0 ? PERM.ACCESS_VIEW : 0;
-        await updateDefaults(type, upperId, {guest}, session, full.settingsToken);
-        expect((await adminService.getDefaultPerms(type, id)).guest).toBe(guest);
-        if (type === 'activity') expect(await adminService.getDefaultPerms(type, id))
-            .toMatchObject({public: PERM.ACCESS_VIEW, guest: PERM.ACCESS_VIEW});
-        await expect(updateDefaults(type, id, {guest: baseline.defaultPermissions.guest}, session, full.settingsToken))
-            .rejects.toMatchObject({status: 412});
-        await clearHeader(type, upperId, session, full.settingsToken);
+
+        expect(await readPermissionHeaderBaseline(type, id, admission)).toEqual(header);
+        expect((await settingsFor(id)).settingsToken).toBe(header.editToken);
+        expect((await settingsFor(upperId)).settingsToken).toBe(header.editToken);
+        const before = await readPreparedPermissionPolicy(resource, admission, guest);
+        const other = await readPreparedPermissionPolicy(resource, admission, everyone);
+        expect(await readPreparedPermissionPolicy(upperResource, admission, guest)).toEqual(before);
+        const changed = {...read, value: before.cells.some(cell => cell.capability === read.capability
+            && cell.responsibility === read.responsibility && cell.value === 'allow') ? 'deny' as const : 'allow' as const};
+        const draft = {groups: [], policies: [{target: guest, changes: [changed], editToken: before.editToken}]};
+        const receipt = await reviewPreparedEntityAccessMaintenance(upperResource, admission, draft);
+        await savePreparedEntityAccessMaintenance(upperResource, admission, draft,
+            {reviewToken: receipt.reviewToken, prospectiveGroupIds: receipt.prospectiveGroupIds});
+        const saved = await readPreparedPermissionPolicy(resource, admission, guest);
+        expect(saved.cells).toContainEqual(changed);
+        const inherit = {...read, value: 'inherit' as const};
+        const stale = {groups: [], policies: [{target: guest, changes: [inherit], editToken: before.editToken}]};
+        await expect(reviewPreparedEntityAccessMaintenance(resource, admission, stale)).rejects.toMatchObject({status: 412});
+
+        // The independent header method accepts the same current header evidence after a policy change.
+        expect((await settingsFor(upperId)).settingsToken).toBe(header.editToken);
+        expect(await savePermissionHeader(type, upperId, undefined, header.editToken, admission)).toEqual({changed: false});
         if (type === 'activity') {
-            const latest = await readSettings(type, upperId, session);
-            await expect(updateDefaults(type, upperId, {guest: 0}, session, latest.settingsToken.toUpperCase()))
-                .rejects.toMatchObject({status: 412});
-            await expect(updateDefaults(type, upperId, {guest: 0}, actor(target), latest.settingsToken))
-                .rejects.toMatchObject({status: 403});
-            await adminService.addAdmin(type, id, target.id, PERM.MANAGE_PERMISSIONS);
-            const delegated = await readSettings(type, upperId, actor(target));
-            await adminService.updateAdminPerms(type, id, target.id, 0);
-            await expect(updateDefaults(type, id, {guest: 0}, actor(target), delegated.settingsToken))
-                .rejects.toMatchObject({status: 403});
-            expect(await adminService.getDefaultPerms(type, id)).toMatchObject({public: PERM.ACCESS_VIEW, guest});
+            const delegate = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+            const replace = {groups: [], policies: [{target: guest, changes: [inherit], editToken: saved.editToken}]};
+            await expect(reviewPreparedEntityAccessMaintenance(upperResource, admission, {groups: [], policies: [
+                {target: guest, changes: [inherit], editToken: saved.editToken.toUpperCase()},
+            ]})).rejects.toMatchObject({status: 412});
+            await expect(reviewPreparedEntityAccessMaintenance(upperResource, delegate, replace)).rejects.toMatchObject({status: 403});
+
+            const person = {kind: 'personal', profileId: target.id} as const;
+            await adminService.withLockedPermissionWrite(resource, [target.id], manager =>
+                writePermissionDecisions(manager, resource, person, [read, {...read, responsibility: 'share'}]));
+            const delegated = await readPreparedPermissionPolicy(upperResource, delegate, guest);
+            const delegatedDraft = {groups: [], policies: [{target: guest, changes: [inherit], editToken: delegated.editToken}]};
+            const reviewed = await reviewPreparedEntityAccessMaintenance(upperResource, delegate, delegatedDraft);
+            await adminService.withLockedPermissionWrite(resource, [target.id], manager => adminService.removePermissionPolicy(manager, resource, person));
+            await expect(savePreparedEntityAccessMaintenance(resource, delegate, delegatedDraft,
+                {reviewToken: reviewed.reviewToken, prospectiveGroupIds: reviewed.prospectiveGroupIds})).rejects.toMatchObject({status: 403});
         }
+        expect(await readPreparedPermissionPolicy(resource, admission, guest)).toEqual(saved);
+        expect(await readPreparedPermissionPolicy(resource, admission, everyone)).toEqual(other);
     }));
 
-    /**
-     * Reject required Drivers admin/defaults receipts after tentative writes and retain exact saved grants including
-     * absent audience rows.
-     */
-    it('keeps Drivers receipt preparation inside both existing administration transactions', withIntegrationDatabaseFixture(async () => {
-        const id = await fixture('drivers');
-        const session = actor(owner);
+    it('rolls back Drivers Personal and audience policy writes when receipt preparation fails', withIntegrationDatabaseFixture(async () => {
+        const resource = {resourceType: 'drivers', resourceId: await fixture('drivers')} as const;
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const failure = new Error('Fixture receipt unavailable');
+        const personal = {kind: 'personal', profileId: target.id} as const;
+        const audience = {kind: 'audience', audience: 'guest'} as const;
 
-        /** Fail required receipt preparation inside each existing administration transaction. */
-        function rejectReceipt(): never { throw failure; }
-        const admin = await drivers.readDriversAdminBaseline(id, target.id, session);
-        await expect(drivers.setDriversAdmin(id, target.id, 0, session, admin.editToken, rejectReceipt)).rejects.toBe(failure);
-        expect(await adminService.getAdminGrant('drivers', id, target.id)).toBeNull();
+        /** Reject serialization only after preparing the actual reviewed Save on the shared transaction. */
+        async function rejectSave(policies: NormalizedPermissionAccessSaveContract['policies']): Promise<void> {
+            const draft = {policies, groups: []};
+            const {reviewToken, prospectiveGroupIds} = await reviewPreparedEntityAccessMaintenance(resource, admission, draft);
+            await expect(savePreparedEntityAccessMaintenance(resource, admission, draft, {reviewToken, prospectiveGroupIds}, undefined,
+                () => { throw failure; })).rejects.toBe(failure);
+        }
 
-        // Persistence may omit audience rows which the read DTO projects as zero.
-        // Rollback must restore those exact saved rows, including their absence.
-        const savedDefaults = await adminService.getDefaultPerms('drivers', id);
-        const defaults = await drivers.readDriversDefaultsBaseline(id, session);
-        const nextGuest = defaults.defaultPermissions.guest === 0 ? PERM.ACCESS_VIEW : 0;
-        await expect(drivers.updateDriversDefaults(id, {guest: nextGuest}, session, defaults.editToken, rejectReceipt))
-            .rejects.toBe(failure);
-        expect(await adminService.getDefaultPerms('drivers', id)).toEqual(savedDefaults);
+        const absent = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(absent).toMatchObject({exists: false, cells: []});
+        await rejectSave([{profileId: target.id, entry: 'add', changes: [], editToken: absent.editToken}]);
+        expect(await readPreparedPermissionPolicy(resource, admission, personal)).toEqual(absent);
+
+        const savedAudience = await readPreparedPermissionPolicy(resource, admission, audience);
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const alreadyAllowed = savedAudience.cells.some(cell => cell.capability === read.capability
+            && cell.responsibility === read.responsibility && cell.value === 'allow');
+        await rejectSave([{target: audience, changes: [{...read, value: alreadyAllowed ? 'deny' : 'allow'}], editToken: savedAudience.editToken}]);
+        expect(await readPreparedPermissionPolicy(resource, admission, audience)).toEqual(savedAudience);
     }));
 
-    /**
-     * Compare full/narrow administrator tokens across absent, zero and changed grants, then retain feature-specific
-     * current authority and page admission.
-     */
-    it.each(features)('%s resolves full-settings administrator evidence across UUID aliases while distinguishing absent and zero grants', withIntegrationDatabaseFixture(async type => {
+    /** Compare full and narrow Access with actual named policies and independent action admission. */
+    it.each(features)('%s distinguishes absent and empty Personal policies across Access UUID aliases', withIntegrationDatabaseFixture(async type => {
         const id = await fixture(type);
-        const upperId = id.toUpperCase();
-        const upperProfileId = target.id.toUpperCase();
-        const session = actor(owner);
-        const absent = await readAdmin(type, id, target.id, session);
-        const upperAbsent = await readAdmin(type, upperId, upperProfileId, session);
-        expect(absent.mask).toBeNull();
+        const resource = {resourceType: type, resourceId: id};
+        const upperResource = {...resource, resourceId: id.toUpperCase()};
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const personal = {kind: 'personal', profileId: target.id} as const;
+        const upperPersonal = {...personal, profileId: target.id.toUpperCase()};
+        const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+        const description = {capability: 'resource.description.edit', responsibility: 'use', value: 'allow'} as const;
+        const title = {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'} as const;
 
-        // Typed UUID components share identity; absent/new-grant evidence remains
-        // distinct from an existing zero mask and does not acquire target authority.
-        expect(upperAbsent.editToken).toBe(absent.editToken);
-        const full = await readSettings(type, upperId, session);
-        await setAdmin(type, upperId, upperProfileId, 0, session, full.settingsToken);
-        expect((await adminService.getAdminGrant(type, id, target.id))?.perms).toBe(0);
-        await expect(setAdmin(type, id, target.id, PERM.EDIT_DESC, session, full.settingsToken))
+        /** Execute the exact acknowledged change under the original owner at the supplied UUID spelling. */
+        async function save(policies: NormalizedPermissionAccessSaveContract['policies'], reference = upperResource): Promise<void> {
+            const draft = {policies, groups: []};
+            const {reviewToken, prospectiveGroupIds} = await reviewPreparedEntityAccessMaintenance(reference, admission, draft);
+            await savePreparedEntityAccessMaintenance(reference, admission, draft, {reviewToken, prospectiveGroupIds});
+        }
+
+        /** Select the same saved Personal entry from the actual full Access editor. */
+        async function fullBaseline(reference = upperResource) {
+            const editor = await readPreparedEntityAccess(reference, admission);
+            return editor.policies.find(({baseline}) => baseline.target.kind === 'personal' && baseline.target.profileId === target.id)?.baseline;
+        }
+
+        const absent = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(absent).toMatchObject({exists: false, cells: []});
+        expect(await readPreparedPermissionPolicy(upperResource, admission, upperPersonal)).toEqual(absent);
+        expect(await fullBaseline()).toBeUndefined();
+        await save([{profileId: upperPersonal.profileId, entry: 'add', changes: [], editToken: absent.editToken}]);
+        const empty = await readPreparedPermissionPolicy(upperResource, admission, upperPersonal);
+        expect(empty).toMatchObject({exists: true, cells: []});
+        expect(empty.editToken).not.toBe(absent.editToken);
+        expect(await readPreparedPermissionPolicy(resource, admission, upperPersonal)).toEqual(empty);
+        expect(await readPreparedPermissionPolicy(upperResource, admission, personal)).toEqual(empty);
+        expect(await fullBaseline()).toEqual(empty);
+        await expect(save([{target: personal, changes: [description], editToken: absent.editToken}], resource))
             .rejects.toMatchObject({status: 412});
-
-        const zeroUpperProfile = await readAdmin(type, upperId, upperProfileId, session);
-        expect(zeroUpperProfile.mask).toBe(0);
-        const zeroOriginalRoot = await readAdmin(type, id, upperProfileId, session);
-        expect(zeroUpperProfile.editToken).toBe(zeroOriginalRoot.editToken);
-        const zeroOriginalProfile = await readAdmin(type, upperId, target.id, session);
-        expect(zeroUpperProfile.editToken).toBe(zeroOriginalProfile.editToken);
-        const row = (await readSettings(type, upperId, session)).access!.admins.find(admin => admin.profileId === target.id)!;
-        expect(row.editToken).toBe(zeroUpperProfile.editToken);
-        await setAdmin(type, id, upperProfileId, PERM.EDIT_DESC, session, row.editToken);
-        expect((await adminService.getAdminGrant(type, id, target.id))?.perms).toBe(PERM.EDIT_DESC);
-        await expect(setAdmin(type, upperId, upperProfileId, null, session, zeroUpperProfile.editToken))
+        await save([{target: upperPersonal, changes: [description], editToken: empty.editToken}], resource);
+        const edited = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(edited.cells).toEqual([description]);
+        await expect(save([{profileId: upperPersonal.profileId, entry: 'remove', changes: [], editToken: empty.editToken}]))
             .rejects.toMatchObject({status: 412});
         if (type === 'packing' || type === 'drivers') {
-
-            // The former separate full-settings fixture is the same committed
-            // grant journey. Compare both root spellings to its narrow command
-            // token, then retain the exact changed-mask/stale-token assertions.
-            const canonical = await readSettings(type, id, session);
-            const alternate = await readSettings(type, upperId, session);
-            const canonicalToken = canonical.access!.admins.find(admin => admin.profileId === target.id)!.editToken;
-            const alternateToken = alternate.access!.admins.find(admin => admin.profileId === target.id)!.editToken;
-            expect(alternateToken).toBe(canonicalToken);
-            expect((await readAdmin(type, upperId, target.id, session)).editToken).toBe(canonicalToken);
-            await setAdmin(type, upperId, target.id, PERM.EDIT_TITLE, session, alternateToken);
-            expect((await adminService.getAdminGrant(type, id, target.id))?.perms).toBe(PERM.EDIT_TITLE);
-            await expect(setAdmin(type, id, target.id, 0, session, canonicalToken)).rejects.toMatchObject({status: 412});
+            expect(await fullBaseline(resource)).toEqual(edited);
+            expect(await fullBaseline(upperResource)).toEqual(edited);
+            await save([{target: personal, changes: [title, {...description, value: 'inherit'}], editToken: edited.editToken}]);
+            const titleOnly = await readPreparedPermissionPolicy(resource, admission, personal);
+            expect(titleOnly.cells).toEqual([title]);
+            await expect(save([{target: personal, changes: [{...title, value: 'inherit'}], editToken: edited.editToken}], resource))
+                .rejects.toMatchObject({status: 412});
             if (type === 'drivers') {
-                const title = await drivers.readDriversAdminBaseline(id, target.id, session);
-                await drivers.setDriversAdmin(id, target.id, 0, session, title.editToken);
-                expect((await drivers.readDriversAdminBaseline(id, target.id, session)).mask).toBe(0);
-                await expect(drivers.setDriversAdmin(id, target.id, PERM.ACCESS_VIEW, session, title.editToken))
-                    .rejects.toMatchObject({status: 412});
-                await expect(drivers.readDriversAdminBaseline(id, target.id, actor(target))).rejects.toMatchObject({status: 403});
+                await save([{target: personal, changes: [{...title, value: 'inherit'}], editToken: titleOnly.editToken}], resource);
+                expect(await readPreparedPermissionPolicy(resource, admission, personal)).toMatchObject({exists: true, cells: []});
+                await expect(save([{target: personal, changes: [read], editToken: titleOnly.editToken}], resource)).rejects.toMatchObject({status: 412});
+                const unqualified = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+                await expect(readPreparedPermissionPolicy(resource, unqualified, personal)).rejects.toMatchObject({status: 403});
 
-                const previousDefaults = await adminService.getDefaultPerms('drivers', id);
-                const defaults = await drivers.readDriversDefaultsBaseline(id, session);
-                await drivers.updateDriversDefaults(id, {authenticated: PERM.ACCESS_VIEW}, session, defaults.editToken);
-                expect(await adminService.getDefaultPerms('drivers', id))
-                    .toEqual({...previousDefaults, authenticated: PERM.ACCESS_VIEW});
-                await expect(drivers.updateDriversDefaults(id, {authenticated: 0}, session, defaults.editToken))
+                const audience = {kind: 'audience', audience: 'fullAccount'} as const;
+                const before = await readPreparedPermissionPolicy(resource, admission, audience);
+                await save([{target: audience, changes: [read], editToken: before.editToken}], resource);
+                expect((await readPreparedPermissionPolicy(resource, admission, audience)).cells).toContainEqual(read);
+                await expect(save([{target: audience, changes: [{...read, value: 'inherit'}], editToken: before.editToken}], resource))
                     .rejects.toMatchObject({status: 412});
-                await expect(drivers.readDriversDefaultsBaseline(id, actor(target))).rejects.toMatchObject({status: 403});
+                await expect(readPreparedPermissionPolicy(resource, unqualified, audience)).rejects.toMatchObject({status: 403});
             }
         }
         if (type === 'activity') {
-            const delegate = await persistIntegrationProfile({name: 'Activity delegated administrator'});
-            const current = await readSettings(type, id, session);
-            const currentRow = current.access!.admins.find(candidate => candidate.profileId === target.id)!;
-            await expect(setAdmin(type, upperId, target.id, 0, actor(delegate), currentRow.editToken))
+            const delegate = await persistIntegrationProfile({name: 'Activity delegated contributor'});
+            const delegateAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(delegate));
+            const clear = {target: upperPersonal, changes: [{...description, value: 'inherit' as const}], editToken: edited.editToken};
+            await expect(reviewPreparedEntityAccessMaintenance(upperResource, delegateAdmission, {groups: [], policies: [clear]}))
                 .rejects.toMatchObject({status: 403});
-            await setAdmin(type, upperId, upperProfileId, 0, session, currentRow.editToken);
-            expect((await readAdmin(type, id, target.id, session)).mask).toBe(0);
-            await adminService.addAdmin(type, id, delegate.id, PERM.MANAGE_PERMISSIONS);
-            const delegated = await readSettings(type, upperId, actor(delegate));
-            const delegatedRow = delegated.access!.admins.find(candidate => candidate.profileId === target.id)!;
-            await adminService.updateAdminPerms(type, id, delegate.id, 0);
-            await expect(setAdmin(type, id, upperProfileId, PERM.ACCESS_VIEW, actor(delegate), delegatedRow.editToken))
+            await save([clear]);
+            const cleared = await readPreparedPermissionPolicy(resource, admission, personal);
+            expect(cleared).toMatchObject({exists: true, cells: []});
+            const policy = {kind: 'personal', profileId: delegate.id} as const;
+            await adminService.withLockedPermissionWrite(resource, [delegate.id], manager =>
+                writePermissionDecisions(manager, resource, policy, [read, {...read, responsibility: 'share'}]));
+            const delegated = await readPreparedPermissionPolicy(upperResource, delegateAdmission, upperPersonal);
+            const draft = {groups: [], policies: [{target: upperPersonal, changes: [read], editToken: delegated.editToken}]};
+            const {reviewToken, prospectiveGroupIds} = await reviewPreparedEntityAccessMaintenance(upperResource, delegateAdmission, draft);
+            await adminService.withLockedPermissionWrite(resource, [delegate.id], manager => adminService.removePermissionPolicy(manager, resource, policy));
+            await expect(savePreparedEntityAccessMaintenance(resource, delegateAdmission, draft, {reviewToken, prospectiveGroupIds}))
                 .rejects.toMatchObject({status: 403});
-            expect((await adminService.getAdminGrant(type, id, target.id))?.perms).toBe(0);
+            expect(await readPreparedPermissionPolicy(resource, admission, personal)).toEqual(cleared);
         }
-        await setAdmin(type, upperId, upperProfileId, null, session, (await readAdmin(type, id, target.id, session)).editToken);
-        expect(await adminService.getAdminGrant(type, id, target.id)).toBeNull();
+        const current = await readPreparedPermissionPolicy(resource, admission, personal);
+        await save([{profileId: upperPersonal.profileId, entry: 'remove', changes: [], editToken: current.editToken}]);
+        const removed = await readPreparedPermissionPolicy(resource, admission, personal);
+        expect(removed).toEqual(absent);
+        await expect(save([{profileId: personal.profileId, entry: 'remove', changes: [], editToken: removed.editToken}], resource))
+            .rejects.toMatchObject({status: 404});
         if (type === 'event') {
-            const defaults = await events.readEventDefaultsBaseline(id, session);
-            await events.updateEventDefaults(id, {public: PERM.ACCESS_PARTICIPANTS}, session, defaults.editToken);
-            expect((await events.readEventParticipants(id, {})).participants).toEqual([]);
-            const absent = await events.readEventAdminBaseline(id, target.id, session);
-            await events.setEventAdmin(id, target.id, PERM.ACCESS_ADMIN, session, absent.editToken);
-            expect((await eventFlow.readResourceEntry(id, 'admin', actor(target))).entry.kind).toBe('render');
-            const saved = await events.readEventAdminBaseline(id, target.id, session);
-            await events.setEventAdmin(id, target.id, null, session, saved.editToken);
-            expect((await eventFlow.readResourceEntry(id, 'admin', actor(target))).entry.kind).toBe('denied');
+            const resource = {resourceType: 'event', resourceId: id} as const;
+            await adminService.withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'everyone'}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+            ]));
+            expect((await readPermissionEventParticipantsView(id, {})).participants).toEqual([]);
+            const personal = {kind: 'personal', profileId: target.id} as const;
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(target));
+            await adminService.withLockedPermissionWrite(resource, [target.id], manager => writePermissionDecisions(manager, resource, personal, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+            ]));
+            expect((await readPermissionEventOrganizerEntry(id, admission)).entry.kind).toBe('render');
+            await adminService.withLockedPermissionWrite(resource, [target.id], manager => adminService.removePermissionPolicy(manager, resource, personal));
+            expect((await readPermissionEventOrganizerEntry(id, admission)).entry.kind).toBe('denied');
         }
     }));
 });

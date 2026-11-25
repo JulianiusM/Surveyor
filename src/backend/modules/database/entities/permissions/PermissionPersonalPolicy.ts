@@ -24,7 +24,7 @@ export class PermissionPersonalPolicy extends NumericBase {
 
     // The stored subject has an independent lifetime from its controlling account or guest.
     @ManyToOne(() => Profile, {nullable: false, onDelete: 'CASCADE', onUpdate: 'CASCADE'})
-    @JoinColumn({name: 'profile_id', referencedColumnName: 'id'})
+    @JoinColumn({name: 'profile_id', referencedColumnName: 'id', foreignKeyConstraintName: 'fk_permission_personal_profile'})
     profile!: Profile;
 
     @Column(() => PermissionPolicyColumns, {prefix: false})

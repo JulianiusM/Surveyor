@@ -27,7 +27,7 @@ import {createEntityHeaderUpdateRouter} from '../../src/backend/middleware/entit
 import * as creation from '../../src/backend/controller/entity/creation';
 import {createPreparedAccessApiRouter} from '../../src/backend/routes/api/v1/access';
 import {
-    createGuestFlow, createGuestFlowApiRouter, createGuestFlowRouter, createGuestFlowHeaderRouter,
+    createGuestFlow, createPermissionCreationApiRouter, createSurveyDocumentRouter,
     createGuestFlowGuestRouter, createPermissionResourceDocumentRouter, createPreparedOrdinaryApiRouter,
 } from '../../src/backend/middleware/guestFlowFactory';
 import {renderFrontendError} from '../../src/backend/middleware/frontendDocuments';
@@ -164,26 +164,21 @@ describe('shared entity routing components', () => {
         /** Mount the real route registration while keeping feature persistence
          * outside this HTTP boundary and observable if syntax admission fails. */
         function mountFlow<Type extends EntityType, Root extends EntityBase>(app: express.Express,
-            flow: GuestFlow<Type, Root>): void {
+            flow: GuestFlow<Type, Root>, router = createPermissionResourceDocumentRouter(flow)): void {
             vi.spyOn(flow.config, 'loadRoot').mockImplementation(enteredRead);
             vi.spyOn(flow.config, 'withRoot').mockImplementation(enteredRead);
             vi.spyOn(flow.config, 'duplicate').mockImplementation(enteredRead);
-            vi.spyOn(flow.config, 'header').mockImplementation(enteredRead);
-
-            // Reuse actual document/header composition, including Packing's
-            // preloaded path and the other features' controller-owned reads.
-            const router = createGuestFlowRouter(flow);
-            router.use(createGuestFlowHeaderRouter(flow));
             app.use('/' + flow.config.entityType, router);
         }
 
+        vi.spyOn(permissionReading, 'readPermissionHeaderPath').mockImplementation(enteredRead);
         const fixture = await routingFixture(app => {
             mountFlow(app, packingFlow);
             mountFlow(app, activityFlow);
             mountFlow(app, driversFlow);
             mountFlow(app, eventFlow);
-            mountFlow(app, surveyFlow);
-            app.use('/api/v1/packing-lists', createGuestFlowApiRouter(packingFlow), createGuestFlowGuestRouter(packingFlow));
+            mountFlow(app, surveyFlow, createSurveyDocumentRouter(surveyFlow, enteredRead));
+            app.use('/api/v1/packing-lists', createPreparedOrdinaryApiRouter(packingFlow), createGuestFlowGuestRouter(packingFlow));
 
             // The actual Packing renderer remains covered by built E2E. This
             // fixture observes the shared known-error boundary without SSR.
@@ -527,7 +522,7 @@ describe('shared entity routing components', () => {
      * Only the login return destination may be disclosed; no selected Event, authority context or Session cookie is created.
      */
     it('registers the real guest flow create-entry without creating a session or exposing Event context', async () => {
-        const fixture = await routingFixture(app => app.use('/api/v1/packing-lists', createGuestFlowApiRouter(packingFlow)));
+        const fixture = await routingFixture(app => app.use('/api/v1/packing-lists', createPermissionCreationApiRouter(packingFlow)));
         const destination = `/packing/${entityId}/duplicate`;
         const query = new URLSearchParams({returnTo: destination, eventId: itemId});
         const response = await fetch(`${fixture.origin}/api/v1/packing-lists/create-entry?${query}`);
@@ -558,7 +553,7 @@ describe('shared entity routing components', () => {
                 throw new ApiProblem('FORBIDDEN');
             },
         });
-        const fixture = await routingFixture(app => app.use('/api/v1/activity-plans', createGuestFlowApiRouter(flow)), actor, true);
+        const fixture = await routingFixture(app => app.use('/api/v1/activity-plans', createPermissionCreationApiRouter(flow)), actor, true);
         const invalidForm = imageUpload();
         invalidForm.set('data', '{invalid json');
         const invalid = await fetch(`${fixture.origin}/api/v1/activity-plans`, {

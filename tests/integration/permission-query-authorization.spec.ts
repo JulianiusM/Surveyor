@@ -1475,12 +1475,12 @@ describe('permission relational authorization',
                         {uppercaseId: root.id.toUpperCase()}), query => query.getCount())).toEqual({status: 'complete', value: 1});
 
                     // Canonical ASCII storage refuses these invalid writes before they can alter any runtime source.
+                    const canonicalBefore = await snapshotMigrationDatabase(runner);
                     for (const update of [
                         () => audiences.update(policy.id, {resourceId: accentedChild}),
                         () => audiences.update(eventPolicy.id, {resourceId: accentedEvent}),
                         () => acceptances.update({...child, ...reading}, {resourceId: accentedChild}),
                     ]) {
-                        const canonicalBefore = await snapshotMigrationDatabase(runner);
                         await expect(update()).rejects.toBeInstanceOf(QueryFailedError);
                         expect(await snapshotMigrationDatabase(runner)).toEqual(canonicalBefore);
                         expect(await expectEquivalent([child], recipient)).toEqual([root.id]);

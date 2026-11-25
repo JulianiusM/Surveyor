@@ -28,11 +28,12 @@ import * as activityService from '../../src/backend/modules/database/services/Ac
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
-import {buildPermBundle} from '../../src/backend/modules/permissions/legacy/evaluation';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {readPermissionEventMetadata, saveCurrentPermissionEventMetadata} from '../../src/backend/modules/event/management/metadata';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
-    createSurveyWithCombinations, persistIntegrationProfile, registerEventAttendance,
+    createSurveyWithCombinations, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -155,12 +156,14 @@ describe('long free-text persistence and validation', () => {
         let event = (await eventService.getEventById(eventId))!;
         expect(event.description).toBe(description);
         expect(() => eventController.preprocessCreate({...body, description: 'x'.repeat(16001)})).toThrow();
-        const permissions = await buildPermBundle({entityType: 'event', entityId: event.id, ownerId: owner.id}, [], {profile: owner});
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const baseline = await readPermissionEventMetadata(eventId, admission);
         const edited = 'Updated!!\n' + description.slice(10);
-        await eventController.updateEventSettings(event, {description: edited}, permissions);
+        const metadata = await saveCurrentPermissionEventMetadata(eventId, {description: edited}, baseline.editToken, admission);
         event = (await eventService.getEventById(eventId))!;
         expect(event.description).toBe(edited);
-        await expect(eventController.updateEventSettings(event, {description: 'x'.repeat(16001)}, permissions)).rejects.toThrow();
+        expect(() => saveCurrentPermissionEventMetadata(eventId, {description: 'x'.repeat(16001)}, metadata.editToken, admission))
+            .toThrow(expect.objectContaining({status: 400, cause: 'EVENT_DESCRIPTION_TOO_LONG'}));
 
 
         // Registration note limits are independent of the wider root description contract.

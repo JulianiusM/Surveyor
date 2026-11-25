@@ -424,10 +424,23 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
     await page.locator('[data-override-target="participant"]').selectOption(`profile:${plan.owner.id}`);
     await page.locator('[data-override-target="required"]').fill('0');
     await expect(page.locator('[data-requirements-dirty]')).toHaveText('Unsaved changes');
+    const detailPath = `/api/v1/activity-plans/${plan.id}`;
     const savedZero = page.waitForResponse(response => response.request().method() === 'PUT'
-        && new URL(response.url()).pathname === `/api/v1/activity-plans/${plan.id}/requirements`);
-    await page.locator('[data-requirements-save]').last().click();
-    expect((await savedZero).status()).toBe(200);
+        && new URL(response.url()).pathname === `${detailPath}/requirements`);
+
+    // Save refreshes the plan and then recalculates Rules. Let that read finish
+    // before opening a new draft and explicitly reloading its saved values.
+    const refreshedRules = savedZero
+        .then(() => page.waitForRequest(request => request.method() === 'GET' && new URL(request.url()).pathname === detailPath))
+        .then(async detail => {
+            await detail.response();
+            return page.waitForRequest(isStayRulesRead);
+        });
+    const [saved, refreshed] = await Promise.all([
+        savedZero, refreshedRules, page.locator('[data-requirements-save]').last().click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    await expectCompletedRulesRead(refreshed);
     await expect(page.locator('[data-requirements-dirty]')).toHaveText('Saved');
     const zero = await readActivityRequirementsForE2E(page.request, plan.id);
     expect(zero.plan.generalRequiredShifts).toBe(0);
@@ -444,7 +457,11 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
     await expect(page.locator('#requiredShifts')).toHaveValue('7');
     await expect(page.locator('[data-requirements-dirty]')).toHaveText('Unsaved changes');
     page.once('dialog', dialog => dialog.accept());
-    await page.locator('[data-requirements-refresh]').click();
+    const [reloaded] = await Promise.all([
+        page.waitForRequest(isStayRulesRead),
+        page.locator('[data-requirements-refresh]').click(),
+    ]);
+    await expectCompletedRulesRead(reloaded);
     await expect(page.locator('#requiredShifts')).toHaveValue('0');
     await expect(page.locator('[data-requirements-dirty]')).toHaveText('Saved');
 
@@ -491,6 +508,20 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
     await expect.poll(() => maintenance.length).toBe(3);
     expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('activity-advanced');
     expect(navigation).toEqual([]);
+
+    /** Identify the browser's paged Rules read without matching a different requirements view. */
+    function isStayRulesRead(request: Request): boolean {
+        const url = new URL(request.url());
+        return request.method() === 'GET' && url.pathname === `${detailPath}/requirements`
+            && url.searchParams.get('page') === '1' && url.searchParams.get('section') === 'stays';
+    }
+
+    /** Keep the browser gesture behind a successful Rules response and full body delivery. */
+    async function expectCompletedRulesRead(request: Request): Promise<void> {
+        const response = await request.response();
+        expect(response?.status()).toBe(200);
+        expect(await response?.finished()).toBeNull();
+    }
 });
 
 /** Save a past binding deadline before first Rules entry and observe that entry's actual job receipt and delivered proposals.

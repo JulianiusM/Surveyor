@@ -31,8 +31,6 @@ import {PermissionLinkPair} from '../entities/permissions/PermissionLinkPair';
 import {PermissionPolicyColumns} from '../entities/abstract/permissions';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
-import {EntityAdminAssignment} from '../entities/permissions/EntityAdminAssignment';
-import {EntityPermissions} from '../entities/permissions/EntityPermissions';
 import {getRootEventColumn, getRootRepository, lockRootIdentity} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import {assertProfileReferenceScope} from './UserService';
@@ -47,7 +45,7 @@ import {
 const permissionWriteRoots = new WeakMap<EntityManager, PermissionResourceReference>();
 
 // Concrete permission storage belongs here. Inline policies leave with their actual
-// owner row; parent FKs remove direct memberships and fixed link pairs. Legacy policies stay separate.
+// owner row; parent FKs remove direct memberships and fixed link pairs.
 const permissionResourceTargets = [PermissionPersonalPolicy, PermissionAudiencePolicy, PermissionGroup,
     PermissionAcceptance, PermissionLink] as const;
 
@@ -61,12 +59,7 @@ export async function hasPermissionResourceState(manager: EntityManager, referen
         if (await manager.getRepository<PermissionResourceReference>(target).existsBy(where)) return true;
     }
 
-    // Legacy rows are also retained authority evidence until actual cutover.
-    // Resource kinds remain exact; the existing UUID column supplies identity equality.
-    const legacyWhere = {entityType: exactPermissionText(reference.resourceType, 'creationEntityType'),
-        entityId: permissionUuidIdentity(reference.resourceId)};
-    return await manager.getRepository(EntityAdminAssignment).existsBy(legacyWhere)
-        || await manager.getRepository(EntityPermissions).existsBy(legacyWhere);
+    return false;
 }
 
 /** Reject altered resource kinds before exact source grouping can discard their evidence. */

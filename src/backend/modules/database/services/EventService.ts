@@ -18,16 +18,15 @@
  * Feature owners supply admission, calendar validation and disclosure decisions. Supplied managers retain
  * their transaction; standalone entry points open only their declared boundary. Event/pool/token lock
  * ordering and UUID-versus-opaque-text comparisons stay explicit so callers can reuse the same storage scope. */
-import type {EventStorageAction, DIETARY, EventLinkOptionsQuery, EventSettingsPatch, EventDateReference,
+import type {EventStorageAction, DIETARY, EventSettingsPatch,
     EventRegistrationLinkPatch, EventRegistrationRemovalTarget} from '../../../../types/server/EventTypes';
 import type {BaseEntity} from '../entities/abstract/resources';
 import {sqlTextEqual} from '../utils/textComparison';
 import {
-    EntityManager, Equal, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not,
+    EntityManager, Equal, IsNull, MoreThanOrEqual,
     type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder,
 } from 'typeorm';
 
-import type {EntityPermissionQueryScope} from '../../../../types/server/PermissionTypes';
 import type {DatabaseTransactionEntry} from '../../../../types/server/UtilTypes';
 import {WithRequired} from '../../../../types/shared/UtilityTypes';
 import {canonicalUuid, isUuidIdentity} from '../../../../common/lib/uuid';
@@ -42,7 +41,6 @@ import {EventRegBypassLink} from '../entities/event/EventRegBypassLink';
 import {EventRegistration} from '../entities/event/EventRegistration';
 import {EventRegistrationDietary} from '../entities/event/EventRegistrationDietary';
 import {PackingList} from '../entities/packing/PackingList';
-import * as entityAdminService from './EntityAdminService';
 import {invalidateEventPools, lockEventPools, registerForDefaultPools} from './EventInvoiceService';
 import {lockResolvedRootIdentity, preparedRootReference} from './EntityLifecycleService';
 import {profileReference} from './UserService';
@@ -161,18 +159,6 @@ export async function getActiveEventsByOwnerId(ownerId: string) {
     });
 }
 
-/** Retain the legacy active owned/administered collection; interactive link candidates use their separate query. */
-export async function getActiveManagedEvents(profileId: string) {
-
-    // Legacy active-membership query: deliberately narrower than the administration overview.
-    // Interactive creation/linking uses permission-filtered getEventLinkCandidates instead,
-    // so this helper's date and archival restrictions do not define selectable destinations.
-    const today = new Date().toISOString().slice(0, 10); // 'YYYY-MM-DD'
-    return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(Event), 'event', profileId)
-        .andWhere({endDate: MoreThanOrEqual(today), archivedAt: IsNull()})
-        .orderBy('entity.startDate', 'ASC').getMany();
-}
-
 /** Retain the existing RC boundary, optionally preparing/locking its selected Event before feature work. */
 export async function withEventTransaction<T>(action: EventStorageAction<T>,
     eventId?: string, enterTransaction?: DatabaseTransactionEntry<T>): Promise<T> {
@@ -222,58 +208,6 @@ export async function updateEventProperties(eventId: string, patch: Partial<Even
     if (patch.id !== undefined) values.id = canonicalUuid(patch.id);
     if (patch.owner) values.owner = {...patch.owner, id: canonicalUuid(patch.owner.id)};
     await manager.getRepository(Event).update(canonicalUuid(eventId), values);
-}
-
-/**
- * Bounded candidates, not authorized options. The controller batches the existing permission
- * engine over these rows; filtering by overview membership here would miss audience grants.
- * A stable date/id seek lets it continue past denied candidates without exposing their identity.
- */
-export async function getEventLinkCandidates(
-    filters: EventLinkOptionsQuery,
-    scope: EntityPermissionQueryScope,
-    referenceTime: Date,
-    after?: EventDateReference,
-    limit = 100,
-): Promise<Event[]> {
-    const query = AppDataSource.getRepository(Event).createQueryBuilder('event');
-    entityAdminService.addEntityPermissionCandidates(query, 'event', scope, 'event.id');
-
-    // Calendar filters use one controller-captured UTC day; deadlines compare instants.
-    // The same clock is reused across candidate batches so midnight cannot shift a page.
-    const today = referenceTime.toISOString().slice(0, 10);
-    if (filters.q) {
-
-        // Search text is literal, not SQL's pattern language. Escape the chosen escape
-        // character first as part of the same replacement, then add only our own wildcards.
-        const term = `%${filters.q.replace(/[!%_]/g, '!$&')}%`;
-        query.andWhere("(event.title LIKE :term ESCAPE '!' OR event.description LIKE :term ESCAPE '!')", {term});
-    }
-
-    // From/to select overlapping date periods, rather than only events beginning inside them.
-    if (filters.from) query.andWhere({endDate: MoreThanOrEqual(filters.from)});
-    if (filters.to) query.andWhere({startDate: LessThanOrEqual(filters.to)});
-    if (filters.period === 'upcoming') query.andWhere({startDate: MoreThan(today)});
-    if (filters.period === 'ongoing') query.andWhere({startDate: LessThanOrEqual(today), endDate: MoreThanOrEqual(today)});
-    if (filters.period === 'ended') query.andWhere({endDate: LessThan(today)});
-
-    // Archive and deadline are independent dimensions; neither implies a calendar period.
-    if (filters.archive === 'active') query.andWhere({archivedAt: IsNull()});
-    if (filters.archive === 'archived') query.andWhere({archivedAt: Not(IsNull())});
-    if (filters.deadline === 'open') query.andWhere([{bindingDeadline: IsNull()}, {bindingDeadline: MoreThanOrEqual(referenceTime)}]);
-    if (filters.deadline === 'passed') query.andWhere({bindingDeadline: LessThan(referenceTime)});
-    if (after) query.andWhere([{startDate: MoreThan(after.startDate)}, {startDate: Equal(after.startDate), id: MoreThan(after.id)}]);
-    return query.orderBy('event.startDate', 'ASC').addOrderBy('event.id', 'ASC').take(limit).getMany();
-}
-
-/**
- * Load every owned or explicitly administered event, including ended and archived ones.
- * The overview controller decides main/hidden placement after loading lifecycle state;
- * filtering dates here would make delegated administrators lose historical access.
- */
-export async function getManagedEvents(profileId: string) {
-    return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(Event), 'event', profileId)
-        .orderBy('entity.startDate', 'ASC').getMany();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -559,27 +493,6 @@ export async function updateRegistrationDates(eventId: string, regId: number, ar
 /** Return raw Event registration cardinality; the shared registration feature decides capacity admission. */
 export async function getEventRegistrationCount(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<number> {
     return eventRegistrationQuery(eventId, manager).getCount();
-}
-
-/** Count each Profile's accepted attendance once in the current Event capacity context. */
-export async function countAcceptedEventProfiles(eventId: string, manager: EntityManager): Promise<number> {
-    const row = await eventRegistrationQuery(eventId, manager)
-        .select('COUNT(DISTINCT registration.profile_id)', 'count').getRawOne();
-    const count = Number(row?.count);
-    if (!Number.isSafeInteger(count) || count < 0) throw new Error('Event capacity count unavailable');
-    return count;
-}
-
-/** Find an accepted registration that overlaps a date removed from the previous offering. */
-export function hasNewlyExcludedEventAttendance(eventId: string, previous: Pick<Event, 'startDate' | 'endDate'>,
-    proposed: Pick<Event, 'startDate' | 'endDate'>, manager: EntityManager): Promise<boolean> {
-    return eventRegistrationQuery(eventId, manager)
-        .andWhere('registration.arrival_date <= :previousEnd AND registration.departure_date >= :previousStart')
-        .andWhere(`((:nextStart > :previousStart AND registration.arrival_date < :nextStart)
-            OR (:nextEnd < :previousEnd AND registration.departure_date > :nextEnd))`, {
-            previousStart: previous.startDate, previousEnd: previous.endDate,
-            nextStart: proposed.startDate, nextEnd: proposed.endDate,
-        }).getExists();
 }
 
 /** Preserve live legacy registration-or-Event-owner membership through the original native queries.

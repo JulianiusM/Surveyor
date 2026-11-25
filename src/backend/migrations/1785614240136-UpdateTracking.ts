@@ -24,6 +24,7 @@
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migrations/schemaCommands';
+import {hasPredecessorPermissionTables} from '../modules/database/utils/migrations/permissionSchema';
 import type {TrackingColumnDefinition, TrackingColumnReference} from '../../types/server/MigrationTypes';
 
 /**
@@ -42,6 +43,7 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
      * no explicit row backfill is issued; native schema/conversion failures propagate through the runner.
      */
     public async up(queryRunner: QueryRunner): Promise<void> {
+        const hasPredecessorPermissions = await hasPredecessorPermissionTables(queryRunner);
 
         // Install previously absent columns first, then apply the explicit historic
         // precision/default changes in their recorded DDL order.
@@ -112,6 +114,7 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
         ];
 
         for (const {table, column, params} of columnsToAdd) {
+            if (!hasPredecessorPermissions && table === 'entity_permissions') continue;
             await addColumnIfNotExists(queryRunner, table, column, 'timestamp(6)', params);
         }
 
@@ -212,10 +215,12 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
 
         // Legacy administrator attribution retains its own tracking fields before the final Survey-table transitions.
-        await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
-            CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
-        await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+        if (hasPredecessorPermissions) {
+            await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
+                CHANGE \`created_at\` \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`);
+            await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
+                CHANGE \`updated_at\` \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+        }
 
         // Survey response, combination and root audit fields complete the frozen upgrade inventory.
         await queryRunner.query(`ALTER TABLE \`survey_responses\`

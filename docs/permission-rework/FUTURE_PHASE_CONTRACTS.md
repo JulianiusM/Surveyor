@@ -362,15 +362,19 @@ Do not restore a bug for whole old/new boolean equality. Preserve future audienc
 not just people qualifying on migration day. Universal common validity does not grant meaning to unused Event item
 bits or a Packing participant bit without an actual approved source/consumer map.
 
-Preflight every policy header/row/mask/target and relationship class. Preserve raw identities, masks including
-reserved/unknown bits, empty/zero rows and stale source targets outside the
-[O1 exception](AUTHORIZATION.md#operative-amendment-verified-legacy-orphan-cleanup--2026-11-19).
-O1 permits system-owned predecessor cleanup only for the specified missing typed objects, verified by direct
+Preflight every policy header, row, mask, target and relationship class. Retain raw identities, reserved and unknown
+mask bits, empty and zero rows, and stale targets until their authorized disposition is proved. The
+[O1 exception](AUTHORIZATION.md#operative-amendment-verified-legacy-orphan-cleanup--2026-11-19)
+permits system-owned predecessor cleanup only for the specified missing typed objects, verified by direct
 canonical UUID lookup with writers stopped. An item with a broken parent link is outside that scope.
-M7 retains grants for proven existing legacy items outside active target policy. PC01 forbids a generic item policy
-layer, promoting item grants to roots or fabricating owners. Other unresolved source states require controlled
-refusal with their original data intact. Absent objects produce no target rows. These conversion evidence rules
-remain subject to MC3's requirement that the completed productive dataset contain no obsolete predecessor state.
+The [R12 exception](AUTHORIZATION.md#operative-amendment-r12-verified-live-item-permission-disposition--2026-11-25)
+retires original permission rows for verified live Packing items, Drivers items or Activity slots after checking
+the item's actual parent. It supersedes M7's retention requirement for those rows. PC01 and R9 prohibit a generic
+item policy layer, promoting item grants to roots or fabricating owners. Other unresolved or invalid source states
+require controlled refusal with their original data intact. Absent objects produce no target rows. The
+[native migration replacement](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25)
+requires no predecessor data on completion. R12 rows produce no normalized grant and retire in the same data
+transaction that reconciles supported permissions.
 
 Preserve all business records, assignments, registrations, roles/text, recommendations/overrides, invoices/proofs,
 files, timestamps and relevant references, including later writes. Add reconciliation counts/identities and finite

@@ -56,6 +56,7 @@ export const E2EDataSource = new DataSource({
     dateStrings: ['DATE'],
     entities: ['src/backend/modules/database/entities/**/*.ts'],
     migrations,
+    migrationsTransactionMode: 'each',
     subscribers: ['src/backend/modules/database/subscribers/**/*.ts'],
 
     // Disable implicit synchronization; the guarded reset below explicitly

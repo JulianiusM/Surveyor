@@ -349,7 +349,7 @@ describe('matched resource route intent', () => {
         const canonical = `/event/${frontendEventId}/admin`;
         const path = spelling === 'case' ? canonical.toUpperCase() : canonical + '/';
         const reads: URL[] = [];
-        const view = createFrontendEventView();
+        const view = createFrontendEventView({information: {participants: false, attachments: true}});
         const {root, request, router} = await visit(path,
 
             /**
@@ -373,6 +373,7 @@ describe('matched resource route intent', () => {
         const detail = reads.find(url => url.pathname.endsWith('/' + frontendEventId));
         expect(entry?.searchParams.get('view')).toBe('admin');
         expect(detail?.searchParams.get('view')).toBe('admin');
+        await vi.waitFor(() => expect(reads.some(url => url.pathname.endsWith('/things-to-do'))).toBe(true));
         expect(root.find('#registrationForm').exists()).toBe(false);
         expect(router.currentRoute.value.fullPath).toBe(path);
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);

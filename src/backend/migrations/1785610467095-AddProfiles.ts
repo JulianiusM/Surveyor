@@ -33,6 +33,7 @@ import {
 } from '../modules/database/utils/migrations/schemaCommands';
 import {columnExists, migrationIndexMatches, tableExists} from '../modules/database/utils/migrations/metadata';
 import {getMigrationColumnStorage, sameMigrationColumnStorage} from '../modules/database/utils/migrations/columns';
+import {hasPredecessorPermissionTables} from '../modules/database/utils/migrations/permissionSchema';
 import {
     prepareMigrationReferences, applyMigrationReferences, assertMigrationColumnCanBeRetired,
     assertMigrationForeignKeyNameAvailable
@@ -265,7 +266,8 @@ export class AddProfiles1785610467095 implements MigrationInterface {
      * administrator numeric/staged identity branch with storage/dependency checks. Return projection maps
      * for unique-key admission, without copying data or selecting an arbitrary source when evidence conflicts.
      */
-    private async preflightRelations(queryRunner: QueryRunner, mappings: RelationMapping[], foreignKeys: ForeignKeyDef[], hasProfiles: boolean) {
+    private async preflightRelations(queryRunner: QueryRunner, mappings: RelationMapping[], foreignKeys: ForeignKeyDef[],
+        hasProfiles: boolean, hasPredecessorPermissions: boolean) {
         const projections = new Map<string, Map<string, string>>();
         for (const mapping of mappings) {
             const expressions = new Map<string, string>();
@@ -296,6 +298,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         }
 
         // Administrator assignments have the same loss risks but a separate historical branch.
+        if (!hasPredecessorPermissions) return projections;
         const admin = new Map<string, string>();
         if (await columnExists(queryRunner, 'entity_admin_assignments', 'user_id')) {
             const current = await this.profileProjection(queryRunner, 'entity_admin_assignments', 'profile_id', hasProfiles);
@@ -390,8 +393,10 @@ export class AddProfiles1785610467095 implements MigrationInterface {
      * queryRunner, also checking Profile INSERT triggers. The unrelated assignment-role insert trigger is
      * outside that write set. Any selected trigger rejects for separate preservation review; none is dropped.
      */
-    private async preflightTriggers(queryRunner: QueryRunner, mappings: RelationMapping[], owners: ProfileOwnershipMigrationPlan[]): Promise<void> {
-        const updates = [...new Set([...mappings.map(mapping => mapping.table), 'entity_admin_assignments', 'activity_roles',
+    private async preflightTriggers(queryRunner: QueryRunner, mappings: RelationMapping[], owners: ProfileOwnershipMigrationPlan[],
+        hasPredecessorPermissions: boolean): Promise<void> {
+        const adminTables = hasPredecessorPermissions ? ['entity_admin_assignments'] : [];
+        const updates = [...new Set([...mappings.map(mapping => mapping.table), ...adminTables, 'activity_roles',
             'activity_assignments', 'survey_combinations', ...owners.filter(owner => owner.kind === 'user').map(owner => owner.table)])];
 
         // The canonical assignment-role BEFORE INSERT trigger is not on this write inventory.
@@ -498,7 +503,8 @@ export class AddProfiles1785610467095 implements MigrationInterface {
      * Return owner plans only after every declared phase succeeds; missing/conflicting evidence throws
      * without issuing schema or data writes through the supplied runner.
      */
-    private async preflightUp(queryRunner: QueryRunner, mappings: RelationMapping[], indexes: IndexDef[], foreignKeys: ForeignKeyDef[]) {
+    private async preflightUp(queryRunner: QueryRunner, mappings: RelationMapping[], indexes: IndexDef[], foreignKeys: ForeignKeyDef[],
+        hasPredecessorPermissions: boolean) {
 
         // Existing FK enforcement is part of the provenance proof, not a setting this migration may assume was enabled.
         const [checks] = await queryRunner.query('SELECT @@FOREIGN_KEY_CHECKS AS enabled');
@@ -508,16 +514,18 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         const hasProfiles = await tableExists(queryRunner, 'profiles');
         await this.preflightProfileCreation(queryRunner, hasProfiles);
         const owners = await this.preflightOwners(queryRunner, hasProfiles);
-        await this.preflightTriggers(queryRunner, mappings, owners);
-        const projections = await this.preflightRelations(queryRunner, mappings, foreignKeys, hasProfiles);
+        await this.preflightTriggers(queryRunner, mappings, owners, hasPredecessorPermissions);
+        const projections = await this.preflightRelations(queryRunner, mappings, foreignKeys, hasProfiles, hasPredecessorPermissions);
 
         // Retired sibling fields may have custom checks/generated/incoming dependencies.
         // Such schemas require their own recovery decision, not silent constraint loss.
         const retirements = mappings.flatMap(mapping => [mapping.profile?.oldUser, mapping.profile?.oldGuest,
         mapping.entity?.old, mapping.item?.old].filter((column): column is string => !!column).map(column => ({table: mapping.table, column})));
-        retirements.push({table: 'entity_admin_assignments', column: 'user_id'}, {table: 'activity_roles', column: 'name'},
+        if (hasPredecessorPermissions) retirements.push({table: 'entity_admin_assignments', column: 'user_id'});
+        retirements.push({table: 'activity_roles', column: 'name'},
             {table: 'activity_assignments', column: 'updatedAt'});
-        if (['int', 'bigint', 'smallint'].includes(await this.getColumnType(queryRunner, 'entity_admin_assignments', 'profile_id') ?? '')) {
+        if (hasPredecessorPermissions
+            && ['int', 'bigint', 'smallint'].includes(await this.getColumnType(queryRunner, 'entity_admin_assignments', 'profile_id') ?? '')) {
             retirements.push({table: 'entity_admin_assignments', column: 'profile_id'});
         }
         for (const {table, column} of retirements) {
@@ -840,6 +848,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
      * invocation remain with the TypeORM caller rather than a separate replay mechanism here.
      */
     public async up(queryRunner: QueryRunner): Promise<void> {
+        const hasPredecessorPermissions = await hasPredecessorPermissionTables(queryRunner);
 
         // These inventories preserve the original constraint/index and table order;
         // dependent references are rebuilt only after their data has been converted.
@@ -1209,8 +1218,10 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             }
         ];
 
-        // No reference, row or enforcement setting changes before complete identity/data/schema admission succeeds.
-        const owners = await this.preflightUp(queryRunner, mappings, [...prioNewIndexes, ...newIndexes], newForeignKeys);
+        // A synchronized schema omits only the predecessor permission relations from the frozen inventories.
+        const finalIndexes = hasPredecessorPermissions ? newIndexes : newIndexes.filter(index => index.table !== 'entity_admin_assignments');
+        const finalForeignKeys = hasPredecessorPermissions ? newForeignKeys : newForeignKeys.filter(key => key.table !== 'entity_admin_assignments');
+        const owners = await this.preflightUp(queryRunner, mappings, [...prioNewIndexes, ...finalIndexes], finalForeignKeys, hasPredecessorPermissions);
 
         // A current bootstrap or admitted retry can already have the final key.
         // Retain only an exact physical match: dropping it can orphan the index
@@ -1218,7 +1229,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         // Resolve this complete read-only plan before the first schema mutation.
         const retainedTargetIndexes = new Set<string>();
         for (const [table, name] of oldUniqueIndexes) {
-            const target = newIndexes.find(index => index.table === table && index.name === name);
+            const target = finalIndexes.find(index => index.table === table && index.name === name);
             if (!target) continue;
             const columns = [...target.columns.matchAll(/`([^`]+)`/gu)].map(match => match[1]!);
             if (await migrationIndexMatches(queryRunner, table, name, columns, target.unique)) {
@@ -1234,6 +1245,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         await queryRunner.query('SET FOREIGN_KEY_CHECKS = 0');
         try {
             for (const [table, fk] of oldForeignKeys) {
+                if (!hasPredecessorPermissions && table === 'entity_admin_assignments') continue;
                 if (protectedOwnerKeys.has(`${table}.${fk}`.toLowerCase())) continue;
                 await dropFkConstraintIfExists(queryRunner, table, fk);
             }
@@ -1247,6 +1259,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             }
 
             for (const [table, index] of oldUniqueIndexes) {
+                if (!hasPredecessorPermissions && table === 'entity_admin_assignments') continue;
                 if (!retainedTargetIndexes.has(`${table}.${index}`)) await dropIndexIfExists(queryRunner, table, index);
             }
 
@@ -1290,24 +1303,26 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             // Proven numeric owners move through verified temporary references; existing Profile-owned roots remain unchanged.
             for (const owner of owners) await this.migrateOwnerToProfile(queryRunner, owner);
 
-            // Administrator attribution has both an old user_id branch and historical numeric-in-profile_id storage.
-            await addColumnIfNotExists(queryRunner, 'entity_admin_assignments', 'profile_id', 'varchar(36)', 'NULL');
-            if (await columnExists(queryRunner, 'entity_admin_assignments', 'user_id')) {
-                await queryRunner.query(`UPDATE \`entity_admin_assignments\` e
-                    LEFT JOIN \`profiles\` p ON p.user_id = e.user_id
-                                         SET e.profile_id = COALESCE(e.profile_id, p.id)${await this.timestampAssignments(queryRunner, 'entity_admin_assignments', 'e')}
-                                         WHERE e.profile_id IS NULL`);
-                await dropColumnIfExists(queryRunner, 'entity_admin_assignments', 'user_id');
-            } else {
-                const profileType = await this.getColumnType(queryRunner, 'entity_admin_assignments', 'profile_id');
-                if (profileType === 'int' || profileType === 'bigint' || profileType === 'smallint') {
-                    await addColumnIfNotExists(queryRunner, 'entity_admin_assignments', 'profile_uuid', 'varchar(36)', 'NULL');
+            // Administrator attribution has both historical branches only when the predecessor tables exist.
+            if (hasPredecessorPermissions) {
+                await addColumnIfNotExists(queryRunner, 'entity_admin_assignments', 'profile_id', 'varchar(36)', 'NULL');
+                if (await columnExists(queryRunner, 'entity_admin_assignments', 'user_id')) {
                     await queryRunner.query(`UPDATE \`entity_admin_assignments\` e
-                        LEFT JOIN \`profiles\` p ON p.user_id = e.profile_id
-                                             SET e.profile_uuid = COALESCE(e.profile_uuid, p.id)${await this.timestampAssignments(queryRunner, 'entity_admin_assignments', 'e')}
-                                             WHERE e.profile_id IS NOT NULL`);
-                    await dropColumnIfExists(queryRunner, 'entity_admin_assignments', 'profile_id');
-                    await queryRunner.query('ALTER TABLE `entity_admin_assignments` CHANGE `profile_uuid` `profile_id` varchar(36) NULL');
+                        LEFT JOIN \`profiles\` p ON p.user_id = e.user_id
+                                             SET e.profile_id = COALESCE(e.profile_id, p.id)${await this.timestampAssignments(queryRunner, 'entity_admin_assignments', 'e')}
+                                             WHERE e.profile_id IS NULL`);
+                    await dropColumnIfExists(queryRunner, 'entity_admin_assignments', 'user_id');
+                } else {
+                    const profileType = await this.getColumnType(queryRunner, 'entity_admin_assignments', 'profile_id');
+                    if (profileType === 'int' || profileType === 'bigint' || profileType === 'smallint') {
+                        await addColumnIfNotExists(queryRunner, 'entity_admin_assignments', 'profile_uuid', 'varchar(36)', 'NULL');
+                        await queryRunner.query(`UPDATE \`entity_admin_assignments\` e
+                            LEFT JOIN \`profiles\` p ON p.user_id = e.profile_id
+                                                 SET e.profile_uuid = COALESCE(e.profile_uuid, p.id)${await this.timestampAssignments(queryRunner, 'entity_admin_assignments', 'e')}
+                                                 WHERE e.profile_id IS NOT NULL`);
+                        await dropColumnIfExists(queryRunner, 'entity_admin_assignments', 'profile_id');
+                        await queryRunner.query('ALTER TABLE `entity_admin_assignments` CHANGE `profile_uuid` `profile_id` varchar(36) NULL');
+                    }
                 }
             }
 
@@ -1350,7 +1365,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             }
 
             // Install final uniqueness only after every admitted row/label projection has been materialized.
-            for (const index of newIndexes) {
+            for (const index of finalIndexes) {
                 if (index.unique) {
                     await createUniqueIndexIfNotExists(queryRunner, index.table, index.name, index.columns);
                 } else {
@@ -1359,7 +1374,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             }
 
             // Protected Profile-owner FKs remain installed; other final references follow the frozen inventory.
-            for (const fk of newForeignKeys) {
+            for (const fk of finalForeignKeys) {
                 if (fk.definition.startsWith('FOREIGN KEY (`owner_id`)')
                     && owners.some(owner => owner.table === fk.table && owner.kind === 'profile' && owner.protectedForeignKeys.length > 0)) continue;
                 await createConstraintIfNotExists(queryRunner, fk.table, fk.name, fk.definition);

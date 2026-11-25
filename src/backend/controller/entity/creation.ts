@@ -69,7 +69,7 @@ function requirePreparedCreation(type: PermissionCreationResourceType, session: 
     if (type === 'packing') packing.requirePackingCreation(session);
     else if (type === 'drivers') drivers.requireDriversCreation(session);
     else if (type === 'event') events.requireEventCreation(session);
-    else activity.readActivityCreateContext(session);
+    else activity.requireActivityCreation(session);
 }
 
 /** Return actual minimal account choices only after host creation admission and fresh current Profile control. */

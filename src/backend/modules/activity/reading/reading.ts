@@ -1,14 +1,16 @@
-/** Prepare normalized Activity schedule, workload and export inputs while keeping canonical calculations complete.
- * Information-limited projections are staged for the coherent cutover; they do not activate legacy route callers. */
+/** Prepare Activity page data and printable schedules through the current resource and information grants.
+ * Page workload calculations retain the complete source while print reads only the selected schedule. */
 
 
 import type {ActivitySettingsContract, ActivityViewContract} from '../../../../types/shared/ApiSchemas';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {EntityManager} from 'typeorm';
-import type {ActivityContentPresentation} from '../../../../types/server/ActivityTypes';
+import type {ActivityContentPresentation, PermissionActivityPrintData} from '../../../../types/server/ActivityTypes';
+import type {CivilDateWindow} from '../../../../types/shared/CivilDateTypes';
 
 import type {PermissionActivityContent, PermissionActivityParticipant, PermissionActivitySlotContent, PermissionActivityTextProjection,
-    PermissionActivityWorkloadParticipant, PermissionParticipantSource, PermissionReadContext, PermissionResourceReadSession, SessionLike} from '../../../../types/server/PermissionTypes';
+    PermissionActivityWorkloadParticipant, PermissionEventInformationSource, PermissionParticipantSource, PermissionReadContext,
+    PermissionResourceReadSession, SessionLike} from '../../../../types/server/PermissionTypes';
 
 import {
     getActivityPlanById, getActivityPlanTextFields, getActivitySlotsFlat, getActivitySlotAssigneeRows, getAllRoles,
@@ -16,6 +18,7 @@ import {
 } from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
+import {civilDateWindow} from '../../../../common/lib/civilDate';
 import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {projectEventParticipants} from '../../lib/util';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
@@ -30,6 +33,7 @@ import {requireRequirementConfiguration} from '../participation/requirements';
 import {toParticipantKey} from '../../../../common/activity/requirements';
 import {presentActivityView} from './presentation';
 import {prepareActivityReadView} from './viewReading';
+import {presentPermissionActivitySchedule} from './exports';
 import {maySetPermissionActivitySelfAssignment, permissionActivityBlockedActions, preparePermissionActivitySlotActions} from '../management/actions';
 import {permissionActivityTextActions} from '../management/text';
 import {rootHeaderToken} from '../../entityHeader';
@@ -39,6 +43,7 @@ import {archiveKey} from '../../archive/policy';
 import {projectEntityHeader} from '../../lib/presentation/entityCards';
 import {withPermissionActivityAction} from '../management/authority';
 import {mayReadActivityRequirementWorkspace} from '../management/requirements';
+import settings from '../../settings';
 
 /** Use finite current action decisions for the plan's existing Settings and schedule controls. */
 function activityActionCapabilities(context: PermissionReadContext, plan: ActivityContentPresentation['source']['plan']) {
@@ -108,14 +113,10 @@ export function readPermissionActivityText(id: string, session: SessionLike): Pr
         activityText);
 }
 
-/** Build a current Activity schedule using complete slot occupancy and source-owned Event information.
- * Local Read covers committed assignees only. Slot ownership reveals that slot's counterparts, not peer
- * slots or Event-only registrants, and Event attendance never creates a new visible person. */
-export async function preparePermissionActivityContent(manager: EntityManager, context: PermissionReadContext): Promise<ActivityContentPresentation> {
-    const plan = await getActivityPlanById(context.resource.resourceId, manager);
-    if (!plan) throw new APIError('Activity not found', {}, 404);
-    const slots = await getActivitySlotsFlat(plan.id, manager);
-    const assignments = await getActivitySlotAssigneeRows(plan.id, manager);
+/** Select the schedule and verify its saved assignments before they supply occupancy details or workload. */
+async function readActivityScheduleRows(manager: EntityManager, planId: string, window?: CivilDateWindow) {
+    const slots = await getActivitySlotsFlat(planId, manager, window);
+    const assignments = await getActivitySlotAssigneeRows(planId, manager, window);
     for (const assignment of assignments) {
 
         // A partial source graph cannot become either a smaller roster or alternate workload input.
@@ -125,12 +126,48 @@ export async function preparePermissionActivityContent(manager: EntityManager, c
             throw new APIError('Activity participant source unavailable', {}, 503);
         }
     }
+    return {slots, assignments};
+}
+
+/** Project each slot's assignments and independently qualified attendance supplied by the caller. */
+function projectActivitySlots({slots, assignments}: Awaited<ReturnType<typeof readActivityScheduleRows>>,
+    profileId: PermissionReadContext['recipient']['profileId'], mayReadAll: boolean,
+    attendance?: ReadonlyMap<string, PermissionEventInformationSource['registrations'][number]>): PermissionActivitySlotContent[] {
     const bySlot = groupByUuid(assignments, assignment => assignment.itemId);
+    return slots.map(slot => {
+        const assigned = bySlot.get(uuidKey(slot.id)) ?? [];
+
+        /** Project one assignee and include attendance only when the caller supplied that qualified source. */
+        function projectAssignee(assignment: (typeof assigned)[number]): PermissionParticipantSource<PermissionActivityParticipant> {
+            const registration = attendance?.get(uuidKey(assignment.profileId));
+            return {profileId: assignment.profileId, value: {profileId: assignment.profileId, name: assignment.profile.name,
+                roles: assignment.activityAssignmentRoles.map(link => link.role.title),
+                ...(registration ? {attendance: {arrivalDate: registration.arrivalDate ?? null,
+                    departureDate: registration.departureDate ?? null}} : {})}};
+        }
+        const rows = assigned.map(projectAssignee);
+
+        // Coassignment supplies no additional visibility. The actual owner sees this slot's participants.
+        return {id: slot.id, title: slot.title, description: slot.description ?? null, day: slot.day,
+            startTime: slot.startTime ?? null, endTime: slot.endTime ?? null, maxAssignees: slot.maxAssignees ?? null,
+            assignedCount: slot.assignedCount, participants: projectPermissionParticipants(rows, profileId, mayReadAll || sameUuid(slot.profileId, profileId))};
+    });
+}
+
+/** Build a current Activity schedule using complete slot occupancy and source-owned Event information.
+ * Local Read covers committed assignees only. Slot ownership reveals that slot's counterparts, not peer
+ * slots or Event-only registrants, and Event attendance never creates a new visible person. */
+export async function preparePermissionActivityContent(manager: EntityManager, context: PermissionReadContext): Promise<ActivityContentPresentation> {
+    const plan = await getActivityPlanById(context.resource.resourceId, manager);
+    if (!plan) throw new APIError('Activity not found', {}, 404);
+    const schedule = await readActivityScheduleRows(manager, plan.id);
+    const {slots, assignments} = schedule;
     const mayReadAll = permissionReadAllows(context, {capability: 'participants.read', responsibility: 'use'});
 
     // The actual saved FK supplies the Event, never a submitted context or Event-page permission result.
     const event = plan.eventId ? await loadPermissionEventInformationSource(manager, plan.eventId, context.recipient) : null;
-    const registrations = new Map(event?.registrations.map(registration => [uuidKey(registration.profileId), registration]) ?? []);
+    const attendance = event?.access.attendance
+        ? new Map(event.registrations.map(registration => [uuidKey(registration.profileId), registration])) : undefined;
 
     // Use the actual complete calculation owner, including private settings/overrides and every Event registrant.
     // Information permissions select human output later and never change a person's canonical requirement.
@@ -138,7 +175,7 @@ export async function preparePermissionActivityContent(manager: EntityManager, c
     const allRoles = await getAllRoles(plan.id, manager);
     const participantRoles = await getParticipantRolesForPlan(plan.id, manager);
     const summary = summarizeActivityParticipants(configuration, projectEventParticipants(event?.registrations ?? []),
-        projectActivityAssignees(assignments), allRoles, participantRoles);
+        projectActivityAssignees(assignments), allRoles, participantRoles, true);
     const visiblePopulation = new Map(assignments.map(assignment => [toParticipantKey({profileId: uuidKey(assignment.profileId)}), assignment.profileId]));
 
     // Local participant Read alone does not reveal Event-only candidates. Both actual source identity
@@ -160,27 +197,7 @@ export async function preparePermissionActivityContent(manager: EntityManager, c
     }
     const ownProgress = context.recipient.profileId ? summary.find(participant => participant.participantKey ===
         toParticipantKey({profileId: uuidKey(context.recipient.profileId!)})) : undefined;
-    const contents: PermissionActivitySlotContent[] = [];
-    for (const slot of slots) {
-        const assigned = bySlot.get(uuidKey(slot.id)) ?? [];
-        const rows: PermissionParticipantSource<PermissionActivityParticipant>[] = assigned.map(assignment => {
-
-            // Validate saved membership before copying names, roles or optional source attendance into a visible row.
-            const registration = registrations.get(uuidKey(assignment.profileId));
-            return {profileId: assignment.profileId, value: {profileId: assignment.profileId, name: assignment.profile.name,
-                roles: assignment.activityAssignmentRoles.map(link => link.role.title),
-                ...(event?.access.attendance && registration ? {attendance: {
-                    arrivalDate: registration.arrivalDate ?? null, departureDate: registration.departureDate ?? null}} : {})}};
-        });
-
-        // The omission count uses this exact slot roster. Coassignment supplies no additional visible Profiles;
-        // actual slot ownership supplies all this slot's participants, including duplicate commitment rows.
-        const owned = sameUuid(slot.profileId, context.recipient.profileId);
-        contents.push({id: slot.id, title: slot.title, description: slot.description ?? null, day: slot.day,
-            startTime: slot.startTime ?? null, endTime: slot.endTime ?? null, maxAssignees: slot.maxAssignees ?? null,
-            assignedCount: slot.assignedCount, participants: projectPermissionParticipants(rows,
-                context.recipient.profileId, mayReadAll || owned)});
-    }
+    const contents = projectActivitySlots(schedule, context.recipient.profileId, mayReadAll, attendance);
 
     // Whole-plan visibility is independent from slot-owner counterparts. Only permitted local participants
     // receive workload results. Event-only identities need the explicit paired source qualification above;
@@ -277,14 +294,24 @@ export function readPermissionActivitySlotActionView(id: string, session: Permis
     return withPermissionResourceRead({resource, session}, readSlotActions);
 }
 
-/** Prepare a permission-filtered schedule for the existing export owner; export Use supplies no information grant. */
-export function readPermissionActivityExport(id: string, session: PermissionResourceReadSession): Promise<PermissionActivityContent> {
-    return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session}, async (manager, context) => {
+/** Prepare the printable schedule on one admitted snapshot, bounding SQL for oversized saved plans. */
+export function readPermissionActivityExport(id: string, session: PermissionResourceReadSession,
+    requestedStart?: unknown): Promise<PermissionActivityPrintData> {
+    return withPermissionResourceRead({resource: {resourceType: 'activity', resourceId: id}, session}, readSchedule);
 
-        // The same content owner supplies page and document inputs, without substituting a filtered calculation roster.
+    /** Select printable content using its independent information grants and the existing civil calendar. */
+    async function readSchedule(manager: EntityManager, context: PermissionReadContext): Promise<PermissionActivityPrintData> {
         if (!permissionReadAllows(context, {capability: 'resource.export', responsibility: 'use'})) {
             throw new APIError('Activity export not allowed', {}, 403);
         }
-        return (await preparePermissionActivityContent(manager, context)).content;
-    });
+        const plan = await getActivityPlanById(context.resource.resourceId, manager);
+        if (!plan) throw new APIError('Activity not found', {}, 404);
+        const {title, startDate, endDate} = plan;
+        const window = civilDateWindow(startDate, endDate, settings.value.activityMaxDurationDays, requestedStart);
+        const schedule = await readActivityScheduleRows(manager, plan.id, window.oversized ? window : undefined);
+        const mayReadAll = permissionReadAllows(context, {capability: 'participants.read', responsibility: 'use'});
+        return presentPermissionActivitySchedule({title, startDate, endDate,
+            ...projectPermissionDescription(context, plan.description), ...await activityText(manager, context),
+            slots: projectActivitySlots(schedule, context.recipient.profileId, mayReadAll)}, window);
+    }
 }

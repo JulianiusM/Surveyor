@@ -55,7 +55,6 @@ import {BaseEntity} from '../entities/abstract/resources';
 import {sqlTextEqual} from '../utils/textComparison';
 import {getActivityParticipationQuery} from './ActivityService';
 import {getDriversParticipationQuery} from './DriverService';
-import {createManagedEntityQuery} from './EntityAdminService';
 import {addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository, readPermissionReviewRootScope} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import {getEventParticipationQuery} from './EventService';
@@ -832,28 +831,15 @@ export async function findUserByNameOrEmail(identifier: string | number): Promis
     return user ?? null;
 }
 
-/** Query admitted account-profile prefixes; callers own input limits and safe display projection. */
-export function queryUserProfiles(prefix: string, limit: number): Promise<Profile[]>;
-export function queryUserProfiles(prefix: string, limit: number, manager: EntityManager,
-    projection: 'permissionCandidate'): Promise<PermissionProfileCandidateSource[]>;
-export async function queryUserProfiles(prefix: string, limit: number, manager: EntityManager = AppDataSource.manager,
-    projection?: 'permissionCandidate'): Promise<Profile[] | PermissionProfileCandidateSource[]> {
-
-    // Preserve the account-only join, prefix matching, visible-name order and row limit.
+/** Select minimal account Profile candidates on the caller's admitted manager. */
+export function queryUserProfiles(prefix: string, limit: number, manager: EntityManager): Promise<PermissionProfileCandidateSource[]> {
     const likePrefix = prefix + '%';
-    const query = manager.getRepository(Profile).createQueryBuilder('p');
-
-    // Both consumers use the same account-only population and matching. The prepared consumer selects no account/address object.
-    if (projection === 'permissionCandidate') query.innerJoin('p.user', 'u')
-        .select('p.id', 'profileId').addSelect('p.name', 'name').addSelect('u.username', 'username');
-    else query.innerJoinAndSelect('p.user', 'u');
-    query
+    return manager.getRepository(Profile).createQueryBuilder('p').innerJoin('p.user', 'u')
+        .select('p.id', 'profileId').addSelect('p.name', 'name').addSelect('u.username', 'username')
         .where({name: Like(likePrefix)})
         .orWhere({user: {email: Like(likePrefix)}})
         .orWhere({user: {username: Like(likePrefix)}})
-        .orderBy('p.name', 'ASC').limit(limit);
-    return projection === 'permissionCandidate'
-        ? query.getRawMany<PermissionProfileCandidateSource>() : query.getMany();
+        .orderBy('p.name', 'ASC').limit(limit).getRawMany<PermissionProfileCandidateSource>();
 }
 
 /** Read this numeric account and its Profile roster on the selected manager without choosing an active Profile or authenticating the caller. */
@@ -908,6 +894,7 @@ export function createPermissionOverviewMembershipQuery(manager: EntityManager, 
     if (collection === 'participant') return participationQueries[type](profileId, manager) as SelectQueryBuilder<BaseEntity>;
     profileId = canonicalUuid(profileId);
     const query = getRootRepository(manager, type).createQueryBuilder('entity');
+    if (type === ENTITIES.SURVEY) return query.where('entity.owner_id = :overviewProfileId', {overviewProfileId: profileId});
     const personal = manager.getRepository(PermissionPersonalPolicy).createQueryBuilder('overviewPersonal').select('1')
         .where(sqlTextEqual('overviewPersonal.resource_type', ':overviewEntityType'))
         .andWhere('overviewPersonal.resource_id = entity.id')
@@ -955,9 +942,8 @@ export function permissionOverviewScope(manager: EntityManager, profileId: strin
 
 /** Flatten serialized ORM authorization relations into named CTE inputs before overview materialization.
  * String bodies preserve each relation's private WITH scope; no nested TypeORM CTE builder is installed. */
-function permissionOverviewExpressions(manager: EntityManager, permissions: PermissionOverviewRelations | undefined,
+function permissionOverviewExpressions(manager: EntityManager, permissions: PermissionOverviewRelations,
     parameters: ObjectLiteral): OverviewSource['expressions'] {
-    if (!permissions) return [];
     const host = manager.createQueryBuilder();
     const expressions: OverviewSource['expressions'] = [];
     for (const type of OVERVIEW_TYPES) {
@@ -969,26 +955,17 @@ function permissionOverviewExpressions(manager: EntityManager, permissions: Perm
     return expressions;
 }
 
-/** Reuse exactly the predicates also used to authorize personal visibility writes. */
-function overviewMembershipQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType): SelectQueryBuilder<BaseEntity> {
-    if (collection === 'owner') {
-        return createManagedEntityQuery(getRootRepository(manager, type), type, profileId);
-    }
-    return participationQueries[type](profileId, manager) as SelectQueryBuilder<BaseEntity>;
-}
-
 /**
  * Project memberships to a common SQL shape without hydrating their relations.
  * Shared membership factories retain their own parameter names; the generated
  * UNION composition below namespaces those binds before combining branches.
  */
-function overviewRootQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType, input: OverviewQuery,
-    permissions?: PermissionOverviewRelations): SelectQueryBuilder<BaseEntity> {
-    const normalized = type === ENTITIES.SURVEY ? undefined : permissions;
-    const query = normalized ? createPermissionOverviewMembershipQuery(manager, profileId, collection, type)
-        : overviewMembershipQuery(manager, profileId, collection, type);
+function overviewRootQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType,
+    input: OverviewQuery): SelectQueryBuilder<BaseEntity> {
+    const requiresPermission = type !== ENTITIES.SURVEY;
+    const query = createPermissionOverviewMembershipQuery(manager, profileId, collection, type);
     const alias = query.alias;
-    if (normalized) {
+    if (requiresPermission) {
 
         // Eligibility is not permission. This inner relation removes denied roots before any searchable predicate.
         query.innerJoin(`overviewRead_${type}`, 'overviewRead', `overviewRead.id = ${alias}.id`)
@@ -1002,8 +979,8 @@ function overviewRootQuery(manager: EntityManager, profileId: string, collection
             `overviewPreference.profile_id = :overviewActor AND overviewPreference.entity_type = :overviewCardType AND overviewPreference.entity_id = ${alias}.id`)
         .addSelect('overviewPreference.visibility', 'visibility')
         .setParameters({overviewCardType: type, overviewActor: profileId});
-    addOverviewArchiveProjection(query, type, permissions ? 'overviewRead_event' : undefined);
-    addOverviewMatchProjection(query, type, input, !!normalized);
+    addOverviewArchiveProjection(query, type, 'overviewRead_event');
+    addOverviewMatchProjection(query, type, input, requiresPermission);
     return query;
 }
 
@@ -1087,14 +1064,14 @@ function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T
 }
 
 /** Build heterogeneous membership with native CTEs and one composition of ORM-generated UNION branches. */
-function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery, permissions?: PermissionOverviewRelations): OverviewSource {
+function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery, permissions: PermissionOverviewRelations): OverviewSource {
     const branches: string[] = [];
     const parameters: ObjectLiteral = {};
 
     // Branch-local namespaces prevent a later resource from replacing an earlier
     // type/profile/search bind. Ordinary membership callers keep their existing API.
     for (const type of OVERVIEW_TYPES) {
-        const query = overviewRootQuery(manager, profileId, input.collection, type, input, permissions);
+        const query = overviewRootQuery(manager, profileId, input.collection, type, input);
         const branch = overviewUnionBranch(query, type);
         branches.push(branch.sql);
         Object.assign(parameters, branch.parameters);
@@ -1102,7 +1079,7 @@ function overviewSource(manager: EntityManager, profileId: string, input: Overvi
 
     // Parent membership is a small event-only relation. Joining the complete
     // heterogeneous union again would materialize every child a second time.
-    const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input, permissions);
+    const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input);
 
     // This is the single SQL translation of isHiddenInOverview. Parent preference
     // does not occur here: only shared parent archival affects a child's default.
@@ -1211,7 +1188,7 @@ function overviewCard(row: OverviewRootRow & OverviewDisplayRow, visibility: Map
 
 /** Load full display fields only for a selected page, in at most one query per type. */
 async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[], visibility: Map<string, PersonalVisibility>,
-    permissions?: PermissionOverviewRelations): Promise<Entity[]> {
+    permissions: PermissionOverviewRelations): Promise<Entity[]> {
     const fields = new Map<string, OverviewDisplayRow & Partial<PermissionOverviewDescriptionRow>>();
 
     // Hydrate only selected identities, batching by physical resource table.
@@ -1225,7 +1202,7 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
             .addSelect('display.header_img', 'headerImg')
             .addSelect('display.owner_id', 'ownerId')
             .where({id: In(ids)});
-        if (permissions && type !== ENTITIES.SURVEY) {
+        if (type !== ENTITIES.SURVEY) {
             displayQuery.leftJoin(composedSubquery(displayQuery, permissions.description[type], 'displayDescription'), 'descriptionRead',
                 'descriptionRead.id = display.id')
                 .addSelect('CASE WHEN descriptionRead.id IS NOT NULL THEN display.description ELSE NULL END', 'description')
@@ -1242,9 +1219,9 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
         const display = fields.get(archiveKey(row));
         if (display) {
             const card = overviewCard({...row, ...display}, visibility);
-            if (permissions && row.type !== ENTITIES.SURVEY && Number(display.descriptionAllowed) !== 1) delete card.description;
+            if (row.type !== ENTITIES.SURVEY && Number(display.descriptionAllowed) !== 1) delete card.description;
             cards.push(card);
-        } else if (permissions) throw new RootIdentityScopeError();
+        } else throw new RootIdentityScopeError();
     }
     return cards;
 }
@@ -1298,7 +1275,7 @@ async function overviewChildCounts(manager: EntityManager, source: OverviewSourc
 
 /** Read one surface using a caller-owned transaction, never an event's full relations. */
 async function readOverviewRegion(manager: EntityManager, profileId: string, input: OverviewQuery,
-    permissions?: PermissionOverviewRelations): Promise<OverviewReadResult> {
+    permissions: PermissionOverviewRelations): Promise<OverviewReadResult> {
 
     // Navigation is validated and normalized by userController before this DBAL call.
     // Keep a local copy because bounded pagination adjusts page numbers in the read result.
@@ -1383,55 +1360,8 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
     return result;
 }
 
-/**
- * Read only bounded card pages and their lifecycle inputs in a common snapshot.
- * Context parents are presentation inputs, never additional overview members;
- * the controller must check their ACCESS_VIEW before revealing a title/link.
- */
-export async function getOverviewPages(profileId: string, queries: OverviewQuery[]): Promise<OverviewReadResult[]> {
 
-    /** Read ordered bounded surfaces, then attach one shared lifecycle and context-parent snapshot. */
-    async function readPages(manager: EntityManager): Promise<OverviewReadResult[]> {
-        const results: OverviewReadResult[] = [];
-        const references: ArchiveReference[] = [];
-        const contextIds = new Set<string>();
-
-        // Sequential reads share one connection/snapshot; parallel transaction
-        // queries do not gain database concurrency and obscure read ordering.
-        for (const query of queries) {
-            const result = await readOverviewRegion(manager, profileId, query);
-            results.push(result);
-            for (const item of result.items) {
-                references.push(item);
-                if (item.eventId) contextIds.add(item.eventId);
-            }
-            if (result.event) references.push(result.event);
-        }
-
-        // Batch lifecycle/context inputs after page selection. Repeated parent
-        // IDs need one context read; these parents never become extra members.
-        const archives = await getArchiveSnapshot(references, manager);
-        const contextEvents: Entity[] = [];
-        if (contextIds.size) {
-            const parents = await getRootRepository(manager, 'event').createQueryBuilder('parent')
-                .select('parent.id', 'id').addSelect('parent.title', 'title').addSelect('parent.owner_id', 'ownerId')
-                .where({id: In(Array.from(contextIds))}).getRawMany<Pick<OverviewDisplayRow, 'id' | 'title' | 'ownerId'>>();
-            for (const parent of parents) contextEvents.push(convertEntity(parent, 'event'));
-        }
-
-        // Every returned surface receives the same completed context objects
-        // from this connection, rather than racing a later page-specific read.
-        for (const result of results) {
-            result.archiveSnapshot = archives;
-            result.contextEvents = contextEvents;
-        }
-        return results;
-    }
-    return AppDataSource.transaction('REPEATABLE READ', readPages);
-}
-
-/** Staged normalized source owner: all card relations are admitted before search, counts, grouping and LIMIT.
- * Caller owns actor validation and this snapshot; no legacy authority is consulted or returned on this path. */
+/** Admit all card relations before search, counts, grouping and pagination on the caller's snapshot. */
 export async function getPermissionOverviewPages(manager: EntityManager, profileId: string, queries: readonly OverviewQuery[],
     permissions: PermissionOverviewRelations, accessPage: number): Promise<OverviewReadResult[]> {
     if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission overview requires its held read snapshot');
@@ -1469,25 +1399,6 @@ export async function getPermissionOverviewPages(manager: EntityManager, profile
     return results;
 }
 
-/** Test actual managed-or-participating overview membership on the visibility writer's manager, without granting generic view access. */
-export async function isOverviewMember(profileId: string, ref: ArchiveReference, manager: EntityManager): Promise<boolean> {
-
-    // Either overview permits a private choice. The managed query already includes
-    // ownership and explicit administration assignments, so do not reduce
-    // this to an owner check or accept an arbitrary entity just because it is viewable.
-    const repository = getRootRepository(manager, ref.type);
-    const managed = createManagedEntityQuery(repository, ref.type, profileId)
-        .andWhere({id: Equal(ref.id)});
-    if (await managed.getExists()) {
-        return true;
-    }
-
-    // Use the same transaction manager as the preference write. The query's existing
-    // joins/predicates remain the single source of truth for current participation.
-    const participation = participationQueries[ref.type](profileId, manager);
-    participation.andWhere({id: Equal(ref.id)});
-    return participation.getExists();
-}
 
 /** Test this exact root against the same normalized membership rules used by Overview discovery. */
 export async function isPermissionOverviewMember(manager: EntityManager, profileId: string, ref: ArchiveReference): Promise<boolean> {
@@ -1737,12 +1648,17 @@ export function profileReference(profileId: string) {
  * at the command's entry, never as a late correction inside an already resource/FK-locked callback.
  * Only actual Profile facts/FKs belong in this scope; immutable creator UUID evidence alone does not.
  */
-export async function lockProfileReferences(manager: EntityManager, profileIds: readonly string[]): Promise<readonly ProfileReferenceFact[]> {
+export async function lockProfileReferences(manager: EntityManager, profileIds: readonly string[],
+    candidateProfileIds: readonly string[] = []): Promise<readonly ProfileReferenceFact[]> {
     if (!manager.queryRunner?.isTransactionActive) throw new Error('Profile reference locking requires an active transaction');
-    const discovered = await getProfileReferences(manager, profileIds);
-    const ids = [...new Set(profileIds.map(uuidKey))].sort();
-    if (discovered.length !== ids.length) throw new ProfileReferenceScopeError('missing-profile');
+    if (!Array.isArray(profileIds)) throw new TypeError('Profile references must be an array');
+    const requiredProfileIds = profileIds.slice();
+    const submitted = [...requiredProfileIds, ...candidateProfileIds];
+    const discovered = await getProfileReferences(manager, submitted);
+    const ids = [...new Set(submitted.map(uuidKey))].sort();
+    const required = new Set(requiredProfileIds.map(uuidKey));
     const byId = new Map(discovered.map(profile => [uuidKey(profile.id), profile]));
+    if ([...required].some(id => !byId.has(id))) throw new ProfileReferenceScopeError('missing-profile');
 
     // Use the actual identity-owner primitive and established User-before-Guest order.
     // Sorting the entire owner set first avoids reciprocal multi-owner lock acquisition.
@@ -1766,9 +1682,14 @@ export async function lockProfileReferences(manager: EntityManager, profileIds: 
     // Shared Profile reads are current even after stale discovery. A control change to
     // another planned owner is revalidated normally; never chase an unplanned owner late.
     for (const id of ids) {
+        const previous = byId.get(id);
+        if (!previous) continue;
         const row = await profileReferenceQuery(manager)
-            .where('profile.id = :id', {id: byId.get(id)!.id}).setLock('pessimistic_read').getRawOne<ProfileReferenceFact>();
-        if (!row) throw new ProfileReferenceScopeError('missing-profile');
+            .where('profile.id = :id', {id: previous.id}).setLock('pessimistic_read').getRawOne<ProfileReferenceFact>();
+        if (!row) {
+            if (required.has(id)) throw new ProfileReferenceScopeError('missing-profile');
+            continue;
+        }
         const fact = normalizeProfileReference(row);
         if (fact.userId !== null && !users.has(fact.userId)
             || fact.guestId !== null && guests.get(uuidKey(fact.guestId)) !== fact.guestId) {
@@ -1791,15 +1712,17 @@ const profileReferenceEntries = new WeakSet<EntityManager>();
  * Compose the actual reference locks with the command's body on one transaction/connection.
  * The transaction owner controls commit/rollback; this callback must not commit, restart or
  * nest its transaction or mutate Profiles. Profile edits retain their existing identity owner.
+ * Access checks submitted candidates after current scoped admission. The retained facts contain
+ * only actual locked Profiles, and a candidate that also belongs to the strict scope remains required.
  */
 export async function withProfileReferenceLocks<Result>(manager: EntityManager, profileIds: readonly string[],
-    action: ProfileReferenceAction<Result>): Promise<Result> {
+    action: ProfileReferenceAction<Result>, candidateProfileIds: readonly string[] = []): Promise<Result> {
     if (profileReferenceEntries.has(manager)) throw new Error('Profile reference scopes cannot be nested, overlapped or extended');
     const runner = manager.queryRunner;
     if (!runner?.isTransactionActive || runner.isReleased) throw new Error('Profile reference locking requires an active transaction');
     profileReferenceEntries.add(manager);
     try {
-        const locked = await lockProfileReferences(manager, profileIds);
+        const locked = await lockProfileReferences(manager, profileIds, candidateProfileIds);
         if (manager.queryRunner !== runner || !runner.isTransactionActive || runner.isReleased) {
             throw new Error('Profile reference locking requires the same active transaction');
         }

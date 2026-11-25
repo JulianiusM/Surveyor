@@ -7,31 +7,32 @@
  */
 import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {OverviewVisibilityResultContract} from '../../src/types/shared/ApiSchemas';
-import type {OverviewCollection} from '../../src/types/server/UserTypes';
+import type {OverviewCollection, OverviewQuery} from '../../src/types/server/UserTypes';
 import type {EntityArchivalCountPrimaryLockWaitersInfo} from '../../src/types/tests/TestDomainTypes';
 import type {Request} from 'express';
 import type {ArchiveReference, PersonalVisibility} from '../../src/types/server/ArchiveTypes';
 import type {EntityType} from '../../src/types/shared/UtilityTypes';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
 
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, afterEach} from 'vitest';
 import * as eventController from '../../src/backend/controller/eventController';
-import * as userController from '../../src/backend/controller/userController';
+import {readOverview} from '../../src/backend/controller/userController';
+import {readPermissionEventSettings} from '../../src/backend/modules/event/reading/reading';
 import * as entityArchival from '../../src/backend/modules/entityArchival';
-import * as activityApi from '../../src/backend/controller/activityController';
-import * as driversApi from '../../src/backend/controller/driversController';
-import * as packingApi from '../../src/backend/controller/packingController';
+import {readPermissionActivitySettings} from '../../src/backend/modules/activity/reading/reading';
 import * as surveyApi from '../../src/backend/controller/surveyController';
+import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
 
 import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {prepareValidatedJson} from '../../src/backend/modules/api/transport';
 
-import {projectEntityCard} from '../../src/backend/modules/lib/presentation/entityCards';
-import {isOwner} from '../../src/backend/modules/permissions/legacy/evaluation';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {
     EntityVisibilityPreference,
@@ -40,6 +41,8 @@ import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {EventInvoiceShare} from '../../src/backend/modules/database/entities/event/EventInvoiceShare';
+import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
@@ -49,11 +52,14 @@ import * as eventService from '../../src/backend/modules/database/services/Event
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
-import {PERM} from '../../src/backend/modules/lib/permissions';
+import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
+import {setPermissionOverviewVisibility} from '../../src/backend/modules/overview/visibility';
 import {
     createActivitySlotEntity, createPackingItemEntity, createProfileEntity,
 } from '../factories/integrationEntityFactory';
-import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
+import {persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
+import {grantOverviewProfileRead, readOverviewForProfile, saveOverviewVisibilityForProfile} from '../keywords/overviewKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
@@ -62,31 +68,42 @@ import {
 import {observeQuery, requireQueryAttempt} from '../support/queryScheduling';
 
 let owner: Profile;
+let ownerAdmission: ApiSessionAdmissionEvidence;
 let participant: Profile;
 let temporaryDirectory: string;
-const standaloneDeletionCase = 'preserves standalone roots during archive and restore but permanently removes them through existing delete operations';
-let standaloneDeletionInput: Awaited<ReturnType<typeof prepareStandaloneDeletion>> | undefined;
 
 /** Exercise shared lifecycle feature policy with real DBAL operations and the fixture owner's identity. */
 function archiveAsOwner(reference: ArchiveReference, now?: Date) {
-    return entityArchival.archiveEntity(reference, {}, {profile: owner, auth: {user: owner.user!}}, now);
+    if (reference.type === 'survey') return entityArchival.setOwnedSurveyArchive(reference.id, true, ownerAdmission.identity);
+    return entityArchival.archivePermissionEntity({...reference, type: reference.type}, ownerAdmission, undefined, now);
 }
 
 /** Restore the actual root as its fixture owner through shared lifecycle policy and locked persistence. */
 function restoreAsOwner(reference: ArchiveReference) {
-    return entityArchival.restoreEntity(reference, {}, {profile: owner, auth: {user: owner.user!}});
+    if (reference.type === 'survey') return entityArchival.setOwnedSurveyArchive(reference.id, false, ownerAdmission.identity);
+    return entityArchival.restorePermissionEntity({...reference, type: reference.type}, ownerAdmission);
 }
 
 /** Set only the real independent-schedule pause through the existing lifecycle feature. */
 function pauseAsOwner(reference: ArchiveReference, paused: boolean) {
-    return entityArchival.setAutomaticArchival(reference, {paused}, {profile: owner, auth: {user: owner.user!}});
+    if (reference.type === 'survey') throw new TypeError('An automatic schedule fixture requires an operational resource');
+    return entityArchival.setPermissionAutomaticArchival({...reference, type: reference.type}, {paused}, ownerAdmission);
 }
 
 /** The controller/feature checks current membership and target lifetime before the pure preference writer. */
 async function setVisibility(profileId: string, reference: ArchiveReference, visibility: PersonalVisibility) {
     const profile = (await userService.getProfileById(profileId))!;
-    const auth = profile.userId ? {user: {id: profile.userId}} : {guest: {id: profile.guestId!}};
-    return userController.setPersonalVisibility(reference.type, reference.id, {visibility}, {profile, auth});
+    return saveOverviewVisibilityForProfile(reference, visibility, profile);
+}
+
+/** Seed a specific current manager's Overview membership and separate Archive Use when needed. */
+async function grantOverviewManager(reference: ArchiveReference, profile: Profile, archive = false): Promise<void> {
+    const resource = {resourceType: reference.type, resourceId: reference.id};
+    await adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
+        writePermissionDecisions(manager, resource, {kind: 'personal', profileId: profile.id}, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            ...(archive ? [{capability: 'resource.archive.manage', responsibility: 'use', value: 'allow'} as const] : []),
+        ]));
 }
 
 /** Supply only the actual response preparer's request metadata; business reads and writes stay real. */
@@ -97,8 +114,8 @@ function visibilityApiRequest(session: SessionLike): Request {
 
 // Create through the existing domain service so IDs, defaults, and ownership match
 // real application entities. Tests choose an explicit clock rather than today's date.
-async function createEvent(title: string, endDate = '2027-06-03'): Promise<ArchiveReference> {
-    return {type: 'event', id: await eventService.createEventTx(owner.id, {
+async function createEvent(title: string, endDate = '2027-06-03', ownerId = owner.id) {
+    return {type: 'event' as const, id: await eventService.createEventTx(ownerId, {
             title, startDate: '2027-06-01', endDate, timezone: 'UTC',
         })};
 }
@@ -115,30 +132,12 @@ async function createLifecycleRoot(type: EntityType): Promise<ArchiveReference> 
     }
 }
 
-/** Create the four independent roots before timing their unchanged archive, restore and delete chains. */
-async function prepareStandaloneDeletion() {
-    const activityId = await activityService.createActivityPlanTx(owner.id, 'Delete plan', '', '2027-06-01', '2027-06-03', []);
-    const packingId = await packingService.createPackingListTx(owner.id, 'Delete packing', '', []);
-    const driversId = await driverService.createDriversList(owner.id, 'Delete drivers', '');
-    const surveyId = await surveyService.createSurveyTx(owner.id, 'Delete survey', '', []);
-    return [
-        {ref: {type: 'activity', id: activityId}, load: activityService.getActivityPlanById, remove: activityService.deleteActivityPlan},
-        {ref: {type: 'packing', id: packingId}, load: packingService.getPackingListById, remove: packingService.deletePackingList},
-        {ref: {type: 'drivers', id: driversId}, load: driverService.getDriversListById, remove: driverService.deleteDriversList},
-        {ref: {type: 'survey', id: surveyId}, load: surveyService.getSurveyById, remove: surveyService.deleteSurvey},
-    ] as const;
-}
-
-/** Full settings retain each feature's actual admission and wire projection. */
-function readLifecycleSettings(reference: ArchiveReference, session: SessionLike) {
-    switch (reference.type) {
-        case 'event': return eventController.readEventSettings(reference.id, session);
-        case 'activity': return activityApi.readActivitySettings(reference.id, session);
-        case 'packing': return packingApi.readPackingSettings(reference.id, session);
-        case 'drivers': return driversApi.readDriversSettings(reference.id, session);
-        case 'survey': return surveyApi.readSurveySettings(reference.id, session);
-    }
-}
+const standaloneDeletion = {
+    activity: {load: activityService.getActivityPlanById, remove: activityService.deleteActivityPlan},
+    packing: {load: packingService.getPackingListById, remove: packingService.deletePackingList},
+    drivers: {load: driverService.getDriversListById, remove: driverService.deleteDriversList},
+    survey: {load: surveyService.getSurveyById, remove: surveyService.deleteSurvey},
+};
 
 /** Observe queued primary-row reads without advancing either competing writer. */
 async function expectPrimaryLockWaiters(id: string, expectedCount: number): Promise<void> {
@@ -167,27 +166,26 @@ async function state(ref: ArchiveReference) {
 
 // Inspect the actual controller projection, including membership and private placement.
 // A preference row by itself must never be enough for this helper to find a card.
-async function card(profile: Profile, ref: ArchiveReference, collection: OverviewCollection = 'owner') {
+async function card(actor: Profile | ApiSessionAdmissionEvidence, ref: ArchiveReference,
+    collection: OverviewCollection = 'owner', expectedRegion?: OverviewQuery['region']) {
+
+    // One persisted Session supplies the actor. Each controller read still checks that Session and current authority.
+    const admission = 'sessionId' in actor ? actor
+        : captureApiSessionAdmission(await persistIntegrationPermissionSession(actor));
     const states = await entityArchival.getArchiveStates([ref]);
     const parentId = states.get(archiveKey(ref))?.eventId;
-    const auth = profile.userId ? {user: {id: profile.userId}} : {guest: {id: profile.guestId!}};
-
     // Follow the same paged navigation as the UI. Children may be in an event sub-view or
     // ordinary fallback cards when the parent belongs to another region or is not a member.
-    for (const region of ['main', 'hidden'] as const) {
-        const prefix = `${collection}_${region}_`;
+    for (const region of expectedRegion ? [expectedRegion] : ['main', 'hidden'] as const) {
         let page = 1;
         let lastPage = 1;
         do {
-            const view = await userController.getOverviewRegion({profile, auth}, {
-                collection, region, [`${prefix}type`]: ref.type,
-                [`${prefix}page`]: String(page), [`${prefix}childPage`]: String(page),
-                ...(parentId ? {[`${prefix}event`]: parentId} : {}),
-            });
+            const view = await readOverview({collection, region, type: ref.type,
+                page: String(page), childPage: String(page), ...(parentId ? {eventId: parentId} : {})}, admission);
             const found = [...view.items, ...(view.parent ? [view.parent] : [])]
                 .find(item => item.type === ref.type && item.id === ref.id);
             if (found) return found;
-            const count = view.parent ? view.parent.overview?.matching ?? 0 : view.totalCards;
+            const count = view.parent ? view.parent.children?.matching ?? 0 : view.totalCards;
             lastPage = Math.ceil(count / view.pageSize);
             page++;
         } while (page <= lastPage);
@@ -209,23 +207,14 @@ beforeAll(async () => {
         // File-preservation fixtures have their own OS-created directory, never the real uploads.
         await initializeIntegrationDatabase();
         owner = await persistIntegrationProfile({name: 'Archive organizer'});
+        ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         participant = await persistIntegrationProfile({name: 'Archive participant'});
         temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-archival-test-'));
 
     })();
 }, 120_000);
 
-/** Drain preceding work and prepare only the selected standalone-deletion case’s prerequisite roots. */
-beforeEach(async ({task}) => {
-    await drainIntegrationDatabaseFixtures();
-    standaloneDeletionInput = undefined;
-
-    // Track only this selected case's prerequisite writes; every actual lifecycle
-    // transition and its persistence/privacy oracle remains inside the test budget.
-    if (task.name === standaloneDeletionCase) {
-        standaloneDeletionInput = await withIntegrationDatabaseFixture(prepareStandaloneDeletion)();
-    }
-});
+beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 
 /** Drain tracked operations, remove only this file’s allocated directory and close the database owner. */
@@ -253,35 +242,58 @@ describe('authoritative archival and personal overview visibility', () => {
             const reference = await createLifecycleRoot(type);
             const alternate = {...reference, id: reference.id.toUpperCase()};
             const session: SessionLike = {profile: owner, auth: {user: owner.user!}};
-            const canonical = await readLifecycleSettings(reference, session);
-            const upper = await readLifecycleSettings(alternate, session);
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            const otherAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+
+            /** Reuse one saved Session across all aliases and archive states for the current Settings owner. */
+            function readSettings(id: string) {
+                if (type === 'event') return readPermissionEventSettings(id, admission);
+                if (type === 'activity') return readPermissionActivitySettings(id, admission);
+                if (type === 'survey') return surveyApi.readSurveySettings(id, session);
+                return readPermissionListSettings(type, id, admission);
+            }
+
+            const canonical = await readSettings(reference.id);
+            const upper = await readSettings(alternate.id);
             expect(upper.capabilities).toEqual(canonical.capabilities);
             expect(upper.archive).toEqual(canonical.archive);
             expect(upper.capabilities.manageArchive).toBe(true);
 
-            // Alternate spelling changes neither the target nor its actual owner/grants.
-            const outsider: SessionLike = {profile: participant, auth: {user: participant.user!}};
-            await expect(entityArchival.archiveEntity(alternate, {}, outsider)).rejects.toMatchObject({status: 403});
+            // Survey exercises its actual owner-only write on the same aliased target.
+            if (type === 'survey') {
+                const outsider = {profile: participant, auth: {user: participant.user!}};
+                await expect(entityArchival.setOwnedSurveyArchive(alternate.id, true, outsider)).rejects.toMatchObject({status: 403});
+                expect((await state(reference)).directArchived).toBe(false);
+                await entityArchival.setOwnedSurveyArchive(alternate.id, true, session);
+                expect((await readSettings(alternate.id)).archive.direct).toBe(true);
+                await entityArchival.setOwnedSurveyArchive(alternate.id, false, session);
+                expect((await readSettings(alternate.id)).archive.direct).toBe(false);
+                return;
+            }
+
+            const target = {type, id: alternate.id};
+            await expect(entityArchival.archivePermissionEntity(target, otherAdmission)).rejects.toMatchObject({status: 403});
             expect((await state(reference)).directArchived).toBe(false);
-            expect(await archiveAsOwner(alternate)).toMatchObject({directArchived: true, canManage: true});
-            expect((await readLifecycleSettings(alternate, session)).archive.direct).toBe(true);
-            expect(await restoreAsOwner(alternate)).toMatchObject({directArchived: false, canManage: true});
+            expect(await entityArchival.archivePermissionEntity(target, admission)).toEqual({changed: true});
+            expect((await readSettings(alternate.id)).archive.direct).toBe(true);
+            expect(await entityArchival.restorePermissionEntity(target, admission)).toEqual({changed: true});
+            expect((await readSettings(alternate.id)).archive.direct).toBe(false);
 
             if (type === 'event' || type === 'activity') {
-                expect(await pauseAsOwner(alternate, false)).toMatchObject({autoArchivePaused: false, canManageAutomation: true});
+                expect(await entityArchival.setPermissionAutomaticArchival(target, {paused: false}, admission)).toEqual({changed: true});
+                expect((await state(reference)).autoArchivePaused).toBe(false);
             }
 
-            // Survey remains owner-only. Each other concrete domain exercises its
-            // real grant/revoke path on the same root after owner restoration.
-            if (type !== 'survey') {
-                await adminService.addAdmin(type, reference.id, participant.id, PERM.EDIT_META);
-                const delegate: SessionLike = {profile: participant, auth: {user: participant.user!}};
-                expect(await entityArchival.archiveEntity(alternate, {}, delegate))
-                    .toMatchObject({directArchived: true, canManage: true});
-                await adminService.removeAdmin(type, reference.id, participant.id);
-                await expect(entityArchival.restoreEntity(alternate, {}, delegate)).rejects.toMatchObject({status: 403});
-                expect((await state(reference)).directArchived).toBe(true);
-            }
+            // Retain ordinary Read while withdrawing exactly the delegated archival capability.
+            await grantOverviewManager(reference, participant, true);
+            expect(await entityArchival.archivePermissionEntity(target, otherAdmission)).toEqual({changed: true});
+            const resource = {resourceType: type, resourceId: reference.id};
+            await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+                writePermissionDecisions(manager, resource, {kind: 'personal', profileId: participant.id}, [
+                    {capability: 'resource.archive.manage', responsibility: 'use', value: 'deny'},
+                ]));
+            await expect(entityArchival.restorePermissionEntity(target, otherAdmission)).rejects.toMatchObject({status: 403});
+            expect((await state(reference)).directArchived).toBe(true);
         }),
     );
 
@@ -301,22 +313,22 @@ describe('authoritative archival and personal overview visibility', () => {
                     ? await packingService.createPackingListTx(owner.id, 'UUID child Packing', '', [], parent.id)
                     : await driverService.createDriversList(owner.id, 'UUID child Drivers', '', parent.id);
             const reference = {type, id};
-            const session: SessionLike = {profile: owner, auth: {user: owner.user!}};
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
 
-            await eventController.setEventChildArchived(parent.id.toUpperCase(), type, id.toUpperCase(), true, session);
+            await eventController.setPreparedEventChildArchived(parent.id.toUpperCase(), type, id.toUpperCase(), true, admission);
             expect((await state(reference)).directArchived).toBe(true);
-            await eventController.setEventChildArchived(parent.id, type, id.toUpperCase(), false, session);
+            await eventController.setPreparedEventChildArchived(parent.id, type, id.toUpperCase(), false, admission);
             expect((await state(reference)).directArchived).toBe(false);
 
             // Case equivalence does not invent an independent schedule for a linked child.
-            await expect(eventController.setEventChildAutomaticArchival(parent.id.toUpperCase(), type, id.toUpperCase(),
-                {paused: true}, session)).rejects.toMatchObject({status: 409, cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
+            await expect(eventController.setPreparedEventChildAutomaticArchival(parent.id.toUpperCase(), type, id.toUpperCase(),
+                {paused: true}, admission)).rejects.toMatchObject({status: 409, code: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
             const foreign = foreignChildParent ??= await createEvent('Different UUID identity parent');
-            await expect(eventController.setEventChildArchived(foreign.id.toUpperCase(), type, id.toUpperCase(), true, session))
+            await expect(eventController.setPreparedEventChildArchived(foreign.id.toUpperCase(), type, id.toUpperCase(), true, admission))
                 .rejects.toMatchObject({status: 404});
             expect((await state(reference)).directArchived).toBe(false);
 
-            await eventController.deleteEventChild(parent.id.toUpperCase(), type, id.toUpperCase(), session);
+            await eventController.deletePreparedEventChild(parent.id.toUpperCase(), type, id.toUpperCase(), admission);
             expect(await getRootRepository(AppDataSource.manager, type).findOneBy({id})).toBeNull();
         }),
     );
@@ -325,53 +337,45 @@ describe('authoritative archival and personal overview visibility', () => {
      * Compare native and generated Overview projections, disclosing independent scheduling controls only to their
      * currently admitted managers.
      */
-    it('projects native schedule controls only for admitted personal Overview actors and independent roots', withIntegrationDatabaseFixture(async function projectsOverviewSchedules() {
-        const event = await createEvent('Projected Overview Event');
-        const activity: ArchiveReference = {type: 'activity', id: await activityService.createActivityPlanTx(
-                owner.id, 'Projected standalone Activity', '', '2027-06-01', '2027-06-03', [],
-            )};
-        const linked: ArchiveReference = {type: 'activity', id: await activityService.createActivityPlanTx(
-                owner.id, 'Projected linked Activity', '', '2027-06-01', '2027-06-03', [], event.id,
-            )};
-        const packing: ArchiveReference = {type: 'packing', id: await packingService.createPackingListTx(owner.id, 'Projected Packing', '', [])};
-        const drivers: ArchiveReference = {type: 'drivers', id: await driverService.createDriversList(owner.id, 'Projected Drivers', '')};
-        const survey: ArchiveReference = {type: 'survey', id: await surveyService.createSurveyTx(owner.id, 'Projected Survey', '', [])};
-        const ownerSession: SessionLike = {profile: owner, auth: {user: owner.user!}};
+    it.each(['event', 'activity', 'linked activity', 'packing', 'drivers', 'survey'] as const)(
+        'projects native schedule controls for %s only when the root has an independent schedule',
+        withIntegrationDatabaseFixture(async function projectsOverviewSchedule(kind) {
+            const parent = kind === 'linked activity' ? await createEvent('Projected Overview parent') : undefined;
+            const reference: ArchiveReference = kind === 'linked activity'
+                ? {type: 'activity', id: await activityService.createActivityPlanTx(
+                    owner.id, 'Projected linked Activity', '', '2027-06-01', '2027-06-03', [], parent!.id)}
+                : await createLifecycleRoot(kind);
 
-        // Native controller cards supply the authoritative schedule/capability
-        // snapshot. Exercise the actual personal read, not an opt-in DTO fixture.
-        for (const reference of [event, activity, linked, packing, drivers, survey]) {
-            const native = (await card(owner, reference))!;
+            // Compare physical schedule facts with the actual private Overview card.
+            const native = (await card(owner, reference, 'owner', 'main'))!;
             expect(native).toBeDefined();
-            const view = await userController.readOverview({collection: 'owner', region: 'main', type: reference.type,
-                q: native.title, ...(reference === linked ? {eventId: event.id} : {})}, ownerSession);
+            const view = await readOverviewForProfile({collection: 'owner', region: 'main', type: reference.type,
+                q: native.title, ...(parent ? {eventId: parent.id} : {})}, owner);
             const projected = [...view.items, ...(view.parent ? [view.parent] : [])]
                 .find(item => item.id === reference.id && item.type === reference.type);
             expect(projected, native.title).toBeDefined();
             expect(contractValidator('OverviewRegion')(view)).toBe(true);
-            const scheduled = reference === event || reference === activity;
-            expect(native.archive?.hasAutomaticSchedule).toBe(scheduled);
-            expect(native.archive?.canManageAutomation).toBe(scheduled);
+            const scheduled = kind === 'event' || kind === 'activity';
+            expect((await state(reference)).hasAutomaticSchedule).toBe(scheduled);
+            expect(Boolean(native.automation?.canManage)).toBe(scheduled);
             expect(projected!.automation).toEqual(scheduled ? {paused: false, canManage: true} : undefined);
-        }
+        }));
 
+    /** Scope schedule visibility independently of the participant's ordinary Event Read. */
+    it('projects native schedule controls only for admitted personal Overview actors', withIntegrationDatabaseFixture(async () => {
+        const event = await createEvent('Projected Overview Event');
         // A real participant can see the same Event while lacking its private
         // scheduler controls. Personal reads must omit even the pause state.
         await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await grantOverviewProfileRead(event);
         await pauseAsOwner(event, true);
-        const participantSession: SessionLike = {profile: participant, auth: {user: participant.user!}};
-        const nativeParticipant = (await card(participant, event, 'participant'))!;
-        expect(nativeParticipant.archive).toMatchObject({hasAutomaticSchedule: true, autoArchivePaused: true, canManageAutomation: false});
-        const participantView = await userController.readOverview({collection: 'participant', region: 'main', type: 'event', q: nativeParticipant.title}, participantSession);
+        const nativeParticipant = (await card(participant, event, 'participant', 'main'))!;
+        expect((await state(event)).autoArchivePaused).toBe(true);
+        expect(nativeParticipant.automation).toBeUndefined();
+        const participantView = await readOverviewForProfile({collection: 'participant', region: 'main', type: 'event', q: nativeParticipant.title}, participant);
         expect(participantView.items.find(item => item.id === event.id)?.automation).toBeUndefined();
-        expect(projectEntityCard(nativeParticipant, isOwner(participantSession, nativeParticipant.ownerId)).automation).toBeUndefined();
-
-        // Event Things to do keeps its established explicit schedule context,
-        // including a false management flag. Personal admission remains separate.
-        expect(projectEntityCard(nativeParticipant, isOwner(participantSession, nativeParticipant.ownerId), false, true).automation)
-            .toEqual({paused: true, canManage: false});
-        await adminService.addAdmin('event', event.id, participant.id, PERM.EDIT_META);
-        const admitted = await userController.readOverview({collection: 'participant', region: 'main', type: 'event', q: nativeParticipant.title}, participantSession);
+        await grantOverviewManager(event, participant, true);
+        const admitted = await readOverviewForProfile({collection: 'participant', region: 'main', type: 'event', q: nativeParticipant.title}, participant);
         expect(admitted.items.find(item => item.id === event.id)?.automation).toEqual({paused: true, canManage: true});
     }));
 
@@ -411,10 +415,10 @@ describe('authoritative archival and personal overview visibility', () => {
         await restoreAsOwner(packing);
         expect((await state(packing)).archived).toBe(false);
         await archiveAsOwner(activity);
-        expect(await restoreAsOwner(activity)).toMatchObject({
+        expect(await restoreAsOwner(activity)).toEqual({changed: true});
+        expect(await state(activity)).toMatchObject({
             archived: false, directArchived: false, autoArchivePaused: false, hasAutomaticSchedule: false,
         });
-        expect(await state(activity)).toMatchObject({autoArchivePaused: false});
         expect(await activityService.getActivitySlotsFlat(activity.id)).toHaveLength(1);
         expect(await packingService.getPackingItems(packing.id)).toHaveLength(1);
     }));
@@ -460,6 +464,7 @@ describe('authoritative archival and personal overview visibility', () => {
         const event = await createEvent('Private precedence');
         await registerEventAttendance(event.id, owner, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await grantOverviewProfileRead(event);
         await setVisibility(owner.id, event, 'shown');
         await setVisibility(participant.id, event, 'hidden');
         await archiveAsOwner(event);
@@ -467,16 +472,31 @@ describe('authoritative archival and personal overview visibility', () => {
         // The owner participates too: both appearances consume one saved preference.
         // The second profile's explicit hiding remains independent of that choice.
         for (const collection of ['owner', 'participant'] as const) {
-            expect(await card(owner, event, collection)).toMatchObject({overviewHidden: false, visibility: 'shown', archive: {archived: true}});
+            expect(await card(owner, event, collection, 'main')).toMatchObject({overviewHidden: false, visibility: 'shown', archived: true});
         }
-        expect(await card(participant, event, 'participant')).toMatchObject({overviewHidden: true, visibility: 'hidden'});
+        expect(await card(participant, event, 'participant', 'hidden')).toMatchObject({overviewHidden: true, visibility: 'hidden'});
+    }));
+
+    /** Preserve a participant's explicit hiding through restoration, then remove it through the normal writer. */
+    it('keeps a participant hidden through Event restoration until clearing their preference', withIntegrationDatabaseFixture(async () => {
+        const event = await createEvent('Private preference after restoration');
+        await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await grantOverviewProfileRead(event);
+        await setVisibility(participant.id, event, 'hidden');
+        await archiveAsOwner(event);
         await restoreAsOwner(event);
-        expect(await card(participant, event, 'participant')).toMatchObject({overviewHidden: true, visibility: 'hidden', archive: {archived: false}});
+        expect(await card(participant, event, 'participant', 'hidden')).toMatchObject({overviewHidden: true, visibility: 'hidden', archived: false});
         await setVisibility(participant.id, event, 'default');
-        expect(await card(participant, event, 'participant')).toMatchObject({overviewHidden: false, visibility: 'default'});
+        expect(await card(participant, event, 'participant', 'main')).toMatchObject({overviewHidden: false, visibility: 'default'});
+    }));
+
+    /** Clearing an explicit shown choice returns an archived Event to its default hidden region. */
+    it('returns an archived Event to default hiding when its owner clears the shown preference', withIntegrationDatabaseFixture(async () => {
+        const event = await createEvent('Archived default placement');
+        await setVisibility(owner.id, event, 'shown');
         await archiveAsOwner(event);
         await setVisibility(owner.id, event, 'default');
-        expect(await card(owner, event)).toMatchObject({overviewHidden: true, visibility: 'default'});
+        expect(await card(owner, event, 'owner', 'hidden')).toMatchObject({overviewHidden: true, visibility: 'default'});
     }));
 
     /** Hide only the chosen Event and retain visible child/other-Profile placement. */
@@ -484,11 +504,12 @@ describe('authoritative archival and personal overview visibility', () => {
         const event = await createEvent('Private event only');
         const child: ArchiveReference = {type: 'drivers', id: await driverService.createDriversList(owner.id, 'Visible child', '', event.id)};
         const otherProfile = await AppDataSource.getRepository(Profile).save(createProfileEntity(owner.user!));
-        await adminService.addAdmin('event', event.id, otherProfile.id, PERM.ACCESS_ADMIN);
-        await setVisibility(owner.id, event, 'hidden');
-        expect(await card(owner, event)).toMatchObject({overviewHidden: true});
-        expect(await card(owner, child)).toMatchObject({overviewHidden: false});
-        expect(await card(otherProfile, event)).toMatchObject({overviewHidden: false, visibility: 'default'});
+        await grantOverviewManager(event, otherProfile);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        await setPermissionOverviewVisibility(event, {visibility: 'hidden'}, admission);
+        expect(await card(admission, event, 'owner', 'hidden')).toMatchObject({overviewHidden: true});
+        expect(await card(admission, child, 'owner', 'main')).toMatchObject({overviewHidden: false});
+        expect(await card(otherProfile, event, 'owner', 'main')).toMatchObject({overviewHidden: false, visibility: 'default'});
     }));
 
     /**
@@ -501,39 +522,36 @@ describe('authoritative archival and personal overview visibility', () => {
             id: event.id, owner, title: 'Canonical visibility identity', startDate: '2027-06-01', endDate: '2027-06-03',
         });
         await archiveAsOwner(event);
-        const session = {profile: owner, auth: {user: owner.user!}};
-
-        const response = await userController.setPersonalVisibility('event', event.id.toUpperCase(), {visibility: 'shown'}, session);
-        expect(response).toMatchObject({archive: {archived: true}, visibility: 'shown', overviewHidden: false});
+        const alias = {...event, id: event.id.toUpperCase()};
+        const response = await saveOverviewVisibilityForProfile(alias, 'shown', owner);
+        expect(response).toMatchObject({archived: true, visibility: 'shown', overviewHidden: false});
         const saved = await AppDataSource.getRepository(EntityVisibilityPreference).findOneByOrFail({
             profile: {id: owner.id}, entityType: 'event', entityId: event.id,
         });
         expect(saved.entityId).toBe(event.id);
-        expect(await card(owner, event)).toMatchObject({visibility: 'shown', overviewHidden: false, archive: {archived: true}});
+        expect(await card(owner, event)).toMatchObject({visibility: 'shown', overviewHidden: false, archived: true});
 
-        await userController.setPersonalVisibility('event', event.id.toUpperCase(), {visibility: 'default'}, session);
+        await saveOverviewVisibilityForProfile(alias, 'default', owner);
         expect(await userService.getVisibilityPreferences(owner.id, [event])).toEqual(new Map());
         expect(await card(owner, event)).toMatchObject({visibility: 'default', overviewHidden: true});
     }));
 
     /**
-     * Fail actual permission projection after the tentative preference write and retain the previous committed
-     * choice.
+     * Break the selected current permission source and retain the previous committed choice.
      */
-    it('rolls back a frontend preference when the actual archival permission projection fails', withIntegrationDatabaseFixture(async () => {
+    it('retains a frontend preference when the current permission source is unavailable', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Visibility projection rollback');
         await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await grantOverviewProfileRead(event);
         await setVisibility(participant.id, event, 'shown');
-        const projectionFailure = new Error('Visibility projection fixture failed');
-
-        // Admission and membership need this existing profile's ID. The ordinary
-        // permission evaluator later reads its audience relation during projection;
-        // this failing input leaves that actual pipeline and its DBAL queries intact.
-        const session: SessionLike = {auth: {user: participant.user!}, profile: {
-                id: participant.id, get user(): never { throw projectionFailure; },
-            }};
-
-        await expect(userController.setOverviewVisibility('event', event.id, {visibility: 'hidden'}, session)).rejects.toBe(projectionFailure);
+        const policies = AppDataSource.getRepository(PermissionAudiencePolicy);
+        const saved = await policies.findOneByOrFail({resourceType: 'event', resourceId: event.id, audience: 'profile'});
+        await policies.update(saved.id, {policyData: {...saved.policyData, layout: 'invalid-overview-layout'}});
+        try {
+            await expect(saveOverviewVisibilityForProfile(event, 'hidden', participant)).rejects.toMatchObject({status: 503});
+        } finally {
+            await policies.update(saved.id, {policyData: saved.policyData});
+        }
         expect(await userService.getVisibilityPreferences(participant.id, [event])).toEqual(new Map([[archiveKey(event), 'shown']]));
         expect(await card(participant, event, 'participant')).toMatchObject({visibility: 'shown', overviewHidden: false});
     }));
@@ -562,36 +580,46 @@ describe('authoritative archival and personal overview visibility', () => {
             return prepareValidatedJson(req, 'setOverviewVisibility', 200, result);
         }
 
-        await expect(userController.setOverviewVisibility('event', event.id, {visibility: 'hidden'}, session, prepareInvalidResponse))
+        await expect(saveOverviewVisibilityForProfile(event, 'hidden', owner, prepareInvalidResponse))
             .rejects.toMatchObject({code: 'INTERNAL_ERROR'});
         expect(projected).toEqual({visibility: 'hidden', overviewHidden: true, archived: false});
+
+        // A stale stored Session keeps its identity-specific result and cannot overwrite the preference either.
+        const request = await persistIntegrationPermissionSession(owner);
+        const stale = captureApiSessionAdmission(request);
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(setPermissionOverviewVisibility(event, {visibility: 'hidden'}, stale))
+            .rejects.toMatchObject({status: 409, code: 'SESSION_CONTEXT_CHANGED'});
         expect(await userService.getVisibilityPreferences(owner.id, [event])).toEqual(new Map([[archiveKey(event), 'shown']]));
         expect(await card(owner, event)).toMatchObject({visibility: 'shown', overviewHidden: false});
     }));
 
     /**
-     * Compare native versus narrowed frontend completion, then retain immutable prepared output after later
+     * Compare frontend and physical lifecycle state, then retain immutable prepared output after later
      * archive/actor changes.
      */
-    it('preserves native visibility presentation and the exact frontend DTO while preparing immutable transport output', withIntegrationDatabaseFixture(async () => {
+    it('preserves the exact frontend visibility DTO while preparing immutable transport output', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Visibility completion values');
         await archiveAsOwner(event);
         const session = {profile: owner, auth: {user: owner.user!}};
-        const native = await userController.setPersonalVisibility('event', event.id, {visibility: 'shown'}, session);
-        expect(native).toMatchObject({visibility: 'shown', overviewHidden: false,
-            archive: {archived: true, directArchived: true, canRestore: true}});
-        expect(await userController.setOverviewVisibility('event', event.id, {visibility: 'hidden'}, session))
+        expect(await saveOverviewVisibilityForProfile(event, 'shown', owner))
+            .toEqual({visibility: 'shown', overviewHidden: false, archived: true});
+        expect(await card(owner, event)).toMatchObject({archived: true, capabilities: {restore: true}});
+        expect(await saveOverviewVisibilityForProfile(event, 'hidden', owner))
             .toEqual({visibility: 'hidden', overviewHidden: true, archived: true});
 
         const req = visibilityApiRequest(session);
+        let prepared: ReturnType<typeof prepareValidatedJson> | undefined;
 
         /**
          * Serialize the actual narrowed visibility result at the required precommit transport preparation boundary.
          */
         function prepareResponse(result: OverviewVisibilityResultContract) {
-            return prepareValidatedJson(req, 'setOverviewVisibility', 200, result);
+            prepared = prepareValidatedJson(req, 'setOverviewVisibility', 200, result);
         }
-        const prepared = await userController.setOverviewVisibility('event', event.id, {visibility: 'default'}, session, prepareResponse);
+        await saveOverviewVisibilityForProfile(event, 'default', owner, prepareResponse);
+        if (!prepared) throw new Error('Visibility completion was not prepared');
         expect(await userService.getVisibilityPreferences(owner.id, [event])).toEqual(new Map());
 
         // A later shared restoration or request actor cannot change the already
@@ -614,33 +642,50 @@ describe('authoritative archival and personal overview visibility', () => {
         const guest = await userService.createGuest('Archive guest');
         const event = await createEvent('Guest transfer');
         await registerEventAttendance(event.id, guest.profile, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await grantOverviewProfileRead(event);
         await setVisibility(guest.profile.id, event, 'hidden');
         expect(await card(guest.profile, event, 'participant')).toMatchObject({overviewHidden: true});
         await userService.moveProfileToUserTx(guest.profile.id, participant.user!.id);
         const transferred = (await userService.getProfileById(guest.profile.id))!;
         expect(await card(transferred, event, 'participant')).toMatchObject({overviewHidden: true, visibility: 'hidden'});
         await userService.removeProfileFromOwner(transferred.id);
-        expect(await card(transferred, event, 'participant')).toMatchObject({visibility: 'hidden'});
+        await expect(card(transferred, event, 'participant')).rejects.toMatchObject({status: 403});
+        expect(await userService.getVisibilityPreferences(transferred.id, [event])).toEqual(new Map([[archiveKey(event), 'hidden']]));
     }));
 
     /**
      * Keep historical delegated roots discoverable but require current membership despite a retained shown
      * preference.
      */
-    it('keeps historical delegated events discoverable but never lets a preference retain revoked membership', withIntegrationDatabaseFixture(async () => {
+    it('keeps historical delegated events discoverable with a shown preference', withIntegrationDatabaseFixture(async () => {
         const event = await createEvent('Historical administration', '2027-06-03');
         await eventService.updateEventDates(event.id, '2000-01-01', '2000-01-02');
-        await adminService.addAdmin('event', event.id, participant.id, PERM.ACCESS_ADMIN);
+        await grantOverviewManager(event, participant);
         await archiveAsOwner(event);
-        expect(await card(participant, event)).toMatchObject({overviewHidden: true});
+        expect(await card(participant, event, 'owner', 'hidden')).toMatchObject({overviewHidden: true});
         await setVisibility(participant.id, event, 'shown');
-        expect(await card(participant, event)).toMatchObject({overviewHidden: false});
-        await adminService.removeAdmin('event', event.id, participant.id);
-        expect(await card(participant, event)).toBeUndefined();
-        await expect(setVisibility(participant.id, event, 'hidden')).rejects.toThrow();
-        await adminService.addAdmin('event', event.id, participant.id, PERM.ACCESS_ADMIN);
-        expect(await card(participant, event)).toMatchObject({visibility: 'shown'});
-        expect((await eventService.getActiveManagedEvents(participant.id)).some(item => item.id === event.id)).toBe(false);
+        expect(await card(participant, event, 'owner', 'main')).toMatchObject({overviewHidden: false});
+        expect((await eventService.getEventById(event.id))?.endDate).toBe('2000-01-02');
+        expect((await state(event)).archived).toBe(true);
+    }));
+
+    /** Revoke and restore a real management entry while retaining its independent saved preference. */
+    it('never lets a persisted visibility preference retain revoked Event membership', withIntegrationDatabaseFixture(async () => {
+        const event = await createEvent('Revoked historical administration');
+        await eventService.updateEventDates(event.id, '2000-01-01', '2000-01-02');
+        await grantOverviewManager(event, participant);
+        await archiveAsOwner(event);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        await setPermissionOverviewVisibility(event, {visibility: 'shown'}, admission);
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        await adminService.withLockedPermissionWrite(resource, [participant.id], manager =>
+            adminService.removePermissionPolicy(manager, resource, {kind: 'personal', profileId: participant.id}));
+        expect(await card(admission, event)).toBeUndefined();
+        await expect(setPermissionOverviewVisibility(event, {visibility: 'hidden'}, admission)).rejects.toThrow();
+        await grantOverviewManager(event, participant);
+        expect(await card(admission, event, 'owner', 'main')).toMatchObject({visibility: 'shown'});
+        expect((await eventService.getEventById(event.id))?.endDate).toBe('2000-01-02');
+        expect((await state(event)).archived).toBe(true);
     }));
 
     /**
@@ -651,8 +696,11 @@ describe('authoritative archival and personal overview visibility', () => {
         const event = await createEvent('Retained event data');
         await registerEventAttendance(event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         const registration = (await eventService.getRegistrationFor(participant.id, event.id))!;
-        await adminService.addAdmin('event', event.id, participant.id, PERM.ACCESS_ADMIN | PERM.EDIT_META);
-        const permissions = await adminService.getProfilePerms('event', event.id, participant.id);
+        await grantOverviewManager(event, participant, true);
+        await grantOverviewProfileRead(event);
+        const policies = AppDataSource.getRepository(PermissionPersonalPolicy);
+        const policyKey = {resourceType: 'event', resourceId: event.id, profile: {id: participant.id}} as const;
+        const permissions = await policies.findOneByOrFail(policyKey);
         const proofPath = path.join(temporaryDirectory, 'invoice-proof.pdf');
         const headerPath = path.join(temporaryDirectory, 'event-header.png');
         await fs.writeFile(proofPath, '%PDF-1.4 archival proof');
@@ -684,7 +732,7 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await AppDataSource.getRepository(EventInvoiceShare).findOneByOrFail({id: share.id})).toEqual(before.share);
         expect((await eventService.getEventById(event.id))!.headerImg).toBe(headerPath);
         expect((await eventService.getRegistrationFor(participant.id, event.id))!.id).toBe(registration.id);
-        expect(await adminService.getProfilePerms('event', event.id, participant.id)).toBe(permissions);
+        expect(await policies.findOneByOrFail(policyKey)).toEqual(permissions);
         expect(await fs.readFile(proofPath, 'utf8')).toBe('%PDF-1.4 archival proof');
         expect(await fs.readFile(headerPath, 'utf8')).toBe('archival header fixture');
     }));
@@ -768,61 +816,67 @@ describe('authoritative archival and personal overview visibility', () => {
         expect((await state(reference)).archived).toBe(true);
     }));
 
-    /**
-     * Permanently delete an archived parent/child and verify preferences grant no inventory, then exercise
-     * independent Profile-FK cascade cleanup.
-     */
-    it('deletes archived events with their children and keeps profile preference cleanup independent', withIntegrationDatabaseFixture(async () => {
-        const event = await createEvent('Actual deletion');
-        const child: ArchiveReference = {type: 'packing', id: await packingService.createPackingListTx(owner.id, 'Deleted child', '', [], event.id)};
-        await setVisibility(owner.id, event, 'hidden');
-        await setVisibility(owner.id, child, 'shown');
-        await archiveAsOwner(event);
+    /** Permanently delete an archived parent and child and verify their preferences grant no inventory. */
+    it('deletes archived Events with their children despite stored visibility preferences', withIntegrationDatabaseFixture(async () => {
+        // Earlier cases share a long-lived owner and leave unrelated roots under it.
+        // Keep this case's real Overview queries scoped to its own actor and roots.
+        const deletionOwner = await persistIntegrationProfile();
+        const event = await createEvent('Actual deletion', undefined, deletionOwner.id);
+        const child: ArchiveReference = {type: 'packing',
+            id: await packingService.createPackingListTx(deletionOwner.id, 'Deleted child', '', [], event.id)};
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(deletionOwner));
+        await setPermissionOverviewVisibility(event, {visibility: 'hidden'}, admission);
+        await setPermissionOverviewVisibility(child, {visibility: 'shown'}, admission);
+        await entityArchival.archivePermissionEntity(event, admission);
         expect(await eventService.getEventById(event.id)).not.toBeNull();
         expect(await packingService.getPackingListById(child.id)).not.toBeNull();
         await eventService.deleteEvent(event.id);
         expect(await eventService.getEventById(event.id)).toBeNull();
-        expect(await card(owner, event)).toBeUndefined();
+        expect(await card(admission, event)).toBeUndefined();
         expect(await packingService.getPackingListById(child.id)).toBeNull();
-        expect(await card(owner, child)).toBeUndefined();
+        expect(await card(admission, child)).toBeUndefined();
 
         // Stored preferences are not an entity inventory. They cannot restore a deleted
         // root, grant access to it, or make an event-cascaded child reappear as a card.
         expect(await entityArchival.getArchiveStates([event, child])).toEqual(new Map());
-        await expect(setVisibility(owner.id, child, 'shown')).rejects.toMatchObject({status: 404});
-        await expect(restoreAsOwner(event)).rejects.toMatchObject({status: 404});
+        await expect(setPermissionOverviewVisibility(child, {visibility: 'shown'}, admission)).rejects.toMatchObject({status: 404});
+        await expect(entityArchival.restorePermissionEntity(event, admission)).rejects.toMatchObject({status: 404});
         await expect(eventService.deleteEvent(event.id)).resolves.toBeUndefined();
 
-        // Normal creation generates a fresh identity; it never reuses a deleted root's
-        // preference key. Use a surviving root to verify the separate profile FK below.
+        // Normal creation generates a fresh identity and does not reuse the old preference.
         const newChild: ArchiveReference = {
             type: 'packing',
-            id: await packingService.createPackingListTx(owner.id, 'Fresh target', '', []),
+            id: await packingService.createPackingListTx(deletionOwner.id, 'Fresh target', '', []),
         };
-        expect(await card(owner, newChild)).toMatchObject({visibility: 'default'});
+        expect(await card(admission, newChild, 'owner', 'main')).toMatchObject({visibility: 'default'});
+    }));
 
+    /** Deleting a Profile removes its preferences independently of the surviving resource. */
+    it('keeps Profile preference cleanup independent from resource deletion', withIntegrationDatabaseFixture(async () => {
+        const target: ArchiveReference = {type: 'packing', id: await packingService.createPackingListTx(owner.id, 'Surviving target', '', [])};
         const transient = await AppDataSource.getRepository(Profile).save(createProfileEntity(owner.user!));
 
         // Unlike the polymorphic entity reference, profile_id is a real cascading FK.
         // Recreating only the profile proves that the database removed its preferences.
-        await adminService.addAdmin('packing', newChild.id, transient.id, PERM.ACCESS_ADMIN);
-        await setVisibility(transient.id, newChild, 'hidden');
+        await grantOverviewManager(target, transient);
+        await setVisibility(transient.id, target, 'hidden');
         await AppDataSource.getRepository(Profile).delete(transient.id);
         await AppDataSource.getRepository(Profile).save(createProfileEntity(owner.user!, {id: transient.id}));
-        await adminService.addAdmin('packing', newChild.id, transient.id, PERM.ACCESS_ADMIN);
-        expect(await card(transient, newChild)).toMatchObject({visibility: 'default'});
+        await grantOverviewManager(target, transient);
+        expect(await card(transient, target, 'owner', 'main')).toMatchObject({visibility: 'default'});
     }));
 
     /**
      * Use prepared standalone roots to compare non-destructive archive/restore with permanent removal and retained
      * missing-row semantics.
      */
-    it(standaloneDeletionCase, withIntegrationDatabaseFixture(async () => {
-        if (!standaloneDeletionInput) throw new Error('Standalone deletion preparation did not complete.');
-        const cases = standaloneDeletionInput;
-
-        for (const {ref, load, remove} of cases) {
-            await setVisibility(owner.id, ref, 'hidden');
+    it.each(['activity', 'packing', 'drivers', 'survey'] as const)(
+        'preserves a standalone %s during archive and restore and removes it only through native deletion',
+        withIntegrationDatabaseFixture(async type => {
+            const ref = await createLifecycleRoot(type);
+            const {load, remove} = standaloneDeletion[type];
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            await setPermissionOverviewVisibility(ref, {visibility: 'hidden'}, admission);
             await archiveAsOwner(ref);
             expect(await load(ref.id)).not.toBeNull();
             await restoreAsOwner(ref);
@@ -832,13 +886,12 @@ describe('authoritative archival and personal overview visibility', () => {
             await remove(ref.id);
             expect(await load(ref.id)).toBeNull();
             expect(await entityArchival.getArchiveStates([ref])).toEqual(new Map());
-            expect(await card(owner, ref)).toBeUndefined();
-            await expect(setVisibility(owner.id, ref, 'shown')).rejects.toMatchObject({status: 404});
+            expect(await card(admission, ref)).toBeUndefined();
+            await expect(setPermissionOverviewVisibility(ref, {visibility: 'shown'}, admission)).rejects.toMatchObject({status: 404});
 
             // Preserve the original repository.delete semantics for a missing row too.
             await expect(remove(ref.id)).resolves.toBeUndefined();
-        }
-    }));
+        }));
 
     /**
      * Execute real parent deletion/cascade under a held transaction, queue visibility behind it and refuse the

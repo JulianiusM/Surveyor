@@ -4,7 +4,7 @@ documentation-metadata
 audience: permission implementation agents; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-24
+last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: CT1 canonical source adoption, HG1 guide reconciliation and separate release verification scope
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
@@ -13,16 +13,21 @@ next-review: all-runner-review-outcomes-or-authorized-phase-change
 
 ## Current status
 
-[CT1](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23) uses canonical
-creation, Duplicate, Access and host routes on the single cutover target. Settings admission stays independent.
-Direct fixtures retain original mask comparisons. Apply [R1–R4](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24)
-and [deadline-link parity](AUTHORIZATION.md#operative-amendment-deadline-link-parity-and-cv1-repairs--2026-11-24).
-Keep the six provisional Event allocations out of production.
-
-Conversion uses the [R7 operator step](AUTHORIZATION.md#operative-amendment-r7-operator-permission-conversion--2026-11-24).
-Predecessor retirement and integrated acceptance remain open. Broad verification, installed execution and activation
-require their own authority. [Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements.
-[History](history/HISTORY.md) preserves results and consumed opportunities.
+[CT1](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23) governs the canonical host routes.
+Apply [R1–R4](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24),
+[deadline-link parity](AUTHORIZATION.md#operative-amendment-deadline-link-parity-and-cv1-repairs--2026-11-24),
+[R9–R11](AUTHORIZATION.md#operative-amendment-migration-utilities-fresh-sync-and-activity-role-limits--2026-11-25), and
+[R12](AUTHORIZATION.md#operative-amendment-r12-verified-live-item-permission-disposition--2026-11-25) through the
+[native migration](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25).
+The predecessor adapters and entity registrations have been retired. The populated upgrade and fresh synchronization
+cases passed against the complete production registry on MariaDB and MySQL. Integrated acceptance remains open.
+The [phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements. [History](history/HISTORY.md#25-november-r16-isolated-verification)
+preserves the completed R16 verification and cleanup. [R17](AUTHORIZATION.md#operative-amendment-r17-single-integration-lane--2026-11-25)
+completed with two test timeouts. The [reviewed exact repairs](history/HISTORY.md#25-november-r17-test-design-review)
+passed against the preserved application candidate. The [additional full verification](AUTHORIZATION.md#operative-amendment-r18-rejected-and-one-more-full-verification--2026-11-25)
+passed the MySQL and browser stages and recorded one full-run archival timeout. Its reviewed focused repair
+passed. A passing full CI verdict remains required for integrated acceptance.
+Installed execution and activation require their own authority.
 
 ## Planned phases
 
@@ -308,25 +313,20 @@ Keep commitments and source actions independent of delivery. [Decision support](
 
 ### P10 — [Lossless conversion and coherent activation](FUTURE_PHASE_CONTRACTS.md#p10--lossless-conversion-and-coherent-activation)
 
-Status: the [R6 conversion candidate](AUTHORIZATION.md#operative-amendment-r6-in-place-typeorm-conversion-candidate--2026-11-24)
-uses the prepared writer on TypeORM's per-migration transaction after schema preparation. Preserve business data,
-files and original evidence outside O1. Public and Guest become Profile, Everyone stays Inherit, and Event Finance
-uses the approved gate.
+Use one migration in the ordinary TypeORM inventory against the configured database. Preserve the approved
+conversion rules, business data and files. Public and Guest become Profile, Everyone stays Inherit, and Event
+Finance uses the approved gate. Refuse source cases whose required information has no approved representation.
 
-The R7 operator step uses the configured installed database after the recorded schema prerequisites. Integrated
-acceptance still needs the final MariaDB operator case. A later authorized upgrade must exclude incompatible writers
-through activation. Startup remains deferred. Reconcile authority and remove obsolete production state within the
-separately approved retirement transition.
+Verify complete conversion, refusal, restart and final schema against synchronized metadata. Keep earlier migrations
+and their applied identities intact. Startup remains deferred. Installed execution and activation retain separate scope.
 
 ### P11 — [Integrated acceptance, retirement and guidance](FUTURE_PHASE_CONTRACTS.md#p11--integrated-verification-legacy-retirement-and-guidance)
 
 Status: the release source uses shared Access for the adopted defaults, Personal and Profile-search workflows.
 Current guides and English and German Help have been reconciled under
 [HG1](AUTHORIZATION.md#operative-amendment-hg1-permission-documentation-reconciliation--2026-11-24).
-Trace the remaining guest-entry callbacks and direct predecessor Settings adapters against the mounted admission
-owners. Keep predecessor comparison behavior in the conversion and test boundaries. Creation, including from a
-Duplicate draft, still checks predecessor tables for UUID collisions. Retire that dependency only after authorized
-migration preparation proves consistency on refusal and interruption and safe creation from the normalized dataset
-on both engines.
+Finish tracing the mounted owner and fixture adoption. Keep predecessor evidence in the historical migration and
+test boundaries. Verify consistency on refusal and interruption and safe creation from the normalized dataset on
+both engines.
 Integrated release acceptance, installed activation and disposition of retained evidence retain their separate
 prerequisites. Classify unique task material before separately authorized profile retirement.

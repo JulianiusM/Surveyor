@@ -19,8 +19,9 @@ import {getArchiveSnapshot, getRootRepository} from '../../src/backend/modules/d
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionRootMetadata} from '../../src/backend/modules/permissions/delivery/metadata';
-import {archiveEntity, restoreEntity, archivePermissionEntity, restorePermissionEntity,
-    setAutomaticArchival, setPermissionAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity, getArchiveStates, restorePermissionEntity,
+    setPermissionAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {setSurveyArchived} from '../../src/backend/controller/surveyController';
 import {persistIntegrationProfile, persistIntegrationPermissionSession} from '../keywords/coreDomainKeywords';
 import {initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture} from '../support/database';
@@ -62,13 +63,15 @@ describe('prepared normalized archival', () => {
     afterEach(drainIntegrationDatabaseFixtures);
     afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
-    /** Current normalized authority never needs the old metadata bit, and all receipt failures retain source timestamps and references. */
+    /** Current named authority permits archive; an independent unqualified actor and rejected receipts leave source state unchanged. */
     it.each(['packing', 'drivers', 'activity', 'event'] as const)('preserves %s source state under current archival authority', type =>
         withIntegrationDatabaseFixture(async () => {
             const f = await fixture(type);
             const evidence = captureApiSessionAdmission(f.request);
             const alias = {...f.reference, id: f.reference.id.toUpperCase()};
-            await expect(archiveEntity(f.reference, {}, f.request.session)).rejects.toMatchObject({status: 403});
+            const outsider = await persistIntegrationProfile();
+            const outsiderAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(outsider));
+            await expect(archivePermissionEntity(f.reference, outsiderAdmission)).rejects.toMatchObject({status: 403});
             await expect(archivePermissionEntity(alias, evidence,
 
                 /** Reject the prepared receipt before this original marker write can commit. */
@@ -150,13 +153,8 @@ describe('prepared normalized archival', () => {
             input.paused = false;
             expect(await saving).toEqual({changed: true});
             const repeated = await setPermissionAutomaticArchival(f.reference, {paused: true}, evidence);
-            const nativeRepeated = await setAutomaticArchival(f.reference, {paused: true},
-                {profile: f.owner, auth: {user: f.owner.user!}}, {
-
-                    /** Compare the existing native completion outcome without redefining raw native boolean semantics. */
-                    prepare: (_manager, outcome) => ({changed: outcome.changed}),
-                });
-            expect(repeated).toEqual(nativeRepeated);
+            const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(f.owner));
+            await expect(setPermissionAutomaticArchival(f.reference, {paused: true}, ownerAdmission)).resolves.toEqual(repeated);
             expect(contractValidator('MutationResult')(repeated)).toBe(true);
             expect(await state(f.reference)).toMatchObject({autoArchivePaused: true, archivedAt: null});
             expect(await setPermissionAutomaticArchival(f.reference, {paused: false}, evidence)).toEqual({changed: true});
@@ -175,17 +173,25 @@ describe('prepared normalized archival', () => {
         const ownerSession = {profile: owner, auth: {user: owner.user!}};
         const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
         try {
-            await expect(archiveEntity(reference, {}, editorSession)).rejects.toMatchObject({status: 403});
-            const archived = await archiveEntity(reference, {}, ownerSession);
-            expect(archived).toMatchObject({directArchived: true, hasAutomaticSchedule: false});
-            expect((await state(reference)).autoArchivePaused).toBe(false);
-            await expect(restoreEntity(reference, {}, editorSession)).rejects.toMatchObject({status: 403});
-            expect((await state(reference)).archivedAt).not.toBeNull();
+            await expect(setSurveyArchived(id, true, editorSession)).rejects.toMatchObject({status: 403});
+            const beforePreparation = queries.mock.calls.length;
+            const prepare = vi.fn(function checkArchivePreparationWindow() {
+                expect(queries.mock.calls).toHaveLength(beforePreparation);
+            });
+            await expect(setSurveyArchived(id, true, ownerSession, prepare)).resolves.toEqual({changed: true});
+            expect(prepare).toHaveBeenCalledExactlyOnceWith({changed: true});
+            expect((await getArchiveStates([reference])).get(archiveKey(reference)))
+                .toMatchObject({directArchived: true, hasAutomaticSchedule: false, autoArchivePaused: false});
+            const {archivedAt} = await state(reference);
+            expect(archivedAt).not.toBeNull();
+            await expect(setSurveyArchived(id, true, ownerSession)).resolves.toEqual({changed: true});
+            await expect(setSurveyArchived(id, false, editorSession)).rejects.toMatchObject({status: 403});
+            expect((await state(reference)).archivedAt).toEqual(archivedAt);
 
             // Restoration preserves the native pause presentation and never creates a schedule for Survey.
-            expect(await restoreEntity(reference, {}, ownerSession)).toMatchObject({
-                directArchived: false, hasAutomaticSchedule: false, autoArchivePaused: archived!.autoArchivePaused,
-            });
+            await expect(setSurveyArchived(id, false, ownerSession)).resolves.toEqual({changed: true});
+            expect((await getArchiveStates([reference])).get(archiveKey(reference)))
+                .toMatchObject({directArchived: false, hasAutomaticSchedule: false, autoArchivePaused: false});
             expect(await state(reference)).toMatchObject({archivedAt: null, autoArchivePaused: false});
             expect(await getRootRepository(AppDataSource.manager, 'survey').findOneBy({id})).not.toBeNull();
             expect(queries.mock.calls.some(([sql]) => /\bFOR UPDATE\b/iu.test(sql))).toBe(true);

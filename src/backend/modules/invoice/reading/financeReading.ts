@@ -18,7 +18,6 @@ import type {
 } from '../../../../types/shared/ApiSchemas';
 import type {EntityManager} from 'typeorm';
 
-import type {SessionLike} from '../../../../types/server/PermissionTypes';
 import type {ParticipantRow} from '../../../../types/server/EventTypes';
 import type {InvoiceTextFormatter, InvoiceAppliedTakeover, InvoiceMoneyMetric} from '../../../../types/server/InvoicePoolTypes';
 import type {MessageKey, MessageParameters} from '../../../../types/shared/LocalizationTypes';
@@ -29,9 +28,7 @@ import * as invoiceService from '../../database/services/EventInvoiceService';
 import * as eventService from '../../database/services/EventService';
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
-import {requireApiProfileId} from '../../api/session';
 import {projectEventParticipants} from '../../lib/util';
-import {evaluateSubject} from '../../permissions/legacy/evaluation';
 import {createTranslator} from '../../../../common/localization/translator';
 import {isParticipantSubmissionPool} from '../operations/state';
 import {invoiceText} from '../wording';
@@ -48,32 +45,6 @@ export function financeFormatter(locale?: string): InvoiceTextFormatter {
 
     // The presenter selects catalog keys dynamically; the translator checks their exact runtime parameters.
     return (key, parameters = {}) => translator.t(`finance.${key}` as MessageKey, parameters as MessageParameters[MessageKey]);
-}
-
-/** Load the event and current method grants without admitting a private finance audience. */
-export async function loadFinanceSubject(eventId: string, session: SessionLike, manager?: EntityManager) {
-    const event = await eventService.getEventById(eventId, manager);
-    if (!event) throw new ApiProblem('NOT_FOUND');
-
-    // Management grants may include public audiences independently of profile or page admission.
-    const permissions = await evaluateSubject({kind: 'entity', entity: {
-            entityType: 'event', entityId: event.id, ownerId: event.ownerId, eventId: event.id,
-        }}, session, undefined, manager);
-    return {event, permissions};
-}
-
-/** Admit one finance audience before loading any invoice or settlement collections. */
-export async function admitFinance(eventId: string, session: SessionLike, audience?: FinanceViewContract['audience'], manager?: EntityManager) {
-    requireApiProfileId(session);
-    const {event, permissions} = await loadFinanceSubject(eventId, session, manager);
-
-    // Page admission does not grant access to organizer finance or someone else's proof.
-    const registration = await eventService.getRegistrationFor(session.profile!.id, event.id, manager);
-    if (audience === 'organizer' && (!permissions.has('ACCESS_ADMIN') || !permissions.has('MANAGE_ASSIGNMENTS'))) {
-        throw new ApiProblem('FORBIDDEN');
-    }
-    if (audience === 'participant' && !registration) throw new ApiProblem('FORBIDDEN');
-    return {event, permissions, registration};
 }
 
 /** Keep recorder and participant attribution distinct, with contact details restricted to the organizer audience. */
@@ -207,16 +178,6 @@ function financeSummary(pool: EventInvoicePool, text: InvoiceTextFormatter): Fin
 /** Serialize a presenter metric without introducing another calculation or rounding rule. */
 export function financeMetric(metric: InvoiceMoneyMetric): FinanceMetricContract {
     return {...metric, amount: formatInvoiceMoney(metric.amount)};
-}
-
-/** Read saved finance only, with separate organizer and personal disclosure boundaries and no maintenance writes. */
-export async function readAdmittedFinanceView(manager: EntityManager, eventId: string, session: SessionLike,
-    audience: FinanceViewContract['audience'] = 'participant', locale?: string): Promise<FinanceViewContract> {
-
-    // All audience, roster and financial values belong to this held read snapshot.
-    if (!manager.queryRunner?.isTransactionActive) throw new APIError('Finance read snapshot unavailable', {}, 503);
-    const {event, registration} = await admitFinance(eventId, session, audience, manager);
-    return readFinanceViewForAudience(manager, event.id, registration?.id, audience, locale);
 }
 
 /** Assemble saved Finance information for the independently admitted audience on its original snapshot. */

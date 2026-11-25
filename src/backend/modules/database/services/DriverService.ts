@@ -33,7 +33,6 @@ import {DriversAssignment} from '../entities/drivers/DriversAssignment';
 import {DriversItem} from '../entities/drivers/DriversItem';
 import {DriversList} from '../entities/drivers/DriversList';
 
-import * as entityAdminService from './EntityAdminService';
 import { profileReference } from './UserService';
 import { preparedRootReference } from './EntityLifecycleService';
 
@@ -94,13 +93,6 @@ export async function updateDriversListDescription(listId: string, description: 
 /** Persist the approved header reference; file lifecycle remains outside DBAL. */
 export async function updateHeaderImage(listId: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager) {
     await manager.getRepository(DriversList).update(canonicalUuid(listId), {headerImg});
-}
-
-/** Discover roots using the shared owner/administrator predicate also used by personal visibility writes. */
-export async function getManagedListsForProfile(profileId: string) {
-
-    // Use the same ownership/administration predicate as personal visibility writes.
-    return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(DriversList), 'drivers', profileId).getMany();
 }
 
 /** Resolve the shared driver-or-passenger participation query for overview discovery. */

@@ -127,7 +127,7 @@ export async function recommendationVisibility(manager: EntityManager, context: 
 async function prepareRecommendationWorkspace(manager: EntityManager, context: PermissionActivityContext, maintain: boolean) {
     if (!permissionOperationAllowed(context.read, 'assignments.others.manage')) throw new ApiProblem('FORBIDDEN');
     const visible = await recommendationVisibility(manager, context);
-    const source = await getRecommendations(context.plan.id, undefined, maintain, true, {manager, presentWarnings: visible.projectWarnings});
+    const source = await getRecommendations(context.plan.id, maintain, true, {manager, presentWarnings: visible.projectWarnings});
     const recommendations = source.recommendations.filter(row => visible.mayDisplay(row.profile.id, row.item.id)
         && (!row.sourceItem || visible.mayDisplay(row.profile.id, row.sourceItem.id)));
     const view = {recommendations: recommendations.map(row => ({id: row.id,
@@ -165,7 +165,7 @@ export function previewPermissionActivityRecommendations(planId: string, input: 
     return withPermissionActivityAction(planId, session, async (manager, context) => {
         if (!permissionOperationAllowed(context.read, 'assignments.others.manage')) throw new ApiProblem('FORBIDDEN');
         const visible = await recommendationVisibility(manager, context);
-        const result = await previewRecommendationReview(context.plan.id, body, manager, undefined, {presentWarnings: visible.projectWarnings});
+        const result = await previewRecommendationReview(context.plan.id, body, manager, {presentWarnings: visible.projectWarnings});
         return {warnings: presentActivityRecommendationWarnings(result.warnings),
             ...(result.overlapConfirmation ? {overlapConfirmation: result.overlapConfirmation} : {})};
     });
@@ -293,7 +293,7 @@ export async function applyPermissionActivityRecommendations(planId: string, inp
         // Complete current coordination and canonical warning acknowledgement precede the existing manager-bound batch writer.
         if (!permissionOperationAllowed(context.read, 'assignments.others.manage')) throw new ApiProblem('FORBIDDEN');
         const visibility = await recommendationVisibility(manager, context);
-        const result = await applyRecommendationReview(context.plan.id, body, manager, undefined, {
+        const result = await applyRecommendationReview(context.plan.id, body, manager, {
             presentWarnings: visibility.projectWarnings,
             requireProfileReferences: ids => { assertProfileReferenceScope(manager, ids); },
         });

@@ -1,4 +1,3 @@
-import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 
 /**
  * Owns Activity recommendation review, application and warning presentation workflows.
@@ -24,7 +23,7 @@ import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
  * limitations under the License.
  */
 
-import type {AssignmentCandidate, RecommendationApplicationSummary, RecommendationApplicationResult, RecommendationGenerationOutcome, ActivityRecommendationOperationInput, RecommendationWarningPreview, AssignmentWarning, AssignmentWarningPreview, RecommendationInput, RecommendationWarningResult, SlotAssignmentMap, RecommendationBatchInput, RecommendationCandidateInput, RecommendationProfileReference} from '../../../../types/server/ActivityTypes';
+import type {RecommendationApplicationSummary, RecommendationApplicationResult, RecommendationGenerationOutcome, ActivityRecommendationOperationInput, RecommendationWarningPreview, AssignmentWarning, RecommendationInput, RecommendationWarningResult, SlotAssignmentMap, RecommendationBatchInput, RecommendationCandidateInput} from '../../../../types/server/ActivityTypes';
 import type {ActivityRecommendationPopulation, ActivityRecommendationWorkspacePreparation,
     ActivityRecommendationApplicationPreparation, ActivityRecommendationWarningPreparation} from '../../../../types/server/ActivityTypes';
 
@@ -40,7 +39,6 @@ import {requireRecommendationContext} from '../participation/context';
 import type {EntityManager} from 'typeorm';
 import Joi from 'joi';
 import {activityRecommendationOperations, activityRecommendationStatuses} from '../../../../common/generated/domainChoices';
-import {ENTITIES} from '../../../../common/lib/entityIdentity';
 import {projectEventParticipants} from '../../lib/util';
 import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import type {ParticipantAttendance} from '../../../../types/shared/ActivityRequirementTypes';
@@ -54,14 +52,11 @@ import * as activityService from '../../database/services/ActivityService';
 
 import * as eventService from '../../database/services/EventService';
 import {APIError} from '../../lib/errors';
-import type {SessionLike, PermBundle} from '../../../../types/server/PermissionTypes';
-import {Request} from 'express';
 import crypto from 'node:crypto';
 import {
     buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate, normalizeRecommendationInput,
     recommendationInputKey, requireRecommendationWarningTargets,
 } from '../participation/availability';
-import {evaluateEntities, entityPermissionKey} from '../../permissions/legacy/evaluation';
 
 import {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
 
@@ -277,7 +272,7 @@ function classifyWorkspaceMaintenance(recommendations: ActivityAssignmentRecomme
 /** Workspace entry maintains saved proposals; the versioned recovery read
  * explicitly disables those effects while sharing the same safe presentation inputs.
  * Optional name provenance belongs only to versioned presentation, not standard JSON. */
-export async function getRecommendations(planId: string, session?: SessionLike, maintain = true, includeNameProvenance = false,
+export async function getRecommendations(planId: string, maintain = true, includeNameProvenance = false,
     preparation?: ActivityRecommendationWorkspacePreparation) {
     const manager = preparation?.manager;
     const population = preparation ? 'registered-and-committed' : undefined;
@@ -401,7 +396,7 @@ export async function getRecommendations(planId: string, session?: SessionLike, 
 
     return {
         recommendations: visibleRecommendations,
-        warnings: preparation ? await preparation.presentWarnings(warnings) : await presentRecommendationWarnings(planId, warnings, session),
+        warnings: preparation ? await preparation.presentWarnings(warnings) : localRecommendationWarnings(planId, warnings),
         participantOptions: participants, // Frontend expects participantOptions
         slots: slotOptions,
         existingAssignments: existingAssignmentOptions,
@@ -411,7 +406,7 @@ export async function getRecommendations(planId: string, session?: SessionLike, 
 }
 
 /** Reconcile submitted review provenance, persist the validated history and return current safe warnings. */
-export async function updateRecommendations(planId: string, body: any, session?: SessionLike) {
+export async function updateRecommendations(planId: string, body: any) {
 
     // Load the owning plan and existing rows before resolving client intent against persisted provenance.
     const plan = await activityService.getActivityPlanById(planId);
@@ -426,7 +421,7 @@ export async function updateRecommendations(planId: string, body: any, session?:
         recommendationContext(plan),
     );
     const warnings = await collectRecommendationWarnings(planId, recommendations);
-    return {message: 'Recommendations updated', warnings: await presentRecommendationWarnings(planId, warnings, session)};
+    return {message: 'Recommendations updated', warnings: localRecommendationWarnings(planId, warnings)};
 }
 
 /**
@@ -517,19 +512,17 @@ export async function prepareRecommendationApplication(planId: string, reviewed:
 }
 
 /** Read-only draft preview: staging and confirmation share the server's full event collision model. */
-export async function getRecommendationWarningPreview(
-    planId: string, body: any, session?: SessionLike,
-): Promise<RecommendationWarningPreview> {
+export async function getRecommendationWarningPreview(planId: string, body: any): Promise<RecommendationWarningPreview> {
 
     /** Prepare draft warnings on one read snapshot without persisting review or assignment changes. */
     async function previewReview(manager: EntityManager): Promise<RecommendationWarningPreview> {
-        return previewRecommendationReview(planId, body, manager, session);
+        return previewRecommendationReview(planId, body, manager);
     }
     return activityService.withActivityReadSnapshot(previewReview);
 }
 
 /** Prepare the complete read-only review/application warning model and opaque digest before source-qualified human projection. */
-export async function previewRecommendationReview(planId: string, body: any, manager: EntityManager, session?: SessionLike,
+export async function previewRecommendationReview(planId: string, body: any, manager: EntityManager,
     preparation?: ActivityRecommendationWarningPreparation): Promise<RecommendationWarningPreview> {
     const population = preparation ? 'registered-and-committed' : undefined;
 
@@ -541,7 +534,7 @@ export async function previewRecommendationReview(planId: string, body: any, man
     // Approved rows retain actual blocked-source consequences; projection never changes the complete confirmation digest.
     const byKey = new Map(prepared.warnings.map((result) => [recommendationInputKey(result.recommendation), result]));
     const combined = warnings.map((result) => byKey.get(recommendationInputKey(result.recommendation)) ?? result);
-    return {warnings: preparation ? await preparation.presentWarnings(combined) : await presentRecommendationWarnings(planId, combined, session, manager),
+    return {warnings: preparation ? await preparation.presentWarnings(combined) : localRecommendationWarnings(planId, combined),
         overlapConfirmation: prepared.overlapConfirmation};
 }
 
@@ -549,14 +542,11 @@ export async function previewRecommendationReview(planId: string, body: any, man
  * Persist review state, validated assignments and applied history under the same event/plan
  * locks. Confirmation is checked before any write; a changed conflict leaves the draft intact.
  */
-export async function applyRecommendations(planId: string, body?: any, session?: SessionLike,
-    prepare?: ApiCommandPreparation<RecommendationApplicationSummary>): Promise<RecommendationApplicationResult> {
+export async function applyRecommendations(planId: string, body?: any): Promise<RecommendationApplicationResult> {
 
-    /** Retain the existing transaction around the shared reviewed application and its synchronous preparation. */
+    /** Apply the complete saved review and assignment changes on the same domain transaction. */
     async function applyReviewed(manager: EntityManager) {
-        const result = await applyRecommendationReview(planId, body, manager, session);
-        prepare?.(result.summary);
-        return result;
+        return applyRecommendationReview(planId, body, manager);
     }
     const result = await activityService.withActivityTransaction(applyReviewed);
     let generationOutcome: RecommendationGenerationOutcome = 'not-required';
@@ -582,10 +572,10 @@ export async function applyRecommendations(planId: string, body?: any, session?:
 /**
  * Apply one complete reviewed batch on its actual caller-owned transaction, retaining provenance,
  * complete collision/overlap acknowledgement, native capacity/role/default rules and status history.
- * Legacy and normalized callers share these writes. A normalized caller supplies its separate current
- * information projection and asserts the actual FK-write set before replacement/additions begin.
+ * HTTP callers supply current information projection and assert the actual FK-write set before replacement or additions.
+ * Direct domain calls receive only local warning details.
  */
-export async function applyRecommendationReview(planId: string, body: any, manager: EntityManager, session?: SessionLike,
+export async function applyRecommendationReview(planId: string, body: any, manager: EntityManager,
     preparation?: ActivityRecommendationApplicationPreparation) {
     const population = preparation ? 'registered-and-committed' : undefined;
 
@@ -624,7 +614,7 @@ export async function applyRecommendationReview(planId: string, body: any, manag
         message: 'Applied ' + operations.length + ' recommendation' + (operations.length === 1 ? '' : 's'),
         applied: operations.length, skipped: prepared.skipped,
         warnings: preparation ? await preparation.presentWarnings(prepared.warnings)
-            : await presentRecommendationWarnings(planId, prepared.warnings, session, manager)};
+            : localRecommendationWarnings(planId, prepared.warnings)};
 
     // Each caller prepares its complete finite receipts before its own transaction can commit.
     return {regenerate: summary.applied > 0 && shouldRegenerateRecommendationsAfterApply(plan), summary, physicalPlanId: plan.id};
@@ -698,45 +688,20 @@ export function requireOverlapConfirmation(expected: string | undefined, submitt
 }
 
 /**
- * Detection includes every sibling, while disclosure follows the existing permission engine.
- * Do not expose hidden foreign IDs, titles or proposal state through warning details. The generic
- * warning remains useful, and the already-computed opaque confirmation still covers hidden data.
+ * Keep direct domain results local when their caller supplies no viewer or information scope.
+ * Preserve the generic overlap and separately computed complete confirmation while removing foreign details.
  */
-export async function presentRecommendationWarnings(
-    planId: string, results: RecommendationWarningResult[], session?: SessionLike, manager?: EntityManager,
-): Promise<RecommendationWarningResult[]> {
+function localRecommendationWarnings(planId: string, results: RecommendationWarningResult[]): RecommendationWarningResult[] {
 
-    // Determine which sibling plans may disclose their details before projecting any warning content.
-    const plan = await activityService.getActivityPlanById(planId, manager);
-    const siblings = plan?.eventId ? await activityService.getLinkedActivityPlans(plan.eventId, plan.id, manager) : [];
-    const visible = new Set<string>();
-    if (session) {
-        const descriptors = siblings.map((sibling) => ({
-            entityType: ENTITIES.ACTIVITY, entityId: sibling.id, ownerId: sibling.ownerId, eventId: sibling.eventId,
-        }));
-        const permissions = await evaluateEntities(descriptors, session, manager);
-        for (const sibling of siblings) {
-            const permission = permissions.get(entityPermissionKey('activity', sibling.id));
-            if (permission?.has('ACCESS_VIEW') && permission.has('ACCESS_PARTICIPANTS')) visible.add(uuidKey(sibling.id));
-        }
+    /** Keep unrelated warnings intact and restrict collision references to this plan. */
+    function presentLocalWarning(warning: AssignmentWarning): AssignmentWarning {
+        if (warning.type !== 'overlap') return warning;
+
+        // A direct domain caller has no admitted sibling scope. Derive both detail forms from the same local subset.
+        const details = (warning.overlapDetails ?? []).filter(conflict => !conflict.planId || sameUuid(conflict.planId, planId));
+        return {...warning, conflicts: details.map(conflict => conflict.id), overlapDetails: details};
     }
-    const presented: RecommendationWarningResult[] = [];
-    for (const result of results) {
-        const warnings: AssignmentWarning[] = [];
-        for (const warning of result.warnings) {
-            if (warning.type !== 'overlap') {
-                warnings.push(warning);
-                continue;
-            }
-            const details: AssignmentCandidate[] = [];
-            for (const conflict of warning.overlapDetails ?? []) {
-                if (!conflict.planId || sameUuid(conflict.planId, planId) || visible.has(uuidKey(conflict.planId))) details.push(conflict);
-            }
-            warnings.push({...warning, conflicts: details.map((conflict) => conflict.id), overlapDetails: details});
-        }
-        presented.push({recommendation: result.recommendation, warnings});
-    }
-    return presented;
+    return results.map(result => ({recommendation: result.recommendation, warnings: result.warnings.map(presentLocalWarning)}));
 }
 
 /** Build one projected warning set from current saved context and the supplied candidate batch. */
@@ -960,65 +925,6 @@ export async function validateRecommendationTargets(planId: string, recommendati
     if (invalidProfile) {
         throw new APIError('Recommendations must target participants registered for this event', invalidProfile, 400, {cause: 'ACTIVITY_RECOMMENDATION_PARTICIPANT_REQUIRED'});
     }
-}
-
-/** Select self by default; an explicit other profile requires the existing assignment-management grant. */
-function resolveWarningTarget(
-    session: Request["session"],
-    permData: PermBundle | undefined,
-    body: RecommendationProfileReference = {},
-) {
-
-    // Check delegated authority before accepting a submitted identity; anonymous self selection remains an error.
-    if (body.profileId) {
-        const isManager = permData?.entity?.has('MANAGE_ASSIGNMENTS');
-        if (!isManager) {
-            throw new APIError("Insufficient permissions to view warnings for other participants", body, 403);
-        }
-        return {profileId: uuidKey(body.profileId)};
-    }
-
-    if (session?.profile?.id) return {profileId: uuidKey(session.profile.id)};
-
-    throw new APIError("Unknown profile", body, 401);
-}
-
-/** Return the established warning-only result through the shared snapshot preview, retaining its target admission and redaction. */
-export async function getAssignmentWarnings(
-    planId: string,
-    slotId: string,
-    session: Request["session"],
-    permData?: PermBundle,
-    body?: RecommendationProfileReference,
-) {
-    return (await getAssignmentWarningPreview(planId, slotId, session, permData, body)).warnings;
-}
-
-/** The existing warning read remains available; HTTP clients also receive its confirmation digest. */
-export async function getAssignmentWarningPreview(
-    planId: string, slotId: string, session: Request['session'], permData?: PermBundle,
-    body?: RecommendationProfileReference,
-): Promise<AssignmentWarningPreview> {
-    const target = resolveWarningTarget(session, permData, body);
-
-    /** Read one target/slot snapshot, compute its confirmation evidence, then redact hidden sibling details. */
-    async function previewAssignment(manager: EntityManager): Promise<AssignmentWarningPreview> {
-
-        // Resolve actual slot ownership before any collision evidence is returned.
-        const plan = await activityService.getActivityPlanById(planId, manager);
-        const slot = await activityService.getActivitySlotById(slotId, manager);
-        if (!plan || !slot || !sameUuid(slot.entityId, planId)) {
-            throw new APIError('Activity slot not found in this plan', {planId, slotId}, 404);
-        }
-        const warnings = await collectManualAssignmentWarnings(plan, slot, target.profileId!, manager);
-        const raw = [{recommendation: {itemId: slotId, profileId: target.profileId, manual: true}, warnings}];
-
-        // The digest covers full collisions before presentation removes private foreign-plan fields.
-        const confirmation = overlapConfirmation(planId, raw);
-        const presented = await presentRecommendationWarnings(planId, raw, session, manager);
-        return {warnings: presented[0].warnings, overlapConfirmation: confirmation};
-    }
-    return activityService.withActivityReadSnapshot(previewAssignment);
 }
 
 /** Shared by the participant preview and the still-locked signup command, including role signups. */

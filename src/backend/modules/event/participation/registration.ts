@@ -447,15 +447,14 @@ export function createPermissionEventDeadlineLink(eventId: string, input: EventR
     }, hasIssuer);
 }
 
-/** Revoke this Event's selected native deadline link after current source and authority checks. */
+/** Repeat the native Event-scoped revoke after current authority, including its invariant acknowledgement. */
 export function revokePermissionEventDeadlineLink(eventId: string, linkId: string, admission: ApiSessionAdmissionEvidence,
     prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
     return withPermissionEventRegistrationManagement(eventId, admission, false, async (manager, context) => {
-        const current = await eventService.lockDeadlineBypassLink(manager, context.resource.resourceId, linkId);
-        if (!current) throw new ApiProblem('NOT_FOUND');
-        const changed = !current.revokedAt;
-        if (changed) await eventService.revokeDeadlineBypassLink(context.resource.resourceId, current.id, manager);
-        const result = {changed};
+
+        // The native update is scoped by both Event and link, and refreshes a matching revocation time on repeat.
+        await eventService.revokeDeadlineBypassLink(context.resource.resourceId, linkId, manager);
+        const result = {changed: true};
         prepare?.(result);
         return result;
     });
@@ -507,9 +506,9 @@ export function savePermissionEventRegistrationDates(eventId: string, registrati
         const current = permissionEventRegistrationDateBaseline(event, registration, evidence);
         requireFieldComparison(editToken, current.editToken, ['arrivalDate', 'departureDate', 'eventDates']);
         const {arrivalDate, departureDate} = validateRegistrationDates(event, draft, true);
-        if (arrivalDate !== registration.arrivalDate || departureDate !== registration.departureDate) {
-            await eventService.saveEventRegistrationDates(manager, event.id, registration, arrivalDate, departureDate);
-        }
+
+        // Every accepted organizer save retains the native Finance invalidation, including equal dates.
+        await eventService.saveEventRegistrationDates(manager, event.id, registration, arrivalDate, departureDate);
         const result = permissionEventRegistrationDateBaseline(event, registration, evidence);
         prepare?.(result);
         return result;

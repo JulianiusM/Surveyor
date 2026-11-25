@@ -10,16 +10,15 @@
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as driversController from '../../src/backend/controller/driversController';
-import * as entityAdminController from '../../src/backend/controller/entity/access';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createDriversItemEntity} from '../factories/integrationEntityFactory';
 import {
     assignDriversItem, createDriversListWithItem, createIntegrationEvent, persistIntegrationProfile, prepareIntegrationProfileFixture,
     unassignDriversItem,
 } from '../keywords/coreDomainKeywords';
+import {grantOverviewPersonalRead, readOverviewForProfile} from '../keywords/overviewKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
@@ -87,8 +86,9 @@ describe('drivers list user stories', () => {
         // Ordinary owner discovery and explicit delegated management remain separate persisted relationships.
         expect((await driverService.getDriversListByProfileId(owner.id)).map(list => list.id)).toContain(listId);
         expect((await driverService.getDriversListByProfileId(participant.id)).map(list => list.id)).not.toContain(listId);
-        await entityAdminController.addAdmin('drivers', listId, {profileId: participant.id, mask: PERM.ACCESS_ADMIN});
-        expect((await driverService.getManagedListsForProfile(participant.id)).map(list => list.id)).toContain(listId);
+        await grantOverviewPersonalRead({type: 'drivers', id: listId}, participant);
+        const managed = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'drivers', q: 'Updated drivers'}, participant);
+        expect(managed.items.map(list => list.id)).toContain(listId);
 
         // Use the actual deletion owner and verify the same root disappears from its original discovery path.
         const list = await driverService.getDriversListById(listId);

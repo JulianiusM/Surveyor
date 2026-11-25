@@ -161,14 +161,14 @@ export type InvoiceReviewApiOperation = Extract<ApiOperationId, 'approveEventFin
 export interface InvoiceManagementContext {
     readonly eventId: string;
     readonly actor: SessionLike;
-    readonly admission?: ApiSessionAdmissionEvidence;
+    readonly admission: ApiSessionAdmissionEvidence;
 }
 
 /** Prepared Finance callers carry the same original Session into preflight and command commit. */
-export type FinanceActor = SessionLike | {
+export interface FinanceActor {
     readonly actor: SessionLike;
     readonly admission: ApiSessionAdmissionEvidence;
-};
+}
 
 /** One protected organizer read on the snapshot that established the Finance gate. */
 export type FinanceOrganizerRead<Result> = (manager: EntityManager, event: Event) => Promise<Result>;

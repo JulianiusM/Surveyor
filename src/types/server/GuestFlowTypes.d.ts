@@ -40,7 +40,7 @@ import type {EntityType} from '../shared/UtilityTypes';
 import type {ApiOperationId, PreparedApiJsonResponse} from '../shared/ApiTypes';
 import type {Request, Response} from 'express';
 
-import type {EntityBase, EntityViewAdmission} from './UserTypes';
+import type {EntityBase} from './UserTypes';
 import type {EntityManager} from 'typeorm';
 import type {PermissionResourceReadSession, SessionLike} from './PermissionTypes';
 import type {FrontendBootstrap} from '../shared/FrontendTypes';
@@ -53,6 +53,16 @@ export type GuestFlowDocumentEntryReader = (id: string, view: EntityRouteView, a
 
 /** Read the existing administrator document when this host offers a distinct organizer entry. */
 export type GuestFlowOrganizerEntryReader = (id: string, actor: PermissionResourceReadSession) => Promise<GuestFlowResourceEntry>;
+
+/**
+ * Supplies the standalone Survey detail and owner operations to their shared transport.
+ * Survey's native ownership and participation rules remain in its controller.
+ */
+export interface SurveyGuestTransport {
+    detail(id: string, actor: SessionLike): Promise<{data: SurveyViewContract; etag?: string}>;
+    header(id: string, actor: SessionLike): Promise<string>;
+    remove(id: string, actor: SessionLike, prepare: (result: MutationResultContract) => void): Promise<MutationResultContract>;
+}
 
 /**
  * Select the already decoded multipart data member for the configured resource kind.
@@ -185,24 +195,11 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
      */
     withRoot<Result>(id: string, operation: (root: Root | null, manager?: EntityManager) => Promise<Result>): Promise<Result>;
 
-    /**
-     * Decide this actual Root's ordinary document-entry branch for actor using the optional feature-supplied manager.
-     * Return the existing render/guest/Event-registration-required result before protected detail is seeded.
-     * Current finite feature rules remain theirs; this callback does not activate normalized Read or grant administration from entry.
-     */
-    pageAdmission(root: Root, actor: SessionLike, manager?: EntityManager): Promise<EntityViewAdmission>;
-
-    /**
-     * Optionally admit the administration view for this Root and actor on its existing manager.
-     * The current Event adapter delegates its actual administration method grant on the held read snapshot.
-     * Absence leaves the factory's feature configuration unchanged rather than inventing another general manager permission.
-     */
-    adminAdmission?(root: Root, actor: SessionLike, manager?: EntityManager): Promise<boolean>;
     detailAddress: 'stored' | 'requested';
     guestAddress: 'stored' | 'requested';
 
     /** Transport identity prerequisites are separate from each operation's actual permission admission. */
-    profiles: {detail: boolean; duplicate: boolean; header: boolean};
+    duplicateRequiresProfile: boolean;
 
     /**
      * Project the prepared ordinary detail through the common permission reader. The route supplies
@@ -263,27 +260,6 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
      */
     duplicate(id: string, actor: ApiActor, eventId: unknown, admission: ApiSessionAdmissionEvidence): Promise<GuestFlowSchemas[Type]['duplicate']>;
 
-    /**
-     * Read this resource's actual protected feature projection for id, actor, optional detail/admin intent and query.
-     * Return generated data with an optional existing ETag only after the feature's own admission and private-field selection.
-     * The factory may deliver a conditional response but cannot treat an ETag or entry label as permission to bypass the read.
-     */
-    detail(id: string, actor: SessionLike, view?: EntityDetailView, query?: Readonly<Record<string, unknown>>): Promise<{data: GuestFlowSchemas[Type]['detail']; etag?: string}>;
-
-    /**
-     * Resolve this resource's admitted internal header path for id and captured actor through its actual controller.
-     * The common binary adapter separately applies the configured directory's lexical working-directory guard and readability check, without realpath/symlink proof.
-     * The returned string is internal source input, not a public path field or an editing grant.
-     */
-    header(id: string, actor: SessionLike): Promise<string>;
-
-    /**
-     * Execute the existing permanent-delete operation for id and actor with its configured prepared-result callback.
-     * Return the actual generated mutation result while preserving the feature's before-command/controller/after-success receipt stage.
-     * The callback adds no archive behavior, separate transaction, file compensation or mutation replay.
-     */
-    remove(id: string, actor: SessionLike, prepare: (result: MutationResultContract) => void): Promise<MutationResultContract>;
-    deletion: {profile: boolean; receipt: 'before-command' | 'controller' | 'after-success'};
     operations: {
         createEntry: GuestFlowResponse<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>>;
         resourceEntry: GuestFlowResponse<GuestFlowResourceEntry>;
@@ -349,11 +325,10 @@ export interface GuestFlow<Type extends EntityType, Root extends EntityBase> {
         admission?: ApiSessionAdmissionEvidence): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>>;
 
     /**
-     * Read existence and the requested detail/admin/guest entry branch for id and captured actor under the configured Root lifetime.
-     * Preserve public guest handling before feature admission and Event's separate administration grant; regToken is carried opaquely in navigation only.
-     * Return no protected detail payload and consume no registration capability or identity operation.
+     * Return the public guest-page envelope or an existing Profile's return to detail.
+     * Resolve existence and configured address spelling and carry the optional Event token only in navigation.
      */
-    readResourceEntry(id: string, view: EntityRouteView, actor: SessionLike, regToken?: string): Promise<GuestFlowResourceEntry>;
+    readGuestPageEntry(id: string, actor: SessionLike, regToken?: string): Promise<GuestFlowResourceEntry>;
 
     /**
      * Read only the existing resource's public id/title for shared guest registration presentation, rejecting a missing Root.

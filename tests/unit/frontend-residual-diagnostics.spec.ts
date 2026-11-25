@@ -11,11 +11,10 @@
 
 
 import type {TestValueFactory} from '../../src/types/tests/TestTypes';
-import type {Event} from '../../src/backend/modules/database/entities/event/Event';
-import type {PermView, SessionLike} from '../../src/types/server/PermissionTypes';
-import {getEventLinkOptions} from '../../src/backend/modules/event/linkage';
+import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import {decodeEventCursor, prepareEventProperties} from '../../src/backend/modules/event/linkage';
+import {readPermissionEventPickerOptions} from '../../src/backend/modules/event/reading/discovery';
 import {describe, expect, it} from 'vitest';
-import * as eventController from '../../src/backend/controller/eventController';
 import {createProfile, deactivateProfile} from '../../src/backend/controller/userController';
 import {
     isDeactivationOwnershipRejection,
@@ -30,44 +29,12 @@ import {ApiProblem} from '../../src/backend/modules/api/errors';
 import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 
-const event = {id: '11111111-1111-4111-8111-111111111111'} as Event;
-const actor = {profile: {id: event.id, name: 'Saved profile name'},
+const actor = {profile: {id: '11111111-1111-4111-8111-111111111111', name: 'Saved profile name'},
     auth: {user: {id: 1, username: 'saved-username'}}};
 
 // Construct a real manager without initializing a connection. The early input
 // guard must reject before metadata lookup, SQL or any persistence is attempted.
 const manager = new DataSource({type: 'mariadb'}).manager;
-const permissions: PermView = {
-    mask: 0, parentMask: 0, bits: {},
-
-    /**
-     * Admit the controlled permission query needed to reach the original metadata-input guard.
-     * This fixture deliberately supplies true instead of evaluating stored grants or audiences.
-     * Cases assert validation/privacy behavior only and establish no authorization decision.
-     */
-    has: () => true,
-
-    /**
-     * Admit the controlled operation check in this early-validation fixture.
-     * The callback supplies no real capability resolution, private-data projection or actor evidence.
-     * Production semantic input guards remain the behavior under test.
-     */
-    allow: () => true,
-
-    /**
-     * Treat the controlled aggregate permission requirement as satisfied so semantic input admission can be exercised.
-     * No requested grants are loaded or combined by this fixture.
-     * The surrounding cases establish early validation behavior and do not claim real permission equivalence.
-     */
-    all: () => true,
-
-    /**
-     * Treat the controlled alternative permission requirement as satisfied in this direct input-validation scene.
-     * The callback supplies no evaluator, storage lookup or actual effective authority.
-     * The case's independently asserted native/public rejection remains the production result.
-     */
-    any: () => true,
-};
 
 /**
  * Await the supplied real early controller/feature guard and retain its APIError or ValidationError rejection.
@@ -90,8 +57,8 @@ async function rejection(operation: TestValueFactory<Promise<unknown>>): Promise
  * sentinels and saved actor identity.
  * This checks public diagnostic privacy without mutating the original error or substituting a translation result.
  */
-function localizedRejection(error: APIError | ValidationError, code: string): void {
-    expect(error.cause).toBe(code);
+function localizedRejection(error: APIError | ValidationError, code: string, declaredCause = true): void {
+    expect(error.cause).toBe(declaredCause ? code : undefined);
     const problem = classifyApiError(error);
     expect(problem).toMatchObject({code, status: 400, params: {}});
     for (const locale of ['en', 'de']) {
@@ -118,16 +85,18 @@ describe('Remaining reachable controller rejection diagnostics', () => {
         expect(isDeactivationOwnershipRejection({code: 'SESSION_CONTEXT_CHANGED'})).toBe(false);
     });
 
-    /** Trigger modified-cursor and reversed-date failures before Event search source access. */
-    it.each([
-        {query: {cursor: 'PRIVATE_MODIFIED_CURSOR'}, code: 'EVENT_SEARCH_EXPIRED',
-            message: 'Search expired or changed. Reset filters and try again.'},
-        {query: {from: '2030-06-03', to: '2030-06-01'}, code: 'EVENT_SEARCH_RANGE_INVALID',
-            message: 'Invalid event filters.'},
-    ])('explains $code before event search persistence', async ({query, code, message}) => {
-        const error = await rejection(() => getEventLinkOptions(query, actor satisfies SessionLike));
-        expect(error).toMatchObject({message, status: 400, data: {}});
-        localizedRejection(error, code);
+    /** Corrupted cursor bytes fail the codec used by the mounted picker without exposing its token. */
+    it('explains an expired Event cursor without disclosing its bytes', async () => {
+        const error = await rejection(async () => decodeEventCursor('PRIVATE_MODIFIED_CURSOR', 'fixture-scope'));
+        expect(error).toMatchObject({message: 'Search expired or changed. Reset filters and try again.', status: 400, data: {}});
+        localizedRejection(error, 'EVENT_SEARCH_EXPIRED');
+    });
+
+    /** The current limited Event picker rejects calendar input before consulting any stored permission. */
+    it('rejects excluded calendar filters before Event picker persistence', async () => {
+        const error = await rejection(() => readPermissionEventPickerOptions({from: '2030-06-03', to: '2030-06-01'}, actor));
+        expect(error).toMatchObject({message: 'Connection search supports title filters only', status: 400, data: {}});
+        localizedRejection(error, 'VALIDATION_FAILED', false);
     });
 
     /**
@@ -151,7 +120,7 @@ describe('Remaining reachable controller rejection diagnostics', () => {
         // rejects semantic dates, native string lengths or positive whole limits.
         expect(contractValidator('EventMetadataPatch')(body)).toBe(true);
         const original = structuredClone(body);
-        const error = await rejection(() => eventController.updateEventSettings(event, body, {entity: permissions}));
+        const error = await rejection(async () => prepareEventProperties(body));
         expect(error).toMatchObject({status: 400, data: {}});
         expect(body).toEqual(original);
         localizedRejection(error, code);

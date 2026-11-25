@@ -60,6 +60,7 @@ export async function initDataSource() {
         dateStrings: ['DATE'],       // A & B: return DATE as **string**
         entities: entities,
         migrations: migrations,
+        migrationsTransactionMode: 'each',
         subscribers: subscribers,
         synchronize: false,
         invalidWhereValuesBehavior: {

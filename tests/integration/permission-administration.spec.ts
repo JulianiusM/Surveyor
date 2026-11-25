@@ -411,11 +411,17 @@ describe('guarded normalized permission administration', () => {
         ]});
         const id = created.createdGroupIds[0]!;
         const group = await readPermissionGroupEdit(resource, id, actor(owner));
+        const missingMember = randomUUID();
         await expect(readPermissionGroupEdit(resource, id, actor(manager))).rejects.toMatchObject({status: 403});
-        await expect(savePermissionAdministration({resource, session: actor(manager), policies: [], groups: [
-            {operation: 'update', groupId: id, name: 'Escalated', members: [manager.id],
-                changes: [{...description, value: 'inherit'}], editToken: group.editToken},
-        ]})).rejects.toMatchObject({status: 403});
+        for (const member of [manager.id, missingMember]) {
+            await expect(savePermissionAdministration({resource, session: actor(manager), policies: [], groups: [
+                {operation: 'update', groupId: id, name: 'Escalated', members: [member],
+                    changes: [{...description, value: 'inherit'}], editToken: group.editToken},
+            ]})).rejects.toMatchObject({status: 403});
+        }
+        await expect(savePermissionAdministration({resource, session: actor(owner), policies: [], groups: [
+            {operation: 'update', groupId: id, members: [missingMember], editToken: group.editToken},
+        ]})).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'missing-profile'});
 
         // Policy-only editing keeps its per-cell qualification without granting Group name/member maintenance.
         const policy = await readPermissionPolicyEdit(resource, {kind: 'group', groupId: id}, actor(manager));

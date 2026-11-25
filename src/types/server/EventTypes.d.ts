@@ -25,9 +25,6 @@
 
 import type {
     EventDietaryChoiceContract,
-    EventPickerOptionContract,
-    EventPickerOptionsContract,
-    EventPickerQueryContract,
     EventRegistrationDateBaselineContract,
     EventRegistrationReviewCommandContract,
     EventViewContract,
@@ -35,7 +32,7 @@ import type {
     NormalizedPermissionChangeReviewContract,
     PreparedEventRegistrationLinksContract,
 } from '../shared/ApiSchemas';
-import type {SessionLike, PermView} from './PermissionTypes';
+import type {SessionLike} from './PermissionTypes';
 import type {PermissionPair, PermissionReadContext} from './PermissionTypes';
 import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 import type {PermissionEventRegistrationChange} from './PermissionReviewTypes';
@@ -157,23 +154,6 @@ export type PdfTableNode = {
     };
 };
 
-/**
- * Feature operation invoked after the management adapter resolves a real Event and its current method grants.
- * Use the supplied transaction manager/Event/permission view and return the prepared result before commit;
- * rejection rejects the enclosing transaction, while the operation still owns its specific business checks.
- */
-export type EventManagementAction<T> = (manager: EntityManager, event: Event, permissions: PermView) => Promise<T>;
-
-/** Cancel stale in-process entity work when its locked Event association changes; this void callback supplies no SQL rollback. */
-export type EntityContextInvalidation = (id: string) => void;
-
-/**
- * Revalidate the versioned adapter's reviewed context on the current relationship-change transaction manager.
- * Called only for an actual change after current grants and old-parent comparison; rejection precedes persistence,
- * while an authorized unchanged choice intentionally acknowledges without invoking this comparison callback.
- */
-export type ReviewedEventContextValidation = (manager: EntityManager) => Promise<void>;
-
 /** Deadline-bypass eligibility evidence; ok/linkId identify a currently usable link, without consuming its use budget. */
 export type RegistrationLinkUseResult = {
     ok: boolean;
@@ -225,12 +205,6 @@ export type EventSettingsPatch = {
     allowDietUpdateAfterDeadline?: boolean;
     maxParticipants?: number;
     timezone?: string | null;
-};
-
-/** Stable Event-picker cursor position, ordered by the saved start date then physical Event ID within its bound scope. */
-export type EventDateReference = {
-    startDate: string;
-    id: string;
 };
 
 /** Optional creation overrides for a deadline-bypass link; omitted expiry/use budget retain that writer's existing defaults. */
@@ -296,19 +270,6 @@ export interface PermissionEventMetadataBaseline {
     readonly editToken: string;
 }
 
-/** The separately prepared offering workflow can carry its approved capacity receipt. */
-export interface PermissionEventMetadataOfferingReview {
-    readonly capacityReviewToken?: string;
-}
-
-/** Capacity-rule warning for the currently supported accepted-registration count. */
-export interface PermissionEventCapacityReview {
-    readonly currentLimit: number | null;
-    readonly proposedLimit: number;
-    readonly committed: number;
-    readonly reviewToken: string;
-}
-
 /** Actual held Event and fresh permission inputs for its finite editor projection. */
 export interface PermissionEventMetadataContext {
     readonly event: Event;
@@ -326,25 +287,6 @@ export type DIETARY = EventDietaryChoiceContract;
 /** Direct and versioned adapters share grant choices; actor/page admission stays with its existing owner. */
 export type EventMethod = 'register' | 'admin' | 'participants' | 'manageRegistrations' | 'items'
     | 'manageAssignments' | 'exportParticipants' | 'managePermissions' | 'editHeader' | 'duplicate';
-
-/** Minimal, authorized event information shared by creation and entity settings pickers. */
-export type EventLinkOption = EventPickerOptionContract
-    & Required<Pick<EventPickerOptionContract, 'startDate' | 'endDate' | 'archived' | 'deadlinePassed'>>;
-
-/** Date filters overlap the event window. State filters never change attachment authority. */
-export type EventLinkOptionsQuery = EventPickerQueryContract;
-
-/**
- * Internal Event discovery page using the canonical continuation cursor and fully populated selectable options.
- * Optional selected evidence is resolved only for a supplied selectedId; selection state does not grant attachment
- * authority, and the adapter still projects the permitted picker representation.
- */
-export type EventLinkOptionsResult = Pick<EventPickerOptionsContract, 'nextCursor'> & {
-    items: EventLinkOption[];
-
-    /** Legacy full-detail discovery resolves selection only when a caller actually supplied selectedId. */
-    selected?: EventLinkOption | null;
-};
 
 /** Creation callers may seed only a saved ID/title; remote options fill in other details. */
 export interface EntityPickerOption {

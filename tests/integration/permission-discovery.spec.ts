@@ -139,6 +139,31 @@ async function prepareOverviewPagination() {
     return {reader, resources};
 }
 
+/** Seed separately readable children under a private Event, retaining independent physical UUID evidence. */
+async function preparePrivateParentDiscovery() {
+    const owner = await persistIntegrationProfile();
+    const reader = await persistIntegrationProfile();
+    const requestedEventId = randomUUID().toUpperCase();
+    const suppliedEvent = await root(owner, 'Private Event title', 'event', undefined, requestedEventId);
+
+    // Observe the saved key without discarding the uppercase navigation input.
+    const storedEvent = await getRootRepository(AppDataSource.manager, 'event').createQueryBuilder('storedEvent')
+        .select('storedEvent.id', 'id').where({id: suppliedEvent.resourceId}).getRawOne<TestIdentifierRow>();
+    if (!storedEvent) throw new Error('Actual uppercase Event fixture missing');
+    expect(storedEvent.id).toBe(canonicalUuid(requestedEventId));
+    const event = {...suppliedEvent, resourceId: storedEvent.id};
+    const first = await root(owner, 'Readable child one', 'packing', event.resourceId);
+    const second = await root(owner, 'Readable child two', 'drivers', event.resourceId);
+
+    // Keep each child's ordinary Read independent of the actual parent denial.
+    await AppDataSource.getRepository(PermissionPersonalPolicy).save([
+        {...first, profile: {id: reader.id}, policyData: inlinePolicyData(first.resourceType, [reading])},
+        {...second, profile: {id: reader.id}, policyData: inlinePolicyData(second.resourceType, [reading])},
+        {...event, profile: {id: reader.id}, policyData: inlinePolicyData(event.resourceType, [{...reading, value: 'deny'}])},
+    ]);
+    return {session: actor(reader), reader, event, requestedEventId, childIds: [first.resourceId, second.resourceId].sort()};
+}
+
 describe('staged normalized overview discovery',
 
     /**
@@ -302,43 +327,17 @@ describe('staged normalized overview discovery',
         }));
 
         /**
-         * Persist an uppercase-requested Event and independently observe its saved physical key before creating readable Packing/Drivers children under a denied parent.
-         * Require both child cards with cleared parent navigation and no private parent identity/title/context; validate the generated region and its explicit capability/archive omissions.
-         * Grant the Event its own Read, then require one grouped parent card with two children and selected-child navigation retaining the actual saved Event spelling.
-         * Description remains absent in these fixtures, and the ordinary unarchived wire cards acquire no fabricated capability or inherited-archive fields.
+         * Keep readable child cards and clear private parent navigation in both native and generated regions.
          */
-        it('keeps an independently readable child when its parent is private and groups only independently readable eligible parents', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const reader = await persistIntegrationProfile();
-            const requestedEventId = randomUUID().toUpperCase();
-            const suppliedEvent = await root(owner, 'Private Event title', 'event', undefined, requestedEventId);
-
-            // Direct fixture writes use the shared canonical admission. Observe the physical key independently
-            // while retaining the original uppercase navigation input for the actual page read below.
-            const storedEvent = await getRootRepository(AppDataSource.manager, 'event').createQueryBuilder('storedEvent')
-                .select('storedEvent.id', 'id').where({id: suppliedEvent.resourceId}).getRawOne<TestIdentifierRow>();
-            if (!storedEvent) throw new Error('Actual uppercase Event fixture missing');
-            expect(storedEvent.id).toBe(canonicalUuid(requestedEventId));
-            const event = {...suppliedEvent, resourceId: storedEvent.id};
-
-            // Give each child its own Read while explicitly denying the actual Event parent, retaining their independent disclosure boundary.
-            const first = await root(owner, 'Readable child one', 'packing', event.resourceId);
-            const second = await root(owner, 'Readable child two', 'drivers', event.resourceId);
-
-            // These fresh resource/reader pairs have no headers to replace; seed their policies in one ORM batch.
-            await AppDataSource.getRepository(PermissionPersonalPolicy).save([
-                {...first, profile: {id: reader.id}, policyData: inlinePolicyData(first.resourceType, [reading])},
-                {...second, profile: {id: reader.id}, policyData: inlinePolicyData(second.resourceType, [reading])},
-                {...event, profile: {id: reader.id}, policyData: inlinePolicyData(event.resourceType, [{...reading, value: 'deny'}])},
-            ]);
-            const session = actor(reader);
+        it('keeps independently readable child cards and conceals the private parent in navigation', withIntegrationDatabaseFixture(async () => {
+            const {session, event, childIds} = await preparePrivateParentDiscovery();
 
             // Treat unreadable parent selection as ordinary child discovery without returning its filter value, identity or title.
             const [privateParent] = await readPermissionOverview({session, queries: [navigation({eventId: event.resourceId})]});
             expect(privateParent).toMatchObject({collectionTotal: 2, cardTotal: 2});
             expect(privateParent.query.eventId).toBeUndefined();
             expect(privateParent.event).toBeUndefined();
-            expect(privateParent.items.map(item => item.id).sort()).toEqual([first.resourceId, second.resourceId].sort());
+            expect(privateParent.items.map(item => item.id).sort()).toEqual(childIds);
             for (const item of privateParent.items) {
                 expect(Object.hasOwn(item, 'eventId')).toBe(false);
                 expect(Object.hasOwn(item, 'eventContext')).toBe(false);
@@ -352,17 +351,21 @@ describe('staged normalized overview discovery',
             // private inherited archive facts being inserted to satisfy a legacy mandatory field.
             const [ordinaryRegion] = await readPermissionOverviewViews({session, queries: [navigation()]});
             expect(contractValidator('OverviewRegion')(ordinaryRegion)).toBe(true);
-            expect(ordinaryRegion.items.map(item => item.id).sort()).toEqual([first.resourceId, second.resourceId].sort());
+            expect(ordinaryRegion.items.map(item => item.id).sort()).toEqual(childIds);
             expect(ordinaryRegion.items.every(item => !Object.hasOwn(item, 'capabilities')
                 && !Object.hasOwn(item, 'inheritedArchived') && !Object.hasOwn(item, 'archived'))).toBe(true);
             expect(JSON.stringify(ordinaryRegion)).not.toContain(event.resourceId);
+        }), 10_000);
 
+        /** Keep private archive placement independent, and regroup only after the Event gains its own Read. */
+        it('groups the children only when their archived or restored Event becomes independently readable', withIntegrationDatabaseFixture(async () => {
+            const {session, reader, event, requestedEventId, childIds} = await preparePrivateParentDiscovery();
             // Only the private parent's lifecycle changes. Independently readable children must retain their placement and counts.
             await getRootRepository(AppDataSource.manager, 'event').update(event.resourceId, {archivedAt: new Date()});
             const [privateArchiveMain, privateArchiveHidden] = await readPermissionOverviewViews({session,
                 queries: [navigation(), navigation({region: 'hidden'})]});
             expect(privateArchiveMain).toMatchObject({totalEntities: 2, hiddenEntities: 0, totalCards: 2});
-            expect(privateArchiveMain!.items.map(item => item.id).sort()).toEqual([first.resourceId, second.resourceId].sort());
+            expect(privateArchiveMain!.items.map(item => item.id).sort()).toEqual(childIds);
             expect(privateArchiveHidden).toMatchObject({totalCards: 0, items: []});
 
             // Once the parent becomes readable, the ordinary inherited placement is visible again.
@@ -373,14 +376,14 @@ describe('staged normalized overview discovery',
 
             // Read the independently admitted Event as the single representative of its two eligible children.
             const [grouped] = await readPermissionOverview({session, queries: [navigation()]});
+            const [children] = await readPermissionOverview({session, queries: [navigation({eventId: requestedEventId})]});
             expect(grouped).toMatchObject({collectionTotal: 3, matchingTotal: 3, cardTotal: 1});
             expect(grouped.items).toHaveLength(1);
             expect(grouped.items[0]).toMatchObject({id: event.resourceId, overview: {total: 2, matching: 2}});
 
             // Resolve the original uppercase navigation alias to the separately observed physical parent key on the actual child page.
-            const [children] = await readPermissionOverview({session, queries: [navigation({eventId: requestedEventId})]});
             expect(children).toMatchObject({childTotal: 2, event: {id: event.resourceId}});
-            expect(children.query.eventId).toBe(storedEvent.id);
+            expect(children.query.eventId).toBe(event.resourceId);
             expect(children.items.every(item => item.eventContext?.title === 'Private Event title')).toBe(true);
             expect(children.items.every(item => !Object.hasOwn(item, 'description'))).toBe(true);
         }), 10_000);

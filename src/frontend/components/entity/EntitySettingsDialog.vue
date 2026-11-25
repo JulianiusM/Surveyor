@@ -872,6 +872,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :manage-archive="data.capabilities.manageArchive" :can-archive="data.capabilities.archive"
                     :can-restore="data.capabilities.restore" :can-duplicate="data.capabilities.duplicate"
                     :can-remove="data.capabilities.remove" :duplicate-to="duplicateTo"
+                    :duplicate-disabled="command.departureBusy()"
                     :duplicate-unavailable-reason="data.capabilities.duplicateRequiresAccount ? messages.t('common.actorPrerequisite.fullAccount') : undefined"
                     :context-hint="data.currentEvent ? linkedEventArchiveHint : undefined"
                     :export-link="data.capabilities.export ? exportLink : undefined"

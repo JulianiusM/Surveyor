@@ -7,9 +7,18 @@
  */
 
 import {
-    quickAddSlot, updateSlotAttr, addActivityRole, authorizeSelfAssignment, assignActivityAssignmentRole,
+    quickAddSlot, addActivityRole, assignActivityAssignmentRole,
 } from '../../src/backend/modules/activity/participation/slots';
-import {getAssignmentWarnings} from '../../src/backend/modules/activity/recommendations/recommendations';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {readPermissionActivityExport, readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
+import {
+    deletePermissionActivitySlot, patchPermissionActivitySlot, readPermissionActivityOrderBaseline, readPermissionActivitySlotBaseline,
+    reorderPermissionActivitySlots,
+} from '../../src/backend/modules/activity/management/slots';
+import {deletePermissionActivityAssignment} from '../../src/backend/modules/activity/management/assignments';
+import {patchPermissionActivityTextField, readPermissionActivityTextBaseline} from '../../src/backend/modules/activity/management/text';
+import {previewPermissionActivitySelfAssignment, setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
+import {queuePermissionActivityRecommendations, readPermissionActivityRecommendationJob} from '../../src/backend/modules/activity/management/recommendations';
 import {
     getRecommendations, getRecommendationWarningPreview, updateRecommendations, applyRecommendations,
 } from '../../src/backend/modules/activity/recommendations/recommendations';
@@ -20,33 +29,30 @@ import {
 import {calculateBaselineRequirement} from '../../src/backend/modules/activity/participation/requirements';
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import {Request} from 'express';
 import * as activityController from '../../src/backend/controller/activityController';
 
-import * as entityAdminController from '../../src/backend/controller/entity/access';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {PERM} from '../../src/backend/modules/lib/permissions';
-import {buildPermBundle} from '../../src/backend/modules/permissions/legacy/evaluation';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
-    assignActivitySlot, createActivityPlanWithSlot, createEventActivityPlan, createIntegrationEvent,
-    persistIntegrationProfile, prepareIntegrationProfileFixture, registerEventAttendance,
+    assignActivitySlot, createActivityPlanWithSlot, createEventActivityPlan, createIntegrationEvent, grantIntegrationActivitySignup,
+    persistIntegrationPermissionSession, persistIntegrationProfile, prepareIntegrationProfileFixture, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
 } from '../support/database';
-import {createTextField, updateTextField, deleteTextField} from '../../src/backend/modules/activity/participation/text';
+import {createTextField, deleteTextField} from '../../src/backend/modules/activity/participation/text';
 
 let owner: Profile;
 let participant: Profile;
@@ -55,12 +61,12 @@ let secondParticipant: Profile;
 /** Exercise production admission and await its real queued job before asserting saved recommendations.
  * Executor selection may be the compiled worker or source fallback; terminal job observation does not prove thread selection. */
 async function generateQueuedRecommendations(planId: string): Promise<void> {
-    const session = {profile: owner, auth: {user: owner.user!}};
-    const queued = await activityController.generateActivityRecommendations(planId, session);
+    const evidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+    const queued = await queuePermissionActivityRecommendations(planId, evidence);
 
     // Observe the same bounded job API as clients; terminal failures must fail this test immediately.
     for (let attempt = 0; attempt < 100; attempt += 1) {
-        const {job} = await activityController.readActivityRecommendationJob(planId, queued.job.id, session);
+        const {job} = await readPermissionActivityRecommendationJob(planId, queued.job.id, evidence);
         if (!['QUEUED', 'RUNNING'].includes(job.status)) {
             expect(job.status).toBe('COMPLETE');
             return;
@@ -99,6 +105,7 @@ describe('activity plan user stories', () => {
      * Each phase restores only this story's starting schedule so its next assertion has an explicit persisted baseline. */
     it('retains transactional native creation, schedule ordering, delegated times and slot deletion', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
+        const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const [initialSlot] = await activityService.getActivitySlotsFlat(planId);
 
         /** Delete this story's added slots and restore its original slot fields without replacing the actual plan identity. */
@@ -106,7 +113,7 @@ describe('activity plan user stories', () => {
 
             // Keep the initial identity while removing only additions owned by this scenario.
             for (const slot of await activityService.getActivitySlotsFlat(planId)) {
-                if (slot.id !== initialSlot.id) await activityController.deleteSlot(slot.id);
+                if (slot.id !== initialSlot.id) await activityService.deleteActivitySlot(slot.id);
             }
 
             // Restore mutable values instead of rebuilding a substitute schedule graph.
@@ -157,42 +164,34 @@ describe('activity plan user stories', () => {
 
             const [slot] = await activityService.getActivitySlotsFlat(planId);
 
-            // This phase supplies item admission directly; it checks sparse persistence rather than permission evaluation.
-            const permissions = {itemAllow: () => true} as never;
-            await updateSlotAttr(slot.id, {field: 'title', value: 'Updated activity'}, permissions);
-            await updateSlotAttr(slot.id, {field: 'maxAssignees', value: 8}, permissions);
+            // Title and capacity compare their own original values through the same scoped slot baseline.
+            const before = await readPermissionActivitySlotBaseline(planId, slot.id, editor);
+            await patchPermissionActivitySlot(planId, slot.id, {title: 'Updated activity'}, before.editToken, editor);
+            await patchPermissionActivitySlot(planId, slot.id, {maxAssignees: 8}, before.editToken, editor);
             expect(await activityService.getActivitySlotById(slot.id)).toMatchObject({title: 'Updated activity', maxAssignees: 8});
         }
         {
             await restoreInitialSchedule();
-            const plan = await activityService.getActivityPlanById(planId);
             const [slot] = await activityService.getActivitySlotsFlat(planId);
 
-            // Saved delegated grants now exercise the actual legacy evaluator before editing normalized times.
-            await entityAdminController.addAdmin('activity', planId, {
-                profileId: participant.id,
-                mask: PERM.ITEM_EDIT_META,
-            });
-            const permissions = await buildPermBundle({
-                entityType: 'activity',
-                entityId: planId,
-                ownerId: plan!.ownerId,
-            }, [{
-                entityType: 'activitySlot',
-                entityId: slot.id,
-                ownerId: slot.profileId,
-            }], {profile: participant});
-
-            await updateSlotAttr(slot.id, {
-                startTime: '10:00',
-                endTime: '11:00',
-            }, permissions);
+            // The real delegate can edit only the two time fields through the current slot operation.
+            const resource = {resourceType: 'activity' as const, resourceId: planId};
+            const subject = {kind: 'personal' as const, profileId: participant.id};
+            const grants = [{capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'activity.slots.times.edit', responsibility: 'use', value: 'allow'}] as const;
+            await withLockedPermissionWrite(resource, [participant.id], manager =>
+                writePermissionDecisions(manager, resource, subject, grants));
+            const delegate = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+            const before = await readPermissionActivitySlotBaseline(planId, slot.id, delegate);
+            expect(before.editableFields).toEqual(['startTime', 'endTime']);
+            await patchPermissionActivitySlot(planId, slot.id, {startTime: '10:00', endTime: '11:00'}, before.editToken, delegate);
 
             expect(await activityService.getActivitySlotById(slot.id)).toMatchObject({
                 startTime: '10:00:00',
                 endTime: '11:00:00',
             });
-            await adminService.removeAdmin('activity', planId, participant.id);
+            await withLockedPermissionWrite(resource, [participant.id], manager =>
+                writePermissionDecisions(manager, resource, subject, grants.map(grant => ({...grant, value: 'inherit' as const}))));
         }
         {
             await restoreInitialSchedule();
@@ -206,8 +205,12 @@ describe('activity plan user stories', () => {
 
             // Reordering changes positions without replacing the existing assignment identity.
             const assignmentId = (await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slots[0].id][0].id;
-            await updateSlotAttr(slots[0].id, {field: 'title', value: 'Updated activity'}, {itemAllow: () => true} as never);
-            await activityController.reorderSlots(planId, [{slotId: slots[0].id, pos: 2}, {slotId: slots[1].id, pos: 1}]);
+            const before = await readPermissionActivitySlotBaseline(planId, slots[0].id, editor);
+            await patchPermissionActivitySlot(planId, slots[0].id, {title: 'Updated activity'}, before.editToken, editor);
+            const ordered = await readPermissionActivityOrderBaseline(planId, editor);
+            await reorderPermissionActivitySlots(planId, {order: [
+                {slotId: slots[0].id, position: 2}, {slotId: slots[1].id, position: 1},
+            ]}, ordered.editToken, editor);
             expect(await activityService.getActivitySlotsFlat(planId)).toMatchObject([
                 {title: 'First after reorder', pos: 1, assignedCount: 0},
                 {title: 'Updated activity', pos: 2, assignedCount: 1},
@@ -220,7 +223,7 @@ describe('activity plan user stories', () => {
             const [slot] = await activityService.getActivitySlotsFlat(planId);
 
             // Native deletion removes the final saved slot from this unchanged plan.
-            await activityController.deleteSlot(slot.id);
+            await deletePermissionActivitySlot(planId, slot.id, editor);
             expect(await activityService.getActivitySlotsFlat(planId)).toEqual([]);
         }
     }));
@@ -264,10 +267,9 @@ describe('activity plan user stories', () => {
 
             // Configure the slot through its live shared edit operation with the
             // owner's actual grants before exercising named-role assignment.
-            const permissions = await buildPermBundle({
-                entityType: 'activity', entityId: planId, ownerId: plan!.ownerId,
-            }, [{entityType: 'activitySlot', entityId: slot.id, ownerId: slot.profileId}], {profile: owner});
-            await updateSlotAttr(slot.id, {roles: [role.id]}, permissions);
+            const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            const before = await readPermissionActivitySlotBaseline(planId, slot.id, editor);
+            await patchPermissionActivitySlot(planId, slot.id, {roles: [String(role.id)]}, before.editToken, editor);
             await assignActivityAssignmentRole(slot.id, participant.id, 'Coordinator');
             const [participantRoles] = await activityService.getParticipantRolesForPlan(planId);
             expect(participantRoles.participantKey).toBe(`profile:${participant.id}`);
@@ -280,15 +282,20 @@ describe('activity plan user stories', () => {
             const assignmentId = (await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slot.id][0].id;
 
             // Deleting the saved assignment clears membership without deleting its owning schedule.
-            await activityController.deleteAssignment(assignmentId);
+            const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            await deletePermissionActivityAssignment(planId, String(assignmentId), editor);
             expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([]);
+            expect((await activityService.getActivitySlotsFlat(planId)).map(current => current.id)).toEqual([slot.id]);
         }
         {
 
 
             // Shared information uses the adopted text feature, including the independent title-management grant.
             const field = await createTextField(planId, {title: 'Meeting point', text: 'Main entrance'});
-            await updateTextField(planId, field.id, {text: 'Side entrance', title: 'Updated point'}, {entity: new Set(['MANAGE_REQUIREMENTS'])} as never);
+            const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            const baseline = await readPermissionActivityTextBaseline(planId, field.id, editor);
+            await patchPermissionActivityTextField(planId, field.id,
+                {text: 'Side entrance', title: 'Updated point'}, baseline.editToken, editor);
             expect(await activityService.getActivityPlanTextFieldById(field.id)).toMatchObject({title: 'Updated point', text: 'Side entrance'});
             await deleteTextField(planId, field.id);
             expect(await activityService.getActivityPlanTextFields(planId)).toEqual([]);
@@ -312,48 +319,46 @@ describe('activity plan user stories', () => {
 
 });
 
-/** Register UUID-based print/detail aggregation stories, preserving registration and actual-assignment membership scopes. */
+/** Register UUID-based aggregation stories and preserve registration and actual-assignment membership scopes. */
 describe('activity schedule participant counts', () => {
 
     /** Assign the same saved Profile across slots, then another Profile with the identical name.
-     * Standalone print/detail counts must deduplicate by UUID, exclude unrelated registration and retain both distinct people. */
+     * Canonical counts must deduplicate by UUID, exclude unrelated registration and retain both distinct people. */
     it('counts different same-name profiles separately in standalone print and detail views', withIntegrationDatabaseFixture(async () => {
 
-        // Display names are not identities: both persisted profiles must survive
-        // the print aggregation just as they do in the existing detail roster.
+        // Both saved Profiles must survive aggregation and the existing detail roster despite their identical names.
         const firstAlex = await persistIntegrationProfile({name: 'Alex'});
         const secondAlex = await persistIntegrationProfile({name: 'Alex'});
         const planId = await createActivityPlanWithSlot(owner.id);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
         const plan = await activityService.getActivityPlanById(planId);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const unrelatedEvent = await createIntegrationEvent(owner.id, 'Unrelated activity participants');
         await registerEventAttendance(unrelatedEvent, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-        expect((await activityController.getScheduleExport(plan!)).counters.participants).toBe(0);
-        expect((await activityController.fetchForView(plan!, {session: {profile: owner}} as Request)).counters.participants).toBe(0);
+        expect(await activityService.countActivityPlanParticipants(planId, null)).toBe(0);
+        expect((await readPermissionActivitySlotActionView(planId, admission)).participants).toEqual([]);
         await assignActivitySlot(slot.id, firstAlex.id);
         await quickAddSlot(plan!, {date: '2027-06-02', title: 'Second day'}, {profile: owner} as never);
         const secondSlot = (await activityService.getActivitySlotsFlat(planId)).find(candidate => candidate.id !== slot.id)!;
         await assignActivitySlot(secondSlot.id, firstAlex.id);
-        const onePerson = await activityController.getScheduleExport(plan!);
-        expect(onePerson.counters.participants).toBe(1);
-        expect(onePerson.counters.slots).toBe(2);
-        expect((await activityController.fetchForView(plan!, {session: {profile: owner}} as Request)).participantList)
+        expect(await activityService.countActivityPlanParticipants(planId, null)).toBe(1);
+        expect((await readPermissionActivityExport(planId, admission)).counters.slots).toBe(2);
+        expect((await readPermissionActivitySlotActionView(planId, admission)).participants)
             .toEqual([expect.objectContaining({participantKey: `profile:${firstAlex.id}`, assignedShifts: 2})]);
         await assignActivitySlot(slot.id, secondAlex.id);
 
-        const printed = await activityController.getScheduleExport(plan!);
-        const detail = await activityController.fetchForView(plan!, {session: {profile: owner}} as Request);
+        const detail = await readPermissionActivitySlotActionView(planId, admission);
 
-        expect(printed.counters.participants).toBe(2);
-        expect(detail.counters.participants).toBe(2);
-        expect(detail.participantList.map(person => person.participantKey)).toEqual(
+        expect(await activityService.countActivityPlanParticipants(planId, null)).toBe(2);
+        expect(detail.participants).toHaveLength(2);
+        expect(detail.participants?.map(person => person.participantKey)).toEqual(
             expect.arrayContaining([`profile:${firstAlex.id}`, `profile:${secondAlex.id}`]),
         );
-        expect(detail.participantList.map(person => person.name)).toEqual(['Alex', 'Alex']);
+        expect(detail.participants?.map(person => person.name)).toEqual(['Alex', 'Alex']);
     }));
 
     /** Combine Event registration and Activity assignments for two same-name Profiles plus one external assignee.
-     * Print/detail must unify one person's two sources while retaining the unassigned registrant and actual external member. */
+     * Canonical counts and detail must unify one person's two sources while retaining the unassigned registrant and actual external member. */
     it('unifies registered and assigned UUIDs while retaining an unassigned registration with the same name', withIntegrationDatabaseFixture(async () => {
         const assignedAlex = await persistIntegrationProfile({name: 'Alex'});
         const unassignedAlex = await persistIntegrationProfile({name: 'Alex'});
@@ -370,12 +375,12 @@ describe('activity schedule participant counts', () => {
         await assignActivitySlot(slots[1].id, participant.id);
 
         const plan = await activityService.getActivityPlanById(planId);
-        const printed = await activityController.getScheduleExport(plan!);
-        const detail = await activityController.fetchForView(plan!, {session: {profile: owner}} as Request);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const detail = await readPermissionActivitySlotActionView(planId, admission);
 
-        expect(printed.counters.participants).toBe(3);
-        expect(detail.counters.participants).toBe(3);
-        expect(detail.participantList).toEqual(expect.arrayContaining([
+        expect(await activityService.countActivityPlanParticipants(planId, plan!.event!.id)).toBe(3);
+        expect(detail.participants).toHaveLength(3);
+        expect(detail.participants).toEqual(expect.arrayContaining([
             expect.objectContaining({participantKey: `profile:${assignedAlex.id}`, assignedShifts: 2}),
             expect.objectContaining({participantKey: `profile:${unassignedAlex.id}`, assignedShifts: 0}),
             expect.objectContaining({participantKey: `profile:${participant.id}`, assignedShifts: 1}),
@@ -406,24 +411,21 @@ describe('automatic activity assignment user stories', () => {
         ]);
     }));
 
-    /** Check the default linked-plan self-signup rule for a real external Profile before any assignment write.
-     * Owning the Activity alone must not replace required Event registration. */
-    it('blocks self-assignment by profiles who are not registered for the linked event', withIntegrationDatabaseFixture(async () => {
+    /** Require own assignment permission on the linked plan independently of Event registration. */
+    it('applies current own-assignment authority to an unregistered activity signup', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Participant-only activity event');
         const planId = await createEventActivityPlan(owner.id, eventId);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
+        const evidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
 
-        await expect(authorizeSelfAssignment(
-            planId,
-            slot.id,
-            owner.id,
-            'assign',
-        )).rejects.toMatchObject({status: 403});
+        await expect(setPermissionActivitySelfAssignment(planId, slot.id, {assigned: true}, evidence)).rejects.toMatchObject({status: 403});
+        await grantIntegrationActivitySignup(planId, participant);
+        await setPermissionActivitySelfAssignment(planId, slot.id, {assigned: true}, evidence);
+        expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([slot.id]);
     }));
 
-    /** Save the explicit external-assignee opt-in through the native requirements operation and recheck admission.
-     * The actual saved flag must permit the otherwise external Profile without registering it. */
-    it('allows explicitly enabled external profiles to take linked-plan slots', withIntegrationDatabaseFixture(async () => {
+    /** Save the native requirements flag and verify the same own-action authority still governs the external Profile. */
+    it('preserves external-assignee settings independently of ordinary Activity Take', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'External provider opt-in event');
         const planId = await createEventActivityPlan(owner.id, eventId);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
@@ -434,13 +436,10 @@ describe('automatic activity assignment user stories', () => {
             overrides: [],
         });
 
-        await expect(authorizeSelfAssignment(
-            planId,
-            slot.id,
-            owner.id,
-            'assign',
-        )).resolves.toBeUndefined();
         expect(Boolean((await activityController.getRequirements(planId)).plan.allowExternalAssignees)).toBe(true);
+        const evidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        await expect(setPermissionActivitySelfAssignment(planId, slot.id, {assigned: true}, evidence)).rejects.toMatchObject({status: 403});
+        expect(await activityService.getActivitySlotAssignments(planId, participant.id)).toEqual([]);
     }));
 
     /** Submit a foreign plan's slot and an unconfigured role to actual self-assignment admission.
@@ -451,19 +450,14 @@ describe('automatic activity assignment user stories', () => {
         const [firstSlot] = await activityService.getActivitySlotsFlat(firstPlanId);
         const [secondSlot] = await activityService.getActivitySlotsFlat(secondPlanId);
 
-        await expect(authorizeSelfAssignment(
-            firstPlanId,
-            secondSlot.id,
-            participant.id,
-            'assign',
-        )).rejects.toMatchObject({status: 404});
-        await expect(authorizeSelfAssignment(
-            firstPlanId,
-            firstSlot.id,
-            participant.id,
-            'assign',
-            'Injected role',
-        )).rejects.toMatchObject({status: 400});
+        await grantIntegrationActivitySignup(firstPlanId, participant);
+        const evidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        await expect(setPermissionActivitySelfAssignment(firstPlanId, secondSlot.id, {assigned: true}, evidence))
+            .rejects.toMatchObject({status: 404});
+        await expect(setPermissionActivitySelfAssignment(firstPlanId, firstSlot.id, {assigned: true, role: 'Injected role'}, evidence))
+            .rejects.toMatchObject({status: 400});
+        expect(await activityService.getActivitySlotAssignments(firstPlanId, participant.id)).toEqual([]);
+        expect(await activityService.getActivitySlotAssignments(secondPlanId, participant.id)).toEqual([]);
     }));
 
     /** Submit real foreign-slot and unregistered-target references to the native recommendation writer.
@@ -494,12 +488,9 @@ describe('automatic activity assignment user stories', () => {
         await activityService.updateActivitySlot(slot.id, {maxAssignees: 1});
         await assignActivitySlot(slot.id, participant.id);
 
-        await expect(authorizeSelfAssignment(
-            planId,
-            slot.id,
-            secondParticipant.id,
-            'assign',
-        )).rejects.toMatchObject({status: 409});
+        await grantIntegrationActivitySignup(planId, secondParticipant);
+        const evidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(secondParticipant));
+        await expect(setPermissionActivitySelfAssignment(planId, slot.id, {assigned: true}, evidence)).rejects.toMatchObject({status: 409});
         await expect(assignActivitySlot(slot.id, secondParticipant.id)).rejects.toMatchObject({status: 409});
     }));
 
@@ -520,18 +511,13 @@ describe('automatic activity assignment user stories', () => {
             overrides: [],
         });
 
-        const session = ({session: {profile: secondParticipant}} as Request).session;
-        const warnings = await getAssignmentWarnings(planId, slot.id, session);
+        await grantIntegrationActivitySignup(planId, secondParticipant);
+        const evidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(secondParticipant));
+        const warning = await previewPermissionActivitySelfAssignment(planId, slot.id, evidence);
 
-        // Canary: the override keeps joining possible, but only after the participant sees the capacity risk.
-        expect(warnings).toContainEqual({type: 'over_capacity'});
-        await expect(authorizeSelfAssignment(
-            planId,
-            slot.id,
-            secondParticipant.id,
-            'assign',
-        )).resolves.toBeUndefined();
-        await assignActivitySlot(slot.id, secondParticipant.id);
+        // Preview reports the capacity warning and explicitly enabled overfill keeps Take available.
+        expect(warning.warnings).toContainEqual({type: 'over_capacity'});
+        await setPermissionActivitySelfAssignment(planId, slot.id, {assigned: true, overlapConfirmation: warning.overlapConfirmation}, evidence);
         expect((await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[slot.id]).toHaveLength(2);
     }));
 
@@ -549,11 +535,10 @@ describe('automatic activity assignment user stories', () => {
             overrides: [],
         });
 
-        const plan = await activityService.getActivityPlanById(planId);
-        const participantView = await activityController.fetchForView(
-            plan!,
-            {session: {profile: participant}} as Request,
-        );
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        await expect(readPermissionActivitySlotActionView(planId, admission)).rejects.toMatchObject({status: 403});
+        await grantIntegrationActivitySignup(planId, participant);
+        const participantView = await readPermissionActivitySlotActionView(planId, admission);
 
         expect(participantView.requirementProgress).toEqual({
             assignedShifts: 0,
@@ -614,8 +599,7 @@ describe('automatic activity assignment user stories', () => {
         ]);
     }));
 
-    /** Save custom stay rows and compare organizer coverage, participant progress and actual queued generation.
-     * Restore this graph's assignments/history and attendance to check a separate interior-day generation result without assuming executor mode. */
+    /** Save custom stay rows and compare organizer coverage, participant progress and actual queued generation. */
     it('persists an adjusted stay-duration requirement and uses it for recommendations', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Adjusted duties event');
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-02'});
@@ -651,18 +635,25 @@ describe('automatic activity assignment user stories', () => {
             configurationComplete: true,
         });
 
-        const plan = await activityService.getActivityPlanById(planId);
-        const participantView = await activityController.fetchForView(
-            plan!,
-            {session: {profile: participant}} as Request,
-        );
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        const target = {kind: 'personal', profileId: participant.id} as const;
+        const activity = {resourceType: 'activity', resourceId: planId} as const;
+        const event = {resourceType: 'event', resourceId: eventId} as const;
+        const directory = {capability: 'participants.read', responsibility: 'use', value: 'allow'} as const;
+        await withLockedPermissionWrite(activity, [participant.id], manager => writePermissionDecisions(manager, activity, target, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'}, directory,
+        ]));
+        await withLockedPermissionWrite(event, [participant.id], manager => writePermissionDecisions(manager, event, target, [
+            directory, {capability: 'event.attendance.read', responsibility: 'use', value: 'allow'},
+        ]));
+        const participantView = await readPermissionActivitySlotActionView(planId, admission);
         expect(participantView.requirementProgress).toEqual({
             assignedShifts: 0,
             requiredShifts: 1,
             remainingShifts: 1,
             complete: false,
         });
-        expect(participantView.participantList).toEqual([
+        expect(participantView.participants).toEqual([
             expect.objectContaining({
                 name: participant.name,
                 assignedShifts: 0,
@@ -692,35 +683,29 @@ describe('automatic activity assignment user stories', () => {
 
         const [slot] = await activityService.getActivitySlotsFlat(planId);
         await assignActivitySlot(slot.id, participant.id);
-        const completedView = await activityController.fetchForView(
-            plan!,
-            {session: {profile: participant}} as Request,
-        );
+        const completedView = await readPermissionActivitySlotActionView(planId, admission);
         expect(completedView.requirementProgress).toEqual({
             assignedShifts: 1,
             requiredShifts: 1,
             remainingShifts: 0,
             complete: true,
         });
-        expect(completedView.participantList.find(person => person.participantKey === `profile:${participant.id}`)).toMatchObject({
+        expect(completedView.participants?.find(person => person.participantKey === `profile:${participant.id}`)).toMatchObject({
             assignedShifts: 1,
             requiredShifts: 1,
             remainingShifts: 0,
         });
+    }));
 
-        // Clear this graph's assignment/history and restore full stays to check
-        // interior-day recommendations independently of the earlier arrival inputs.
-        const assignment = await AppDataSource.getRepository(ActivityAssignment).findOneByOrFail({
-            entity: {id: planId}, item: {id: slot.id}, profile: {id: participant.id},
-        });
-        await activityController.deleteAssignment(assignment.id);
-        await recommendationService.replaceRecommendations(planId, []);
-        await activityService.updateActivitySlot(arrivalSlot.id, {startTime: '08:00', endTime: '09:00'});
+    /** Generate interior-day recommendations through the real queue for a separate plan with full stays. */
+    it('generates interior-day Activity recommendations without warnings for full stays', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(owner.id, 'Interior-day duties event');
         for (const profile of [participant, secondParticipant]) {
             await registerEventAttendance(eventId, profile, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         }
+        const planId = await createEventActivityPlan(owner.id, eventId);
         await activityController.updateRequirements(planId, {
-            assignmentMode: 'REQUIRED', generalRequiredShifts: 1,
+            assignmentMode: 'REQUIRED', generalRequiredShifts: 1, roundingMode: 'CEIL', allowArrivalDayEvening: true,
             stayRequirements: createStayRequirementSchedule(3, 1), roleRequirements: [], overrides: [],
         });
         await generateQueuedRecommendations(planId);

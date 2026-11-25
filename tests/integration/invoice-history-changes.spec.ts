@@ -14,15 +14,17 @@ import {randomUUID} from 'node:crypto';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {AddInvoiceRetraction1789689600000} from '../../src/backend/migrations/1789689600000-AddInvoiceRetraction';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
+import {readPermissionEventInvoiceProof} from '../../src/backend/modules/invoice/reading/reading';
 import mailer from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
 import {
-    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+    createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -246,7 +248,8 @@ describe('confirmed invoice revisions, rejection, and retraction', () => {
         expect(after.invoiceAmount).toBe(before.invoiceAmount);
         expect(after.calculationRevision).toBe(before.calculationRevision + 1);
         expect(after.invoices.find((invoice) => invoice.id === invoiceId)).toMatchObject({status: 'RETRACTED', amount: '100.00', description: 'Original participant purchase'});
-        await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(participant))).resolves.toBe(proofPath);
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, admission)).resolves.toBe(proofPath);
         await expect(eventPoolController.retractInvoice(event, poolId, String(invoiceId), await confirmation(poolId), sessionFor(participant))).rejects.toMatchObject({status: 409});
         expect(await invoiceOperations.acceptSavedInvoice(poolId, invoiceId)).toBe(false);
         expect(await invoiceOperations.rejectSavedInvoice(poolId, invoiceId, 'Already retracted')).toBe(false);

@@ -9,13 +9,11 @@
 
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
-import type {EventPropertyPreparation, PermissionEventCapacityReview, PermissionEventMetadataAction, PermissionEventMetadataBaseline,
-    PermissionEventMetadataContext, PermissionEventMetadataOfferingReview} from '../../../../types/server/EventTypes';
-import type {EntityManager} from 'typeorm';
+import type {PermissionEventMetadataAction, PermissionEventMetadataBaseline, PermissionEventMetadataContext} from '../../../../types/server/EventTypes';
 import {ApiProblem} from '../../api/errors';
 import {requireCurrentApiSession} from '../../api/session';
 import {comparisonToken, requireFieldComparison} from '../../api/transport';
-import {countAcceptedEventProfiles, getEventById, hasNewlyExcludedEventAttendance, withEventTransaction} from '../../database/services/EventService';
+import {getEventById, withEventTransaction} from '../../database/services/EventService';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
@@ -112,82 +110,22 @@ function confirmMetadataFields(context: PermissionEventMetadataContext, fields: 
     requireFieldComparison(editToken, current.editToken, fields);
 }
 
-/** Refuse date edits that would require the separate accepted-offering change owner. */
-async function requireSupportedOfferingChange(manager: EntityManager, context: PermissionEventMetadataContext,
-    draft: EventPropertyPreparation): Promise<void> {
-    const {event} = context;
-    const startDate = draft.patch.startDate ?? event.startDate;
-    const endDate = draft.patch.endDate ?? event.endDate;
-    if (startDate > endDate) throw new ApiProblem('EVENT_START_AFTER_END');
-    if ((startDate > event.startDate || endDate < event.endDate)
-        && await hasNewlyExcludedEventAttendance(event.id, event, {startDate, endDate}, manager)) {
-        throw new ApiProblem('PRECONDITION_FAILED');
-    }
-}
-
-/** Prepare a warning only when tightening a configured limit would create or worsen current excess. */
-async function capacityReview(manager: EntityManager, context: PermissionEventMetadataContext,
-    draft: EventPropertyPreparation): Promise<PermissionEventCapacityReview | null> {
-    const proposedLimit = draft.patch.maxParticipants;
-    const currentLimit = context.event.maxParticipants ?? null;
-    if (proposedLimit == null || currentLimit !== null && proposedLimit >= currentLimit) return null;
-
-    // The held Event fences accepted registrations. The persisted workflow has no hold or application source.
-    const committed = await countAcceptedEventProfiles(context.event.id, manager);
-    if (committed <= proposedLimit) return null;
-    const material = {currentLimit, proposedLimit, committed, draft};
-    return {currentLimit, proposedLimit, committed,
-        reviewToken: comparisonToken('event-capacity-review', uuidKey(context.event.id), context.session, {material})};
-}
-
-/** Read the consequence of a tightened limit without writing attendees, settings or a review record. */
-export function reviewPermissionEventMetadata(eventId: string, input: unknown, editToken: string | undefined,
-    admission: ApiSessionAdmissionEvidence): Promise<PermissionEventCapacityReview | null> {
-    const {fields, prepared} = prepareMetadataDraft(input);
-    return withEventMetadata(eventId, admission, async function reviewSettings(manager, context) {
-        confirmMetadataFields(context, fields, editToken);
-        await requireSupportedOfferingChange(manager, context, prepared);
-        return capacityReview(manager, context, prepared);
-    });
-}
-
-/** Save the complete admitted draft. A capacity warning requires fresh comparison on the original transaction. */
-export function savePermissionEventMetadata(eventId: string, input: unknown, editToken: string | undefined,
-    admission: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<PermissionEventMetadataBaseline>,
-    capacityReviewToken?: string): Promise<PermissionEventMetadataBaseline> {
-    return saveEventMetadata(eventId, input, editToken, admission, prepare, {capacityReviewToken});
-}
-
-/** Adopt normalized field permissions while retaining the current Event form's direct Save behavior. */
+/** Save the current Event form directly under the captured Session and current field comparison. */
 export function saveCurrentPermissionEventMetadata(eventId: string, input: unknown, editToken: string | undefined,
-    admission: ApiSessionAdmissionEvidence, prepare: ApiCommandPreparation<PermissionEventMetadataBaseline>): Promise<PermissionEventMetadataBaseline> {
-    return saveEventMetadata(eventId, input, editToken, admission, prepare);
-}
-
-/** Share the actual command transaction between the current form and the reviewed Event rework workflow. */
-function saveEventMetadata(eventId: string, input: unknown, editToken: string | undefined,
-    admission: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<PermissionEventMetadataBaseline>,
-    reviewed?: PermissionEventMetadataOfferingReview): Promise<PermissionEventMetadataBaseline> {
+    admission: ApiSessionAdmissionEvidence, prepare?: ApiCommandPreparation<PermissionEventMetadataBaseline>): Promise<PermissionEventMetadataBaseline> {
     const {fields, prepared} = prepareMetadataDraft(input);
-    const prepareResult = prepare;
     return withEventMetadata(eventId, admission,
 
         /** Compare the entire submitted field set before sparse persistence, read stored values and prepare while rollback is possible. */
         async function saveMetadata(manager, context) {
             confirmMetadataFields(context, fields, editToken);
-            if (reviewed) {
-                await requireSupportedOfferingChange(manager, context, prepared);
-                const review = await capacityReview(manager, context, prepared);
-                if (review) requireFieldComparison(reviewed.capacityReviewToken, review.reviewToken, ['material']);
-                else if (reviewed.capacityReviewToken) throw new ApiProblem('PRECONDITION_FAILED');
-            }
 
             // Reuse the locked date/zone writer, then supply only actual stored finite values to fallible reply preparation.
             await saveEventProperties(context.event.id, prepared.patch, prepared.dates, manager);
             const saved = await getEventById(context.event.id, manager);
             if (!saved) throw new ApiProblem('NOT_FOUND');
             const result = baseline({...context, event: saved});
-            prepareResult?.(result);
+            prepare?.(result);
             return result;
         });
 }

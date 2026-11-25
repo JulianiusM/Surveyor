@@ -10,14 +10,13 @@
 
 /**
  * Owns shared Activity text-field validation and scoped create/update/delete business operations.
- * Controller adapters supply admitted plan identities and, for title edits, their current permission
- * bundle or an explicit current title decision on a held manager. Existing direct defaults, raw length
+ * Controller adapters supply admitted plan identities and, for title edits, the current title decision
+ * on a held manager. Existing direct defaults, raw length
  * checks before title trimming and standalone writes retain their order; a supplied locked field keeps
  * normalized omission sparse through the same writer. This owner adds no transaction, actor lookup,
  * comparison baseline or alternative shared-text permission policy.
  */
 
-import type {PermBundle} from '../../../../types/server/PermissionTypes';
 import type {ActivityTextWriteContext} from '../../../../types/server/ActivityTypes';
 import type {EntityManager} from 'typeorm';
 import * as activityService from '../../database/services/ActivityService';
@@ -34,7 +33,7 @@ export async function createTextField(planId: string, body: any, manager?: Entit
 }
 
 /** Validate this plan-owned text field and its optional title grant before the existing sparse write. */
-export async function updateTextField(planId: string, textFieldId: string, body: any, permData?: PermBundle, context?: ActivityTextWriteContext) {
+export async function updateTextField(planId: string, textFieldId: string, body: any, context?: ActivityTextWriteContext) {
 
     // Resolve actual field ownership before validating content or disclosing a write result.
     const field = context?.field ?? await activityService.getActivityPlanTextFieldById(textFieldId);
@@ -49,7 +48,7 @@ export async function updateTextField(planId: string, textFieldId: string, body:
     if (title !== undefined && title.length > 255) throw new APIError('Title too long', body, 400);
     if (suppliedText !== undefined && suppliedText.length > 16000) throw new APIError('Text too long', body, 400);
 
-    if (title !== undefined && !(context ? context.allowTitle : permData?.entity.has('MANAGE_REQUIREMENTS'))) {
+    if (title !== undefined && !context?.allowTitle) {
         throw new APIError('Not allowed', body, 403);
     }
 

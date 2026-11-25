@@ -16,7 +16,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from '
 import * as surveys from '../../src/backend/controller/surveyController';
 import {surveyFlow} from '../../src/backend/routes/surveyFlow';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import {getArchiveStates, setAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {getArchiveStates} from '../../src/backend/modules/entityArchival';
 import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
@@ -25,7 +25,8 @@ import {SurveyResponse} from '../../src/backend/modules/database/entities/survey
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
-import {readOverview} from '../../src/backend/controller/userController';
+import {readOverviewForProfile, saveOverviewVisibilityForProfile} from '../keywords/overviewKeywords';
+import {getVisibilityPreferences} from '../../src/backend/modules/database/services/UserService';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
@@ -295,8 +296,8 @@ describe('versioned Survey production operations', () => {
 
         // Read actual ORM discovery, membership and card projection together.
         // A No answer is participation; it grants neither ownership nor a parent.
-        const owned = await readOverview({collection: 'owner', region: 'main', type: 'survey', q: title}, actor(owner));
-        const participating = await readOverview({collection: 'participant', region: 'main', type: 'survey', q: title}, actor(guest));
+        const owned = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'survey', q: title}, owner);
+        const participating = await readOverviewForProfile({collection: 'participant', region: 'main', type: 'survey', q: title}, guest);
         expect(owned.items).toHaveLength(1);
         expect(participating.items).toHaveLength(1);
         expect(owned).toMatchObject({parent: null, eventId: null, totalChildren: 0});
@@ -306,15 +307,24 @@ describe('versioned Survey production operations', () => {
             archived: false, inheritedArchived: false};
         expect(owned.items[0]).toMatchObject({...card,
             capabilities: {archive: true, restore: false, duplicate: true, remove: true}});
-        expect(participating.items[0]).toMatchObject({...card,
-            capabilities: {archive: false, restore: false, duplicate: false, remove: false}});
+        expect(participating.items[0]).toMatchObject(card);
+        expect(participating.items[0].capabilities).toBeUndefined();
         expect(contractValidator('OverviewRegion')(owned)).toBe(true);
         expect(contractValidator('OverviewRegion')(participating)).toBe(true);
+
+        // Only the actual owner or a responder can change their own placement. The saved ballot is sufficient for the Guest.
+        const reference = {type: 'survey', id} as const;
+        await expect(saveOverviewVisibilityForProfile(reference, 'hidden', participant))
+            .rejects.toMatchObject({status: 403, code: 'OVERVIEW_MEMBERSHIP_LOST'});
+        await expect(saveOverviewVisibilityForProfile(reference, 'hidden', guest))
+            .resolves.toEqual({visibility: 'hidden', overviewHidden: true, archived: false});
+        expect(await getVisibilityPreferences(guest.id, [reference])).toEqual(new Map([[archiveKey(reference), 'hidden']]));
+        expect(await getVisibilityPreferences(owner.id, [reference])).toEqual(new Map());
 
         // Shared archive changes card placement, independently of the preserved
         // ballot and native owner-only restore/delete/duplicate responsibilities.
         await surveys.setSurveyArchived(id, true, actor(owner));
-        const hidden = await readOverview({collection: 'owner', region: 'hidden', type: 'survey', q: title}, actor(owner));
+        const hidden = await readOverviewForProfile({collection: 'owner', region: 'hidden', type: 'survey', q: title}, owner);
         expect(hidden.items).toHaveLength(1);
         expect(hidden.items[0]).toMatchObject({id, archived: true, eventContext: null, children: null,
             capabilities: {archive: false, restore: true, duplicate: true, remove: true}});
@@ -354,7 +364,6 @@ describe('versioned Survey production operations', () => {
             .toMatchObject({archived: false, hasAutomaticSchedule: false});
         expect(await surveyService.getResponsesByProfileId(guest.id))
             .toContainEqual(expect.objectContaining({entityId: id, answer: 'yes'}));
-        await expect(setAutomaticArchival(reference, {paused: false}, actor(owner))).rejects.toThrow();
     }));
 
     /**

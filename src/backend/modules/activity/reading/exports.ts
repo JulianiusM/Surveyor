@@ -10,40 +10,24 @@
 
 /**
  * Projects admitted Activity export sources into the retained print template's calendar and row data.
- * Legacy and normalized inputs share civil-week grouping and complete occupancy counters, while visible
- * rosters and protected-family omissions retain their supplied boundaries. Controllers own source reads,
- * admission and window selection; generation time is captured per call and this owner performs no writes.
+ * Civil-week grouping and occupancy counters use the selected schedule. Visible rosters and optional information
+ * retain their supplied boundaries. The caller owns source reads, admission and window selection.
  */
 
 import type {CivilDateWindow} from '../../../../types/shared/CivilDateTypes';
 import type {
     ActivityPrintDay, ActivityPrintWeek, ActivityPrintOccupancy, ActivityPrintDaySlots, ActivityPrintCalendar,
-    PermissionActivityPrintData, PermissionActivityPrintSlot, SlotAssignmentMap,
+    PermissionActivityPrintData, PermissionActivityPrintSlot,
 } from '../../../../types/server/ActivityTypes';
 import type {PermissionActivityContent} from '../../../../types/server/PermissionTypes';
-import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
-import type * as activityService from '../../database/services/ActivityService';
 import {listCapacityState} from '../../../../common/lib/listCapacity';
 import {civilDateWeeks} from '../../../../common/lib/civilDate';
-import {uuidKey} from '../../../../common/lib/uuid';
-
-/** Project the legacy admitted plan, selected slots/rosters/roles and text into the retained UTC print calendar.
- * Reuse complete occupancy and the caller's participant count, retaining source values and a per-call generation time. */
-export function presentActivitySchedule(plan: ActivityPlan,
-    slotsByDate: Awaited<ReturnType<typeof activityService.getActivitySlots>>, assigneeLists: SlotAssignmentMap,
-    slotRoles: Awaited<ReturnType<typeof activityService.getActivitySlotRoles>>,
-    textFields: Awaited<ReturnType<typeof activityService.getActivityPlanTextFields>>, participantCount: number, window: CivilDateWindow) {
-    const calendar = activityPrintCalendar(window, dayKey => (slotsByDate[dayKey] || []).map(slot => ({
-        ...slot, assignees: assigneeLists[uuidKey(slot.id)] || [], roles: slotRoles[uuidKey(slot.id)] || [],
-    })));
-    return {plan, window, event: plan.event, days: calendar.days, weeks: calendar.weeks, textFields,
-        counters: {participants: participantCount, ...calendar.counters}, generatedAt: new Date().toISOString()};
-}
 
 /** Project normalized admitted content through the same calendar/occupancy and Pug format.
  * Copy only visible assignee names/roles, retain hidden counts and preserve omitted description/text families;
  * complete assignedCount supplies occupancy independently of the disclosed roster, with no source reads or writes. */
-export function presentPermissionActivitySchedule(content: PermissionActivityContent,
+export function presentPermissionActivitySchedule(content: Pick<PermissionActivityContent,
+    'title' | 'startDate' | 'endDate' | 'description' | 'textFields' | 'slots'>,
     window: CivilDateWindow): PermissionActivityPrintData {
     const slotsByDay = new Map<string, PermissionActivityPrintSlot[]>();
     for (const slot of content.slots) {

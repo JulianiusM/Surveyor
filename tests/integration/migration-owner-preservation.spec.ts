@@ -34,6 +34,9 @@ import {
     withIntegrationDatabaseFixture,
 } from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {
+    createPredecessorPermissionTables, dropPredecessorPermissionTables, openPredecessorPermissionDataSource,
+} from '../support/predecessorPermissionDatabase';
 
 const migration = new AddProfiles1785610467095();
 const rootTables = ['drivers_lists', 'packing_lists', 'events', 'activity_plans', 'surveys'] as const;
@@ -43,7 +46,7 @@ let predecessorSchema: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
 let completeSchemaFixtureActive = false;
 let sharedRefusalFixtureActive = false;
 const migrationPredecessorTables = [
-    ...rootTables, 'users', 'guests', 'profiles', 'entity_admin_assignments',
+    ...rootTables, 'users', 'guests', 'profiles', 'entity_admin_assignments', 'entity_permissions',
     'drivers_items', 'drivers_assignments', 'packing_items', 'packing_assignments',
     'event_reg_links', 'event_registrations', 'activity_slot_role', 'activity_slots',
     'activity_assignment_recommendations', 'activity_plan_requirements',
@@ -63,11 +66,8 @@ async function fixtureReferences(): Promise<MigrationReference[]> {
             AND REFERENCED_TABLE_NAME IS NOT NULL`);
 }
 
-/** Retain the complete migration inventory and its actual FK-parent closure.
- * One synchronized schema supplies the independent full-current golden and real
- * definitions; ordinary adverse vectors need only this historical dependency graph. */
+/** Snapshot the historical migration tables and all their actual FK parents. */
 async function capturePredecessorSchema(): Promise<void> {
-    completeSchema = await snapshotMigrationDatabase(runner);
     const references = await fixtureReferences();
     const selected = new Set<string>(migrationPredecessorTables);
     let previousSize = -1;
@@ -77,7 +77,7 @@ async function capturePredecessorSchema(): Promise<void> {
             if (selected.has(reference.table)) selected.add(reference.referencedTable);
         }
     }
-    predecessorSchema = completeSchema.filter(table => selected.has(table.name));
+    predecessorSchema = await snapshotMigrationDatabase(runner, name => selected.has(name));
     expect(predecessorSchema.map(table => table.name).sort()).toEqual([...selected].sort());
 }
 
@@ -125,15 +125,25 @@ async function parentIdentityStorage(parent: string): Promise<string> {
     return storage.definition;
 }
 
-/** Capture the shared native definitions once. Positive migration controls live in
- * the full-schema native/retry and minimal NULL-owner cases, plus the numeric
- * new-Profile and empty/matching temporary-owner cases. A focused refusal run
- * does not execute those positive cases; their acceptance needs the full suite. */
+/** Capture separate synchronized and historical fixtures on the guarded disposable schema. */
 async function prepareProfileMigrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     runner = AppDataSource.createQueryRunner();
     await runner.connect();
-    await capturePredecessorSchema();
+
+    // The current-schema golden uses only production mappings. Add the historical tables after capturing it.
+    completeSchema = await snapshotMigrationDatabase(runner);
+    const predecessor = await openPredecessorPermissionDataSource();
+    try {
+        await createPredecessorPermissionTables(predecessor);
+        try {
+            await capturePredecessorSchema();
+        } finally {
+            await dropPredecessorPermissionTables(predecessor);
+        }
+    } finally {
+        await predecessor.destroy();
+    }
 }
 
 /** Persist all five actual root kinds with identity, payload and linked-event evidence. */

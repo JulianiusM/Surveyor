@@ -17,7 +17,6 @@ import {ProfileReferenceScopeError} from '../../database/errors';
 import * as admin from '../../database/services/EntityAdminService';
 import * as storage from '../../database/services/PermissionStorageService';
 import {assertProfileReferenceScope} from '../../database/services/UserService';
-import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {assertPermissionPairs} from '../evaluation/resolution';
 import {assertPermissionGroupName} from './policies';
 import {capturePermissionAdministrationSession, capturePolicyTarget, withPermissionAdministration} from './administration';
@@ -97,26 +96,16 @@ export function capturePermissionAdministrationSave(input: PermissionAdministrat
     return {resource, session, sessionEntry, policies, groups, ...(association ? {association} : {}), ...(prepare ? {prepare} : {})};
 }
 
-/** Discover only actual FK references needed by local writes before entering the existing root coordinator. */
-export async function discoverPermissionSaveProfileReferences(input: PermissionAdministrationSave): Promise<readonly string[]> {
-    const {resource, policies, groups} = input;
-    const groupIds = new Set(groups.flatMap(group => group.operation === 'create' ? [] : [uuidKey(group.groupId)]));
-
-    // Discover the actual old roster before acquiring the shared identity-owner locks. A concurrent new member is rejected by
-    // storage's existing unplanned-reference check instead of acquiring identity locks after the root.
-    const [discovered] = groups.some(group => group.operation !== 'create')
-        ? await admin.readPermissionAccess([resource], PERMISSION_MAX_COMPILED_BYTES) : [];
-    return [...policies.flatMap(policy => policy.target.kind === 'personal' ? [policy.target.profileId] : []),
-        ...groups.flatMap(group => group.members ?? []),
-        ...(discovered?.groups.filter(group => groupIds.has(uuidKey(group.id))).flatMap(group => group.memberProfileIds) ?? [])];
-}
-
 /** Admit a detached command once, then share its qualified exact plan with preview or persistence. */
 export async function withPreparedPermissionLocalSave<Result>(input: PermissionAdministrationSave,
     action: PermissionPreparedLocalSaveAction<Result>): Promise<Result> {
     const captured = capturePermissionAdministrationSave(input);
     const {resource, session, sessionEntry, policies, groups, association} = captured;
-    const profileIds = await discoverPermissionSaveProfileReferences(captured);
+    const groupCandidateIds = groups.flatMap(group => group.members ?? []);
+    const candidateProfileIds = [...policies.flatMap(policy => policy.target.kind === 'personal' ? [policy.target.profileId] : []),
+        ...groupCandidateIds];
+    const groupIds = groups.flatMap(group => group.operation === 'create' ? [] : [group.groupId]);
+    const profileIds = await admin.readPermissionGroupRosterProfileIds(resource, groupIds);
     const additionalEventIds = association && [association.expectedEventId, association.eventId].filter((id): id is string => id !== null);
     return withPermissionAdministration(resource, session, profileIds, async (manager, context) => {
         const local = preparePermissionLocalSave(context, {policies, groups});
@@ -137,8 +126,26 @@ export async function withPreparedPermissionLocalSave<Result>(input: PermissionA
 
         const plan = association ? Object.freeze({...local,
             association: await preparePermissionAssociation(manager, context, association)}) : local;
+
+        // Only the current qualified plan can report a missing submitted Profile. Every present
+        // candidate already participates in the same held identity scope as the strict roster.
+        if (candidateProfileIds.length) {
+            const held = new Set(context.write.profileReferences.map(profile => uuidKey(profile.id)));
+            const missing = new Set(candidateProfileIds.filter(id => !held.has(id)));
+            if (missing.size) {
+
+                // The explicit Personal Add reports an unavailable target after qualification and comparison.
+                // Group member failures keep their existing reference diagnostics, including a shared target.
+                const personalAdds = new Set(policies.flatMap(({entry, target}) =>
+                    entry === 'add' && target.kind === 'personal' ? [target.profileId] : []));
+                if ([...missing].every(id => personalAdds.has(id)) && !groupCandidateIds.some(id => missing.has(id))) {
+                    throw new ApiProblem('NOT_FOUND');
+                }
+                throw new ProfileReferenceScopeError('missing-profile');
+            }
+        }
         return action(manager, context, plan, captured);
-    }, {session: sessionEntry, additionalEventIds});
+    }, {session: sessionEntry, additionalEventIds, candidateProfileIds});
 }
 
 /** Commit the captured draft using one qualified plan and precommit result preparation. */

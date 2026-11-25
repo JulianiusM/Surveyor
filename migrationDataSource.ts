@@ -19,6 +19,7 @@ export const AppDataSource = new DataSource({
     database: process.env.DB_NAME || 'test',
     entities: entities,
     migrations: migrations,
+    migrationsTransactionMode: 'each',
     subscribers: subscribers,
     synchronize: false,
 });

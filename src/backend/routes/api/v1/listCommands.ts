@@ -7,9 +7,9 @@ import {Router} from 'express';
 import {deleteEntity as deleteDrivers} from '../../../controller/driversController';
 import {deleteEntity as deletePacking} from '../../../controller/packingController';
 import {deletePreparedList} from '../../../controller/lists/commands';
-import {normalizeListMetadataPatch} from '../../../controller/entity/properties';
+import {normalizeListMetadataPatch} from '../../../modules/entityProperties';
 import {attachAssignRoutes} from '../../../middleware/assignFlowFactory';
-import {createEntityArchiveApiRouter} from '../../../middleware/adminApiFactory';
+import {createEntityArchiveApiRouter, prepareArchivalAcknowledgement} from '../../../middleware/adminApiFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import {createGuestFlowGuestRouter, createPermissionCreationApiRouter, createPreparedOrdinaryApiRouter} from '../../../middleware/guestFlowFactory';
 import {ApiProblem} from '../../../modules/api/errors';
@@ -140,7 +140,7 @@ function bindListRootCommands(router: Router, type: ListType): void {
         entityType: type, parameter: 'listId',
         archive: {operation: `archive${name}List`, requireProfile: false, captureOriginalSession: true, delivery: 'controller',
             async execute({id, originalSession}, prepare) {
-                await archivePermissionEntity({type, id}, requireOriginalSession(originalSession), prepare);
+                await archivePermissionEntity({type, id}, requireOriginalSession(originalSession), prepareArchivalAcknowledgement(prepare));
             }},
         restore: {operation: `restore${name}List`, requireProfile: false, captureOriginalSession: true, delivery: 'controller',
             async execute({id, originalSession}, prepare) {

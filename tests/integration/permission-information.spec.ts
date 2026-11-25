@@ -22,6 +22,7 @@ import type {PermissionCell, PermissionHeaderTarget, PermissionResourceReference
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {ensureRoleId, saveActivityAssignmentRole} from '../../src/backend/modules/database/services/ActivityService';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
@@ -53,8 +54,7 @@ import {
     reorderPermissionListItems,
 } from '../../src/backend/modules/lists/management/itemCommands';
 import {readPermissionDescription, readPermissionRootMetadata} from '../../src/backend/modules/permissions/delivery/metadata';
-import {readPermissionListMetadata} from '../../src/backend/modules/lists/metadata';
-import {patchPermissionListMetadata} from '../../src/backend/controller/lists/commands';
+import {readPermissionListMetadata, savePermissionListMetadata} from '../../src/backend/modules/lists/metadata';
 import {
     readPermissionActivityContent, readPermissionActivityExport, readPermissionActivityText, readPermissionActivityView,
 } from '../../src/backend/modules/activity/reading/reading';
@@ -157,7 +157,7 @@ describe('permission-scoped source information', () => {
             const titleOnly = await readPermissionListMetadata(type, root.resourceId, session(viewer));
             expect(titleOnly.values).toEqual({title: `${type} content`});
             expect(JSON.stringify(titleOnly)).not.toContain(event.resourceId);
-            await expect(patchPermissionListMetadata(type, root.resourceId, {title: 'Rejected mixed title', description: 'Hidden baseline'},
+            await expect(savePermissionListMetadata(type, root.resourceId, {title: 'Rejected mixed title', description: 'Hidden baseline'},
                 titleOnly.editToken, session(viewer))).rejects.toMatchObject({code: 'FORBIDDEN'});
             expect((await getRootRepository(AppDataSource.manager, type).findOneByOrFail({id: root.resourceId})).title).toBe(`${type} content`);
 
@@ -165,23 +165,23 @@ describe('permission-scoped source information', () => {
             await write(root, target, [descriptions]);
             const baseline = await readPermissionListMetadata(type, root.resourceId, session(viewer));
             expect(baseline.values.description).toBe('Private root description');
-            const saved = await patchPermissionListMetadata(type, root.resourceId, {title: '  Normalized title  '}, baseline.editToken, session(viewer));
+            const saved = await savePermissionListMetadata(type, root.resourceId, {title: '  Normalized title  '}, baseline.editToken, session(viewer));
             expect(saved.values.title).toBe('Normalized title');
-            await expect(patchPermissionListMetadata(type, root.resourceId, {title: 'Stale title'}, baseline.editToken, session(viewer)))
+            await expect(savePermissionListMetadata(type, root.resourceId, {title: 'Stale title'}, baseline.editToken, session(viewer)))
                 .rejects.toMatchObject({status: 412});
-            await expect(patchPermissionListMetadata(type, root.resourceId, {description: 'Rolled back description'}, baseline.editToken, session(viewer),
+            await expect(savePermissionListMetadata(type, root.resourceId, {description: 'Rolled back description'}, baseline.editToken, session(viewer),
 
                 /** Refuse this receipt while the same sparse write can still roll back. */
                 () => { throw new Error('Root metadata preparation rejected'); })).rejects.toThrow('Root metadata preparation rejected');
             expect((await readPermissionListMetadata(type, root.resourceId, session(viewer))).values)
                 .toEqual({title: 'Normalized title', description: 'Private root description'});
-            expect((await patchPermissionListMetadata(type, root.resourceId, {description: ''}, baseline.editToken, session(viewer))).values)
+            expect((await savePermissionListMetadata(type, root.resourceId, {description: ''}, baseline.editToken, session(viewer))).values)
                 .toEqual({title: 'Normalized title', description: null});
 
             // Losing ordinary Read removes the editor even when both mutation Uses remain present.
             await write(root, target, [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]);
             await expect(readPermissionListMetadata(type, root.resourceId, session(viewer))).rejects.toMatchObject({code: 'FORBIDDEN'});
-            await expect(patchPermissionListMetadata(type, root.resourceId, {title: 'Forbidden after Read loss'}, saved.editToken, session(viewer)))
+            await expect(savePermissionListMetadata(type, root.resourceId, {title: 'Forbidden after Read loss'}, saved.editToken, session(viewer)))
                 .rejects.toMatchObject({code: 'FORBIDDEN'});
         })());
 
@@ -913,10 +913,12 @@ describe('permission-scoped source information', () => {
             {id: randomUUID(), entity: {id: plan.resourceId}, profile: {id: owner.id}, title: 'Other slot', day: '2027-06-02', pos: 0},
             {id: randomUUID(), entity: {id: plan.resourceId}, profile: {id: viewer.id}, title: 'Owned slot', day: '2027-06-02', pos: 1},
         ]);
-        await AppDataSource.getRepository(ActivityAssignment).save([
+        const [visibleAssignment] = await AppDataSource.getRepository(ActivityAssignment).save([
             ...[viewer, peer, peer].map(profile => ({entity: {id: plan.resourceId}, item: {id: slots[0]!.id}, profile: {id: profile.id}})),
             {entity: {id: plan.resourceId}, item: {id: slots[1]!.id}, profile: {id: peer.id}},
         ]);
+        const [visibleRole] = await ensureRoleId(plan.resourceId, 'Visible shift lead', false);
+        await saveActivityAssignmentRole(AppDataSource.manager, plan.resourceId, slots[0]!.id, viewer.id, visibleRole!.id, visibleAssignment!.id);
 
         // Parent entry stays denied while independent Event attendance enriches already visible Activity commitments and workload.
         await expect(readPermissionEventInformation(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
@@ -933,15 +935,19 @@ describe('permission-scoped source information', () => {
         expect(JSON.stringify(content)).not.toContain(eventOnly.name);
         expect(JSON.stringify(content)).not.toContain(event.resourceId);
 
-        // Remove attendance disclosure without changing actual occupancy or workload inputs used by the Activity export.
+        // Remove attendance disclosure while preserving the roles and current occupancy prepared for the actual print renderer.
         await write(event, target, [{capability: 'event.attendance.read', responsibility: 'use', value: 'deny'}]);
         const exported = await readPermissionActivityExport(plan.resourceId, session(viewer));
-        expect(exported.slots[0]!.participants.rows.every(row => !Object.hasOwn(row, 'attendance'))).toBe(true);
+        const printed = exported.days.flatMap(day => day.slots);
+        expect(printed).toMatchObject([
+            {title: 'Other slot', assignedCount: 3, assignees: [{name: viewer.name, roles: [visibleRole!.title]}], hiddenParticipantCount: 1},
+            {title: 'Owned slot', assignedCount: 1, assignees: [{name: peer.name, roles: []}], hiddenParticipantCount: 0},
+        ]);
+        expect(printed.flatMap(slot => slot.assignees).every(row => !Object.hasOwn(row, 'attendance'))).toBe(true);
         expect(Object.hasOwn(exported, 'textFields')).toBe(false);
-        expect(Object.hasOwn(exported, 'description')).toBe(false);
-        expect(exported.slots[0]!.assignedCount).toBe(3);
-        expect(exported.participants.rows.every(row => !Object.hasOwn(row, 'attendanceDays') && !Object.hasOwn(row, 'attendance'))).toBe(true);
-        expect(exported.participants.rows[0]!.workload).toEqual(content.participants.rows[0]!.workload);
+        expect(Object.hasOwn(exported.plan, 'description')).toBe(false);
+        expect(Object.hasOwn(exported, 'participants')).toBe(false);
+        expect(JSON.stringify(exported)).not.toContain(eventOnly.name);
 
         // Actual wire assembly retains canonical occupancy/workload while excluding denied source information and all controls.
         const ordinaryView = await readPermissionActivityView(plan.resourceId, session(viewer));

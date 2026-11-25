@@ -505,6 +505,11 @@ test('saves Survey owner properties, image and archive controls before permanent
     await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
     await observeSurveyCommand(page, survey.id, '/restore', 'POST',
         () => settings.getByRole('button', {name: 'Restore for everyone', exact: true}).click());
+    const scheduling = await page.request.put(`/api/v1/surveys/${survey.id}/automatic-archive`, {
+        headers: await frontendEventHeaders(page.request), data: {paused: false},
+    });
+    expect(scheduling.status()).toBe(404);
+    expect(await scheduling.json()).toMatchObject({code: 'NOT_FOUND'});
     expect((await readSurveyForE2E(page.request, survey.id)).archived).toBe(false);
     await settings.locator('.modal-header .btn-close').click();
     await expect(archivedNotice).toHaveCount(0);

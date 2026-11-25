@@ -23,17 +23,8 @@ export const eventFlow = createGuestFlow<'event', Event>({
         return service.withEventReadSnapshot(id, (manager, root) => operation(root, manager));
     },
 
-    /** Admit an existing Profile to the Event page; otherwise enter the shared guest workflow without registering attendance. */
-    async pageAdmission(_root, actor) { return actor.profile ? 'render' : 'guest'; },
-
-    /** Evaluate Event administration on the same root/read manager, independently from ordinary page admission. */
-    adminAdmission(root, actor, manager) {
-
-        // Event's existing read owner always supplies this same snapshot manager.
-        return controller.canAccessEventAdministration(root, actor, manager!);
-    },
     detailAddress: 'requested', guestAddress: 'stored',
-    profiles: {detail: true, duplicate: false, header: false},
+    duplicateRequiresProfile: false,
     ordinaryDetail: readPermissionEventView,
     readCreateContext: actor => readPreparedCreationContext('event', actor),
     readPreparedCreateEntry: (admission, returnTo) => readPreparedCreationEntry('event', admission, returnTo),
@@ -42,11 +33,6 @@ export const eventFlow = createGuestFlow<'event', Event>({
     creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: true},
     duplicate: (id, actor, _eventId, admission) => readPreparedDuplicate('event', id, ordinaryPermissionSession(actor, admission)),
 
-    /** Wrap the controller's admitted detail/admin projection for the shared transport without widening its fields. */
-    async detail(id, actor, view) { return {data: await controller.readEvent(id, actor, view)}; },
-    header: controller.readEventHeaderPath,
-    remove: controller.removeEvent,
-    deletion: {profile: true, receipt: 'after-success'},
     operations: {
         createEntry: guestFlowResponse('getEventCreateEntry', 200),
         resourceEntry: guestFlowResponse('getEventResourceEntry', 200),

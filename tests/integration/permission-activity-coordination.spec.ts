@@ -131,9 +131,16 @@ describe('prepared normalized Activity existing-person coordination', () => {
             () => { throw new Error('Role replacement receipt rejected'); })).rejects.toThrow('Role replacement receipt rejected');
         expect(await rolePairs(ids)).toEqual(original);
 
-        // Default roles keep the existing exemption even when their offered quantity is zero.
-        await replacePermissionActivityAssignmentRoles(resource.resourceId, slots[0].id,
-            {assignments: ids.map(id => ({role: 'default', assignmentId: String(id)}))}, evidence);
+        // A saved default offer has the same finite capacity as any other configured role.
+        const defaultRoles = {assignments: ids.map(id => ({role: 'default', assignmentId: String(id)}))};
+        await expect(replacePermissionActivityAssignmentRoles(resource.resourceId, slots[0].id, defaultRoles, evidence))
+            .rejects.toMatchObject({status: 409, cause: 'ACTIVITY_ROLE_FULL'});
+        expect(await rolePairs(ids)).toEqual(original);
+
+        const offers = AppDataSource.getRepository(ActivitySlotRole);
+        const defaultOffer = await offers.findOneByOrFail({item: {id: slots[0].id}, role: {id: roles[2].id}});
+        await offers.update(defaultOffer.id, {maxQty: ids.length});
+        await replacePermissionActivityAssignmentRoles(resource.resourceId, slots[0].id, defaultRoles, evidence);
         expect(await rolePairs(ids)).toEqual(ids.map(id => [id, roles[2].id]));
         expect(await AppDataSource.getRepository(ActivityAssignment).countBy({item: {id: slots[0].id}})).toBe(2);
         expect(await AppDataSource.getRepository(ActivityRole).countBy({entity: {id: resource.resourceId}})).toBe(4);

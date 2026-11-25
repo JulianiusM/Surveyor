@@ -11,8 +11,10 @@
 import type {TestVoidCallback, TestValueConsumer} from '../../src/types/tests/TestTypes';
 import type {TestPackingCoexistenceOnQuery, TestPackingCoexistenceMode} from '../../src/types/tests/TestDomainTypes';
 import type {EntityManager, Logger} from 'typeorm';
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {getLockedListAssignment} from '../../src/backend/modules/database/services/ListService';
+import {patchPermissionListItem} from '../../src/backend/modules/lists/management/itemCommands';
+import {readPermissionListItemEditBaseline} from '../../src/backend/modules/lists/reading';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as packingController from '../../src/backend/controller/packingController';
@@ -23,7 +25,7 @@ import {PackingList} from '../../src/backend/modules/database/entities/packing/P
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {createPackingListWithItem, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -177,15 +179,6 @@ function isAssignmentInsert(query: string, parameters: unknown[] | undefined, it
 }
 
 /**
- * Supply a persisted account Profile and its existing User relation to a production Packing operation.
- * The returned object preserves that actor for ownership, grants and comparison evidence.
- * It creates no authentication exchange, stored Session or cookie and is not a Guest fixture.
- */
-function sessionFor(profile: Profile): SessionLike {
-    return {profile, auth: {user: profile.user!}};
-}
-
-/**
  * Start a real READ COMMITTED transaction holding the prepared participant Profile exclusively.
  * Signal acquired only after the ORM returns that locked row, then wait for the supplied release barrier.
  * The resulting promise settles with transaction completion; the owning case must release/await it even
@@ -259,7 +252,8 @@ describe('native and versioned Packing lock coexistence',
              */
             async function nativeFirst() {
                 const [id, item] = await createPackingListWithItem(owner.id);
-                const baseline = await packingController.readPackingItemEditBaseline(id, item.id, sessionFor(owner));
+                const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+                const baseline = await readPermissionListItemEditBaseline('packing', id, item.id, admission);
                 const profileLocked = milestone();
                 const releaseProfile = milestone();
                 const nativeInsertDispatched = milestone();
@@ -288,7 +282,8 @@ describe('native and versioned Packing lock coexistence',
 
                     // Native is held at its actual FK insertion. V1 reaches root X while
                     // native retains root S/item X, then proceeds only after native commits.
-                    const versioned = packingController.updatePackingItem(id, item.id, {description: 'Native-first update'}, baseline.editToken, sessionFor(owner));
+                    const versioned = patchPermissionListItem('packing', id, item.id, {description: 'Native-first update'},
+                        baseline.editToken, admission);
                     pending.push(versioned);
                     await waitForMilestone(versionedRootDispatched, 'versioned root write lock');
                     releaseProfile.release();
@@ -313,7 +308,8 @@ describe('native and versioned Packing lock coexistence',
              */
             async function versionedFirst() {
                 const [id, item] = await createPackingListWithItem(owner.id);
-                const baseline = await packingController.readPackingItemEditBaseline(id, item.id, sessionFor(owner));
+                const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+                const baseline = await readPermissionListItemEditBaseline('packing', id, item.id, admission);
                 const fixtureItemLocked = milestone();
                 const releaseItem = milestone();
                 const versionedItemDispatched = milestone();
@@ -346,10 +342,11 @@ describe('native and versioned Packing lock coexistence',
                     pending.push(AppDataSource.transaction('READ COMMITTED', holdItem));
                     await waitForMilestone(fixtureItemLocked, 'fixture item lock');
 
-                    // The real v1 controller holds root X while its item query waits on
+                    // The real v1 command holds root X while its item query waits on
                     // the fixture. Native must queue at root S, leaving the item available.
                     versionedStarted = true;
-                    const versioned = packingController.updatePackingItem(id, item.id, {description: 'Versioned-first update'}, baseline.editToken, sessionFor(owner));
+                    const versioned = patchPermissionListItem('packing', id, item.id, {description: 'Versioned-first update'},
+                        baseline.editToken, admission);
                     pending.push(versioned);
                     await waitForMilestone(versionedItemDispatched, 'versioned item lock after root lock');
                     const native = packingController.getAssignmentAccessMapping().assign({itemId: item.id}, participant.id);

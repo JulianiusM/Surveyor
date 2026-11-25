@@ -15,12 +15,10 @@ import type {BasicEntityMetadataPatchContract, EventMetadataContract, MutationRe
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {EntityType} from '../shared/UtilityTypes';
-import type {ArchiveTarget, ArchivePresentation} from './ArchiveTypes';
-import type {EntityManager} from 'typeorm';
+import type {ArchiveTarget} from './ArchiveTypes';
 import type {Request} from 'express';
 
-import type {EntityAdministratorReviewOrder, SessionLike} from './PermissionTypes';
+import type {SessionLike} from './PermissionTypes';
 
 import type {ApiOperationId} from '../shared/ApiTypes';
 import type {ApiActor, ApiSessionAdmissionEvidence} from './ApiServerTypes';
@@ -33,46 +31,11 @@ import type {NumericProfileBase} from '../../backend/modules/database/entities/a
 import type {UuidProfileBase} from '../../backend/modules/database/entities/abstract/profiles';
 
 /**
- * Select the legacy property projector's page-control or independently granted method surface.
- * Page projection retains its Profile requirement; method baselines can expose individually granted fields without broader page access.
- * The scope chooses disclosure rules only and is never a replacement for the current feature permission view.
- */
-
-export type EntityPropertyFieldScope = 'page' | 'method';
-
-/**
  * Reuse the generated Event metadata editable-field vocabulary for the complete shared legacy property surface.
  * Undated roots use their own smaller title/description subset, while dated/Event adapters own the additional admitted fields.
  * Referencing the authored finite vocabulary prevents server field names from drifting away from the shared API definitions.
  */
 export type EntityPropertyField = EventMetadataContract['editableFields'][number];
-
-/**
- * Describe the shared legacy root-property projection assembled from current feature grants and the supplied source row.
- * Values and editableFields expose only admitted fields; command, export, header and association controls retain independent actor/method requirements.
- * currentEvent can retain an ID without private labels/dates or navigation: omission here remains distinct from versioned Settings' nullable mapping.
- * URLs and render flags describe this projection, not evidence a later command may accept as authorization.
- */
-export interface EntityPropertyPresentation {
-    entityType: EntityType;
-    id: string;
-    updateUrl: string;
-    eventUrl?: string;
-    exportUrl?: string;
-    exportLabel?: string;
-    values: Partial<Record<EntityPropertyField, string | number | boolean | null>>;
-    editableFields: EntityPropertyField[];
-    canEditProperties: boolean;
-    canLinkEvent: boolean;
-    canEditHeader: boolean;
-    canDuplicate: boolean;
-    duplicateRequiresAccount?: true;
-    canDelete: boolean;
-    canManagePermissions: boolean;
-
-    /** Identity is needed for optimistic concurrency; labels require parent disclosure authority. */
-    currentEvent: {id: string; title?: string; startDate?: string; endDate?: string; url?: string} | null;
-}
 
 /**
  * Reuse the generated sparse title/description metadata input for shared undated-root projection and normalization.
@@ -103,58 +66,6 @@ export type BasicEntityPropertyPatch = BasicEntityPropertyValues;
 export interface EntityMutationOutcome {
     readonly root: ArchiveTarget;
     readonly changed: boolean;
-}
-
-/**
- * Inject a feature-owned result preparation step into the existing locked root/association mutation.
- * The callback receives the same manager and resulting outcome, and may return synchronously or asynchronously before that transaction commits.
- * Failure therefore remains inside the existing rollback boundary; even an intentional undefined Result is a valid prepared value.
- */
-export interface EntityMutationCompletion<Result> {
-
-    /**
-     * Prepare Result from the supplied held manager and actual resulting root/changed outcome.
-     * The feature may validate/serialize its intended reply while the existing mutation can still roll back; return that exact value or reject.
-     * Do not reopen a postcommit read or infer successful response delivery from this preparation callback.
-     */
-    prepare(manager: EntityManager, outcome: EntityMutationOutcome): Result | Promise<Result>;
-}
-
-/**
- * Retain the direct reassociation adapter's postcommit archival appearance, changed flag and optional navigation choice.
- * archive may be absent from the later presentation lookup, while redirectUrl is supplied when the resulting root is no longer view-admitted.
- * Versioned callers may instead inject precommit completion; this direct result is deliberately not the generated changed/canView wire DTO.
- */
-export interface EntityEventChangeResult {
-    archive: ArchivePresentation | undefined;
-    redirectUrl: string | undefined;
-    changed: boolean;
-}
-
-/**
- * Choose a feature's comparison identity and optional existing token-preparation path for audience defaults.
- * comparisonId can retain loaded physical identity separately from query/write references; the shared token owner normalizes typed UUID components.
- * An injected prepareToken preserves Event's existing subsequent Settings/token read rather than introducing another policy or transaction owner.
- */
-export interface EntityDefaultReviewOptions {
-    comparisonId?: string;
-
-    /**
-     * Prepare the feature-selected current comparison token after the existing audience-default read.
-     * The callback closes over its actual resource/session/optional manager and preserves its established Settings-read order.
-     * Return the token or propagate failure without introducing a replacement transaction or granting permission from the token.
-     */
-    prepareToken?: () => Promise<string>;
-}
-
-/**
- * Preserve a feature's selected comparison identity and existing Profile-versus-review diagnostic order.
- * The canonical private review-order owner keeps ordinary Profile-first behavior distinct from Activity's explicit review-first path.
- * These options alter neither actual actor/method authority nor absent-versus-zero grant semantics and open no transaction.
- */
-export interface EntityAdministratorReviewOptions {
-    comparisonId?: string;
-    reviewOrder?: EntityAdministratorReviewOrder;
 }
 
 /**

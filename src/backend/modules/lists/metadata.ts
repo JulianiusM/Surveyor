@@ -1,34 +1,27 @@
 
 /**
- * Owns shared Packing/Drivers root metadata projection and the existing sparse write variants.
- * Live feature controllers supply admitted direct-form, versioned mixed-property or description-only
- * commands; this owner reuses their current legacy field/method grants and shared comparison tokens.
- * Direct edits retain root-only locking and captured relationship checks. Conditional edits retain
- * parent/root coordination, current grant evaluation, exact submitted-field comparison and readback;
- * optional response preparation finishes before transaction commit. Persistence stays in existing DBAL
- * owners, with no new admission engine, permission activation or postcommit reinterpretation of a save.
+ * Owns normalized Packing/Drivers Settings and sparse metadata operations.
+ * The current writer checks held authority and submitted fields before persistence and response preparation.
+ * The retained direct writer preserves its captured relationship and root-only transaction.
  */
 
 import type {EntityDescriptionBaselineContract, EntityDescriptionPatchContract, ListSettingsContract} from '../../../types/shared/ApiSchemas';
-import type {ListType, DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext, ListMetadataContext, ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot, PermissionListMetadataBaseline} from '../../../types/server/ListTypes';
+import type {ListType, DirectListMetadataContext, ListRoot, PermissionListMetadataBaseline} from '../../../types/server/ListTypes';
 import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
 import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerTypes';
 import type {EntityManager} from 'typeorm';
 import type {EntityBase} from '../../../types/server/UserTypes';
 
-import type {BasicEntityPropertyField, BasicEntityPropertyPatch, BasicEntityPropertyValues} from '../../../types/server/EntityTypes';
-import type {LockedArchiveContext} from '../../../types/server/ArchiveTypes';
-import type {PermEngineCaches, PermView, SessionLike, PermissionAuthorityContext, PermissionReadContext} from '../../../types/server/PermissionTypes';
+import type {BasicEntityPropertyField, BasicEntityPropertyPatch} from '../../../types/server/EntityTypes';
+import type {SessionLike, PermissionAuthorityContext, PermissionReadContext} from '../../../types/server/PermissionTypes';
 
 
-import {comparisonActor, comparisonToken, requireFieldComparison} from '../api/transport';
+import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {ApiProblem} from '../api/errors';
-import {sameUuid, uuidKey} from '../../../common/lib/uuid';
-import {entityPropertyPermission} from '../permissions/legacy/declarations';
-import {evaluateSubject} from '../permissions/legacy/evaluation';
+import {sameUuid} from '../../../common/lib/uuid';
 import {assertEntityPropertyContext} from '../event/linkage';
 import {withListRootLock} from '../database/services/ListService';
-import {getArchiveSnapshot, withLockedArchiveTarget} from '../database/services/EntityLifecycleService';
+import {getArchiveSnapshot} from '../database/services/EntityLifecycleService';
 import {readPermissionChildReadableEvent, readPermissionChildSettingsEvent} from '../event/reading/discovery';
 import {getPackingSnapshotRoot, updatePackingListProperties} from '../database/services/PackingService';
 import {getDriversSnapshotRoot, updateDriversListProperties} from '../database/services/DriverService';
@@ -40,6 +33,7 @@ import {permissionDuplicateAvailability, permissionOperationAllowed,
 import {archiveKey} from '../archive/policy';
 import {getArchiveStates, projectArchiveActions} from '../entityArchival';
 import {rootHeaderToken} from '../entityHeader';
+import {normalizeListMetadataPatch} from '../entityProperties';
 import {projectEntityHeader} from '../lib/presentation/entityCards';
 
 const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRoot};
@@ -175,8 +169,9 @@ function descriptionBaseline(baseline: PermissionListMetadataBaseline): EntityDe
 function savePermissionListFields(type: ListType, id: string, input: BasicEntityPropertyPatch,
     editToken: string | undefined, session: SessionLike | ApiSessionAdmissionEvidence,
     descriptionOnly: boolean, prepare?: ApiCommandPreparation<PermissionListMetadataBaseline>): Promise<PermissionListMetadataBaseline> {
-    const patch = {...input};
-    if (!contractValidator(descriptionOnly ? 'EntityDescriptionPatch' : 'BasicEntityMetadataPatch')(patch)) throw new ApiProblem('VALIDATION_FAILED');
+    const submitted = {...input};
+    if (!contractValidator(descriptionOnly ? 'EntityDescriptionPatch' : 'BasicEntityMetadataPatch')(submitted)) throw new ApiProblem('VALIDATION_FAILED');
+    const patch = normalizeListMetadataPatch(submitted);
     return withPermissionOperationAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
 
         // Whole submitted-field authority and current comparison precede any sparse persistence.
@@ -191,205 +186,13 @@ function savePermissionListFields(type: ListType, id: string, input: BasicEntity
     });
 }
 
-/**
- * Resolve the supplied title/description field through its list family's existing property permission.
- * Read that flag from the supplied current permission view and return whether it is granted. This is
- * neither item/method admission nor a page-read decision, and it performs no permission lookup, state
- * mutation or fallback grant for a field not owned by this common root-property contract.
- */
-export function mayEditListMetadataField(type: ListType, permissions: PermView, field: BasicEntityPropertyField): boolean {
-    return permissions.has(entityPropertyPermission(type, field)!);
-}
-
-/**
- * Select current root metadata values and matching edit fields from the supplied list and permission view.
- * Visit title then description, disclose each value only with its direct property grant and normalize
- * an absent description to null. Preserve actual root identity, parent relationship and direct/inherited
- * archival context in the generated family-specific view. The caller owns snapshot/page admission;
- * this projection queries nothing and does not infer property grants from a visible metadata panel.
- */
-export function listMetadataProjection<Type extends ListType>(type: Type, list: ListRoot,
-    permissions: PermView): ListMetadataViews[Type] {
-    const values: BasicEntityPropertyValues = {};
-    const editableFields: BasicEntityPropertyField[] = [];
-
-    // The metadata grant controls each value and its edit affordance together.
-    for (const field of ['title', 'description'] as const) {
-        if (!mayEditListMetadataField(type, permissions, field)) continue;
-        editableFields.push(field);
-        if (field === 'title') values.title = list.title;
-        else values.description = list.description ?? null;
-    }
-
-    // Both authored feature projections have this same field shape; the caller's
-    // discriminator selects its exact generated result rather than an intersection.
-    return {entityType: type, id: list.id, values, editableFields, currentEventId: list.eventId ?? null,
-        archived: Boolean(list.archivedAt), inheritedArchived: Boolean(list.event?.archivedAt)} as ListMetadataViews[Type];
-}
-
-/**
- * Pair the supplied root's admitted metadata projection with its actor-bound comparison token.
- * Use the existing family metadata domain and root identity, hashing projected values plus relationship
- * and archival presentation context for conditional reads. Sparse writes later select only submitted
- * fields from this evidence; creating a token here performs no write, grants no field and saves no revision.
- */
-export function listMetadataResult<Type extends ListType>(type: Type, list: ListRoot,
-    permissions: PermView, session: SessionLike): ListMetadataResult<Type> {
-
-    // Conditional reads include disclosed values and their parent/archive context; writes compare selected fields separately.
-    const data = listMetadataProjection(type, list, permissions);
-    const etag = comparisonToken(`${type}-meta`, list.id, session, {...data.values,
-        currentEventId: data.currentEventId, archived: data.archived, inheritedArchived: data.inheritedArchived});
-    return {data, etag};
-}
-
-/**
- * Select only the supplied root's nullable description and its existing family metadata comparison token.
- * Bind description evidence to root identity and session without adding parent/archive facts or other
- * property values. Description-method callers independently authorize this field before disclosure or
- * comparison; this helper neither admits a page read nor performs persistence.
- */
-export function listDescriptionBaseline(type: ListType, list: EntityBase,
-    session: SessionLike): EntityDescriptionBaselineContract {
-
-    // The independent description method uses no parent/archive or sibling-property evidence in its token.
-    const description = list.description ?? null;
-    return {description, editToken: comparisonToken(`${type}-meta`, list.id, session, {description})};
-}
-
-/**
- * Validate the parent/root evidence returned by the established archive-context lock owner.
- * Reject a missing root as NOT_FOUND, or a changed parent UUID/missing locked parent as ENTITY_CONTEXT_CHANGED.
- * Compare UUID values through the common identity helper without changing their physical stored spelling.
- * This guard acquires no lock and grants no list method; callers invoke it before their scoped read/write.
- */
-export function assertListContext(context: LockedArchiveContext): void {
-
-    // Missing or moved roots cannot reuse an earlier parent lock; UUID spelling itself is not movement.
-    if (!context.root) throw new ApiProblem('NOT_FOUND');
-    if (context.initialEventId !== context.root.eventId && !sameUuid(context.initialEventId, context.root.eventId)
-        || (context.root.eventId && !context.parents.has(uuidKey(context.root.eventId)))) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
-}
-
-/**
- * Evaluate the supplied current list root under its existing legacy permission owner on manager's snapshot.
- * Require the comparison actor first, then pass list family, physical ID, owner and current parent plus
- * optional caches to evaluateSubject. Return the actual permission view without adding page/profile
- * admission or a normalized fallback; no permission or root data is persisted here.
- */
-export function listPermissions(type: ListType, manager: EntityManager, list: EntityBase,
-    session: SessionLike, caches?: PermEngineCaches): Promise<PermView> {
-
-    // Actor admission precedes the one actual legacy evaluation on this caller-held manager.
-    comparisonActor(session);
-    return evaluateSubject({kind: 'entity', entity: {entityType: type, entityId: list.id,
-            ownerId: list.ownerId, eventId: list.eventId}}, session, caches, manager);
-}
-
-/**
- * Apply the supplied direct title/description patch after its controller has performed current admission.
- * The captured expectedEventId retains that caller's relationship fence while the existing root-only
- * transaction runs. Return no projection or token and acquire no new parent lock; missing or changed
- * context rejects before the feature DBAL writes. Input normalization remains with the direct adapter.
- */
-export function saveListMetadata<Type extends ListType>(type: Type, id: string,
-    patch: BasicEntityPropertyPatch, context: DirectListMetadataContext): Promise<void>;
-
-/**
- * Apply one validated generated mixed-metadata patch using the supplied session and reviewed If-Match token.
- * Coordinate current parent/root locks, re-evaluate each submitted property's grant and compare only
- * those fields before the shared sparse write. Return the generated family projection and token after
- * readback; optional preparation runs on the same transaction before commit and can still roll it back.
- */
-export function saveListMetadata<Type extends ListType>(type: Type, id: string,
-    patch: ListMetadataPatches[Type], context: VersionedListMetadataContext<Type>): Promise<ListMetadataResult<Type>>;
-
-/**
- * Apply only the supplied description through its independently authorized method and reviewed field token.
- * Keep existing parent/root coordination, re-evaluate the session's method grant using mayPerform and
- * compare only description evidence before writing. Return the nullable description baseline; optional
- * preparation runs before commit. This overload adds no page/profile requirement or mixed-field grant.
- */
-export function saveListMetadata<Type extends ListType>(type: Type, id: string,
-    patch: EntityDescriptionPatchContract, context: DescriptionListMetadataContext): Promise<EntityDescriptionBaselineContract>;
-
-/**
- * Apply one caller-selected direct, mixed-metadata or description-only patch through shared list owners.
- * Direct commands keep their captured parent check and root-only transaction. Conditional commands use
- * the established parent/root lock owner, re-evaluate current authority and compare only the submitted
- * field set or independent description domain. Write through the existing feature DBAL, read back the
- * result when required and run optional preparation before commit. Failures propagate for rollback;
- * the caller retains input validation/profile admission and this method introduces no second writer.
- */
-export async function saveListMetadata<Type extends ListType>(type: Type, id: string,
-    patch: BasicEntityPropertyPatch, context: ListMetadataContext<Type>): Promise<void | ListMetadataResult<Type>
-        | EntityDescriptionBaselineContract> {
-
-    /**
-     * Interpret the supplied locked root and manager according to the enclosing metadata command variant.
-     * For direct input check the caller's captured relationship; for conditional input load current grants,
-     * enforce exactly its field/method authority and compare the original reviewed token. Persist the sparse
-     * patch against the actual physical root ID. Conditional paths then read back their own projection and
-     * invoke optional preparation on the same transaction; direct input returns no projection. Any failure
-     * propagates before commit rather than turning response preparation into a later save rejection.
-     */
-    async function persistMetadata(manager: EntityManager, row: EntityBase | null) {
-
-        // Select the caller's established admission/comparison variant before the shared physical write.
-        let permissions: PermView | undefined;
-        if (context.kind === 'direct') {
-            assertEntityPropertyContext(row, context.expectedEventId);
-        } else {
-            const list = requireRoot(row);
-            permissions = await listPermissions(type, manager, list, context.session);
-
-            // Independently granted description and mixed property editing retain
-            // their separate method/field and disclosure/comparison contracts.
-            if (context.kind === 'description') {
-                if (!context.mayPerform(permissions, 'editDescription')) throw new ApiProblem('FORBIDDEN');
-                requireFieldComparison(context.ifMatch, listDescriptionBaseline(type, list, context.session).editToken, ['description']);
-            } else {
-                for (const field of Object.keys(patch) as BasicEntityPropertyField[]) {
-                    if (!mayEditListMetadataField(type, permissions, field)) throw new ApiProblem('FORBIDDEN');
-                }
-
-                // Mixed metadata comparison/results carry inherited archival state. Description-only
-                // tokens/results omit parent/archive fields; their locking and permission evaluation still use parent context.
-                requireFieldComparison(context.ifMatch, listMetadataResult(type, list, permissions, context.session).etag, Object.keys(patch));
-            }
-        }
-
-        // Keep the exact existing write/readback order on this manager. The direct
-        // path has no result read; a prepared Drivers response may still roll back.
-        const physical = requireRoot(row).id;
-        await writeProperties[type](physical, patch, manager);
-        if (context.kind !== 'direct') {
-            const saved = requireRoot(await readRoot[type](manager, physical));
-            if (context.kind === 'description') {
-                const result = listDescriptionBaseline(type, saved, context.session);
-                context.prepare?.(result);
-                return result;
-            }
-            const result = listMetadataResult(type, saved, permissions!, context.session);
-            context.prepare?.(result);
-            return result;
-        }
-    }
-    if (context.kind === 'direct') return withListRootLock(type, id, persistMetadata);
-
-    /**
-     * Continue the enclosing conditional metadata command only after validating its supplied locked context.
-     * Use the held root's physical ID for the feature snapshot lookup, then invoke the same persistMetadata
-     * operation on that manager. The shared lock owner retains transaction/parent ordering; this callback
-     * adds no nested transaction, permission fallback or independent metadata persistence path.
-     */
-    async function updateLocked(manager: EntityManager, locked: LockedArchiveContext) {
-
-        // Interpret the lock owner's current relationship before looking up or mutating its physical root.
-        assertListContext(locked);
-        return persistMetadata(manager, await readRoot[type](manager, locked.root!.id));
-    }
-    return withLockedArchiveTarget({type, id}, updateLocked);
+/** Save the retained direct patch after checking its captured relationship on the root-only transaction. */
+export function saveListMetadata(type: ListType, id: string, patch: BasicEntityPropertyPatch,
+    context: DirectListMetadataContext): Promise<void> {
+    return withListRootLock(type, id, async function persistMetadata(manager, row) {
+        assertEntityPropertyContext(row, context.expectedEventId);
+        await writeProperties[type](row.id, patch, manager);
+    });
 }
 
 /**

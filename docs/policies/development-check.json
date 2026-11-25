@@ -9,6 +9,7 @@
     "migrationHelperFiles": [
       "src/backend/modules/database/utils/migrations/columns.ts",
       "src/backend/modules/database/utils/migrations/metadata.ts",
+      "src/backend/modules/database/utils/migrations/permissionSchema.ts",
       "src/backend/modules/database/utils/migrations/references.ts",
       "src/backend/modules/database/utils/migrations/schemaCommands.ts"
     ]

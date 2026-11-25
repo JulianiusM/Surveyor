@@ -25,6 +25,8 @@ import rateLimit from 'express-rate-limit';
 import type {Request, RequestHandler, Response, Router} from 'express';
 import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration} from '../../types/server/ApiServerTypes';
 import type {SessionLike} from '../../types/server/PermissionTypes';
+import type {MutationResultContract} from '../../types/shared/ApiSchemas';
+import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 import type {EntityType} from '../../types/shared/UtilityTypes';
 import {captureApiSessionAdmission, requireApiContext} from '../modules/api/session';
 import {
@@ -123,6 +125,11 @@ export function createEntityArchiveApiRouter<Type extends EntityType>(router: Ro
     router.post(`${root}/archive`, commandHandler(configuration.parameter, configuration.archive));
     router.post(`${root}/restore`, commandHandler(configuration.parameter, configuration.restore));
     if (configuration.automatic) router.put(`${root}/automatic-archive`, commandHandler(configuration.parameter, configuration.automatic));
+}
+
+/** Successful archive and schedule commands acknowledge completion even when the requested state was already saved. */
+export function prepareArchivalAcknowledgement(prepare: ApiCommandPreparation<MutationResultContract>): ApiCommandPreparation<MutationResultContract> {
+    return () => prepare({changed: true});
 }
 
 /** Restore shared property transport; normalization and locked authorization stay feature-owned. */

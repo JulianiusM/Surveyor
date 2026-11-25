@@ -20,18 +20,17 @@ import {describe, expect, it} from 'vitest';
 import {
     getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession,
 } from '../../src/backend/controller/userController';
-import {getEntityViewAdmission} from '../../src/backend/modules/event/linkage';
 import {requirePackingCreation} from '../../src/backend/controller/packingController';
 import {requireDriversCreation} from '../../src/backend/controller/driversController';
 import {
     preprocessCreate as preprocessSurveyCreation, requireSurveyCreation,
 } from '../../src/backend/controller/surveyController';
 import {
-    preprocessCreate as preprocessActivityCreation, readActivityCreateContext,
+    preprocessCreate as preprocessActivityCreation, requireActivityCreation,
 } from '../../src/backend/controller/activityController';
 import {requireEventCreation} from '../../src/backend/controller/eventController';
 import {readPreparedCreationContext} from '../../src/backend/controller/entity/creation';
-import {createGuestFlow} from '../../src/backend/middleware/guestFlowFactory';
+import {createGuestFlow, readSurveyPageEntry} from '../../src/backend/middleware/guestFlowFactory';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {driversFlow} from '../../src/backend/routes/driversFlow';
 import {surveyFlow} from '../../src/backend/routes/surveyFlow';
@@ -123,52 +122,49 @@ const requireCreation = {
     packing: requirePackingCreation,
     drivers: requireDriversCreation,
     survey: requireSurveyCreation,
-    activity: readActivityCreateContext,
+    activity: requireActivityCreation,
     event: requireEventCreation,
 };
 
 /** Compare actual entry policy across production flow configurations while substituting only root/session I/O. */
 describe('shared server-owned page admission', () => {
 
-    /** Exercise the early standalone/attached/Profile-presence branches without reaching membership storage. */
-    it('preserves standalone guest entry and attached anonymous denial before any DB-dependent checks', async () => {
-        const root = {id: 'source', ownerId: 'owner', eventId: null};
-        expect(await getEntityViewAdmission('packing', root, {})).toBe('guest');
-        expect(await getEntityViewAdmission('packing', {...root, eventId: 'event'}, {})).toBe('event-registration-required');
-        expect(await getEntityViewAdmission('packing', root, {profile: new Profile()})).toBe('render');
+    /** Standalone Survey retains Profile entry and exposes no protected data in the page outcome. */
+    it('preserves standalone Survey detail admission for a current Profile', async () => {
+        const root = {id: resourceId, title: 'Survey', ownerId: 'owner'};
+        const flow = resourceFixtures.survey(root);
+        expect(await readSurveyPageEntry(flow, resourceId, 'detail', {}))
+            .toEqual({entry: {kind: 'redirect', url: `/survey/${resourceId}/guest`, notice: null}, guest: null});
+        expect(await readSurveyPageEntry(flow, resourceId, 'detail', {profile: new Profile()}))
+            .toEqual({entry: {kind: 'render'}, guest: null});
+        expect(await readSurveyPageEntry(resourceFixtures.survey(null), resourceId, 'detail', {}))
+            .toEqual({entry: {kind: 'denied', status: 404, messageKey: 'survey.notFound'}, guest: null});
     });
 
     /**
      * Check each flow's missing/anonymous entry and public guest projection, with extra Packing Profile
      * controls.
      */
-    it.each(resourceTypes)('shares %s guest/detail admission without disclosing private root fields', async type => {
+    it.each(resourceTypes)('shares %s public guest entry without disclosing private root fields', async type => {
         const root = {id: resourceId, title: 'Public guest title', ownerId: 'private-owner', description: 'Private detail'};
         const session = {profile: new Profile()};
         const flow = resourceFixtures[type](root);
-        expect(await resourceFixtures[type](null).readResourceEntry(resourceId, 'guest', session))
+        expect(await resourceFixtures[type](null).readGuestPageEntry(resourceId, session))
             .toEqual({entry: {kind: 'denied', status: 404, messageKey: `${type}.notFound`}, guest: null});
-        expect(await flow.readResourceEntry(resourceId, 'detail', {}))
-            .toEqual({entry: {kind: 'redirect', url: `/${type}/${resourceId}/guest`, notice: null}, guest: null});
-        const guest = await flow.readResourceEntry(resourceId, 'guest', {});
+        const guest = await flow.readGuestPageEntry(resourceId, {});
         expect(guest).toEqual({entry: {kind: 'render'}, guest: {id: resourceId, title: 'Public guest title'}});
         expect(contractValidator('EntityResourceEntry')(guest)).toBe(true);
-        if (type === 'packing') {
-            expect(await flow.readResourceEntry(resourceId, 'detail', session)).toEqual({entry: {kind: 'render'}, guest: null});
-            expect(await flow.readResourceEntry(resourceId, 'guest', session))
-                .toEqual({entry: {kind: 'redirect', url: `/${type}/${resourceId}`, notice: null}, guest: null});
-            expect(await flow.readGuestEntry(resourceId)).toEqual({id: resourceId, title: 'Public guest title'});
-            expect(root.description).toBe('Private detail');
-        }
+        expect(await flow.readGuestPageEntry(resourceId, session))
+            .toEqual({entry: {kind: 'redirect', url: `/${type}/${resourceId}`, notice: null}, guest: null});
+        expect(await flow.readGuestEntry(resourceId)).toEqual({id: resourceId, title: 'Public guest title'});
+        expect(root.description).toBe('Private detail');
     });
 
-    /** Compare attached anonymous detail refusal with the separately available public guest-title projection. */
-    it.each(['packing', 'drivers', 'activity'] as const)('keeps %s attached denial before anonymous detail redirects', async type => {
+    /** A public guest label reveals no protected Event relationship. Ordinary Read is covered by the mounted routing test. */
+    it.each(['packing', 'drivers', 'activity'] as const)('keeps the attached Event out of the %s guest entry', async type => {
         const root = {id: resourceId, title: 'Public title', ownerId: 'owner', eventId: 'private-event'};
         const flow = resourceFixtures[type](root);
-        expect(await flow.readResourceEntry(resourceId, 'detail', {}))
-            .toEqual({entry: {kind: 'denied', status: 400, messageKey: `${type}.eventRegistrationRequired`}, guest: null});
-        expect(await flow.readResourceEntry(resourceId, 'guest', {}))
+        expect(await flow.readGuestPageEntry(resourceId, {}))
             .toEqual({entry: {kind: 'render'}, guest: {id: resourceId, title: 'Public title'}});
     });
 
@@ -177,9 +173,7 @@ describe('shared server-owned page admission', () => {
         const root = {id: resourceId, title: 'Event', ownerId: 'owner'};
         const query = new URLSearchParams({regToken: 'opaque +&? token'});
         const flow = resourceFixtures.event(root);
-        expect(await flow.readResourceEntry(resourceId, 'detail', {}, query.get('regToken')!))
-            .toEqual({entry: {kind: 'redirect', url: `/event/${resourceId}/guest?${query}`, notice: null}, guest: null});
-        expect(await flow.readResourceEntry(resourceId, 'guest', {profile: new Profile()}, query.get('regToken')!))
+        expect(await flow.readGuestPageEntry(resourceId, {profile: new Profile()}, query.get('regToken')!))
             .toEqual({entry: {kind: 'redirect', url: `/event/${resourceId}?${query}`, notice: null}, guest: null});
         expect(query.get('regToken')).toBe('opaque +&? token');
     });
@@ -192,12 +186,12 @@ describe('shared server-owned page admission', () => {
         const root = {id: resourceId, title: 'Public title', ownerId: 'owner'};
         const requestedId = resourceId.toUpperCase();
         for (const type of ['activity', 'survey', 'event'] as const) {
-            const entry = await resourceFixtures[type](root).readResourceEntry(requestedId, 'detail', {});
-            expect(entry.entry).toEqual({kind: 'redirect', url: `/${type}/${requestedId}/guest`, notice: null});
+            const entry = await resourceFixtures[type](root).readGuestPageEntry(requestedId, {profile: new Profile()});
+            expect(entry.entry).toEqual({kind: 'redirect', url: `/${type}/${requestedId}`, notice: null});
         }
-        expect((await resourceFixtures.activity(root).readResourceEntry(requestedId, 'guest', {})).guest)
+        expect((await resourceFixtures.activity(root).readGuestPageEntry(requestedId, {})).guest)
             .toEqual({id: requestedId, title: 'Public title'});
-        expect((await resourceFixtures.event(root).readResourceEntry(requestedId, 'guest', {})).guest)
+        expect((await resourceFixtures.event(root).readGuestPageEntry(requestedId, {})).guest)
             .toEqual({id: resourceId, title: 'Public title'});
         expect(root.id).toBe(resourceId);
     });

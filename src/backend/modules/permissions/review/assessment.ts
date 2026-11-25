@@ -22,7 +22,6 @@ import {permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {APIError} from '../../lib/errors';
 import {forEachLockedEventChild} from '../../database/services/EntityLifecycleService';
 import {getPermissionReviewSubjects, getProfileReferences, getProfileContributionSources, readProfileTransferReviewScope} from '../../database/services/UserService';
-import {readCompiledPermissionSources} from '../../database/services/PermissionSourceService';
 import {readPermissionGroupPolicyForWrite} from '../../database/services/PermissionStorageService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {getPermissionPairs} from '../catalogue/catalogue';
@@ -31,6 +30,7 @@ import {PERMISSION_AUDIENCES} from '../catalogue/values';
 import {permissionReviewPairChanged} from './projection';
 import {materializeCompiledPermissionPackage} from '../reading/sources';
 import {evaluatePermissionFacts} from '../evaluation/evaluation';
+import {readPermissionAssessmentSourcesOnManager} from '../evaluation/evaluator';
 import {preparePermissionSubjectContributionSet, preparePermissionContributionRecords, validatePermissionContributionSources} from '../delivery/contributions';
 import {readEventRegistrationFinanceReview, readPermissionFinanceContributions, registrationFinanceMaterial} from '../../invoice/reading/contributions';
 import type {PermissionFinanceContribution} from '../../../../types/server/FinanceContributionTypes';
@@ -172,11 +172,11 @@ export async function assessPermissionLocalSave(manager: EntityManager, context:
         validatePermissionContributionSources(sources, fact.id);
         const access: PermissionSubjectResourceChange[] = [];
         if (recipient) {
-            const packages = await readCompiledPermissionSources(manager, scope, fact.id, PERMISSION_MAX_COMPILED_BYTES);
+            const packages = await readPermissionAssessmentSourcesOnManager(manager, scope, fact.id);
             const selected = new Map(packages.map(source => [key(source.input.resource), source]));
             if (selected.size !== scope.length) throw new APIError('Contribution assessment scope incomplete', {}, 503);
-            const destination = plan.association?.eventId ? (await readCompiledPermissionSources(manager,
-                [{resourceType: 'event', resourceId: plan.association.eventId}], fact.id, PERMISSION_MAX_COMPILED_BYTES))[0] : null;
+            const destination = plan.association?.eventId ? (await readPermissionAssessmentSourcesOnManager(manager,
+                [{resourceType: 'event', resourceId: plan.association.eventId}], fact.id))[0] : null;
 
             // A destination is a real Event package, never a supplied hierarchy or an absent zero source.
             if (plan.association?.eventId && (!destination?.input.exists || destination.eventSource !== null)) {
@@ -304,7 +304,7 @@ async function assessProfileControlChange(manager: EntityManager, currentFact: P
     for (const row of sources.drivers) commitments.add(key({resourceType: 'drivers', resourceId: row.entity.id}));
     for (const row of sources.activity) commitments.add(key({resourceType: 'activity', resourceId: row.entity.id}));
     for (const row of sources.registrations) commitments.add(key({resourceType: 'event', resourceId: row.eventId}));
-    const packages = await readCompiledPermissionSources(manager, scope, profileId, PERMISSION_MAX_COMPILED_BYTES);
+    const packages = await readPermissionAssessmentSourcesOnManager(manager, scope, profileId);
     const byRoot = new Map(packages.map(source => [key(source.input.resource), source]));
     if (byRoot.size !== scope.length || [...commitments].some(id => !byRoot.has(id))) {
         throw new APIError('Contribution assessment scope incomplete', {}, 503);
@@ -391,7 +391,7 @@ export async function assessPermissionEventRegistration(manager: EntityManager, 
         const proposedParticipant = newRegistration || sources.registrations.some(row => !removed.has(row.id));
         const access: PermissionSubjectResourceChange[] = [];
         if (recipient) {
-            const packages = await readCompiledPermissionSources(manager, scope, fact.id, PERMISSION_MAX_COMPILED_BYTES);
+            const packages = await readPermissionAssessmentSourcesOnManager(manager, scope, fact.id);
             if (packages.length !== scope.length) throw new APIError('Contribution assessment scope incomplete', {}, 503);
             for (const source of packages) {
                 const proposed = key(source.input.resource) === key(resource) ? {...source, participant: proposedParticipant}

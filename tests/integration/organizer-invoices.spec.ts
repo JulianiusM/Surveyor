@@ -17,6 +17,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {AddOrganizerInvoices1789603200000} from '../../src/backend/migrations/1789603200000-AddOrganizerInvoices';
 import {
     AddInvoicePoolOrganizerOnlyState1790985600000,
@@ -26,12 +27,14 @@ import {EventInvoice} from '../../src/backend/modules/database/entities/event/Ev
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {isParticipantSubmissionPool} from '../../src/backend/modules/invoice/operations/state';
+import {readPermissionEventInvoiceProof} from '../../src/backend/modules/invoice/reading/reading';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import mailer from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
-import {createPermissionBundle} from '../factories/frontendCoreDynamicFactory';
 import {
-    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+    createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -591,12 +594,20 @@ describe('organizer invoice entries without event attendance',
             }, sessionFor(organizer), proof);
             const invoice = (await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!;
             expect(invoice.recordedByProfileId).toBe(organizer.id);
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(first))).resolves.toBe(proof.path);
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(second))).rejects.toMatchObject({status: 404});
-            await expect(eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(second))).rejects.toMatchObject({status: 403});
+            const payer = captureApiSessionAdmission(await persistIntegrationPermissionSession(first));
+            const otherPayer = captureApiSessionAdmission(await persistIntegrationPermissionSession(second));
+            await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, payer)).resolves.toBe(proof.path);
+            await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, otherPayer)).rejects.toMatchObject({status: 404});
+
+            // Both registered Profiles can read the Event. Only the actual payer can close this invoice as a participant.
+            const resource = {resourceType: 'event', resourceId: event.id} as const;
+            await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource,
+                {kind: 'audience', audience: 'participant'}, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]));
+            await expect(eventPoolController.closeEventInvoice(event.id, poolId, String(invoiceId),
+                {actor: sessionFor(second), admission: otherPayer})).rejects.toMatchObject({status: 403});
 
             // Attribution grants the same accepted-invoice close capability as a participant's own submitted invoice.
-            await eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(first), undefined, false);
+            await eventPoolController.closeEventInvoice(event.id, poolId, String(invoiceId), {actor: sessionFor(first), admission: payer});
             expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
             expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.recordedByProfileId).toBe(organizer.id);
         }));
@@ -683,26 +694,28 @@ describe('organizer invoice entries without event attendance',
         }));
 
         /**
-         * Record an unattributed organizer proof and supply only explicit MANAGE_ASSIGNMENTS in a complete permission bundle.
-         * Require managed proof access while participant, unqualified recorder and anonymous shortcuts refuse.
-         * Self-close must still refuse the unattributed invoice; explicit allowed management closure succeeds and retains the accepted cost.
+         * Record an unattributed proof whose recorder has no Event Configure authority.
+         * The actual organizer can read it. Another participant, the recorder and a public reader cannot.
+         * Participant closure still requires saved payer ownership; organizer closure retains the accepted cost.
          */
         it('authorizes optional organizer proof and close operations without treating a null registration as ownership', withIntegrationDatabaseFixture(async () => {
             const {event, poolId} = await context();
 
-            // Supply the complete public permission contract with only the original
-            // grant, so an unintended additional controller requirement still fails.
-            const managePerms = createPermissionBundle(['MANAGE_ASSIGNMENTS']);
             const proof = await proofFile();
 
-            // Record an unattributed proof, then compare explicit management permission with participant, recorder-only and anonymous refusal paths.
-            const invoiceId = await eventPoolController.addOrganizerInvoice(event, poolId, {amount: 20, description: 'External receipt'}, sessionFor(organizer), proof);
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(organizer), managePerms)).resolves.toBe(proof.path);
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(first))).rejects.toMatchObject({status: 404});
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), sessionFor(organizer))).rejects.toMatchObject({status: 404});
-            await expect(eventPoolController.serveInvoiceProof(event, poolId, String(invoiceId), {} as Request['session'])).rejects.toMatchObject({status: 401});
-            await expect(eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(organizer), managePerms, false)).rejects.toMatchObject({status: 403});
-            await eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(organizer), managePerms);
+            // Seed an already recorded cost. Recorder attribution by itself does not confer current organizer access.
+            const invoiceId = await eventPoolController.addOrganizerInvoice(event, poolId, {amount: 20, description: 'External receipt'}, sessionFor(second), proof);
+            const owner = captureApiSessionAdmission(await persistIntegrationPermissionSession(organizer));
+            const participant = captureApiSessionAdmission(await persistIntegrationPermissionSession(first));
+            const recorder = captureApiSessionAdmission(await persistIntegrationPermissionSession(second));
+            const anonymous = captureApiSessionAdmission({session: {}, headers: {}} as Request);
+            await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, owner)).resolves.toBe(proof.path);
+            await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, participant)).rejects.toMatchObject({status: 404});
+            await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, recorder)).rejects.toMatchObject({status: 404});
+            await expect(readPermissionEventInvoiceProof(event.id, poolId, invoiceId, anonymous)).rejects.toMatchObject({status: 403});
+            const organizerActor = {actor: sessionFor(organizer), admission: owner};
+            await expect(eventPoolController.closeEventInvoice(event.id, poolId, String(invoiceId), organizerActor)).rejects.toMatchObject({status: 403});
+            await eventPoolController.reviewEventFinanceInvoice(event.id, poolId, String(invoiceId), 'close', {}, organizerActor);
             expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
         }));
 

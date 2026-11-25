@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: historical P0 mask, schema and conversion-state inventory with current MC3 preservation boundary
-source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/modules/permissions/legacy/evaluation.ts; src/backend/modules/permissions/legacy/declarations.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/; contracts/api/v1/common.yaml; package.json
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/migrations/1795564800000-ConvertPermissions.ts; tests/fixtures/permissions/predecessorEntities.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/; contracts/api/v1/common.yaml; package.json
 next-review: next-authorized-permission-rework-phase-or-source-change
 -->
 
@@ -49,6 +49,8 @@ Packing flag shortcut or a generic item-policy layer changes authorization; it d
 policy evidence, business records, identity, timestamps or files. Unknown policy meaning must not be silently
 invented to make a conversion complete. The [O1 amendment](AUTHORIZATION.md#operative-amendment-verified-legacy-orphan-cleanup--2026-11-19)
 permits narrowly scoped removal of legacy rows for verified absent objects before conversion.
+The [R12 amendment](AUTHORIZATION.md#operative-amendment-r12-verified-live-item-permission-disposition--2026-11-25)
+permits retirement of permission rows for verified live items after reconciliation, including their original masks and metadata.
 
 ## Current sources and exact evaluation
 
@@ -66,7 +68,7 @@ absent. The complete generated preset composition remains in the existing
 [permission reference](../PERMISSIONS_REFERENCE.md); it is not duplicated as another normative catalogue here.
 Creation inputs are distinct from saved existing-resource sources and must not be retroactively reapplied.
 
-[Legacy evaluation](../../src/backend/modules/permissions/legacy/evaluation.ts) owns the predecessor source combination. A matching
+At P0, the predecessor evaluator combined the original mask sources. A matching
 active Profile owner immediately receives `ALL_MASK`. Otherwise the effective mask ORs the same subject's named
 Profile row, Public row, broad Guest row when the Profile belongs to a Guest **or** User, Authenticated row when it
 belongs to a User, and Participant row when `isRegisteredForEvent` qualifies at the subject's Event. That helper
@@ -114,8 +116,9 @@ remains its existing feature-specific contract under DEC-001/DEC-005.
 | `ACCESS_ITEMS` / 524288 / `0x80000` | Event related-entity list/card display method and projection; globally stored in defaults. | Preserve Event ordinary-card capability with Event Read **and** child Read. It is not connection inventory, attachment management or blanket child access. Non-Event unused values remain evidence. |
 | `ITEM_EDIT_META` / 1048576 / `0x100000` | Activity slot time/metadata narrow parent alternative. Packing/Drivers deliberately do not accept it for item attributes. | Supported Activity root slot-time edit only. No inferred Packing/Drivers grant. |
 
-The source paths grounding these families are the shared
-[property/method policy](../../src/backend/modules/permissions/legacy/declarations.ts),
+The P0 property and method declarations and these feature paths grounded the original mask families. The
+[native converter](../../src/backend/migrations/1795564800000-ConvertPermissions.ts) owns the release mappings.
+Feature paths include the
 [Packing controller](../../src/backend/controller/packingController.ts),
 [Drivers controller](../../src/backend/controller/driversController.ts),
 [Activity controller](../../src/backend/controller/activityController.ts),
@@ -128,20 +131,20 @@ The source paths grounding these families are the shared
 [archival feature](../../src/backend/modules/entityArchival.ts),
 [Activity export route](../../src/backend/routes/activity.ts) and
 [shared entity access/property projections](../../src/backend/controller/entity/) and
-[list settings projection](../../src/backend/controller/lists/reading.ts).
+[list settings projection](../../src/backend/modules/lists/metadata.ts).
 The frontend and retained print consumers are identified separately in the caller inventory. Display-only uses
 cannot upgrade a storage bit into a semantic grant.
 
 ## Policy tables, keys and related identity
 
-The table below records authored current entity definitions. Exact physical UUID storage, timestamp precision,
+The table below records the historical source definitions and the related application entities. Exact physical UUID storage, timestamp precision,
 character set/collation and generated foreign-key names depend on the actual baseline schema and existing migrations;
 future preflight inspects those attributes rather than blindly converting them to a presumed `varchar(36)`.
 
 | Owner/table | Current stored columns and keys | Referential/lifetime facts |
 |---|---|---|
-| [EntityPermissions](../../src/backend/modules/database/entities/permissions/EntityPermissions.ts), `entity_permissions` | Numeric generated `id`; `entity_type varchar(32)`; `entity_id char(36)`; enum `audience` = participant/guest/authenticated/public; unsigned INT `perms`, default 0; inherited created/updated timestamps. Unique index `uk_entity_perm_audience(entityType,entityId,audience)`. | No resource/item foreign key: polymorphic type/ID integrity is not enforced by a root FK. A zero row is real saved evidence. |
-| [EntityAdminAssignment](../../src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts), `entity_admin_assignments` | Numeric generated `id`; same polymorphic type/ID and unsigned mask; Profile relation `profile_id`; nullable INT `created_by`; timestamps. Unique `uk_entity_admin_assignment_user(entityType,entityId,profile)`. | `profile_id` references the retained Profile. `created_by` is scalar account attribution. No declared issuer or root/item FK. |
+| [EntityPermissions](../../tests/fixtures/permissions/predecessorEntities.ts), `entity_permissions` | Numeric generated `id`; `entity_type varchar(32)`; `entity_id char(36)`; enum `audience` = participant/guest/authenticated/public; unsigned INT `perms`, default 0; inherited created/updated timestamps. Unique index `uk_entity_perm_audience(entityType,entityId,audience)`. | No resource/item foreign key: polymorphic type/ID integrity is not enforced by a root FK. A zero row is real saved evidence. |
+| [EntityAdminAssignment](../../tests/fixtures/permissions/predecessorEntities.ts), `entity_admin_assignments` | Numeric generated `id`; same polymorphic type/ID and unsigned mask; Profile relation `profile_id`; nullable INT `created_by`; timestamps. Unique `uk_entity_admin_assignment_user(entityType,entityId,profile)`. | `profile_id` references the retained Profile. `created_by` is scalar account attribution. No declared issuer or root/item FK. |
 | [Profile](../../src/backend/modules/database/entities/user/Profile.ts), `profiles` | UUID `id`, name, nullable migration token/expiry, default flag; nullable `user_id`/`guest_id`; timestamps. | User relation and one-to-one Guest relation SET NULL on deletion, CASCADE on update. Transfer moves control of the same UUID; it does not move grants to a different Profile or merge Profiles. |
 | [BaseEntity](../../src/backend/modules/database/entities/abstract/resources.ts), root tables `events`, `activity_plans`, `packing_lists`, `drivers_lists`, `surveys` | UUID root ID, actual `owner_id`, title, nullable description/header path, archival timestamp; feature fields stay in their entities. | Root ownership references the retained Profile independently of stored policies, administrators and assignments. |
 | [UuidProfileEntityItem](../../src/backend/modules/database/entities/abstract/profiles.ts), `packing_items`, `drivers_items`, `activity_slots` | UUID item ID; stored `profile_id` owner, title/description/tracking, `entity_id` containing root; actual module fields. | Items follow their containing root. Initial Packing/Activity items can remain ownerless. Preserve actual ownership independently of assignees and root creator. |
@@ -197,7 +200,7 @@ schema synchronization against target entities.
 | Every known bit independently set, all-mask, overlapping sources | Decompose exact saved selections at their original source; no expansion by preset label or owner shortcut. Resolve target specificity through the new evaluator. |
 | Reserved bit positions 21–30 | Authored v1 numeric inputs admit up to 2147483647 and the numeric collector deliberately preserves future bits. Retain entire mask; classify unsupported meaning and refuse activation where conversion is unresolved. |
 | Bit31 / unsigned value up to 4294967295 | Current unsigned INT storage and direct nonnegative mask adapters can represent values above the v1 signed cap. Preserve unsigned value exactly; avoid JavaScript signed bitwise truncation during conversion/reconciliation. A known-mask AND is insufficient preservation. |
-| Item personal/audience rows, including owner or nonowner recipient | M7 retains the original type/ID/subject/mask for actual Packing items, Drivers items and Activity slots without converting a grant. PC01 prohibits target generic item ACL or promotion to a root. Preserve actual ownership and business records. |
+| Item personal/audience rows, including owner or nonowner recipient | R12 retires the original rows for verified live Packing items, Drivers items and Activity slots. PC01 and R9 prohibit a target item policy or promotion to a root. Preserve actual ownership, assignments and business records. |
 | `eventRegistration`/`surveyItem` or Survey root policy rows | These are declared `CombEntityType` values and storage accepts them, though current Survey workflow excludes the general system. Preserve originals; do not silently adopt general Survey permissions or create operations from type availability. |
 | Verified missing legacy policy target | Under O1, check the canonical UUID directly in the owning table with writers stopped. Only Event, Packing, Drivers and Activity roots, Packing and Drivers items, and Activity slots qualify. Delete only the original row in either legacy permission table and create no target policy. |
 | Unsupported type spelling, inconsistent identity or existing item with a broken parent link | `entity_type` is varchar32 and root ID has no FK. Preserve the row and refuse unexplained states. A failed parent join cannot prove that the item itself is missing. |
@@ -221,9 +224,10 @@ selections to independent finite Share/Appoint/Pass decisions without automatic 
 wildcard follows. Existing Event description and connection mappings retain GC02/CN02's attributed scope, while
 every existing supported association receives CN01's mandatory floor.
 
-M7 settles the PC01 conversion gap. Retain the verified original item source without granting rights from it.
-Keep the item and actual ownership. Preflight must not broaden a grant, create an owner or introduce an item policy.
-An absent item or parent is a separate integrity case and produces no target row.
+R12 supersedes M7's original-row retention for verified live items. Verify the canonical item identity and its
+actual parent of the expected type. Keep the item, actual ownership and assignments. The permission row supplies
+no item or parent grant. An existing item with a broken parent link refuses conversion. O1 separately governs
+directly verified absence of the typed item.
 
 The handover originally left optional initialization unselected. The current task's D1 supplies a typical enabled
 participant/own-action and Event-coordinator inheritance direction for new links; D2 separately supplies legitimate
@@ -260,8 +264,9 @@ applied migration records, or implement a second conversion runner.
    schema/state before the first conversion data write. Migration preflight runs on its real target during the
    normal workflow; an earlier production-data collection exercise is not required.
 2. **Expand without erasing.** Add new normalized storage with matching entities. With writers stopped, prove any
-   O1 absence before deleting the exact predecessor row. Preserve all other original policy rows, full masks, IDs,
-   subject/target keys, attribution and timestamps as legacy evidence. Keep all business,
+   O1 absence before deleting the exact predecessor row. Preserve other original policy rows, full masks, IDs,
+   subject/target keys, attribution and timestamps until reconciliation verifies the existing conversion or R12
+   retirement rules. Keep all business,
    identity, registration, financial, recommendation, preference, session and file data in their existing owners.
    New tables must neither cascade into deletion of original evidence nor copy sources into a permanent effective-right
    store. Data evidence is not a second active policy engine.
@@ -270,22 +275,25 @@ applied migration records, or implement a second conversion runner.
    pre-existing target data: prove it is an identical admitted continuation or refuse; never overwrite an intervening
    Deny, membership, budget or authored policy as a retry strategy. Preserve timestamps explicitly where required.
 4. **Reconcile before authority changes.** Prove complete source coverage, expected target decisions and header
-   counts, exact O1 deletions, preservation of other original rows and unchanged business/file sentinels. Represent
+   counts, exact O1 deletions, exact R12 retirements and unchanged business/file sentinels. Represent
    unresolved source classes explicitly and refuse activation. Check target runtime queries and direct evaluator
    results against the approved scenario set, since counts alone cannot establish equivalent authority.
 5. **Activate one authority.** Stop competing writers through the normal release maintenance sequence. Match runtime,
    schema and generated wire compatibility; reject old mask mutation clients after target activation. Do not dual-write
    incompatible models. Restore service only with consistent target reads/writes/discovery/information projections.
-6. **Recover without loss.** MariaDB DDL can commit a prefix even if later statements fail. Detect exact partial states,
-   preserve original evidence outside the authorized O1 cleanup and use verified continuation or forward repair.
+6. **Recover to a known state.** A failed conversion transaction restores the original rows. MariaDB DDL can commit
+   a prefix even if later statements fail. Verify committed normalized state and empty predecessor tables before
+   continuing table retirement. Use forward repair for unresolved states.
    A down migration must refuse removal of populated target policy, Group or Link state or any dependent information.
    Do not clear target data to make a downgrade pass. Do not restore an older backup over newer committed writes as a
    task completion strategy. Backups are protection, not authorization to discard post-backup changes. Any future
    lossless reverse conversion requires its own representability proof; this task selects no such mechanism.
 
-These steps retain evidence during conversion and refusal. MC3 governs completed migration: the productive dataset
-must contain no obsolete predecessor state, and only TypeORM supplies migration application and tracking. The deferred
-startup work would require its own authorization before implementation or testing.
+The [native migration replacement](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25)
+uses the ordinary migration command. It writes normalized rows and consumes the covered source rows in one data
+transaction, then drops the proven empty tables. A refusal before commit leaves original rows in place. R12 rows
+may be retired only after verifying the live item and parent. Only TypeORM supplies migration tracking. Startup
+migration remains deferred.
 
 The maintainer's no-data-loss direction is specific to this rework and its new migration. It does not silently
 rewrite existing historical migration behavior or the general operational guide. Existing permanent operator-rehearsal
@@ -319,7 +327,7 @@ Read these as testing patterns, not authorization to replay the older migrations
 | Absent/zero personal and audience rows | Header-presence distinction preserved; zero does not become Deny; original IDs/attribution/timestamps unchanged. |
 | Overlapping Public/Guest/Authenticated/Participant/personal | Correct merge and subject identity; no overwrite, audience snapshot or new Everyone ordinary decisions. |
 | Full masks, reserved bits and unsigned high bit | Original complete unsigned values unchanged; unsupported bits refused before destructive writes, without JS truncation or cleanup. |
-| Every supported item type, ownership present/absent, nonowner item ACL | Genuine ownership retained. Under M7, a verified existing item's ACL remains in original data and adds no target grant. |
+| Every supported item type, ownership present/absent, nonowner item ACL | Genuine ownership and assignments survive. R12 retires a verified live item's old policy row and adds no grant on the item or parent. |
 | Verified absent target within O1 scope | No target policy. Only the row in the original permission table qualifies for cleanup. Existing item rows with broken parent links remain outside the cleanup. |
 | Unknown type or mismatched key/FK/dependency | Controlled preflight refusal with original evidence and unrelated rows intact. |
 | Existing associations, same/different owners, registered/unregistered Profiles | Mandatory connection floor and recipient rules; no child ownership/Read invention; optional values are tested only after their individual decisions. |

@@ -4,7 +4,6 @@
  * receipt preparation, image ownership and stored detail addresses; this composition adds no business policy.
  */
 
-import {getEntityViewAdmission} from '../modules/event/linkage';
 import {readPermissionEventPickerOptions} from '../modules/event/reading/discovery';
 import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
 import {createPreparedDrivers, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
@@ -28,10 +27,8 @@ export const driversFlow = createGuestFlow<'drivers', DriversList>({
         return service.withDriversReadSnapshot(id, (manager, root) => operation(root, manager));
     },
 
-    /** Evaluate Drivers/Event page admission on the same read-snapshot manager supplied above. */
-    pageAdmission(root, actor, manager) { return getEntityViewAdmission('drivers', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
-    profiles: {detail: true, duplicate: false, header: true},
+    duplicateRequiresProfile: false,
 
     /** Bind the shared list projection to the requested Drivers resource. */
     ordinaryDetail(id, reader) { return readPermissionListActionView('drivers', id, reader); },
@@ -43,12 +40,6 @@ export const driversFlow = createGuestFlow<'drivers', DriversList>({
     create: (input, file, _actor, {prepare}, admission) => createPreparedDrivers(input, file, admission, prepare),
     creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: true},
     duplicate: (id, actor, eventId, admission) => readPreparedDuplicate('drivers', id, ordinaryPermissionSession(actor, admission), eventId),
-    detail: controller.readDriversList,
-    header: controller.readDriversHeaderPath,
-
-    /** Delegate owned-list cleanup with controller receipt preparation and no caller-imposed Event scope. */
-    remove(id, actor, prepare) { return controller.deleteDriversList(id, actor, undefined, prepare); },
-    deletion: {profile: true, receipt: 'controller'},
     operations: {
         createEntry: guestFlowResponse('getDriversCreateEntry', 200),
         resourceEntry: guestFlowResponse('getDriversResourceEntry', 200),

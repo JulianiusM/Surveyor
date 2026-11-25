@@ -11,8 +11,11 @@
 import {initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
 import type {TestDriversListItemResult, TestPackingListItemResult, TestSurveyCombinationsResult} from '../../src/types/tests/TestDomainTypes';
 import type {SurveyAnswer} from '../../src/types/shared/SurveyTypes';
+import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
+import type {PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 import {Request} from 'express';
 import type {SessionData} from 'express-session';
+import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
 import {assignActivityAssignmentRole} from '../../src/backend/modules/activity/participation/slots';
@@ -20,19 +23,24 @@ import * as driversController from '../../src/backend/controller/driversControll
 import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
+import {readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
+    savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
 import {submitResponses} from '../../src/backend/modules/survey';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {SurveyCombination} from '../../src/backend/modules/database/entities/surveys/SurveyCombination';
+import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {WithRequired} from '../../src/types/shared/UtilityTypes';
 import {
     createActivitySlotEntity, createDriversItemEntity, createPackingItemEntity, createProfileEntity,
@@ -57,20 +65,46 @@ export async function persistIntegrationProfile(overrides: Partial<User> = {}): 
     return profile;
 }
 
-/** Persist a genuine configured-store Session for the saved fixture actor, retaining uppercase serialized Profile evidence.
+/** Persist a genuine configured-store Session for a saved fixture Profile or an anonymous browser.
+ * A supplied Profile retains uppercase serialized identity evidence.
  * The real library Session/cookie owns serialization and expiry. This supplies no HTTP authentication or current
  * permission authority; command consumers still capture and revalidate through the production admission helper. */
-export async function persistIntegrationPermissionSession(profile: Profile): Promise<Request> {
+export async function persistIntegrationPermissionSession(profile?: Profile): Promise<Request> {
+    const user = profile?.user ?? (profile?.userId ? await AppDataSource.getRepository(User).findOneByOrFail({id: profile.userId}) : undefined);
+    const guest = profile?.guest ?? (profile?.guestId ? await AppDataSource.getRepository(Guest).findOneByOrFail({id: profile.guestId}) : undefined);
     const store = userService.createSessionStore(AppDataSource.manager);
     const request = {sessionID: randomUUID(), sessionStore: store, headers: {cookie: 'fixture-present'}} as unknown as Request;
     store.createSession(request, {cookie: {expires: new Date(Date.now() + 86_400_000), originalMaxAge: 86_400_000,
         httpOnly: true, secure: false, path: '/', sameSite: 'lax'}} as SessionData);
-    request.session.auth = {user: profile.user!};
-    request.session.profile = {...profile, id: profile.id.toUpperCase()};
+    if (profile) {
+        request.session.auth = user ? {user} : guest ? {guest} : undefined;
+        request.session.profile = {...profile, id: profile.id.toUpperCase()};
+    }
     request.session.frontendContext = randomUUID();
     request.session.frontendCsrfToken = randomUUID();
     await persistSession(request.session);
     return request;
+}
+
+/** Give a saved actor Activity Read and own-assignment Use on one fixture plan through the current policy writer. */
+export async function grantIntegrationActivitySignup(planId: string, profile: Profile): Promise<void> {
+    const resource = {resourceType: 'activity', resourceId: planId} as const;
+    await withLockedPermissionWrite(resource, [profile.id], manager =>
+        writePermissionDecisions(manager, resource, {kind: 'personal', profileId: profile.id}, [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'allow'},
+        ]));
+}
+
+/** Carry the resource's actual previous Event through its adopted association review and one explicit Save. */
+export async function changeIntegrationPermissionAssociation(resource: PermissionResourceReference, eventId: string | null,
+    expectedEventId: string | null, admission: ApiSessionAdmissionEvidence): Promise<void> {
+    const current = await readPreparedPermissionAssociation(resource, admission);
+    assert.equal(current.connection.event?.id ?? null, expectedEventId);
+    const draft = {eventId, expectedEventId, editToken: current.editToken};
+    const {reviewToken, prospectiveGroupIds} = await reviewPreparedPermissionAssociation(resource, admission, draft);
+    const saved = await savePreparedPermissionAssociation(resource, admission, draft, {reviewToken, prospectiveGroupIds});
+    assert.deepEqual(saved, {changed: true, eventId});
 }
 
 /**

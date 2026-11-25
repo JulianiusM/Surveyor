@@ -13,16 +13,13 @@ import {generateUniqueId} from '../../src/backend/modules/lib/identity/generatio
 import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {TestUuidOrmParent, TestUuidOrmChild, TestUuidOrmDetail, TestUuidOrmTag} from '../../src/types/tests/TestDomainTypes';
 import type {QueryRunner} from 'typeorm';
-import type {SessionLike} from '../../src/types/server/PermissionTypes';
+import type {PermissionResourceReference, SessionLike} from '../../src/types/server/PermissionTypes';
 import {randomUUID} from 'node:crypto';
 import {DataSource, EntitySchema, In} from 'typeorm';
-import type {CombEntityType} from '../../src/types/shared/UtilityTypes';
-import {ENTITY_ITEMS} from '../../src/common/lib/entityIdentity';
 import {UUID_COLUMN_OPTIONS} from '../../src/backend/modules/database/utils/uuidColumns';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
-import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -47,6 +44,8 @@ import {DriversAssignment} from '../../src/backend/modules/database/entities/dri
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
+import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
+import {ensurePermissionPolicy, writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -55,9 +54,13 @@ import {getLockedListAssignment} from '../../src/backend/modules/database/servic
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import * as activityController from '../../src/backend/controller/activityController';
-import * as driversController from '../../src/backend/controller/driversController';
-import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
+import {createPreparedActivity, createPreparedDrivers, createPreparedPacking, readPreparedCreationContext,
+    readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
+import {readPermissionListActionView, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
+import {createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem, reorderPermissionListItems}
+    from '../../src/backend/modules/lists/management/itemCommands';
 import {
     buildLinkedPlanContext, buildPlanRecommendationContext, saveGeneratedRecommendations,
 } from '../../src/backend/modules/activity/allocation/autoAssignment';
@@ -73,7 +76,7 @@ import {getRecommendations, updateRecommendations} from '../../src/backend/modul
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
-import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
+import {persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -226,7 +229,7 @@ describe('canonical UUID permission and domain workflows',
          */
         it.each(['packing', 'drivers'] as const)('[mysql] rejects controller-allocated %s item collisions', withIntegrationDatabaseFixture(async type => {
             const owner = await persistIntegrationProfile();
-            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
             const rootId = randomUUID();
             if (type === 'packing') await packingService.createPackingList(rootId, owner.id, 'Collision list', '');
             else await driverService.createDriversList(owner.id, 'Collision list', '', undefined, null, rootId);
@@ -237,8 +240,8 @@ describe('canonical UUID permission and domain workflows',
             const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
             try {
                 const operation = type === 'packing'
-                    ? packingController.createPackingItem(rootId, {title: 'Must not replace', description: null, maxAssignees: 2, requiredByAll: false}, session)
-                    : driversController.createDriversItem(rootId, {title: 'Must not replace', description: null, maxAssignees: 2}, session);
+                    ? createPermissionListItem('packing', rootId, {title: 'Must not replace', description: null, maxAssignees: 2, requiredByAll: false}, admission)
+                    : createPermissionListItem('drivers', rootId, {title: 'Must not replace', description: null, maxAssignees: 2}, admission);
                 await expect(operation).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
                 expect(random).toHaveBeenCalledTimes(1);
             } finally { random.mockRestore(); }
@@ -278,33 +281,61 @@ describe('canonical UUID permission and domain workflows',
         }), 30_000);
 
         /**
-         * Exercise the five real legacy target writers with canonical root/item aliases while preserving
-         * decimal item and unknown-kind evidence. A malformed later argument must reject before mutation.
+         * Exercise the current policy writers with uppercase root and Profile aliases. Empty Personal and audience
+         * headers remain distinct from absence, and an unsupported item or malformed UUID cannot write a policy.
+         * The existing item stays under its actual parent throughout the case.
          */
-        it('[mysql] normalizes known legacy UUID targets without changing numeric or opaque identities', withIntegrationDatabaseFixture(async () => {
+        it('[mysql] retains canonical policy identities and refuses malformed or item targets', withIntegrationDatabaseFixture(async () => {
             const owner = await persistIntegrationProfile();
             const subject = await persistIntegrationProfile();
             const itemId = randomUUID();
-            const rootId = await packingService.createPackingListTx(owner.id, 'Legacy target admission', '', [{id: itemId, title: 'UUID target'}]);
-            await admin.addAdmin('packing', rootId.toUpperCase(), subject.id.toUpperCase(), 1);
-            await admin.upsertAdmin(ENTITY_ITEMS.PACKING, itemId.toUpperCase(), subject.id.toUpperCase(), 2);
-            await admin.updateAdminPerms('packing', rootId.toUpperCase(), subject.id.toUpperCase(), 0);
-            await admin.updatePerms('packing', rootId.toUpperCase(), {public: 0, guest: 1});
-            const grants = AppDataSource.getRepository(EntityAdminAssignment);
-            expect(await grants.findOneByOrFail({entityType: 'packing', entityId: rootId})).toMatchObject({entityId: rootId, profileId: subject.id, perms: 0});
-            expect(await grants.findOneByOrFail({entityType: ENTITY_ITEMS.PACKING, entityId: itemId})).toMatchObject({entityId: itemId, profileId: subject.id, perms: 2});
-            await admin.removeAdmin(ENTITY_ITEMS.PACKING, itemId.toUpperCase(), subject.id.toUpperCase());
-            expect(await grants.findOneBy({entityType: ENTITY_ITEMS.PACKING, entityId: itemId})).toBeNull();
-            await admin.updatePerms(ENTITY_ITEMS.EVENT, '007', {public: 1});
-            const futureKind = 'FutureKind' as CombEntityType;
-            await admin.updatePerms(futureKind, 'OpaqueKeyABC', {public: 2});
-            const defaults = AppDataSource.getRepository(EntityPermissions);
-            expect(await defaults.findOneByOrFail({entityType: ENTITY_ITEMS.EVENT, entityId: '007'})).toMatchObject({entityId: '007', perms: 1});
-            expect(await defaults.findOneByOrFail({entityType: futureKind, entityId: 'OpaqueKeyABC'})).toMatchObject({entityType: 'FutureKind', entityId: 'OpaqueKeyABC', perms: 2});
+            const rootId = await packingService.createPackingListTx(owner.id, 'Canonical policy targets', '', [{id: itemId, title: 'UUID target'}]);
+            const resource = {resourceType: 'packing', resourceId: rootId} as const;
+            const alias = {...resource, resourceId: rootId.toUpperCase()};
+            const subjectAlias = subject.id.toUpperCase();
+            const personal = {kind: 'personal', profileId: subjectAlias} as const;
+            const everyone = {kind: 'audience', audience: 'everyone'} as const;
+            const guest = {kind: 'audience', audience: 'guest'} as const;
+            const read = {capability: 'resource.read', responsibility: 'use', value: 'allow'} as const;
+
+            // Compare canonical evidence after both an initial write and reverting the explicit cell on the same header.
+            const header = await admin.withLockedPermissionWrite(alias, [subjectAlias], async manager => {
+                await writePermissionDecisions(manager, alias, personal, [read]);
+                const existing = await ensurePermissionPolicy(manager, alias, personal);
+                const allowed = await admin.readCurrentPermissionAccess(manager, alias, PERMISSION_MAX_COMPILED_BYTES);
+                expect(allowed.personal).toMatchObject([{id: existing.id, target: {kind: 'personal', profileId: subject.id}, decisions: [read]}]);
+                await writePermissionDecisions(manager, alias, personal, [{...read, value: 'inherit'}]);
+                await ensurePermissionPolicy(manager, alias, everyone);
+                await writePermissionDecisions(manager, alias, guest, [read]);
+                return existing;
+            });
+            const [current] = await admin.readPermissionAccess([resource], PERMISSION_MAX_COMPILED_BYTES);
+            expect(current).toMatchObject({resource, personal: [
+                {id: header.id, target: {kind: 'personal', profileId: subject.id}, decisions: []},
+            ]});
+            expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({id: header.id}))
+                .toMatchObject({...resource, profileId: subject.id});
+            expect(current!.audiences).toHaveLength(2);
+            expect(current!.audiences).toEqual(expect.arrayContaining([
+                expect.objectContaining({target: everyone, decisions: []}),
+                expect.objectContaining({target: guest, decisions: [read]}),
+            ]));
+
             const before = await snapshotMigrationDatabase(runner);
-            await expect(admin.upsertAdmin('packing', rootId.toUpperCase(), 'malformed-profile', 4)).rejects.toBeInstanceOf(TypeError);
-            await expect(admin.updatePerms(ENTITY_ITEMS.PACKING, itemId + '\n', {public: 4})).rejects.toBeInstanceOf(TypeError);
+            await expect(async () => admin.withLockedPermissionWrite(alias, ['malformed-profile'], manager =>
+                writePermissionDecisions(manager, alias, {...personal, profileId: 'malformed-profile'}, [read]))).rejects.toBeInstanceOf(TypeError);
+            const malformed = {...resource, resourceId: rootId + '\n'};
+            await expect(async () => admin.withLockedPermissionWrite(malformed, [], manager =>
+                writePermissionDecisions(manager, malformed, everyone, [read]))).rejects.toBeInstanceOf(TypeError);
+            const item = {resourceType: 'packingItem' as PermissionResourceReference['resourceType'], resourceId: itemId};
+            await expect(async () => admin.withLockedPermissionWrite(item, [subjectAlias], manager =>
+                writePermissionDecisions(manager, item, personal, [read]))).rejects.toBeInstanceOf(TypeError);
             expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+
+            await admin.withLockedPermissionWrite(alias, [subjectAlias], manager => admin.removePermissionPolicy(manager, alias, personal));
+            const [remaining] = await admin.readPermissionAccess([resource], PERMISSION_MAX_COMPILED_BYTES);
+            expect(remaining).toMatchObject({resource, personal: [], audiences: current!.audiences});
+            expect(await AppDataSource.getRepository(PackingItem).findOneByOrFail({id: itemId})).toMatchObject({entityId: rootId, title: 'UUID target'});
         }), 30_000);
 
         /**
@@ -431,7 +462,7 @@ describe('canonical UUID permission and domain workflows',
             'uses ordinary UUID List keys through detail, order, duplicate and creation with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
                 const owner = await persistIntegrationProfile();
                 const participant = await persistIntegrationProfile();
-                const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+                const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
                 for (const model of listIdentityCases) {
 
                     // Keep the actual persisted root key separate from this declared uppercase request spelling for both List families.
@@ -449,41 +480,34 @@ describe('canonical UUID permission and domain workflows',
 
                     // Exercise the actual public callers on the declared schema;
                     // case-equivalent input needs no physical namespace preparation.
-                    const read = model.type === 'packing' ? packingController.readPackingList : driversController.readDriversList;
-                    const view = await read(logicalId, session);
-                    expect(view.data.id).toBe(physicalId);
-                    expect(view.data.items.map(item => ({id: item.id, position: item.position, assignedCount: item.assignedCount})))
+                    const view = await readPermissionListActionView(model.type, logicalId, admission);
+                    expect(view.id).toBe(physicalId);
+                    expect(view.items.map(item => ({id: item.id, position: item.position, assignedCount: item.assignedCount})))
                         .toEqual([{id: items[0].id, position: 2, assignedCount: 1}, {id: items[1].id, position: 9, assignedCount: 0}]);
 
                     // Inspect the native reviewed order baseline before any mutation; Packing alone also exposes its real duplicate projection.
-                    const baseline = model.type === 'packing'
-                        ? await packingController.readPackingItemOrderBaseline(logicalId, session)
-                        : await driversController.readDriversItemOrderBaseline(logicalId, session);
+                    const baseline = await readPermissionListOrderBaseline(model.type, logicalId, admission);
                     expect(baseline.items).toEqual(items.map(item => ({id: item.id, position: item.pos})));
                     if (model.type === 'packing') {
-                        const duplicate = await packingController.readPackingDuplicate(logicalId, session);
+                        const duplicate = await readPreparedDuplicate('packing', logicalId, admission);
                         expect(duplicate.items.map(item => item.title)).toEqual(['First stored item', 'Last stored item']);
                     }
 
                     // Native creation must use both the physical parent FK and its
                     // current maximum before an actual reviewed reorder can follow.
-                    const body = {title: 'Added through canonical URL', description: null, maxAssignees: 3, requiredByAll: false};
+                    const body = {title: 'Added through canonical URL', description: null, maxAssignees: 3};
                     const added = model.type === 'packing'
-                        ? await packingController.createPackingItem(logicalId, body, session)
-                        : await driversController.createDriversItem(logicalId, body, session);
+                        ? await createPermissionListItem('packing', logicalId, {...body, requiredByAll: false}, admission)
+                        : await createPermissionListItem('drivers', logicalId, body, admission);
                     const addedRow = await AppDataSource.getRepository<PackingItem | DriversItem>(model.item).findOneByOrFail({id: added.id});
                     expect(addedRow).toMatchObject({entityId: physicalId, pos: 10});
-                    const current = model.type === 'packing'
-                        ? await packingController.readPackingItemOrderBaseline(logicalId, session)
-                        : await driversController.readDriversItemOrderBaseline(logicalId, session);
+                    const current = await readPermissionListOrderBaseline(model.type, logicalId, admission);
 
                     // Submit one complete explicit identity sequence under the current order token and compare all saved positions afterward.
                     const order = {itemIds: [added.id, items[1].id, items[0].id]};
-                    const result = model.type === 'packing'
-                        ? await packingController.reorderPackingItems(logicalId, order, current.orderToken, session)
-                        : await driversController.reorderDriversItems(logicalId, order, current.orderToken, session);
+                    const result = await reorderPermissionListItems(model.type, logicalId, order, current.orderToken, admission);
                     expect(result).toEqual({changed: true});
-                    expect((await read(logicalId, session)).data.items.map(item => ({id: item.id, position: item.position})))
+                    expect((await readPermissionListActionView(model.type, logicalId, admission)).items.map(item => ({id: item.id, position: item.position})))
                         .toEqual(order.itemIds.map((id, position) => ({id, position})));
                 }
             }), 60_000);
@@ -644,16 +668,15 @@ describe('canonical UUID permission and domain workflows',
                 else await driverService.reorderDriversItems(rootId, order, runner.manager);
                 expect(await itemRepo.findOneByOrFail({id: good.id})).toMatchObject({pos: 3});
                 expect(await itemRepo.findOneByOrFail({id: bad.id})).toMatchObject({entityId: wrongRoot, pos: 99});
-                const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+                const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
 
                 // Capture the complete real predecessor before foreign item/assignment deletion refusal, then require all rows unchanged.
                 const scopedBefore = await snapshotMigrationDatabase(runner);
-                const deleteForeignItem = model.type === 'packing' ? packingController.deletePackingItem(rootId, bad.id, session)
-                    : driversController.deleteDriversItem(rootId, bad.id, session);
-                await expect(deleteForeignItem).rejects.toMatchObject({code: 'NOT_FOUND'});
-                const deleteForeignAssignment = model.type === 'packing' ? packingController.deletePackingAssignment(rootId, String(foreign.id), session)
-                    : driversController.deleteDriversAssignment(rootId, String(foreign.id), session);
-                await expect(deleteForeignAssignment).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                await expect(deletePermissionListItem(model.type, rootId, bad.id, admission)).rejects.toMatchObject({code: 'NOT_FOUND'});
+                await expect(deletePermissionListAssignment(model.type, rootId, String(foreign.id), admission))
+                    .rejects.toMatchObject({code: 'FORBIDDEN'});
+                const readAssignment = model.type === 'packing' ? packingService.getPackingAssignmentById : driverService.getDriversAssignmentById;
+                await expect(readAssignment(foreign.id, runner.manager)).rejects.toMatchObject({name: 'RootIdentityScopeError'});
                 expect(await snapshotMigrationDatabase(runner)).toEqual(scopedBefore);
 
                 // Move only the valid row to another actual participant so capacity and current-actor membership/removal can be checked independently.
@@ -688,8 +711,8 @@ describe('canonical UUID permission and domain workflows',
 
         /**
          * For the selected one of five real creators, cache a genuine owner and insert a retained root with the fixed colliding UUID.
-         * Keep actual Event/Packing default evidence, control only the external random UUID result and observe real modifying SQL.
-         * Require the native ER_DUP_ENTRY QueryFailedError, exactly one controlled random call, no Activity completion and no child/default/unrelated writes.
+         * Keep actual Event/Packing audience headers, control only the external random UUID result and observe real modifying SQL.
+         * Require the native ER_DUP_ENTRY QueryFailedError, exactly one controlled random call, no Activity completion and no child/policy/unrelated writes.
          * Packing/Activity additionally exercise explicit-ID collisions; exact scoped snapshots and the original retained root must survive, with both spies restored in finally.
          */
         it.each([
@@ -749,18 +772,19 @@ describe('canonical UUID permission and domain workflows',
             await repository.insert(retained);
             if (type === 'event' || type === 'packing') {
 
-                // Preserve the actual existing default row when ordinary PK
-                // enforcement rejects a second creation of that same generated ID.
-                await admin.updatePerms(type, canonicalId, {public: 0});
-                expect(await admin.getDefaultPerms(type, canonicalId)).toEqual({public: 0});
+                // Preserve an actual empty audience header after a second creator hits the native PK.
+                const resource = {resourceType: type, resourceId: canonicalId} as const;
+                const target = {kind: 'audience', audience: 'everyone'} as const;
+                const stored = await admin.withLockedPermissionWrite(resource, [], manager => ensurePermissionPolicy(manager, resource, target));
+                const [access] = await admin.readPermissionAccess([resource], PERMISSION_MAX_COMPILED_BYTES);
+                expect(access?.audiences).toEqual([{kind: 'audience', id: stored.id, target, decisions: []}]);
             }
 
-            // Bound the complete collision snapshot to actual root/child/default owners plus every permission-prefixed table.
-            const evidenceTables = new Set([table, 'packing_items', 'drivers_items', 'activity_slots', 'survey_combinations',
-                'entity_permissions', 'entity_admin_assignments']);
+            // Bound the collision snapshot to actual roots, dependent business rows and every permission-prefixed table.
+            const evidenceTables = new Set([table, 'packing_items', 'drivers_items', 'activity_slots', 'survey_combinations']);
 
             /**
-             * Select this collision case's actual root table, shared item/slot/combination/default tables and every permission-prefixed owner.
+             * Select this case's actual root, shared item/slot/combination tables and every permission-prefixed owner.
              * The supplied physical table name is tested against the fixed evidence set or prefix without reading or changing storage.
              * snapshotMigrationDatabase uses this predicate to retain real scoped definitions/rows; the case's expected duplicate-key failure remains independent.
              */
@@ -777,7 +801,7 @@ describe('canonical UUID permission and domain workflows',
 
                 /**
                  * Observe this creator's actual SQL dispatch while forwarding every query, parameter array and QueryRunner to the original logger.
-                 * Record modifying statements except INSERT into the exact expected colliding root table, allowing the case to detect child/default or unrelated writes.
+                 * Record modifying statements except INSERT into the exact expected colliding root table; detect any child, policy or unrelated write.
                  * The observer returns no SQL result and fabricates no database rejection; its outer finally restores the original method.
                  */
                 (query, parameters, queryRunner) => {
@@ -785,7 +809,7 @@ describe('canonical UUID permission and domain workflows',
                         const insert = /^\s*INSERT\s+INTO\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(query);
 
                         // Only the real rejected root INSERT is expected. Catch any
-                        // update, child/default write or unrelated DDL outside that guard.
+                        // update, child or policy write, or unrelated DDL outside that guard.
                         if (insert?.[1] !== table) unexpectedWrites.push(query);
                     }
                     logQuery.call(logger, query, parameters, queryRunner);
@@ -841,30 +865,40 @@ describe('canonical UUID permission and domain workflows',
         }), 30_000);
 
         /**
-         * For the selected Packing, Drivers or Activity creator, persist a real Event under the supplied native owner actor.
-         * Create the child through its actual controller and directly inspect its saved event_id plus exact explicit default masks.
-         * This witnesses ordinary parent/default persistence and admission on the declared schema, without a historical physical-root discovery or HTTP middleware claim.
+         * Create a real Event and submit the current Packing, Drivers or Activity form as its saved owner.
+         * All initializer decisions explicitly return to Inherit. Verify the generated parent FK and every
+         * persisted local audience header after the actual creator commits.
          */
         it.each(['packing', 'drivers', 'activity'] as const)('persists the ordinary generated Event key through real $type creation', withIntegrationDatabaseFixture(async type => {
             const owner = await persistIntegrationProfile();
-            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
             const event = await AppDataSource.getRepository(Event).save({id: generateUniqueId(), owner: {id: owner.id}, title: 'Ordinary creation parent',
                 startDate: '2027-06-01', endDate: '2027-06-03'});
 
-            // Supply explicit zero default masks and the real Event FK to each selected native child-creation owner.
-            const input = {title: 'Created with actual parent', description: '', eventId: event.id,
-                defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
+            // Prove explicit Inherit replaces a real initial Allow on each host without dropping its headers.
+            const initial = readPreparedCreationContext(type, admission.identity).policies;
+            expect(initial.flatMap(policy => policy.cells)).toContainEqual({capability: 'resource.read', responsibility: 'use', value: 'allow'});
+            const policies = initial.map(policy => ({target: policy.target,
+                cells: policy.cells.map(cell => ({...cell, value: 'inherit' as const}))}));
+            const input = {title: 'Created with actual parent', description: '', eventId: event.id, permissions: {policies, groups: []}};
 
-            // Exercise actual admission/controllers, creation, parent FK and defaults
-            // on the declared schema without a wider physical-Root discovery promise.
-            const created = type === 'packing' ? await packingController.createPackingList({...input, items: []}, undefined, session)
-                : type === 'drivers' ? await driversController.createDriversList(input, undefined, session)
-                    : await activityController.createActivityPlan({...input, slots: [{id: randomUUID(), day: '2027-06-01', position: 0,
+            // Use valid current feature inputs and the same stored actor for actual parent admission and initialization.
+            const prepare = vi.fn();
+            const created = type === 'packing' ? await createPreparedPacking({...input, items: [
+                {title: 'Initial packing item', description: null, maxAssignees: 1, requiredByAll: false},
+            ]}, undefined, admission, prepare)
+                : type === 'drivers' ? await createPreparedDrivers(input, undefined, admission, prepare)
+                    : await createPreparedActivity({...input, slots: [{id: randomUUID(), day: '2027-06-01', position: 0,
                             title: 'Initial activity', description: '', startTime: '09:00', endTime: '10:00', maxAssignees: 1}],
-                        startDate: '2027-06-01', endDate: '2027-06-03'}, undefined, session);
+                        startDate: '2027-06-01', endDate: '2027-06-03'}, undefined, admission, prepare);
+            expect(prepare).toHaveBeenCalledExactlyOnceWith(created);
             expect(await getRootRepository(AppDataSource.manager, type).createQueryBuilder('created')
                 .select('created.event_id', 'eventId').where('created.id = :id', {id: created.id}).getRawOne()).toEqual({eventId: event.id});
-            expect(await admin.getDefaultPerms(type, created.id)).toEqual(input.defaultPermissions);
+            const [access] = await admin.readPermissionAccess([{resourceType: type, resourceId: created.id}], PERMISSION_MAX_COMPILED_BYTES);
+            expect(access?.audiences).toHaveLength(policies.length);
+            expect(access?.audiences).toEqual(expect.arrayContaining(policies.map(({target}) => expect.objectContaining({target, decisions: []}))));
+            if (type === 'packing') expect(await packingService.getPackingItems(created.id)).toMatchObject([{title: 'Initial packing item'}]);
+            if (type === 'activity') expect(await activityService.getActivitySlotsFlat(created.id)).toMatchObject([{title: 'Initial activity', day: '2027-06-01'}]);
         }), 30_000);
 
         /**
@@ -873,7 +907,7 @@ describe('canonical UUID permission and domain workflows',
          * Save one genuine role requirement and extend the stored plan beyond normal work bounds, then require its native roles page to remain populated and read-only.
          */
         it('reads nonempty Activity contexts, baselines and requirement pages on ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
-            const {participant, planId, slots, role, session} = await createActivityFixture();
+            const {owner, participant, planId, slots, role} = await createActivityFixture();
 
             // Inspect populated actual assignment/participant/role sources before baseline calculation or the later oversized-plan paging branch.
             const physical = await buildPlanRecommendationContext(planId);
@@ -889,7 +923,8 @@ describe('canonical UUID permission and domain workflows',
             // Persist a real role requirement before extending the stored date range; bounded settings pages must retain that row.
             await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: role.id}, requiredShifts: 1});
             await AppDataSource.getRepository(ActivityPlan).update(planId, {endDate: '2037-06-03'});
-            expect(await activityController.readActivityRequirements(planId, session, 1, 'roles'))
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            expect(await activityController.readPermissionActivityRequirementWorkspace(planId, admission, 1, 'roles'))
                 .toMatchObject({paging: {readOnly: true, total: 1}, roleRequirements: [{roleId: String(role.id), requiredShifts: 1}]});
         }), 30_000);
 
@@ -899,15 +934,15 @@ describe('canonical UUID permission and domain workflows',
          * Remove the existing first-slot assignment and rebuild worker context: no committed assignment remains, while the saved recommendation memory still contains one entry.
          */
         it('persists and reviews Activity recommendations on an ordinary generated UUID graph', withIntegrationDatabaseFixture(async () => {
-            const {participant, planId, slots, session} = await createActivityFixture();
+            const {participant, planId, slots} = await createActivityFixture();
 
             // Persist one actual generated pending recommendation before native read/review and later detached memory inspection.
             await saveGeneratedRecommendations(planId, [{itemId: slots[1].id, profileId: participant.id, operation: 'ASSIGN', status: 'PENDING'}]);
             const [saved] = await recommendationService.getRecommendations(planId);
             expect(saved).toMatchObject({entityId: planId, status: 'PENDING', manual: false});
-            expect((await getRecommendations(planId, session, false)).recommendations).toEqual([expect.objectContaining({id: saved.id})]);
+            expect((await getRecommendations(planId, false)).recommendations).toEqual([expect.objectContaining({id: saved.id})]);
             await updateRecommendations(planId, {recommendations: [{id: saved.id, itemId: slots[1].id, profileId: participant.id,
-                    operation: 'ASSIGN', status: 'APPROVED', manual: false}]}, session);
+                    operation: 'ASSIGN', status: 'APPROVED', manual: false}]});
             expect(await recommendationService.getRecommendations(planId)).toEqual([expect.objectContaining({id: saved.id,
                 entityId: planId, status: 'APPROVED'})]);
 
@@ -925,7 +960,7 @@ describe('canonical UUID permission and domain workflows',
          * Then exercise generated-pending replacement, scoped apply/reject/delete and full local replacement, requiring exact foreign rows retained throughout.
          */
         it('keeps recommendation lifetime and both foreign endpoint refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
-            const {owner, participant, planId, slots, session} = await createActivityFixture();
+            const {owner, participant, planId, slots} = await createActivityFixture();
             const repository = AppDataSource.getRepository(ActivityAssignmentRecommendation);
 
             // Create a genuine independent plan/slot before seeding local and foreign recommendation lifetimes.
@@ -979,11 +1014,10 @@ describe('canonical UUID permission and domain workflows',
                         () => recommendationService.getRecommendationsForPlans([planId, foreignPlanId]),
 
                         /**
-                         * Read the same plan through its real native recommendation feature owner with the explicit supplied actor.
-                         * Disable read-entry maintenance as before and return the actual endpoint refusal to the shared assertion loop.
-                         * This callback creates no HTTP Session and does not repair the malformed persistence fixture.
+                         * Read the same malformed plan through the native recommendation owner with maintenance disabled.
+                         * Return the actual source refusal to the shared assertion loop without repairing the fixture.
                          */
-                        () => getRecommendations(planId, session, false)]) {
+                        () => getRecommendations(planId, false)]) {
                         await expect(read()).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
                     }
                     expect(await snapshotMigrationDatabase(runner)).toEqual(before);

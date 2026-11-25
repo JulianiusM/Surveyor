@@ -53,7 +53,8 @@ const {messages} = useFrontend();
     <section v-if="canDuplicate || duplicateUnavailableReason || canRemove || removeUnavailableReason || exportLink" data-entity-section="actions">
         <h3 class="fs-5">{{ labels.otherActions }}</h3>
         <div class="frontend-action-row">
-            <RouterLink v-if="canDuplicate" class="btn btn-outline-light" :to="duplicateTo">{{
+            <RouterLink v-if="canDuplicate" class="btn btn-outline-light" :to="duplicateTo"
+                :aria-disabled="duplicateDisabled || undefined">{{
                 messages.t('common.duplicate')
             }}</RouterLink
             ><ActionButton v-else-if="duplicateUnavailableReason" variant="outline-light"

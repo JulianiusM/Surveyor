@@ -190,6 +190,9 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             expect(await runner.query(sessionRow, [id])).toEqual(before);
             const column = await physicalColumn('session', 'permission_link_confirmation');
             expect(column).toMatchObject({type: 'varchar(64)', charset: 'utf8mb4', collation: 'utf8mb4_bin', nullable: 'YES'});
+            const columns = await runner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'session' ORDER BY ORDINAL_POSITION`);
+            expect(columns).toEqual(['id', 'expiredAt', 'json', 'permission_link_confirmation', 'destroyedAt'].map(name => ({name})));
 
             // Reopen the pool, verify the same migration is pending and record completion without another ALTER.
             await selected.initialize();

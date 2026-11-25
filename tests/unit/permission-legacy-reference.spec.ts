@@ -12,7 +12,7 @@
 import {describe, expect, it} from 'vitest';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import type {Guest} from '../../src/backend/modules/database/entities/user/Guest';
-import {getEntityPermissionQueryScope, isOwner} from '../../src/backend/modules/permissions/legacy/evaluation';
+import {predecessorQueryScope as getEntityPermissionQueryScope, isPredecessorOwner as isOwner} from '../fixtures/permissions/predecessorScope';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createProfileFixture, createUserFixture} from '../factories/unitEntityFactory';
 
@@ -23,7 +23,7 @@ const accountProfile = createProfileFixture(account, {id: profileId});
 const guest = Object.assign({} as Guest, {id: 'abcdef00-0000-4000-8000-000000000003', username: 'Guest', token: 'guest-token'});
 
 /**
- * Inspect the active legacy owner predicate and discovery-audience projection using explicit scalar Session relations.
+ * Inspect the historical owner predicate and discovery-audience projection using explicit scalar Session relations.
  * The selected Profile determines ownership and extra audiences; an account alone, a sibling Profile and a detached Profile retain distinct outcomes.
  * These pure comparison cases establish neither current identity control nor database permission evaluation or normalized permission inheritance.
  */

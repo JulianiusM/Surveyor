@@ -35,7 +35,6 @@ import {PackingAssignment} from '../entities/packing/PackingAssignment';
 import {PackingItem} from '../entities/packing/PackingItem';
 import {PackingList} from '../entities/packing/PackingList';
 
-import * as entityAdminService from './EntityAdminService';
 import {preparedRootReference} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import { profileReference } from './UserService';
@@ -149,13 +148,6 @@ export async function updatePackingListDescription(listId: string, description: 
  * Filesystem validation/unlink and after-commit receipts belong to the image owner. */
 export async function updateHeaderImage(listId: string, headerImg?: string | null, manager: EntityManager = AppDataSource.manager): Promise<void> {
     await manager.getRepository(PackingList).update(canonicalUuid(listId), {headerImg});
-}
-
-/** Discover roots with the shared owner/administrator predicate used by personal visibility writes. */
-export async function getManagedLists(profileId: string) {
-
-    // Use the same ownership/administration predicate as personal visibility writes.
-    return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(PackingList), 'packing', profileId).getMany();
 }
 
 /** Resolve the shared saved-assignment participation query for overview discovery. */

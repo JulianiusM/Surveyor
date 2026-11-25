@@ -5,7 +5,6 @@
  * withRoot is an ordinary lookup, while command owners create their own required locked boundaries.
  */
 
-import {getEntityViewAdmission} from '../modules/event/linkage';
 import {readPermissionEventPickerOptions} from '../modules/event/reading/discovery';
 import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
 import {createPreparedActivity, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
@@ -24,10 +23,8 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     /** Supply the nullable root from an ordinary lookup; this entry read creates no shared command snapshot or lock. */
     async withRoot(id, operation) { return operation(await service.getActivityPlanById(id)); },
 
-    /** Reuse the current Activity/Event page-entry owner with any manager supplied by the surrounding flow. */
-    pageAdmission(root, actor, manager) { return getEntityViewAdmission('activity', root, actor, manager); },
     detailAddress: 'requested', guestAddress: 'requested',
-    profiles: {detail: true, duplicate: false, header: true},
+    duplicateRequiresProfile: false,
 
     /** Preserve the ordinary Activity calendar query within the normalized view. */
     ordinaryDetail(id, reader, query) {
@@ -36,21 +33,11 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     readCreateContext: actor => readPreparedCreationContext('activity', actor),
     readPreparedCreateEntry: (admission, returnTo, eventId) => readPreparedCreationEntry('activity', admission, returnTo, eventId),
 
-    /** Repeat account-only creation admission before the shared factory allocates an upload. */
-    requireCreation(actor) { controller.readActivityCreateContext(actor); },
+    requireCreation: controller.requireActivityCreation,
     searchEvents: (query, _actor, admission) => readPermissionEventPickerOptions(query, admission),
     create: (input, file, _actor, {prepare}, admission) => createPreparedActivity(input, file, admission, prepare),
     creation: {imageOwnership: 'controller-entry', receipt: 'controller', location: false},
     duplicate: (id, actor, eventId, admission) => readPreparedDuplicate('activity', id, ordinaryPermissionSession(actor, admission), eventId),
-    detail: controller.readActivityPlan,
-    header: controller.readActivityHeaderPath,
-
-    /** Complete owned-plan deletion before returning the factory's invariant acknowledgement; archival remains separate. */
-    async remove(id, actor) {
-        await controller.deleteActivityPlan(id, actor);
-        return {changed: true};
-    },
-    deletion: {profile: false, receipt: 'before-command'},
     operations: {
         createEntry: guestFlowResponse('getActivityCreateEntry', 200),
         resourceEntry: guestFlowResponse('getActivityResourceEntry', 200),

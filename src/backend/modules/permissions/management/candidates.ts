@@ -35,7 +35,7 @@ export function searchPermissionCreationProfileCandidates(session: SessionLike |
             throw new APIError('An account is required for creation', {}, 403);
         }
         if (!query || !SQL_ALLOW_LIST.test(query)) return [];
-        return (await queryUserProfiles(query, maximum, manager, 'permissionCandidate')).map(profile => ({...profile, isGuest: false}));
+        return (await queryUserProfiles(query, maximum, manager)).map(profile => ({...profile, isGuest: false}));
     });
 }
 
@@ -66,7 +66,7 @@ export function searchPermissionProfileCandidates(resource: PermissionResourceRe
             if (!qualifiesPermissionMaintenance(context.authority, carried)) throw new APIError('Group maintenance not allowed', {}, 403);
         }
         if (!query || !SQL_ALLOW_LIST.test(query)) return [];
-        const rows = await queryUserProfiles(query, maximum, manager, 'permissionCandidate');
+        const rows = await queryUserProfiles(query, maximum, manager);
         return rows.map(profile => ({...profile, isGuest: false}));
     });
 }

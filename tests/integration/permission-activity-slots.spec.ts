@@ -7,6 +7,7 @@
 
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -19,10 +20,11 @@ import {ActivityAssignmentRole} from '../../src/backend/modules/database/entitie
 import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {addAdmin, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {getActivitySlotRoles} from '../../src/backend/modules/database/services/ActivityService';
+import {getActivitySlotRoles, saveActivityAssignmentRole, withActivityTransaction} from '../../src/backend/modules/database/services/ActivityService';
+import {register} from '../../src/backend/modules/database/services/EventService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
@@ -30,13 +32,19 @@ import {ActivityPlanTextField} from '../../src/backend/modules/database/entities
 import {readPermissionActivityMetadata, savePermissionActivityMetadata} from '../../src/backend/modules/activity/management/metadata';
 import {previewPermissionActivityAssignment, previewPermissionActivitySelfAssignment,
     setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
-import {deletePermissionActivityAssignment} from '../../src/backend/modules/activity/management/assignments';
+import {deletePermissionActivityAssignment, replacePermissionActivityAssignmentRoles} from '../../src/backend/modules/activity/management/assignments';
+import {applyActivityRecommendationOperations} from '../../src/backend/modules/activity/allocation/autoAssignment';
+import {UpdateCheckSlotRoleTrigger1785689525000} from '../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {
     createPermissionActivitySlot, deletePermissionActivitySlot, patchPermissionActivitySlot,
     readPermissionActivityOrderBaseline, readPermissionActivitySlotBaseline, reorderPermissionActivitySlots,
 } from '../../src/backend/modules/activity/management/slots';
 import {persistIntegrationProfile, persistIntegrationPermissionSession} from '../keywords/coreDomainKeywords';
+import {EntityAdminAssignment} from '../fixtures/permissions/predecessorEntities';
+import {createPredecessorPermissionTables, dropPredecessorPermissionTables,
+    openPredecessorPermissionDataSource} from '../support/predecessorPermissionDatabase';
+import {observeQuery} from '../support/queryScheduling';
 import {initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture} from '../support/database';
 
@@ -75,7 +83,7 @@ async function slotFixture() {
     const offers = await AppDataSource.getRepository(ActivitySlotRole).save(roles.slice(0, 2).map(role =>
         ({item: {id: slot.id}, role: {id: role.id}, maxQty: 3})));
     const assignment = await AppDataSource.getRepository(ActivityAssignment).save({entity: {id: planId}, item: {id: slot.id}, profile: {id: hidden.id}});
-    return {owner, editor, hidden, resource, slot, roles, foreignRole, offers, assignment, request: await persistIntegrationPermissionSession(editor)};
+    return {owner, editor, hidden, resource, slot, eventId, roles, foreignRole, offers, assignment, request: await persistIntegrationPermissionSession(editor)};
 }
 
 describe('prepared normalized Activity slot commands', () => {
@@ -117,16 +125,26 @@ describe('prepared normalized Activity slot commands', () => {
 
         // Neither current coordination nor a retained legacy grant can reopen the ordinary self-service path.
         await grant(resource, editor, [anyOwn, {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'}]);
-        await addAdmin('activity', resource.resourceId, editor.id, PERM.MANAGE_ASSIGNMENTS);
         await configured.update({id: resource.resourceId}, {bindingDeadline: new Date('2000-01-01T00:00:00.000Z')});
-        expect((await readPermissionActivitySlotActionView(resource.resourceId, admission)).canSelfAssign).toBe(false);
-        await expect(previewPermissionActivitySelfAssignment(resource.resourceId, slot.id, admission))
-            .rejects.toMatchObject({status: 403});
-        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, take, admission))
-            .rejects.toMatchObject({status: 403});
-        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
-            .rejects.toMatchObject({status: 403});
-        expect(await assignments.existsBy(key)).toBe(true);
+        const predecessor = await openPredecessorPermissionDataSource();
+        let ownsPredecessorTables = false;
+        try {
+            await createPredecessorPermissionTables(predecessor);
+            ownsPredecessorTables = true;
+            await predecessor.getRepository(EntityAdminAssignment).insert({entityType: 'activity', entityId: resource.resourceId,
+                profile: {id: editor.id}, perms: PERM.MANAGE_ASSIGNMENTS});
+            expect((await readPermissionActivitySlotActionView(resource.resourceId, admission)).canSelfAssign).toBe(false);
+            await expect(previewPermissionActivitySelfAssignment(resource.resourceId, slot.id, admission))
+                .rejects.toMatchObject({status: 403});
+            await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, take, admission))
+                .rejects.toMatchObject({status: 403});
+            await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
+                .rejects.toMatchObject({status: 403});
+            expect(await assignments.existsBy(key)).toBe(true);
+        } finally {
+            try { if (ownsPredecessorTables) await dropPredecessorPermissionTables(predecessor); }
+            finally { await predecessor.destroy(); }
+        }
 
         // The coordinator can still inspect a contained visible assignment and intentionally remove it.
         await expect(previewPermissionActivityAssignment(resource.resourceId, slot.id, hidden.id, admission))
@@ -428,5 +446,80 @@ describe('prepared normalized Activity slot commands', () => {
         } finally {
             await AppDataSource.getRepository(ActivitySlotRole).delete(malformed.id);
         }
+    }));
+
+    it('enforces configured default role quotas in Activity writers and retains the SQL backstop', withIntegrationDatabaseFixture(async () => {
+        const {resource, slot, eventId, owner, editor, hidden, assignment, request} = await slotFixture();
+        const planId = resource.resourceId;
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const editorAdmission = captureApiSessionAdmission(request);
+        const hiddenAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(hidden));
+        const take = {assigned: true};
+        const role = await AppDataSource.getRepository(ActivityRole).save({entity: {id: planId}, title: 'default', isDefault: true});
+        const offers = AppDataSource.getRepository(ActivitySlotRole);
+        const offer = await offers.save({item: {id: slot.id}, role: {id: role.id}, maxQty: 1});
+        const assignments = AppDataSource.getRepository(ActivityAssignment);
+        const links = AppDataSource.getRepository(ActivityAssignmentRole);
+        const ownerAssignment = {item: {id: slot.id}, profile: {id: owner.id}};
+        const runner = AppDataSource.createQueryRunner();
+        try {
+            await new UpdateCheckSlotRoleTrigger1785689525000().up(runner);
+            expect(await runner.query("SHOW TRIGGERS WHERE `Trigger` = 'trg_check_slot_role_limit'")).toHaveLength(1);
+        } finally { await runner.release(); }
+        for (const profile of [editor, hidden]) {
+            await grant(resource, profile, [read, {capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'allow'}]);
+        }
+
+        /** A feature refusal precedes assignment persistence even while the database trigger is armed. */
+        async function expectRoleFull(operation: TestValueFactory<Promise<unknown>>): Promise<void> {
+            const writes: string[] = [];
+            const observer = observeQuery(query => {
+                if (/^(?:INSERT INTO|UPDATE|DELETE FROM)\s+(?:`[^`]+`\.)?`activity_(?:assignments|assignment_roles)`/iu.test(query)) {
+                    writes.push(query);
+                }
+                return false;
+            });
+            try { await expect(operation()).rejects.toMatchObject({status: 409, cause: 'ACTIVITY_ROLE_FULL'}); }
+            finally { observer.stop(); }
+            expect(writes).toEqual([]);
+        }
+
+        // An implicit default uses the saved quota, and retrying the existing link remains a no-op.
+        await setPermissionActivitySelfAssignment(planId, slot.id, take, editorAdmission);
+        await setPermissionActivitySelfAssignment(planId, slot.id, take, editorAdmission);
+        await expectRoleFull(() => setPermissionActivitySelfAssignment(planId, slot.id, take, ownerAdmission));
+        expect(await assignments.existsBy(ownerAssignment)).toBe(false);
+        const editorAssignment = await assignments.findOneByOrFail({item: {id: slot.id}, profile: {id: editor.id}});
+        expect(await links.countBy({assignment: {id: editorAssignment.id}, role: {id: role.id}})).toBe(1);
+
+        // A coordinator replaces the whole link set only if its final capacity qualifies.
+        const move = {assignmentId: String(assignment.id), role: 'default'};
+        const keep = {assignmentId: String(editorAssignment.id), role: 'default'};
+        await expectRoleFull(() => replacePermissionActivityAssignmentRoles(planId, slot.id, {assignments: [move, keep]}, ownerAdmission));
+        expect(await links.countBy({assignment: {id: assignment.id}, role: {id: role.id}})).toBe(0);
+        expect(await links.countBy({assignment: {id: editorAssignment.id}, role: {id: role.id}})).toBe(1);
+        await replacePermissionActivityAssignmentRoles(planId, slot.id, {assignments: [move]}, ownerAdmission);
+
+        await register(eventId, '2027-06-01', '2027-06-03', owner.id);
+        const add = {itemId: slot.id, profileId: owner.id, operation: 'ASSIGN' as const};
+        const remove = {itemId: slot.id, profileId: hidden.id, operation: 'UNASSIGN' as const};
+        await expectRoleFull(() => applyActivityRecommendationOperations(planId, [add]));
+        await offers.update(offer.id, {maxQty: 0});
+        await setPermissionActivitySelfAssignment(planId, slot.id, take, hiddenAdmission);
+        await expectRoleFull(() => applyActivityRecommendationOperations(planId, [remove, add], undefined, undefined, 'registered-and-committed'));
+        expect(await assignments.existsBy({id: assignment.id})).toBe(true);
+        expect(await assignments.existsBy(ownerAssignment)).toBe(false);
+
+        // Releasing the existing default frees a quota in the same reviewed batch.
+        await offers.update(offer.id, {maxQty: 1});
+        await applyActivityRecommendationOperations(planId, [remove, add], undefined, undefined, 'registered-and-committed');
+        expect(await assignments.existsBy({id: assignment.id})).toBe(false);
+        const accepted = await assignments.findOneByOrFail(ownerAssignment);
+        expect(await links.countBy({assignment: {id: accepted.id}, role: {id: role.id}})).toBe(1);
+
+        // A direct persistence attempt still hits the independent database limit.
+        await expect(withActivityTransaction(manager => saveActivityAssignmentRole(manager, planId, slot.id,
+            editor.id, role.id, editorAssignment.id))).rejects.toThrow('Role capacity reached for this slot');
+        expect(await links.countBy({assignment: {id: editorAssignment.id}, role: {id: role.id}})).toBe(0);
     }));
 });

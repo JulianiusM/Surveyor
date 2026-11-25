@@ -648,7 +648,7 @@ The finite EC03 changes deliberately make narrow title/capacity settings usable 
 
 M §2.16 historically described same-item mappings from item `EDIT_TITLE`, `EDIT_DESC`, `EDIT_CAPACITY`; Packing item `EDIT_META` to title/description/capacity/flag; Drivers item `EDIT_META` to stored title/description/capacity; Activity item `EDIT_META` to times/offered roles; Activity item `MANAGE_ASSIGNMENTS` to offered roles and bounded coordination; supported item `ITEM_DELETE` to removal. It explicitly said item sources were not promoted to roots and installed item policy rows had not been inspected. [H: M §2.16]
 
-**Current correction:** PC01 rejects a generic item policy layer and permits actual item ownership with the containing resource's finite capabilities. M7 settles conversion for old grants on proven existing items. Keep the original rows outside active target policy, with no promotion to a root or change to saved ownership. Installed row distributions remain unknown. [D: PC01; 19 November fixed conversion rules]
+**Current correction:** PC01 rejects a generic item policy layer and permits actual item ownership with the containing resource's finite capabilities. R12 supersedes M7's retention of original permission rows for proven existing items. The native migration retires those rows without promoting rights to a root or changing actual items, assignments or ownership. Installed row distributions remain unknown. [D: PC01; 25 November R12]
 
 #### 5.4 Later conversion summaries
 
@@ -870,6 +870,8 @@ These are consequences to check against design documents, **not executed applica
 9. A standalone stale active recommendation target must be resolved before full Save/Apply, even if the edited row is different; history does not create eligibility.
 10. A filtered standalone override form preserves hidden/noneditable and former-target rows; omission deletes only an editable current-target row under its existing semantics.
 11. Participant redaction preserves complete canonical capacity/workload calculations and sends only the authorized distinct-person omission count.
-12. Historical item policy maps remain in evidence but do not recreate the rejected generic item layer or claim an uninspected database contains no such rows.
+12. Under [R12](AUTHORIZATION.md#operative-amendment-r12-verified-live-item-permission-disposition--2026-11-25),
+    verified live item permission rows are retired during conversion. Actual items, ownership and assignments
+    survive. Item policies remain excluded and no installed row distribution is inferred.
 
 For the exact new read coverage, missing original caller-review identity and fresh bounded mapping, see `CALLER_CONTRACT_RECOVERY.md`, `MODULE_RECOVERY_FINDINGS.md` and `READING_COVERAGE.json`.

@@ -8,9 +8,10 @@
  */
 
 import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
-import type {RecommendationInput} from '../../src/types/server/ActivityTypes';
+import type {ActivityRecommendationReviewContract} from '../../src/types/shared/ApiSchemas';
 import {quickAddSlot, addActivityRole, assignActivityAssignmentRole} from '../../src/backend/modules/activity/participation/slots';
-import {getAssignmentWarningPreview} from '../../src/backend/modules/activity/recommendations/recommendations';
+import {previewPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
+import {previewPermissionActivityRecommendations} from '../../src/backend/modules/activity/management/recommendations';
 import {
     applyRecommendations, getRecommendationWarningPreview,
 } from '../../src/backend/modules/activity/recommendations/recommendations';
@@ -19,7 +20,6 @@ import {
 } from '../../src/backend/modules/activity/allocation/autoAssignment';
 
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
-import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
 import {readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
@@ -31,12 +31,14 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
-    createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
+    createIntegrationEvent, grantIntegrationActivitySignup, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -122,21 +124,11 @@ async function createLinkedFixture() {
     return {eventId, first: await createPlan('Required duties'), second: await createPlan('Optional activity')};
 }
 
-/**
- * Project the saved participant Profile into the Request session shape required by native warning reads.
- * Return only that explicit actor input; this helper creates no middleware Session, cookie, account lookup or grant.
- * The production warning owner still resolves the target and reads its actual commitments and privacy context.
- */
-function participantSession(): Request['session'] {
-    return ({session: {profile: participant}} as Request).session;
+/** Give the saved participant own signup authority on the selected plan and capture its actual Session. */
+async function prepareOwnWarnings(planId: string) {
+    await grantIntegrationActivitySignup(planId, participant);
+    return captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
 }
-
-/**
- * Supply the persisted owner Profile to organizer warning/recommendation operations.
- * The returned actor input enables those operations to compute visible foreign-plan details through existing checks.
- * It creates no authenticated cookie or synthetic permission bundle and does not alter the participant identity.
- */
-function ownerSession() { return {profile: owner}; }
 
 /**
  * Assign the saved participant to the supplied actual slot using the native default-role operation.
@@ -161,10 +153,10 @@ async function requireOneShift(planId: string): Promise<void> {
 
 /**
  * Build one approved manual ASSIGN proposal for the supplied slot and this fixture's saved participant.
- * The returned RecommendationInput carries organizer draft intent only, without a saved row ID or actual assignment.
+ * The returned row carries organizer draft intent without a saved row ID or actual assignment.
  * Review/application still reconcile persisted provenance, eligibility and collision confirmation before writes.
  */
-function approvedManual(slotId: string): RecommendationInput {
+function approvedManual(slotId: string): ActivityRecommendationReviewContract['recommendations'][number] {
     return {itemId: slotId, profileId: participant.id, status: 'APPROVED', operation: 'ASSIGN', manual: true};
 }
 
@@ -185,10 +177,11 @@ describe('activity plan interlinking',
          */
         it('warns for participant signups and requires confirmation without removing either assignment', withIntegrationDatabaseFixture(async () => {
             const {first, second} = await createLinkedFixture();
+            const evidence = await prepareOwnWarnings(first.id);
             await assign(second.slot.id);
 
             // Inspect the actual participant preview before requiring a current confirmation digest for the new conflicting placement.
-            const preview = await getAssignmentWarningPreview(first.id, first.slot.id, participantSession());
+            const preview = await previewPermissionActivitySelfAssignment(first.id, first.slot.id, evidence);
             expect(preview.warnings).toContainEqual(expect.objectContaining({type: 'overlap', confirmable: true}));
             expect(preview.overlapConfirmation).toMatch(/^[a-f0-9]{64}$/);
             await expect(assign(first.slot.id)).rejects.toMatchObject({status: 409});
@@ -210,6 +203,7 @@ describe('activity plan interlinking',
          */
         it('confirms a newly taken named role through the same collision checks', withIntegrationDatabaseFixture(async () => {
             const {first, second} = await createLinkedFixture();
+            const evidence = await prepareOwnWarnings(first.id);
             await assign(second.slot.id);
             const plan = (await activityService.getActivityPlanById(first.id))!;
 
@@ -218,7 +212,7 @@ describe('activity plan interlinking',
             await activityService.addActivitySlotRoles(first.slot.id, [role.id]);
             await expect(assignActivityAssignmentRole(first.slot.id, participant.id, 'Coordinator'))
                 .rejects.toMatchObject({status: 409});
-            const preview = await getAssignmentWarningPreview(first.id, first.slot.id, participantSession());
+            const preview = await previewPermissionActivitySelfAssignment(first.id, first.slot.id, evidence);
             await assignActivityAssignmentRole(first.slot.id, participant.id, 'Coordinator', preview.overlapConfirmation);
             expect((await activityService.getParticipantRolesForPlan(first.id))[0].roleIds).toContain(role.id);
         }));
@@ -231,12 +225,13 @@ describe('activity plan interlinking',
          */
         it('retains every proposal status, occupied removal source and reserved reassignment target on one graph', withIntegrationDatabaseFixture(async () => {
             const {first, second} = await createLinkedFixture();
+            const evidence = await prepareOwnWarnings(first.id);
             try {
 
                 // Change only the stored proposal status in turn and compare overlap presence with independently stated active-proposal expectations.
                 for (const status of ['PENDING', 'APPROVED', 'REJECTED', 'APPLIED'] as const) {
                     await recommendationService.replaceRecommendations(second.id, [{itemId: second.slot.id, profileId: participant.id, status}]);
-                    const preview = await getAssignmentWarningPreview(first.id, first.slot.id, participantSession());
+                    const preview = await previewPermissionActivitySelfAssignment(first.id, first.slot.id, evidence);
                     expect(preview.warnings.some((warning) => warning.type === 'overlap')).toBe(status === 'PENDING' || status === 'APPROVED');
                 }
 
@@ -244,7 +239,7 @@ describe('activity plan interlinking',
                 await recommendationService.replaceRecommendations(second.id, [{
                     itemId: second.slot.id, profileId: participant.id, status: 'PENDING', operation: 'UNASSIGN', manual: true,
                 }]);
-                expect((await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).overlapConfirmation).toBeUndefined();
+                expect((await previewPermissionActivitySelfAssignment(first.id, first.slot.id, evidence)).overlapConfirmation).toBeUndefined();
 
                 {
 
@@ -253,7 +248,7 @@ describe('activity plan interlinking',
                     await recommendationService.replaceRecommendations(second.id, [{
                         itemId: second.slot.id, profileId: participant.id, status: 'APPROVED', operation: 'UNASSIGN', manual: true,
                     }]);
-                    expect((await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).overlapConfirmation).toBeDefined();
+                    expect((await previewPermissionActivitySelfAssignment(first.id, first.slot.id, evidence)).overlapConfirmation).toBeDefined();
                     const plan = (await activityService.getActivityPlanById(second.id))!;
 
                     // Persist a later actual destination and reserve it with pending reassignment while retaining the occupied source in the shared graph.
@@ -266,9 +261,10 @@ describe('activity plan interlinking',
                         status: 'PENDING', operation: 'REASSIGN', manual: true,
                     }]);
                     await activityService.updateActivitySlot(first.slot.id, {startTime: '11:00', endTime: '12:00'});
-                    const preview = await getRecommendationWarningPreview(first.id, {
+                    const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+                    const preview = await previewPermissionActivityRecommendations(first.id, {
                         recommendations: [approvedManual(first.slot.id)],
-                    }, ownerSession());
+                    }, editor);
                     expect(preview.warnings[0].warnings).toContainEqual(expect.objectContaining({
                         type: 'overlap', overlapDetails: [expect.objectContaining({id: target.id, operation: 'REASSIGN'})],
                     }));
@@ -289,7 +285,8 @@ describe('activity plan interlinking',
             await requireOneShift(second.id);
             await assign(second.slot.id);
             const body = {recommendations: [approvedManual(first.slot.id)]};
-            const preview = await getRecommendationWarningPreview(first.id, body, ownerSession());
+            const editor = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            const preview = await previewPermissionActivityRecommendations(first.id, body, editor);
             expect(preview.warnings[0].warnings).toContainEqual(expect.objectContaining({
                 type: 'overlap', confirmable: true, requiredPriority: false,
                 overlapDetails: expect.arrayContaining([expect.objectContaining({planId: second.id, title: second.slot.title})]),
@@ -298,7 +295,7 @@ describe('activity plan interlinking',
             expect(await recommendationService.getRecommendations(first.id)).toEqual([]);
 
             // Apply only after the real confirmation refusal, then inspect manual APPLIED provenance and preserved sibling slot commitment.
-            const applied = await applyRecommendations(first.id, {...body, overlapConfirmation: preview.overlapConfirmation}, ownerSession());
+            const applied = await applyRecommendations(first.id, {...body, overlapConfirmation: preview.overlapConfirmation});
             expect(applied).toMatchObject({applied: 1, skipped: 0});
             expect(await recommendationService.getRecommendations(first.id)).toEqual([expect.objectContaining({manual: true, status: 'APPLIED'})]);
             expect(await activityService.getActivitySlotAssignments(second.id, participant.id)).toEqual([second.slot.id]);
@@ -326,7 +323,7 @@ describe('activity plan interlinking',
             // Use the actual saved generated-row ID for review, requiring priority collision acknowledgement without rewriting its provenance.
             const saved = (await recommendationService.getRecommendations(first.id))[0];
             const body = {recommendations: [{...generated[0], id: saved.id, status: 'APPROVED' as const}]};
-            const preview = await getRecommendationWarningPreview(first.id, body, ownerSession());
+            const preview = await getRecommendationWarningPreview(first.id, body);
             expect(preview.warnings[0].warnings).toContainEqual(expect.objectContaining({type: 'overlap', requiredPriority: true, confirmable: true}));
             await expect(applyRecommendations(first.id, body)).rejects.toMatchObject({status: 409});
             const applied = await applyRecommendations(first.id, {...body, overlapConfirmation: preview.overlapConfirmation});
@@ -388,29 +385,47 @@ describe('activity plan interlinking',
 
         /**
          * Persist a sibling assignment and archive its real plan without removing the commitment.
-         * Compare anonymous/default, unrelated viewer and owner warning projections: hidden readers retain generic
-         * confirmable evidence without sibling IDs, while the owner sees permitted plan details.
+         * Compare generic domain output, a coordinator without sibling permission and the owner. Limited readers
+         * receive the same confirmable evidence without sibling IDs, and the owner sees permitted plan details.
          * The digest stays identical across presentation redaction because it covers the same underlying conflict.
          */
         it('includes archived siblings while disclosing foreign details only through their permissions', withIntegrationDatabaseFixture(async () => {
-            const {first, second} = await createLinkedFixture();
+            const {eventId, first, second} = await createLinkedFixture();
             await assign(second.slot.id);
             await AppDataSource.getRepository(ActivityPlan).update(second.id, {archivedAt: new Date()});
             const body = {recommendations: [approvedManual(first.slot.id)]};
 
-            // Read the same archived-sibling collision without a viewer, as an unrelated viewer and as the owner before comparing privacy-selected details.
             const generic = await getRecommendationWarningPreview(first.id, body);
             const viewer = await persistIntegrationProfile();
-            const denied = await getRecommendationWarningPreview(first.id, body, {profile: viewer});
-            const specific = await getRecommendationWarningPreview(first.id, body, ownerSession());
+            const viewerEvidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(viewer));
+            await expect(previewPermissionActivityRecommendations(first.id, body, viewerEvidence)).rejects.toMatchObject({status: 403});
+
+            // The limited coordinator may inspect the selected plan and its registered participant. The sibling remains private.
+            const plan = {resourceType: 'activity', resourceId: first.id} as const;
+            const event = {resourceType: 'event', resourceId: eventId} as const;
+            const subject = {kind: 'personal', profileId: viewer.id} as const;
+            await withLockedPermissionWrite(plan, [viewer.id], manager => writePermissionDecisions(manager, plan, subject, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+                {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+            ]));
+            await withLockedPermissionWrite(event, [viewer.id], manager => writePermissionDecisions(manager, event, subject, [
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+            ]));
+            const limited = await previewPermissionActivityRecommendations(first.id, body, viewerEvidence);
+            const ownerEvidence = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            const specific = await previewPermissionActivityRecommendations(first.id, body, ownerEvidence);
             const warning = generic.warnings[0].warnings.find((entry) => entry.type === 'overlap')!;
             expect(warning).toMatchObject({confirmable: true, conflicts: [], overlapDetails: []});
-            expect(JSON.stringify(generic)).not.toContain(second.id);
-            expect(JSON.stringify(generic)).not.toContain(second.slot.id);
-            expect(denied).toEqual(generic);
+            expect(limited.warnings[0].warnings).toContainEqual(expect.objectContaining({type: 'overlap', confirmable: true, conflicts: [], overlapDetails: []}));
+            for (const result of [generic, limited]) {
+                expect(JSON.stringify(result)).not.toContain(second.id);
+                expect(JSON.stringify(result)).not.toContain(second.slot.id);
+            }
             expect(specific.warnings[0].warnings).toContainEqual(expect.objectContaining({
                 overlapDetails: expect.arrayContaining([expect.objectContaining({planId: second.id, planTitle: 'Optional activity'})]),
             }));
+            expect(limited.overlapConfirmation).toBe(specific.overlapConfirmation);
             expect(generic.overlapConfirmation).toBe(specific.overlapConfirmation);
         }));
 
@@ -421,8 +436,9 @@ describe('activity plan interlinking',
          */
         it('updates the interlinking scope immediately when a plan moves to another event', withIntegrationDatabaseFixture(async () => {
             const {eventId, first, second} = await createLinkedFixture();
+            const ownEvidence = await prepareOwnWarnings(first.id);
             await assign(second.slot.id);
-            const originalWarning = await getAssignmentWarningPreview(first.id, first.slot.id, participantSession());
+            const originalWarning = await previewPermissionActivitySelfAssignment(first.id, first.slot.id, ownEvidence);
             expect(originalWarning.overlapConfirmation).toBeDefined();
 
             // The shared browser command reads the current connection before reviewing the selected destination.
@@ -441,13 +457,13 @@ describe('activity plan interlinking',
                 throw new Error('Controlled Activity connection receipt failure');
             })).rejects.toThrow('Controlled Activity connection receipt failure');
             expect((await activityService.getActivityPlanById(second.id))?.eventId).toBe(eventId);
-            expect(await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).toEqual(originalWarning);
+            expect(await previewPermissionActivitySelfAssignment(first.id, first.slot.id, ownEvidence)).toEqual(originalWarning);
 
             // Confirm unchanged evidence and inspect both the old collision scope and the moved plan's saved assignment.
             await expect(savePreparedPermissionAssociation(resource, admission, draft, acknowledgement))
                 .resolves.toEqual({changed: true, eventId: destination});
             expect((await activityService.getActivityPlanById(second.id))?.eventId).toBe(destination);
-            expect((await getAssignmentWarningPreview(first.id, first.slot.id, participantSession())).overlapConfirmation).toBeUndefined();
+            expect((await previewPermissionActivitySelfAssignment(first.id, first.slot.id, ownEvidence)).overlapConfirmation).toBeUndefined();
             expect(await activityService.getActivitySlotAssignments(second.id, participant.id)).toEqual([second.slot.id]);
         }));
 

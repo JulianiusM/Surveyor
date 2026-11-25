@@ -562,6 +562,21 @@ export async function evaluatePermissionsOnManager(manager: EntityManager, reque
 }
 
 /**
+ * Read the actual source packages for a before/proposed assessment on its existing held manager.
+ * Keep the caller's exact Profile spelling for DBAL and capture the selected typed resource scope before loading.
+ * The caller evaluates alternatives against these same packages. No ordinary mask, new snapshot or authority is created.
+ */
+export async function readPermissionAssessmentSourcesOnManager(manager: EntityManager,
+    references: readonly PermissionResourceReference[], profileId: string): Promise<readonly PermissionCompiledSourceStorage[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission source reads require a snapshot transaction');
+    const captured = references.map(reference => Object.freeze(normalizePermissionResource(reference)));
+
+    // The held assessment can reuse these current source rows for every modeled alternative without an ordinary cache lease.
+    return dispatchPermissionRead({kind: 'detailed',
+        load: () => readCompiledPermissionSources(manager, captured, profileId, PERMISSION_MAX_COMPILED_BYTES)});
+}
+
+/**
  * Authorize the supplied selection(s) over one explicit candidate scope through the fresh dispatcher.
  * The normal query loader owns detached masks, candidate construction and snapshot admission;
  * the action sees only its authorized relation on that manager. Return a controlled relation

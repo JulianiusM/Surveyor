@@ -202,10 +202,15 @@ test('creates and duplicates dated Activity slots through multipart commands in 
     await observeActivityCommand(page, id, `/slots/${original.slots[0]!.id}/self-assignment`, 'PUT',
         () => page.locator('[data-action="assign"]').click());
     expect((await readActivityForE2E(page.request, id)).slots[0]!.assignedCount).toBe(1);
+    const linksRead = page.waitForResponse(response => response.request().method() === 'GET'
+        && new URL(response.url()).pathname === `/api/v1/access/activity/${id}/links`);
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
     const settings = page.getByRole('dialog');
     await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
-    await settings.getByRole('link', {name: 'Duplicate', exact: true}).click();
+    expect((await linksRead).status()).toBe(200);
+    const duplicate = settings.getByRole('link', {name: 'Duplicate', exact: true});
+    await expect(duplicate).toBeEnabled();
+    await duplicate.click();
     await expect(page).toHaveURL(`/activity/${id}/duplicate`);
     await expect(page.locator('#title')).toHaveValue(title);
     await expect(page.locator('#create-description')).toHaveValue(original.description!);

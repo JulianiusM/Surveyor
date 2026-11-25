@@ -850,7 +850,9 @@ test('preserves harmless event-link no-ops without weakening changed commands', 
     } finally {
         await anonymous.dispose();
         expect((await request.delete(`/api/v1/packing-lists/${list.id}`, {headers})).status()).toBe(200);
-        expect((await request.delete(`/api/v1/events/${event.id}`, {headers})).status()).toBe(200);
+        const deletion = await request.delete(`/api/v1/events/${event.id}`, {headers});
+        expect(deletion.status()).toBe(200);
+        expect(await deletion.json()).toEqual({changed: true});
     }
 });
 

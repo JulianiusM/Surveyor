@@ -5,7 +5,7 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-24
+last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: retained decisions and source reviews, frozen V1 verdict and exact repair evidence
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
@@ -17,6 +17,318 @@ This is the single consolidated evidence record for the permission rework. Curre
 [concept](../SURVEYOR_PERMISSION_CONCEPT.md) and [phase contracts](../FUTURE_PHASE_CONTRACTS.md), and actual decision
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
+
+## 25 November additional full CI verification preparation
+
+The maintainer rejected R18's proposed substitution of focused and partial full-run evidence. The additional
+verification requires a passing full application run and the existing distinct MySQL compatibility stage. The
+hosted CI inventory retains its full application coverage, separate advisory work and native report owners.
+This local batch uses the reviewed serial MariaDB runner and the same native MySQL selector. It tests the current
+workspace; only hosted execution can establish the hosted workflow's verdict.
+
+The earlier disposable MySQL conversion proof retained its actual schema and data results but started the service
+with a changed trigger trust setting. A matching uncommitted change in hosted CI conflicted with the Testing Guide.
+The workflow now uses the existing private DDL manifest for the one registry fixture that installs historical
+triggers. The local rehearsal read the default MySQL trust value of zero, confirmed exact ordinary grants and
+cross-schema refusal, and proved both disposable containers and the private manifest were removed. The main
+inventory and MySQL selector are unchanged. No authorization, migration or application logic changed.
+
+The additional batch completed naturally in 3,910,292 ms. Both native commands consumed the same frozen source
+and production registry. The controller matched the plan, native selection and serial boundaries and verified both
+fixture removals and the private manifest removal. Its receipt is
+`artifacts/permission-reconciliation-01a3e9d/ci-verification-lifecycle.jsonl`.
+
+The full MariaDB report `artifacts/test-runs/all-ad506a16-0183-4f1e-8235-e3ffd5c90f1f.json` remained failed.
+Vitest passed 3,426 cases and the archived Event deletion fixture timed out at its five-second limit. All 165
+built Chromium, 69 client Chromium, three source Chromium and one authentication-disabled cases passed.
+The earlier Event attendance and Overview deletion repairs passed in this full run.
+
+The native MySQL report `artifacts/test-runs/mysql-39e5ba97-4ed2-4b75-a159-92281a37bc8c.json` passed all 68
+selected cases across its ten files on MySQL 8.0.46. The 245 unselected cases had no MySQL tag. Both populated
+upgrade and fresh-sync witnesses passed on both engines. The MySQL registry fixture passed with server trigger
+trust at its default value and the exact-file DDL manifest.
+
+The archived Event deletion exact repair uses a dedicated persisted owner and Session to avoid scanning roots
+accumulated by the suite-wide actor. Independent review verified the real lifecycle, visibility, Overview and
+persistence assertions, and the five-second case budget. The second exact attempt passed in 2,104 ms and its
+fixture was removed. The additional full run is consumed and retains its failed application verdict.
+
+## 25 November R17 test-design review
+
+The maintainer required investigation of test design on the current workstation before using the approved
+single-lane run. Historical single-lane evidence and the R14/R16 native timings showed large changes under
+different lane schedules. In R16, the generator's assertions and teardown finished after its 90-second verdict.
+Its coordinated fixture now makes four independent atomic file changes within the same held watcher batch.
+The exact watcher case passed at 75.747 seconds with its existing publication, failure and cleanup checks.
+
+Focused repairs use the real Activity queue for independent arrival- and interior-day witnesses, reuse genuine
+Sessions for the archival scenarios, and remove unrelated foreign Event fixture work from three Finance cases.
+The legacy Event case retains separate malformed, valid UUID, and deadline-link conversion witnesses, and the
+accented resource case compares each rejected write with the same pristine full snapshot. Overview Back observes
+one real return read and retains the original route, focus and scroll assertions. Independent reviews traced every
+change to the native boundaries, including current permission admission and the original framework deadlines.
+No production permission, Finance, Activity or Event logic changed in these repairs.
+
+The 16 exact checks passed sequentially on the same workstation. The ledger counts split cases against their
+original test lineages and counts earlier starts across engines. Packing's prior exact successes and the accent
+case's exhausted lineage remain evidence without another invocation. A separate disposable fixture rehearsal
+verified both schema accounts, cross-schema refusal and cleanup. The current full-run inventory matched all 213
+R16 files. The trailing generator can still overlap browser work under the existing single-lane runner.
+
+R17 started the approved `npm run test:all` once. Its native run closed naturally after 3,651,629 ms and the
+guarded fixture cleanup completed after 3,656,971 ms. The controller verified its original plan, source,
+registry, exact selection and native ordering through closure. The report is
+`artifacts/test-runs/all-566d7cf2-8b11-40c1-abd2-6495a0d6081a.json`. The lifecycle and cleanup receipt is
+`artifacts/permission-reconciliation-01a3e9d/r17-full-lifecycle.jsonl`.
+
+The build, contracts and all 69 client-browser, three source-browser and one authentication-disabled cases
+passed. Vitest passed 3,424 cases and failed one combined Event attendance case at its five-second deadline.
+The generation watcher passed in 84.259 seconds. Built Chromium passed 164 cases and failed one Overview
+deletion test at its five-second response observer. Both DELETE requests returned 200 and the default-region
+read had started. The native verdict remains failed and R17 is consumed.
+
+The two test-only repairs separate the Event date correction, reviewed save and cancellation/removal witnesses,
+and observe the actual post-DELETE default-region request within the browser test's five-second dispatch window.
+The browser still verifies the real response, removed cards, retained Event grouping and same-document navigation.
+Independent reviewers traced all original assertions, permissions, real Sessions, current receipts and deadlines.
+The three Event HTTP cases passed in 907, 1,109 and 1,316 ms, and the built Chromium case passed in 15,503 ms.
+The Event parent lineage consumed attempts one through three. The browser case used its first focused attempt.
+The file-level comparison found only the two test specs changed after R17 and all 3,037 build files and the
+production registry matched. Integrated evidence acceptance remains open.
+
+## 25 November R16 isolated verification
+
+The maintainer approved one complete isolated verification run. The admitted `npm run test:all:isolated`
+closed naturally after 3,327,763 ms, including disposable database cleanup. Both frozen identities matched at
+closure and no run-owned database containers remained. The native execution report is
+`artifacts/test-runs/all-41046b65-4586-4e35-9a19-502bf701c18e.json` and the lifecycle record is
+`artifacts/permission-reconciliation-01a3e9d/r16-full-lifecycle.jsonl`. R16 consumed its one approved run.
+
+The production build and test contracts passed. Vitest reported 3,392 passed and 30 failed. The integration
+lanes reported 21 framework timeouts and eight invalid Overview test batches. The generation lane had one
+90-second framework timeout. Built Chromium passed 162 of 165. Its three failures occurred in Activity
+Reload, Overview Back and Profile preview. Client Chromium passed all 69, the authentication-disabled
+check passed, and source Chromium passed all three. Integrated acceptance remains open.
+
+The fixture repair sends each navigation for a repeated Overview region separately. Valid multi-region batches
+retain their coverage. The built Activity test now observes the completed Save-triggered and explicit Reload
+reads before asserting the draft, and the Profile test observes the completed preview before asserting its
+controls. Independent review confirmed the original assertions, permissions and existing deadlines. The exact
+Overview membership, Activity Reload, Profile preview and unchanged Overview Back cases passed sequentially
+on guarded disposable MariaDB. The private-parent discovery assertion still needs integrated verification because
+its three focused attempts are consumed. The reconciled ledger contains the four new starts, including the
+Profile preview lineage's third. The integration and generator timeouts remain unresolved at full-suite scale.
+
+## 25 November R15 ownership clarification
+
+The maintainer rejected the proposed direct deletion bypass and clarified that ownership runs through permission
+evaluation, with automatic Allow for every applicable permission for the actual owner. Direct Packing, Drivers,
+Activity and Event deletion, and Event-hosted child deletion, now use the evaluated protected-owner result from
+the held command. Native writers keep their current lifecycle, containment and ownership consistency checks.
+
+R14 ran once through `npm run test:all:isolated` and closed naturally after 3,177,535 ms. The build and test
+contracts passed. Vitest reported 3,307 passed, 33 failed and 22 skipped. A historical Profile fixture still
+expected both retired tables in the production registry and skipped its cases at setup. Built Chromium passed
+163 of 165, client Chromium passed all 69, and the authentication-disabled and source-browser cases passed.
+The built Activity, Event and Event-hosted child deletion journeys passed. The fixture was removed and the
+database registry hash matched. The broader fingerprint differed at close; the build regenerated files included
+in that hash. The run receipt preserves the mismatch, and R14 is consumed. Integrated acceptance remains open.
+
+The follow-up repaired the historical fixture setup and current metadata inventory, and restored recognition of
+the already-admitted physical VARCHAR(255) source when TypeORM omits its default width. Packing and Drivers
+fixtures now isolate the exact Profile and Personal grants they test. Activity verifies stable override identities
+and values across native replacement, and the linked-child Event case checks an actual registration row. All 12
+selected focused cases passed. Their attempts are counted separately from the full run. Remaining full-suite
+failures still require reconciliation, including existing integration timeouts and the two built browser failures.
+
+The next repair separated independent integration witnesses while retaining the original case budgets and actual
+permission and persistence owners. The two built browser cases now synchronize the same UI assertions with their
+real completed API responses. Both passed on disposable MariaDB, as did the account and Guest Packing deletion
+cases, the Overview and archival representatives, and the final Event cancellation and concealed Finance checks.
+The ledger records 21 actual focused starts across the reviewed lineages, with 15 passes. Five invocations timed
+out. The final mixed Overview invocation stopped at a fixture hook before a case verdict. The hook now uses the
+existing tracked setup pattern. That lineage and the private-parent discovery lineage retain three consumed
+attempts each. Their final coverage remains for a separately admitted integrated run.
+
+## 25 November resumed permission review
+
+The saved context comparison reported no changed governing sources at resume. The maintainer approved R14 for
+one complete run after independent review and admission. The fresh synchronization case’s earlier title and its
+current title account for three focused launches. The byte-cursor case also has three launches across MariaDB and
+MySQL. The ordinary populated upgrade has four launches including the consumed R13 exception. Neither the
+rename nor an engine switch restores a focused attempt.
+
+The exact mounted Activity Rules and qualified Packing Personal Add cases passed on the resumed checkout.
+Rules retains its mounted selection under admitted hints and returns to Schedule when that workspace is withdrawn.
+Personal Add requires an explicitly selected returned candidate and applies only after consequence review. These
+mounted tests use the client fixture and do not substitute for the native Add and capacity checks.
+
+The independent deletion review traced original direct Packing, Drivers, Activity and Event deletion to actual
+ownership. The current routes additionally resolve normalized permission evidence before reaching the ownership
+check. They can return HTTP 503 when that evaluation is unavailable but the resource and cleanup storage remain
+available. Evaluated access, Event-hosted deletion and Event cascading child ownership have separate requirements.
+The direct-route behavior remains unresolved. There was no behavioral edit, and the full R14 run was held pending
+reconciliation of this material difference.
+
+The review traced separate permission responsibilities and omitted inheritance through the shared evaluator, complete
+source loading, bounded ordinary cache and fresh managed/assessment reads. Ordinary Activity self-service retains
+its cutoff, and shared application writers and the existing SQL trigger enforce quota independently. The reviewed
+Personal Link confirmation has only its on-screen result, while reviewed Personal edits retain their post-commit
+mail rule. The finite Event and list callers reuse the current shared owners. The Event and Finance review traced
+native link issuance/revocation, timing, calculations, proof and settlement boundaries against the original baseline.
+The review used existing evidence for the previously answered catalogue growth, SQL parity, information isolation,
+privacy and maintenance questions. Performance and combined current-candidate acceptance still lack new evidence.
+
+The regenerated production registry had 43 entities and 28 migrations. The separately admitted dual-engine
+conversion suite ran on disposable MariaDB 10.11.14 and MySQL 8.0.46. Both engines passed the populated native
+upgrade, including rollback and recovery, and the populated fresh synchronization with all native migrations and
+an unchanged repeat. The comparisons used all production mappings and found zero application schema differences
+after accounting for TypeORM history and the separately required Activity trigger. Both fixtures drained and were
+removed. The implementation and generated registry fingerprints matched at closure. Each engine passed 15 of 16
+cases. The existing combined unsupported-source and unrelated-target refusal case timed out at five seconds on
+both engines. Actual broad test execution was 209,542 ms for the two-engine migration phase's first batch. This
+batch consumed neither a single-case attempt nor the approved R14 full run.
+
+The nonauthor review traced every assertion in the combined refusal case to seven independently seeded cases.
+The follow-up selected only those cases and passed all seven on both engines within the existing case budgets.
+The upgrade and fresh synchronization cases were outside that selection. Both fixtures drained and were removed.
+The follow-up consumed 47,792 ms of actual broad test execution, bringing the isolated migration phase to
+257,334 ms. The ledger relates all seven names to the earlier combined case and retains both original timeouts.
+
+## 25 November R13 verification and scope re-review
+
+The specifically approved fourth populated ordinary TypeORM upgrade case passed on disposable MariaDB 10.11.
+An independent reviewer challenged the invocation boundary. The one-time fixture controller checked the three
+prior exact receipts and reserved the approved invocation before creating its loopback-only schema. The case
+verified canonical item-parent refusal, rollback after normalized writes and source drain, restart after each
+empty table drop, no item grant promotion and repeated invocation. The application table definitions exactly
+matched the synchronized fixture with both precursor mappings excluded. Native TypeORM history and the
+required Activity trigger were present. This result applies to that fixture. The release registry itself
+continues to require independent verification. The fixture was drained and removed.
+
+## 25 November frozen baseline and independent repairs
+
+The maintainer's single full run used `npm run test:all:isolated`. It finished in 54m 51.312s with exit code 1.
+The source fingerprint matched at completion and the owned disposable MariaDB server was removed. The build,
+test contracts, 69 client-browser cases, disabled-authentication case and three development-browser cases
+passed. The four main Vitest lanes reported 3,280 passed and 62 failed. Built Chromium reported 161 passed
+and four failed. The native run receipt is `all-06df9c3e-7cda-490b-b80f-2537cf8b258d`.
+
+The populated upgrade and fresh synchronization cases passed with the two predecessor entity mappings filtered
+out of their synchronization fixture. The production registry still contains the mappings. Exact production
+synchronization parity, installed execution and release acceptance remain open.
+
+Independent reviewers traced the diagnostic failures to the exact owners. Twenty historical Profile tests
+omitted one of the two predecessor tables required by the historical branch. The conversion rollback fixture
+looked up a production entity class in its test-only datasource and then composed preparation and execution
+in a way that attempted the same verified orphan deletion twice. The focused populated historical Profile and
+conversion rollback cases passed after those fixture repairs. The first failed focused conversion attempt is
+retained. The native conversion and historical admission guard stayed in their existing locations.
+
+The independent cache review found direct compiled-source loading in consequence assessment. The four reads
+now use the common fresh dispatcher on the held manager and preserve the before/proposed comparisons from
+the same source. The existing two-Event assessment case passed with an observed active shared runner and
+unchanged ordinary cache counters. Group lock planning selects actual roster references for the submitted
+Groups on the specified root. Held complete Access, membership checks and lock ordering use the shared owners.
+
+R3 supports the native Event behaviors for equal dates, scoped link revocation and linked-child movement.
+The existing focused link case passed. The two Profile frontend fixture corrections passed individually with
+current explicit review and no replay. R11 retains configured zero-quota refusal in the application writers
+and the Activity database trigger. These focused results cover their named cases and the full earlier run used
+the frozen baseline.
+
+The subsequent focused checks passed for Packing item ownership across UUID aliases and denial on another item or
+the list, Activity Settings and header UUID identity, Drivers Personal policy absence versus an explicit empty policy,
+and current Packing lifecycle authority across UUID aliases. The reassociation checks used the real reviewed Save
+and followed ordinary Read as it was lost and regained. A connection-only parent projection omitted dates and an
+Open URL. The original mounted browser used the `canView` receipt to close Settings. Its direct helper's dashboard
+URL never reached that browser path.
+
+The original Packing and Drivers actor-scoped HTTP ETags now use the same shared transport as the admitted content.
+The focused mounted check returned `304` for each actor's own tag and `200` for a borrowed tag. Metadata normalization
+now shares the existing trim and empty-description rules, with direct and mounted grammar unchanged. The focused
+metadata check preserved the saved title and description after a rejected combined update, then stored the explicit
+clear as null. Its first attempt stopped at a synchronous validation error in the test assertion. The second passed.
+
+Current-source review removed the Event controller's predecessor evaluator imports and the uncalled mask-era shared
+administrator commands, property projection and reassociation implementation. The historical ORM witnesses now use
+their existing test-only datasource. Remaining operational fixtures and the production registry still require work.
+The migration checks stored-program dependencies before any actual predecessor table removal. The same query is
+unnecessary when both tables are already absent. The revised full-registry witness has yet to run.
+
+The production build passed with the then-current checkout. All four Chromium cases that failed in the frozen
+baseline passed individually on that build. They covered Activity and Packing creation and Duplicate, and Account
+and Guest deletion review. The Activity reassociation race invalidated a queued calculation after A to B to A, and
+a new calculation completed. Its mounted conditional-read case passed along with the original successful response
+for an empty header delete. The Activity schedule case passed on its second focused attempt. The first had assumed
+the raw database pause flag was a JavaScript Boolean and did not preserve the original repeat comparison.
+
+An independent migration lineage review compared all 25 primary baseline migrations. It traced 20 upgrade bodies
+with identical executable behavior, three equivalent helper relocations and the two Profile and Tracking changes
+under R10. Thirteen rollback bodies gained or centralized safeguards that refuse before destructive changes.
+The frozen Activity trigger definitions remained unchanged. The ordinary TypeORM registry has 28 migration
+classes and no standalone conversion helper modules. Exact parity with the released synchronization metadata
+remains open because the application registry still contains the two predecessor mappings.
+
+## 25 November handover after the runtime-policy interruption
+
+The maintainer interrupted the session for runtime-policy compliance and requested a handover. The full verification
+receipt is terminal and the focused logs record their individual verdicts. The original phase and attempt counts
+carry into the next session. The Packing last-place race and duplicate Everyone assignment cleanup passed. The
+Packing multipart combined-diagnostic case passed on its second attempt after its test oracle was corrected. The
+Survey browser case confirmed the existing absence of an automatic-archive operation and retained owner restore and
+deletion. The current Activity Rules and qualified Personal Add changes still need their named mounted checks.
+
+Working-tree code still contains mask-era Packing and Drivers callers, shared list authority and Event linkage
+helpers, and both predecessor entity mappings. Historical fixtures now have an isolated predecessor datasource. Its
+existence does not establish parity of the generated application registry. Owner-only root deletion and permission
+source corruption were under independent investigation at handover. That investigation grants no authorization for
+a behavioral change. The saved review answers remain provisional where the remaining source and schema evidence
+is incomplete. The maintainer's one full verification run and the specific R13 fourth attempt are consumed.
+
+## 25 November current permission release review
+
+The current review revisits the [saved responsibilities](#current-review-answers) and
+[concept scenarios](../SURVEYOR_PERMISSION_CONCEPT.md#12-documentary-acceptance-scenarios) against the
+mounted owners and the native migration. Source tracing, earlier receipts and tests on this change have
+different scopes. Release acceptance remains open until the generated production registry and actual
+callers use one permission system and the upgrade and fresh-schema paths pass full verification.
+
+| Saved responsibility | Current answer |
+|---|---|
+| Authority and completion | R1–R12 are recorded at the decisions that govern them. R12 approves retirement only for verified live item permission rows and only within the native conversion. The Event v054 business redesign and installed execution remain separately governed. |
+| One system and outside-host reuse | The normalized catalogue remains shared, and Survey keeps native ownership, invitation and participation. The working production registry still contains the predecessor permission entities. The one-system requirement is open. |
+| Responsibilities and trinary values | The resolver ranks independent Use, Share, Appoint and Pass cells. Explicit Deny and Allow remain distinct from omitted Inherit. Current Access writes use observed pre-change authority. |
+| Growth and retirement | Catalogue allocation and runtime storage use stable pair identities. The converter uses its historical mapping for original inputs. Later catalogue changes cannot silently reinterpret those inputs. |
+| Storage and identity | The seven receiving table creation definitions now follow synchronized column order. The assigned Personal Profile constraint name is shared with ORM synchronization. Older stored layouts and full production-registry parity still require proof. |
+| Defaults and drafts | The common initializer supplies finite destination defaults. Ordinary header Use starts Inherit. The Event redesign provides no additional defaults or product workflow authority to this change. |
+| Detailed, compiled and SQL parity | The shared resolver and integrity preflight are the current owners. The retained fixture receipts support equivalence within their tested graphs. The combined current build has no new parity verdict. |
+| Event inheritance and connections | Existing participation, pair acceptance and equal-position Deny rules still apply. The connection floors qualify relationship operations and convey no authority to read content. |
+| Missing and failed evidence | The normalized readers distinguish ordinary denial, missing roots and unavailable/corrupt sources. The native migration refuses unverified item or parent identities before draining source rows. |
+| Capture and cache | The compiled ordinary permission frame uses the bounded TTL. Managed and held-snapshot readers use the shared fresh path. Remaining predecessor code prevents a universal source-level claim. |
+| Guarded Save | Reviews supply comparison evidence. Save rechecks current authority and uses one held transaction, including response preparation. Proposal contents cannot supply their own authorization. |
+| Privacy | Mounted Event attachments, Finance proof and payer projections, roster fields, and contact details have independent admission. Focused earlier and current findings apply to their named cases only. |
+| Association and lifecycle | Current normalized writers recheck the actual child and parent on the held manager. Archives and restores retain policy and business history. Remaining old archival read and write adapters still require examination during removal. |
+| Production adoption | Current mounted document, list, Activity, Event, Finance and Overview paths have normalized consumers. Unmounted predecessor exports and production entity registration still prevent release acceptance. |
+| Migration and recovery | Native TypeORM owns execution and tracking. Conversion reconciliation and the source drain use one transaction. Empty table removal can survive a connection failure and resume. The populated fixture passed invalid-parent refusal, interruption after source drain, no item grant promotion and exact normalized retry. Full production-registry parity remains open. |
+| Performance and footprint | Earlier workload timings support bounded test cases and leave the latency objective open. This review includes no new performance or footprint measurement. |
+| HTTP and evidence quality | Retain the original baseline failures, precise fixture attempts and type checks. Current focused results are not a final all-runner verdict. |
+| Five-year maintenance | One catalogue, shared evaluator/cache, and actual domain/DBAL owners remain the maintenance boundary. Remaining predecessor branches and duplicate assumptions need removal before claiming this is reached. |
+
+| Concept scenario | Current answer |
+|---|---|
+| 1. Own-item fields and collection order | The mounted list and Activity actions qualify actual item ownership for finite item fields and check collection order independently. |
+| 2. Packing needed-by-everyone | The current item writer requires the independent flag capability on a submitted change. A protected resource owner qualifies through the shared owner rule. |
+| 3. Activity Take and Leave | The focused MariaDB case permits a qualified nonregistrant while ordinary self service closes at the cutoff. Coordination remains available on its own guarded path. |
+| 4. Connections without content | Current connection discovery admits its own limited relationship projection. Independent resource Read still gates protected content. |
+| 5. Event attachment card | The mounted composition requires Event Read and card-display authority, then qualifies the child independently. Registration participates only through actual source rules. |
+| 6. Header defaults | The finite initializer starts header maintenance at Inherit, including Event. |
+| 7. Duplicate | The current creation owner supplies destination policy, using separate source admission and current destination requirements. Source policies are not copied over. |
+| 8. Independent Activity actions | Slot fields, roles, assignments and requirements have separate capabilities. Recommendations requires the coordination capability independently of workload edits. |
+| 9. Stale standalone target | Full recommendation review reaches the native target validator before applying changes. A stale target remains a domain validation issue even if another row is edited. |
+| 10. Filtered standalone overrides | The existing recommendation history/merge owner preserves rows outside the current editable scope. No workflow redesign was introduced; whole-candidate integration evidence is open. |
+| 11. Participant redaction | The shared information projection counts distinct hidden Profiles after the domain computations. It does not recompute capacity or workload using the visible rows. |
+| 12. Historical item permissions | R12 retires only verified live item rows. Their business items, owners and assignments are preserved. The converter sends no new grant to an item or its parent and refuses inconsistent identities. |
 
 ## 24 November permission reconciliation baseline and focused repairs
 
@@ -78,6 +390,81 @@ within the three-attempt limit. The earlier executor case passed on both engines
 
 The native Survey owner archival and Event attachment archival cases passed after standalone Survey archival
 stopped entering the predecessor evaluator. Event archival continues through its existing owner.
+
+## 25 November native permission migration replacement
+
+The maintainer withdrew the separate conversion command and rejected the proposed predecessor archive. One
+replacement migration is enrolled in the ordinary registry. It reconciles normalized writes and consumes the
+covered source rows in one transaction before dropping the empty predecessor tables. An existing item-only
+mask refuses because M7 and PC01 supply no normalized representation. Shared migration utilities moved to
+the common migration directory. The UUID preparation implementation moved into its migration file.
+
+The populated MariaDB and MySQL cases through the ordinary datasource proved refusal, rollback, and restart
+after independently committed table removal. The first MySQL failure occurred before conversion: the disposable
+server required its trigger-creation setting for the frozen Activity migration. Pure sync comparison still showed
+predecessor entity metadata, the Activity trigger difference, normalized column-order differences and the personal
+Profile FK name difference. The projected fresh schema without predecessor tables reproduced the frozen
+AddProfiles refusal. Automatic review rejected changing that historical migration's behavior. No installed
+execution occurred.
+
+## 25 November migration directory correction and fresh-sync verification
+
+The maintainer corrected the migration utility move. The original four helpers and all current references were
+restored to `src/backend/modules/database/utils/migrations`; the original four files match the rollback commit.
+R9 rejected item policy storage, R10 authorized the two historical guards, and R11 kept the role-capacity trigger
+alongside application writer enforcement.
+
+The fresh-schema witness passed on disposable MariaDB 10.11 on the third focused attempt. All 28 native
+migrations ran on a current synchronized fixture with the two predecessor entity mappings excluded. A saved
+account and Profile, Event, explicit permission Deny and Session values survived. The second native executor
+invocation issued no writes. The application table definitions matched the initial synchronization, alongside the native
+migration table and required Activity trigger. The live production entity registry still includes the original
+mappings. The older generated Personal policy reference name and differences on the upgraded schema remain
+separate from this result.
+
+The Activity slot capacity regression passed on its first disposable MariaDB attempt. The application rejected
+over-capacity Take, bulk role replacement and Recommendations before persistence, and the maintained trigger
+independently refused a direct over-capacity insert. The second exact cutoff attempt passed on MariaDB. Ordinary
+Take and Leave failed after the configured deadline, and the separately authorized coordinator still removed
+a contained assignment.
+
+The unused Finance view and proof readers were removed. Their direct tests now ask the current readers over
+persisted Sessions. The organizer versus participant projection passed twice on MariaDB, with the second run
+also requiring the delegated invoice to be present before checking contact privacy. The organizer proof case
+and retained proof after retraction from a closed pool each passed once. No installed database was used.
+
+## 25 November R12 verification and focused retirement
+
+R12 superseded M7 retention for verified live Packing items, Drivers items and Activity slots. The normal
+conversion transaction checks the actual canonical item and parent before discarding the original masks and
+metadata. Actual item records, ownership and assignments are preserved. The conversion creates no grants
+from these rows. An inconsistent identity or reference refuses before writes.
+
+The direct item-only test passed on MariaDB and MySQL. It reused one UUID for a Packing item and a separate
+Event, and confirmed no item or promoted grant, exact business rows and identical retry. The updated full
+populated registry test adds all three item types across both predecessor tables, invalid-parent refusal and an
+interruption after the source deletes. Its previous focused attempts are consumed and the updated case is unrun.
+
+The seven receiving table definitions matched synchronized physical definitions on MariaDB and MySQL after
+creation from missing tables. The Session case on MySQL preserved data through a committed add and retry,
+placing confirmation after JSON. The isolated position repair recovered after the first committed ALTER with
+normalized policy and Session data present on both engines. The final MySQL attempt also confirmed refusal
+for a column with an unrecognized native attribute. The remaining exact schema and production registry proof
+is open.
+
+The Finance command cleanup removed the old mask-based paths. MariaDB verified both lock orders for policy
+revocation, including refusal and unchanged business state when revocation took the Event lock first.
+
+The Overview cleanup removed the old list reads and used the shared locked write for personal placement.
+The Survey placement and Overview case timed out in the first run. Its second invocation stopped during
+transformation at a duplicate test import. The corrected third run passed, including a saved Guest response,
+separate owner placement and refusal for a Profile with no card membership. The separate rollback case passed
+with both a failed response preparation and a stale captured Session. Current server and test behavior retains
+the distinct Session conflict. No installed schema was used.
+
+The unmounted Activity signup and warning wrappers were retired. Direct command fixtures now use stored
+Sessions and the normalized operation. The exact linked-Activity case passed on MariaDB, covering denial
+without a grant, an authorized nonregistrant, hard capacity, warned overfill and cutoff refusal.
 
 ## 19 November verified legacy orphan cleanup
 

@@ -15,10 +15,11 @@ import * as eventPoolController from '../../src/backend/controller/eventPoolCont
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import mailer from '../../src/backend/modules/email';
 import {projectEventParticipants} from '../../src/backend/modules/lib/util';
 import {
-    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+    createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -78,11 +79,12 @@ describe('invoice administration feedback and committed decisions', () => {
         let releaseDelivery!: TestVoidCallback;
         const delivery = new Promise<void>(resolve => { releaseDelivery = resolve; });
         sendEmail.mockReturnValueOnce(delivery);
+        const admission = action === 'close' ? captureApiSessionAdmission(await persistIntegrationPermissionSession(participant)) : undefined;
         const operation = action === 'accept'
             ? eventPoolController.approveInvoice(event, poolId, String(invoiceId), {correctedAmount: 75}, session)
             : action === 'reject'
                 ? eventPoolController.declineInvoice(event, poolId, String(invoiceId), {rejectionReason: 'Duplicate receipt'}, session)
-                : eventPoolController.closeInvoice(event, poolId, String(invoiceId), session);
+                : eventPoolController.closeEventInvoice(event.id, poolId, String(invoiceId), {actor: session, admission: admission!});
         let settled = false;
         let failure: unknown;
 
@@ -148,7 +150,8 @@ describe('invoice administration feedback and committed decisions', () => {
     it('confirms repeated concurrent closure without duplicate notifications', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId, session} = await context();
         await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
-        await Promise.all([1, 2].map(() => eventPoolController.closeInvoice(event, poolId, String(invoiceId), session)));
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        await Promise.all([1, 2].map(() => eventPoolController.closeEventInvoice(event.id, poolId, String(invoiceId), {actor: session, admission})));
         expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
         expect(sendEmail).toHaveBeenCalledOnce();
     }));

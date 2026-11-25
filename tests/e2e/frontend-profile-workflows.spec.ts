@@ -7,7 +7,7 @@
  * the raw JSON observations retained for each admitted workflow.
  */
 
-import {test, expect, type Browser, type Page} from '@playwright/test';
+import {test, expect, type Browser, type Page, type Response} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {expectEmbeddedFrontendRefresh, expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {loginForE2E} from '../keywords/identity/commands';
@@ -114,7 +114,12 @@ async function previewOnPage(page: Page, token: string): Promise<void> {
     await page.goto('/users/profile/migrate/show?locale=en');
     await waitForFrontendHydration(page);
     await page.locator('#token').fill(token);
-    await page.getByRole('button', {name: 'Show migration profile', exact: true}).click();
+    const [preview] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === 'POST'
+            && new URL(response.url()).pathname === '/api/v1/profiles/migration/preview'),
+        page.getByRole('button', {name: 'Show migration profile', exact: true}).click(),
+    ]);
+    expect(preview.status()).toBe(200);
     const execute = page.getByRole('button', {name: 'Permanently migrate profile', exact: true});
     await expect(execute).toBeVisible();
     await expect(execute).toBeEnabled();
@@ -168,8 +173,7 @@ test('transfers only after preview, then deactivates through JSON while retainin
         await expect(page.getByRole('heading', {name: 'Deactivate your profile?', exact: true})).toBeVisible();
         await expect(page.locator('#name')).toBeVisible();
         await page.locator('#name').fill('Incorrect confirmation');
-        const rejected = page.waitForResponse(result => result.request().method() === 'POST'
-            && new URL(result.url()).pathname === '/api/v1/profiles/current/deactivation-review');
+        const rejected = page.waitForResponse(isDeactivationReview);
         await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
         expect((await rejected).status()).toBe(400);
         await expect(page.locator('#name')).toHaveValue('Incorrect confirmation');
@@ -177,7 +181,9 @@ test('transfers only after preview, then deactivates through JSON while retainin
             .toMatchObject({userId: fixture.account.id});
 
         await page.locator('#name').fill(session.activeProfile.name);
+        const reviewed = page.waitForResponse(isDeactivationReview);
         await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
+        expect((await reviewed).status()).toBe(200);
         await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
         const deactivated = page.waitForResponse(result => result.request().method() === 'POST'
             && new URL(result.url()).pathname === '/api/v1/profiles/current/deactivate');
@@ -192,6 +198,12 @@ test('transfers only after preview, then deactivates through JSON while retainin
         expect((await (await page.request.get('/api/v1/session')).json()).activeProfile.id).toBe(fixture.guest.profileId);
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
         expect(documentNavigations).toEqual([]);
+
+        /** Match the real review response so rendering is checked after the completed request. */
+        function isDeactivationReview(response: Response): boolean {
+            return response.request().method() === 'POST'
+                && new URL(response.url()).pathname === '/api/v1/profiles/current/deactivation-review';
+        }
     });
 });
 
@@ -254,8 +266,13 @@ for (const kind of ['account', 'guest'] as const) {
             await page.locator('#username').fill('Incorrect confirmation');
             const originalDocument = await page.evaluate(() => performance.timeOrigin);
             const documentNavigations = observeDocumentNavigations(page);
-            const rejected = page.waitForResponse(response => response.request().method() === 'POST'
-                && new URL(response.url()).pathname === '/api/v1/account/deletion-review');
+            /** Observe the exact review request before each deliberate submission. */
+            function waitForAccountDeletionReview() {
+                return page.waitForResponse(response => response.request().method() === 'POST'
+                    && new URL(response.url()).pathname === '/api/v1/account/deletion-review');
+            }
+
+            const rejected = waitForAccountDeletionReview();
             await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
             expect((await rejected).status()).toBe(400);
             expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
@@ -268,7 +285,9 @@ for (const kind of ['account', 'guest'] as const) {
             // The existing empty/absent-contact branch reaches ordinary logout
             // without SMTP. This does not claim provider or delivery finality.
             await page.locator('#username').fill(kind === 'account' ? fixture.account.username : fixture.guest.username);
+            const reviewed = waitForAccountDeletionReview();
             await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
+            expect((await reviewed).status()).toBe(200);
             await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
             const completed = page.waitForResponse(response => response.request().method() === 'DELETE'
                 && new URL(response.url()).pathname === '/api/v1/account');

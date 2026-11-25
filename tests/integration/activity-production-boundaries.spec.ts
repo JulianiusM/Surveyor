@@ -10,6 +10,8 @@
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as activityController from '../../src/backend/controller/activityController';
+import {readPermissionActivityExport, readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {calculateBaselineRequirement} from '../../src/backend/modules/activity/participation/requirements';
 
 import {applyRecommendations, updateRecommendations} from '../../src/backend/modules/activity/recommendations/recommendations';
@@ -29,13 +31,14 @@ import {
 } from '../../src/backend/migrations/1793232000000-AddActivityRecommendationPairing';
 import settings from '../../src/backend/modules/settings';
 import {
-    assignActivitySlot, createEventActivityPlan, createIntegrationEvent, persistIntegrationProfile,
+    assignActivitySlot, createEventActivityPlan, createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile,
     registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture,
 } from '../support/database';
+import {observeQuery} from '../support/queryScheduling';
 
 beforeAll(
 
@@ -141,20 +144,39 @@ describe('Activity production boundaries',
                 })));
                 await registerEventAttendance(eventId, owner, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
                 const dinner = (await activityService.getActivitySlotsFlat(planId)).find(slot => slot.title === 'Dinner cleanup')!;
-                await activityController.setActivityAssignment(planId, dinner.id, {assigned: true}, {profile: owner});
+                await assignActivitySlot(dinner.id, owner.id);
                 expect(await activityService.getActivitySlotAssignments(planId, owner.id)).toEqual([dinner.id]);
 
-                // Inspect bounded actual reads on the oversized saved plan, including a distant window, final-day export and paged requirement rows.
+                // Inspect the ordinary calendar window, bounded print queries and paged requirement rows on the oversized plan.
                 const plan = (await activityService.getActivityPlanById(planId))!;
-                const view = await activityController.readActivityPlan(planId, {profile: owner}, undefined, {windowStart: '2028-01-01'});
-                expect(view.data.weeks.flatMap(week => week.days)).toHaveLength(42);
-                expect(view.data.slots).toEqual([]);
-                expect(view.data.startDate).toBe('2027-06-01');
-                expect(view.data.endDate).toBe('2028-06-01');
-                const print = await activityController.getScheduleExport(plan, '2028-06-01');
-                expect(print.days).toHaveLength(1);
-                const first = await activityController.readActivityRequirements(planId, {profile: owner});
-                const last = await activityController.readActivityRequirements(planId, {profile: owner}, 3);
+                const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+                const view = await readPermissionActivitySlotActionView(planId, admission, '2028-01-01');
+                expect(view.weeks.flatMap(week => week.days)).toHaveLength(42);
+                expect(view.slots).toEqual([]);
+                expect(view.startDate).toBe('2027-06-01');
+                expect(view.endDate).toBe('2028-06-01');
+                const finalDay = '2028-06-01';
+                const windows = {slots: [] as boolean[], assignments: [] as boolean[]};
+                const observer = observeQuery((query, parameters) => {
+                    const family = /FROM (?:`[^`]+`\.)?`activity_slots` `s`/i.test(query) ? 'slots'
+                        : /FROM (?:`[^`]+`\.)?`activity_assignments` `aa`/i.test(query) ? 'assignments' : undefined;
+                    if (family) windows[family].push(/`day`\s+BETWEEN\b/i.test(query)
+                        && parameters?.filter(value => value === finalDay).length === 2);
+                    return false;
+                });
+                try {
+                    const print = await readPermissionActivityExport(planId, admission, finalDay);
+                    expect(print.days).toEqual([{date: finalDay, dayIndex: 3, slots: []}]);
+                    expect(print.counters).toEqual({slots: 0, open: 0, empty: 0});
+                } finally {
+                    observer.stop();
+                }
+                expect(windows.slots).toContain(true);
+                expect(windows.assignments).toContain(true);
+                expect(windows.slots).not.toContain(false);
+                expect(windows.assignments).not.toContain(false);
+                const first = await activityController.readPermissionActivityRequirementWorkspace(planId, admission, 1, 'stays');
+                const last = await activityController.readPermissionActivityRequirementWorkspace(planId, admission, 3, 'stays');
                 expect(first.paging).toMatchObject({readOnly: true, page: 1, pages: 3, total: 205, maxDurationDays: 30});
                 expect(first.stayRequirements).toHaveLength(100);
                 expect(last.stayRequirements).toHaveLength(5);
@@ -176,7 +198,7 @@ describe('Activity production boundaries',
                 expect(await repository.findOneBy({entity: {id: planId}, stayDays: 201})).toMatchObject({requiredShifts: 0});
                 const shortened = (await activityService.getActivityPlanById(planId))!;
                 await activityController.updateProperties(shortened, {endDate: '2027-06-20'});
-                const restored = await activityController.readActivityRequirements(planId, {profile: owner});
+                const restored = await activityController.readPermissionActivityRequirementWorkspace(planId, admission, 1, 'stays');
                 expect(restored.stayRequirements).toContainEqual({stayDays: 20, requiredShifts: 4});
                 expect(restored.stayRequirements.some(row => row.stayDays > 20)).toBe(false);
             } finally {

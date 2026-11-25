@@ -29,7 +29,7 @@ import {
     validateOperationRequest,
 } from '../../../modules/api/transport';
 import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
-import {createEntityArchiveApiRouter} from '../../../middleware/adminApiFactory';
+import {createEntityArchiveApiRouter, prepareArchivalAcknowledgement} from '../../../middleware/adminApiFactory';
 import {createGuestFlowGuestRouter, createPermissionCreationApiRouter,
     createPreparedOrdinaryApiRouter} from '../../../middleware/guestFlowFactory';
 import {activityFlow} from '../../activityFlow';
@@ -238,7 +238,7 @@ function bindPreparedActivityLifecycle(prepared: Router): void {
         archive: {operation: 'archiveActivityPlan', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
             async execute({id, originalSession}, prepare) {
                 if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
-                await archivePermissionEntity({type: 'activity', id}, originalSession, prepare);
+                await archivePermissionEntity({type: 'activity', id}, originalSession, prepareArchivalAcknowledgement(prepare));
             }},
         restore: {operation: 'restoreActivityPlan', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
             async execute({id, originalSession}, prepare) {
@@ -248,7 +248,7 @@ function bindPreparedActivityLifecycle(prepared: Router): void {
         automatic: {operation: 'setActivityAutomaticArchival', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
             async execute({id, body, originalSession}, prepare) {
                 if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
-                await setPermissionAutomaticArchival({type: 'activity', id}, body, originalSession, prepare);
+                await setPermissionAutomaticArchival({type: 'activity', id}, body, originalSession, prepareArchivalAcknowledgement(prepare));
             }},
     });
     prepared.get('/:planId/header/edit-baseline', asyncHandler(async function getCurrentActivityHeaderBaseline(req, res) {
@@ -268,10 +268,10 @@ function bindPreparedActivityLifecycle(prepared: Router): void {
             return readPermissionHeaderBaseline('activity', id, originalSession);
         },
         command: {
-            receipt: 'controller',
-            execute({id, file, ifMatch, originalSession}, prepare) {
+            receipt: 'before-write',
+            async execute({id, file, ifMatch, originalSession}) {
                 if (!originalSession) throw new ApiProblem('INTERNAL_ERROR');
-                return savePermissionHeader('activity', id, file, ifMatch, originalSession, prepare);
+                await savePermissionHeader('activity', id, file, ifMatch, originalSession);
             },
         },
     });

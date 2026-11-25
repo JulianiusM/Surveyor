@@ -20,29 +20,33 @@
  * queries; registration identity/dietary replacement and chronological discovery; and capacity plus
  * locked deadline-link consumption. Existing child DBAL creators deliberately establish relationship
  * fixtures directly. Legacy owner-as-member admission remains distinct from an actual attendance row.
- * Tracked setup/case callbacks and drain hooks own registered database work; this file starts no HTTP
- * server, cookie login, browser workflow or normalized permission activation.
+ * The deletion case supplies persisted Sessions to the current authority boundary. Tracked callbacks
+ * and drain hooks own all database work without starting an HTTP server or browser.
  */
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import * as eventController from '../../src/backend/controller/eventController';
-import * as packingController from '../../src/backend/controller/packingController';
+import {deleteRegistration, removePreparedEvent} from '../../src/backend/controller/eventController';
+import {deletePreparedList} from '../../src/backend/controller/lists/commands';
+import {deleteEntity as deletePacking} from '../../src/backend/controller/packingController';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {
     canBypassDeadlineWithToken, isEventFull, listDeadlineBypassLinks, updateRegistrationDates,
 } from '../../src/backend/modules/event/participation/registration';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
-import {DEFAULT_PERM} from '../../src/backend/modules/lib/permissions';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {
-    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+    createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -115,11 +119,24 @@ describe('event user stories', () => {
         ]);
         const originalGroups = await Promise.all(permissionGroups.map(group => groups.findOneByOrFail({id: group.id})));
 
-        // The Event owner is even a legacy administrator on the other Profile's Packing list. Only ownership confers protected Delete.
-        const assignments = AppDataSource.getRepository(EntityAdminAssignment);
-        const delegate = await assignments.save({entityType: 'packing', entityId: packingId, profile: {id: owner.id}, perms: DEFAULT_PERM.ADMIN});
-        const organizer = {profile: owner, auth: {user: owner.user!}};
-        await expect(eventController.removeEvent(eventId, organizer)).rejects.toMatchObject({code: 'FORBIDDEN'});
+        // A real named Packing editor can archive and share the title grant, while protected Delete requires its owner.
+        const packingResource = {resourceType: 'packing' as const, resourceId: packingId};
+        await withLockedPermissionWrite(packingResource, [owner.id], manager =>
+            writePermissionDecisions(manager, packingResource, {kind: 'personal', profileId: owner.id}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.title.edit', responsibility: 'share', value: 'allow'},
+                {capability: 'resource.archive.manage', responsibility: 'use', value: 'allow'},
+            ]));
+        const policies = AppDataSource.getRepository(PermissionPersonalPolicy);
+        const delegate = await policies.findOneByOrFail({...packingResource, profile: {id: owner.id}});
+        const organizer = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+        const packingOwner = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
+        expect(await readPermissionListSettings('packing', packingId, organizer)).toMatchObject({
+            editableFields: expect.arrayContaining(['title']),
+            capabilities: {manageArchive: true, managePermissions: true, remove: false},
+        });
+        await expect(removePreparedEvent(eventId, organizer)).rejects.toMatchObject({code: 'FORBIDDEN'});
         expect(await eventService.getEventById(eventId)).not.toBeNull();
         expect(await activityService.getActivityPlanById(activityId)).toMatchObject({eventId});
         expect(await driverService.getDriversListById(driversId)).toMatchObject({eventId});
@@ -128,11 +145,12 @@ describe('event user stories', () => {
         for (const group of originalGroups) {
             expect(await groups.findOneByOrFail({id: group.id})).toEqual(group);
         }
-        expect(await assignments.existsBy({id: delegate.id})).toBe(true);
+        expect(await policies.findOneByOrFail({id: delegate.id})).toEqual(delegate);
 
         // The independent owner can use native Delete. The Event owner can then cascade only through the remaining owned tools.
-        await packingController.deleteEntity(packing!, {profile: participant, auth: {user: participant.user!}});
-        await expect(eventController.removeEvent(eventId, organizer)).resolves.toEqual({changed: true});
+        await deletePreparedList('packing', packingId, packingOwner, deletePacking);
+        expect(await policies.existsBy({id: delegate.id})).toBe(false);
+        await removePreparedEvent(eventId, organizer);
         expect(await eventService.getEventById(eventId)).toBeNull();
         expect(await activityService.getActivityPlanById(activityId)).toBeNull();
         expect(await driverService.getDriversListById(driversId)).toBeNull();
@@ -334,7 +352,7 @@ describe('event user stories', () => {
             await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
             const registration = await eventService.getRegistrationFor(participant.id, eventId);
             const event = await eventService.getEventById(eventId);
-            expect(await eventController.deleteRegistration(event!, String(registration!.id))).toBe(true);
+            expect(await deleteRegistration(event!, String(registration!.id))).toBe(true);
             expect(await eventService.getRegistrationFor(participant.id, eventId)).toBeNull();
         }
     }));

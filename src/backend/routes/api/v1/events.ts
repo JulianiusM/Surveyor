@@ -29,7 +29,7 @@ import {createPermissionEventDeadlineLink, readPermissionEventDeadlineLinks, rea
     revokePermissionEventDeadlineLink, savePermissionEventRegistrationDates} from '../../../modules/event/participation/registration';
 import {readPermissionEventMetadata, saveCurrentPermissionEventMetadata} from '../../../modules/event/management/metadata';
 import {canonicalUuid} from '../../../../common/lib/uuid';
-import {createEntityArchiveApiRouter} from '../../../middleware/adminApiFactory';
+import {createEntityArchiveApiRouter, prepareArchivalAcknowledgement} from '../../../middleware/adminApiFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entityHeader';
 import {archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival} from '../../../modules/entityArchival';
@@ -143,7 +143,8 @@ function bindPreparedEventRootCommands(router: Router): void {
 
             /** Archive this actual Event under its original Session and prepare the receipt before commit. */
             async execute({id, originalSession}, prepare) {
-                await archivePermissionEntity({type: 'event', id}, requireOriginalEventSession(originalSession), prepare);
+                await archivePermissionEntity({type: 'event', id}, requireOriginalEventSession(originalSession),
+                    prepareArchivalAcknowledgement(prepare));
             }},
         restore: {operation: 'restoreEvent', requireProfile: false, captureOriginalSession: true, delivery: 'controller',
 
@@ -156,7 +157,7 @@ function bindPreparedEventRootCommands(router: Router): void {
             /** Change only the Event's automatic archive setting under the original held authorization. */
             async execute({id, body, originalSession}, prepare) {
                 await setPermissionAutomaticArchival({type: 'event', id},
-                    body, requireOriginalEventSession(originalSession), prepare);
+                    body, requireOriginalEventSession(originalSession), prepareArchivalAcknowledgement(prepare));
             }},
     });
 
@@ -210,11 +211,12 @@ function bindPreparedEventChildCommands(router: Router): void {
             await requireApiContext(req, res);
             validateOperationRequest(req, operation);
 
-            // Serialize only the child writer's exact outcome while its transaction can still roll back.
+            // The child writer prepares the public acknowledgement while its transaction can still roll back.
             const {prepared} = await executePreparedJson(
                 (result: MutationResultContract) => prepareValidatedJson(req, operation, 200, result),
                 prepare => eventApi.setPreparedEventChildArchived(String(req.params.eventId), req.params.entityType as EventChildType,
-                    String(req.params.entityId), suffix === 'archive', admission, req.query.view as EntityDetailView | undefined, prepare));
+                    String(req.params.entityId), suffix === 'archive', admission, req.query.view as EntityDetailView | undefined,
+                    suffix === 'archive' ? prepareArchivalAcknowledgement(prepare) : prepare));
             if (!prepared) throw new ApiProblem('INTERNAL_ERROR');
             sendPreparedJson(req, res, prepared);
         }));

@@ -14,7 +14,19 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
-Apply the [R1–R4 reconciliation decisions](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24).
+Apply the [native migration replacement](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25)
+and the [R1–R4 reconciliation decisions](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24).
+Apply [R9–R11](AUTHORIZATION.md#operative-amendment-migration-utilities-fresh-sync-and-activity-role-limits--2026-11-25)
+for the established migrations directory, current-schema bootstrap proof, item-policy prohibition and the
+Activity capacity writer and trigger.
+Apply [R12](AUTHORIZATION.md#operative-amendment-r12-verified-live-item-permission-disposition--2026-11-25)
+to discard the original verified live item permission rows in the native migration. Keep the item's
+business data and ownership and preserve refusal for invalid references.
+Apply the [R13 and independent review amendment](AUTHORIZATION.md#operative-amendment-r13-and-baseline-to-current-independent-review--2026-11-25)
+to the review of every substantive change against its authority. The [R14](AUTHORIZATION.md#operative-amendment-r14-continuation--2026-11-25)
+full run has finished. Preserve the consumed R13 and R14 receipts and focused attempt counts.
+Apply the [R15 clarification](AUTHORIZATION.md#operative-clarification-r15-rejected--2026-11-25) to root deletion:
+use the complete permission evaluator's protected-owner result for authorization.
 Preserve the native Activity cutoff and separately guarded coordinator workflow. Event v054 supplies permission
 inputs only. Use the shared cache boundary with the freshness modes selected in the permission concept. Keep
 predecessor evidence and frozen migration definitions within their approved cutover scope.
@@ -42,11 +54,9 @@ reopened. Continue CT1 release-source work under its own authority.
 Apply the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
 The production target is the configured installed database. Migrations must be idempotent and automatically
 verified on prepared disposable test databases. Reuse existing tests where they already prove the requirement.
-The [R6 amendment](AUTHORIZATION.md#operative-amendment-r6-in-place-typeorm-conversion-candidate--2026-11-24)
-authorizes the in-place TypeORM candidate and its automated verification. Keep the candidate outside the
-generated release registry. The [R7 amendment](AUTHORIZATION.md#operative-amendment-r7-operator-permission-conversion--2026-11-24)
-enrolls it through an explicit operator command after its schema prerequisites. The ordinary migration inventory
-and startup retain their existing scope. Installed execution and final retirement require separate authority.
+The native migration replacement supersedes the earlier R6 and R7 wiring and rejects R8's evidence archive.
+Use the ordinary migration inventory and command. Keep shared helpers under `src/backend/modules/database/utils/migrations`
+and single-use conversion code in its migration. Installed execution remains separately authorized.
 
 The [GC1 anonymous resource entry amendment](AUTHORIZATION.md#operative-amendment-gc1-anonymous-resource-entry--2026-11-23)
 routes an unauthenticated visitor to the shared identity flow after a conclusive public Read denial. Apply it to
@@ -58,8 +68,8 @@ legacy permission tables whose supported typed target is proved absent. Register
 and activation retain separate authority.
 
 The [fixed conversion rules](AUTHORIZATION.md#operative-amendment-fixed-permission-conversion-rules--2026-11-19)
-preserve D03 and resolve the approved Event, optional inheritance, and item-only dispositions. A missing
-object receives no target row. Exact continuation and original data retention outside O1 apply.
+preserve D03 and resolve the approved Event and optional inheritance dispositions. A missing object
+receives no target row. Use the current R12 disposition for verified live item rows and keep exact continuation.
 
 The [Public conversion correction](AUTHORIZATION.md#operative-correction-public-conversion-and-temporary-finance--2026-11-19)
 applies the approved Profile mapping to both old Public and broad Guest. Everyone stays Inherit. Temporary

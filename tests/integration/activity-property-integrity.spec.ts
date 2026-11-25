@@ -16,7 +16,7 @@ import {
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as activityController from '../../src/backend/controller/activityController';
-import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
+import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -27,8 +27,8 @@ import * as recommendationService from '../../src/backend/modules/database/servi
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
-    assignActivitySlot, createActivityPlanWithSlot, createEventActivityPlan, createIntegrationEvent,
-    persistIntegrationProfile, registerEventAttendance,
+    assignActivitySlot, changeIntegrationPermissionAssociation, createActivityPlanWithSlot, createEventActivityPlan, createIntegrationEvent,
+    persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
@@ -93,12 +93,11 @@ describe('activity property and relationship integrity',
     () => {
 
         /**
-         * Persist two old-Event overrides, relink the actual plan and read the versioned saved-ID requirement projection.
-         * Invalid, duplicated and contradictory removal identities must reject before either override disappears.
-         * Omitting rows retains both; explicitly naming only one saved override removes that row and preserves the
-         * other identity/value through the actual shared settings transaction.
+         * Persist two old-Event overrides and relink the plan. The current workspace hides the former targets.
+         * The trusted requirements writer rejects invalid removal identities, retains omitted rows and removes
+         * only the requested saved override.
          */
-        it('removes only explicitly named former-event overrides through the versioned shared settings operation', withIntegrationDatabaseFixture(async () => {
+        it('hides former-Event overrides from current Rules and retains exact native removal', withIntegrationDatabaseFixture(async () => {
 
             // Persist old/destination roots and two genuine old-Event memberships before saving overrides that the relink must retain.
             const oldEventId = await createIntegrationEvent(owner.id, 'Override original event');
@@ -109,38 +108,44 @@ describe('activity property and relationship integrity',
             await activityController.updateRequirements(planId, {assignmentMode: 'FREE', overrides: [
                     {profileId: previousParticipant.id, requiredShifts: 2}, {profileId: currentParticipant.id, requiredShifts: 1},
                 ]});
-            const plan = (await activityService.getActivityPlanById(planId))!;
-            const actor = {profile: owner, auth: {user: owner.user!}};
-            await changeEntityEvent('activity', plan, {eventId: newEventId, expectedEventId: oldEventId}, actor);
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            await changeIntegrationPermissionAssociation({resourceType: 'activity', resourceId: planId}, newEventId, oldEventId, admission);
 
-            // Read the actual versioned saved-ID projection after relinking and retain both distinct override identities for explicit removal checks.
-            const config = await activityController.readActivityRequirements(planId, actor);
-            const removed = config.overrides.find(row => row.profileId === previousParticipant.id)!;
-            const retained = config.overrides.find(row => row.profileId === currentParticipant.id)!;
-            const removedId = removed.id;
-            const retainedId = retained.id;
-            expect(removedId).toBeDefined();
-            expect(retainedId).toBeDefined();
-            if (!removedId || !retainedId) throw new Error('Saved overrides must expose their persisted identities');
-            const input = {...config.plan, roleRequirements: config.roleRequirements, stayRequirements: config.stayRequirements, overrides: []};
+            // The current workspace hides both former Event overrides while their saved records remain intact.
+            const current = await activityController.readPermissionActivityRequirementWorkspace(planId, admission, 1, 'stays');
+            expect(current.overrides).toEqual([]);
+            const {id: _id, startDate: _startDate, endDate: _endDate, ...settings} = current.plan;
+            const input = {...settings, roleRequirements: current.roleRequirements, stayRequirements: current.stayRequirements, overrides: []};
+            const before = (await requirementService.getRequirementConfiguration(planId))!.overrides;
+            const removed = before.find(row => row.profileId === previousParticipant.id)!;
+            const retained = before.find(row => row.profileId === currentParticipant.id)!;
+            expect(removed.id).toBeDefined();
+            expect(retained.id).toBeDefined();
+            const removedId = String(removed.id);
+            const prepare = () => { throw new Error('An out-of-scope removal must not prepare a receipt'); };
+            await expect(activityController.savePermissionActivityRequirementWorkspace(planId, {...input, removedOverrideIds: [removedId]}, admission, prepare))
+                .rejects.toMatchObject({status: 403});
+            expect((await requirementService.getRequirementConfiguration(planId))!.overrides).toEqual(before);
 
             // Invalid, duplicated or contradictory identities fail before the same
-            // controller-owned transaction writes either settings or override rows.
-            await expect(activityController.saveActivityRequirements(planId, {...input, removedOverrideIds: ['999999999']}, actor))
+            // trusted transaction writes either settings or override rows.
+            await expect(activityController.updateRequirements(planId, input, ['999999999']))
                 .rejects.toMatchObject({status: 400});
-            await expect(activityController.saveActivityRequirements(planId, {...input, removedOverrideIds: [removedId, removedId]}, actor))
+            await expect(activityController.updateRequirements(planId, input, [removedId, removedId]))
                 .rejects.toMatchObject({status: 400});
-            await expect(activityController.saveActivityRequirements(planId, {...input, overrides: [removed], removedOverrideIds: [removedId]}, actor))
+            const removedInput = {id: removedId, profileId: removed.profileId, roleId: removed.roleId ?? null, requiredShifts: removed.requiredShifts};
+            await expect(activityController.updateRequirements(planId, {...input, overrides: [removedInput]}, [removedId]))
                 .rejects.toMatchObject({status: 400});
-            expect((await requirementService.getRequirementConfiguration(planId))!.overrides).toHaveLength(2);
+            expect((await requirementService.getRequirementConfiguration(planId))!.overrides).toEqual(before);
 
-            // Omission retains both rows even for a versioned caller. Explicitly
-            // removing one cannot erase the other row absent from this submission.
-            await activityController.saveActivityRequirements(planId, input, actor);
-            expect((await requirementService.getRequirementConfiguration(planId))!.overrides).toHaveLength(2);
-            await activityController.saveActivityRequirements(planId, {...input, removedOverrideIds: [removedId]}, actor);
+            // The trusted writer retains omitted rows and removes only the exact requested saved identity.
+            await activityController.updateRequirements(planId, input);
+            const after = (await requirementService.getRequirementConfiguration(planId))!.overrides;
+            // Native replacement recreates tracking timestamps while retaining the omitted rows' identities and values.
+            expect(after.map(({track, ...row}) => row)).toEqual(before.map(({track, ...row}) => row));
+            await activityController.updateRequirements(planId, input, [removedId]);
             expect((await requirementService.getRequirementConfiguration(planId))!.overrides).toEqual([
-                expect.objectContaining({id: Number(retainedId), profileId: currentParticipant.id, requiredShifts: 1}),
+                expect.objectContaining({id: retained.id, profileId: currentParticipant.id, requiredShifts: 1}),
             ]);
         }));
 
@@ -203,8 +208,8 @@ describe('activity property and relationship integrity',
             ]);
 
             // Relink through the actual owner command, then inspect surviving commitment and four retained recommendation-history categories.
-            const plan = (await activityService.getActivityPlanById(planId))!;
-            await changeEntityEvent('activity', plan, {eventId: newEventId, expectedEventId: oldEventId}, {profile: owner, auth: {user: owner.user!}});
+            const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+            await changeIntegrationPermissionAssociation({resourceType: 'activity', resourceId: planId}, newEventId, oldEventId, admission);
             expect(await activityService.getActivitySlotAssignments(planId, previousParticipant.id)).toEqual([morning.id]);
             expect(await recommendationService.getRecommendations(planId)).toEqual(expect.arrayContaining([
                 expect.objectContaining({status: 'PENDING', manual: true}),

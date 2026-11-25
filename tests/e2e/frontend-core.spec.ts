@@ -2043,9 +2043,45 @@ test('frontend creates and duplicates complete lists through the SPA forms with 
     expect(original.currentEventId).toBeNull();
     expect(original.items.sort((a, b) => a.position - b.position).map(item => [item.title, item.requiredByAll, item.maxAssignees]))
         .toEqual([['Tent', false, 2], ['Bottle', true, 1]]);
-    await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
-    await page.getByRole('dialog').getByRole('tab', {name: 'Actions', exact: true}).click();
-    await page.getByRole('dialog').getByRole('link', {name: 'Duplicate', exact: true}).click();
+    const firstLinks = new RegExp(`/api/v1/access/packing/${originalId}/links\\?offset=0$`);
+    const linksStarted = readGate();
+    const linksDelivery = readGate();
+    let linksStatus: number | undefined;
+    let linksFailure: unknown;
+
+    /** Hold delivery of the real first Access-links page while Settings has a pending read. */
+    async function holdSettingsLinks(route: Route): Promise<void> {
+        try {
+            const response = await route.fetch();
+            linksStatus = response.status();
+            linksStarted.release();
+            await linksDelivery.promise;
+            await route.fulfill({response});
+        } catch (failure) {
+            linksFailure = failure;
+            linksStarted.release();
+            throw failure;
+        }
+    }
+
+    await page.route(firstLinks, holdSettingsLinks, {times: 1});
+    const settings = page.getByRole('dialog');
+    const duplicate = settings.getByRole('link', {name: 'Duplicate', exact: true});
+    try {
+        await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+        await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
+        await linksStarted.promise;
+        if (linksFailure) throw linksFailure;
+        expect(linksStatus).toBe(200);
+        await expect(duplicate).toHaveAttribute('href', `/packing/${originalId}/duplicate`);
+        await expect(duplicate).toBeDisabled();
+        linksDelivery.release();
+        await expect(duplicate).toBeEnabled();
+    } finally {
+        linksDelivery.release();
+        await page.unroute(firstLinks, holdSettingsLinks);
+    }
+    await duplicate.click();
     await expect(page).toHaveURL(new RegExp('/packing/' + originalId + '/duplicate$'));
     await expect(page.getByLabel('Title *', {exact: true})).toHaveValue(title);
     await expect(page.getByRole('textbox', {name: 'Item 1', exact: true})).toHaveValue('Tent');
@@ -2492,7 +2528,23 @@ test('frontend overview preserves personal visibility, shared archive state and 
     await expect(page).toHaveURL(new RegExp('owner_main_event=' + event.id));
     await expect(owner.locator('.entity-overview-children')).toContainText(linked.title);
     await expect(owner.locator('.entity-overview-children')).toContainText('Linked entities 1–1 of 1');
-    await owner.getByRole('link', {name: 'Back to overview', exact: true}).click();
+
+    // The linked view can render while its navigation is still settling. Wait
+    // for return admission, then observe the fresh read caused by one Back click.
+    await expect(owner).toHaveAttribute('aria-busy', 'false');
+    const back = owner.getByRole('link', {name: 'Back to overview', exact: true});
+    await expect(back).toHaveAttribute('aria-disabled', 'false');
+    const [returned] = await Promise.all([
+        page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return response.request().method() === 'GET' && url.pathname === '/api/v1/overview'
+                && url.searchParams.get('collection') === 'owner' && url.searchParams.get('region') === 'main'
+                && !url.searchParams.has('eventId');
+        }),
+        back.click(),
+    ]);
+    expect(returned.status()).toBe(200);
+    await expect(page).not.toHaveURL(/[?&]owner_main_event=/);
     await expect(owner.locator('.entity-overview-children')).toHaveCount(0);
     await expect(expansion).toBeFocused();
     await info.attach('overview-return-scroll', {contentType: 'application/json', body: JSON.stringify({
@@ -2723,6 +2775,13 @@ test('opens real event cards into bounded child pages and finds unloaded childre
     test.setTimeout(120_000);
     await loginForE2E(page.request, createE2ELogin());
     const prefix = `Overview ${randomUUID()}`;
+
+    // The paging cohort belongs to one fresh Profile so account-wide seed fixtures cannot crowd its Overview.
+    await createProfileForE2E(page.request, prefix);
+    const actor = (await bootstrap(page.request)).profiles.find(profile => profile.name === prefix);
+    expect(actor).toBeDefined();
+    await selectProfileForE2E(page.request, actor!.id);
+
     const eventCase = createE2EEvent();
     eventCase.title = `${prefix} event`;
     Object.assign(eventCase.form, {title: eventCase.title, startDate: '2099-08-05', endDate: '2099-08-07'});
@@ -2737,7 +2796,7 @@ test('opens real event cards into bounded child pages and finds unloaded childre
     await page.goto('/users/dashboard?locale=en');
     await waitForFrontendHydration(page);
     const region = page.locator('[data-collection="owner"][data-region="main"]');
-    await region.getByRole('searchbox').fill(prefix);
+    await searchOwnerOverview(prefix);
     const eventCard = region.locator(`article[data-id][data-id="${event.id}"]`);
     await expect(eventCard).toBeVisible();
     await expect(region.locator(`article[data-id][data-id="${survey.id}"]`)).toBeVisible();
@@ -2772,7 +2831,7 @@ test('opens real event cards into bounded child pages and finds unloaded childre
     await expect(region.locator('article[data-id]')).toHaveCount(2);
     await expect(expand).toBeFocused();
 
-    await region.getByRole('searchbox').fill(`${prefix} item 25`);
+    await searchOwnerOverview(`${prefix} item 25`);
     await expect(region.locator('article[data-id]')).toHaveCount(1);
     await expect(eventCard).toContainText('1 of 26 match');
     await expand.click();
@@ -2801,5 +2860,17 @@ test('opens real event cards into bounded child pages and finds unloaded childre
         expect((await anonymous.request.get('/api/v1/overview', {params: {collection: 'owner', region: 'main'}})).status()).toBe(401);
     } finally {
         await anonymous.close();
+    }
+
+    /** Await the real filtered Overview read before asserting the resulting grid. */
+    async function searchOwnerOverview(query: string): Promise<void> {
+        const pending = page.waitForResponse(response => {
+            const target = new URL(response.url());
+            return response.request().method() === 'GET' && target.pathname === '/api/v1/overview'
+                && target.searchParams.get('collection') === 'owner' && target.searchParams.get('region') === 'main'
+                && target.searchParams.get('q') === query;
+        });
+        await region.getByRole('searchbox').fill(query);
+        expect((await pending).status()).toBe(200);
     }
 });

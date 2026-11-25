@@ -290,6 +290,26 @@ describe('Event page read dependencies', () => {
         expect(mounted.context.queryClient.getQueryData(organizerKey)).toEqual(organizer);
         mounted.context.queryClient.setQueryData(organizerBreakdown, {private: 'organizer explanation'});
 
+        // An omitted hint does not admit a private section or revoke either cached result.
+        const admittedInformation = view.information;
+        delete view.information;
+        delete view.hasInvoicePools;
+        reads.length = 0;
+        const detailKey = eventKeys.detail(actor, frontendEventId);
+        await mounted.context.queryClient.refetchQueries({queryKey: detailKey, exact: true});
+        await flushPromises();
+        expect(reads).toEqual([detail]);
+        expect(mounted.wrapper.findAll('[data-finance-section]')).toHaveLength(0);
+        expect(mounted.context.queryClient.getQueryData(participantKey)).toEqual(participant);
+        expect(mounted.context.queryClient.getQueryData(organizerKey)).toEqual(organizer);
+        expect(mounted.context.queryClient.getQueryData(organizerBreakdown)).toEqual({private: 'organizer explanation'});
+
+        view.hasInvoicePools = true;
+        view.information = admittedInformation;
+        await mounted.context.queryClient.refetchQueries({queryKey: detailKey, exact: true});
+        await flushPromises();
+        expect(mounted.wrapper.findAll('[data-finance-section]')).toHaveLength(2);
+
         // Refresh after a grant withdrawal must retire both organizer cache levels and read the remaining audience.
         view.information = {participants: false, attachments: false, organizerFinance: false};
         reads.length = 0;
@@ -499,7 +519,8 @@ describe('Event page read dependencies', () => {
         const view: EventViewContract = createFrontendEventView({registration: {
             id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: '',
         }});
-        delete view.capabilities;
+        if (!view.capabilities) throw new Error('Expected the predecessor capability fixture');
+        Object.assign(view.capabilities, {participants: true, items: true, manageAssignments: true});
         delete view.hasInvoicePools;
         const paths: string[] = [];
         const mounted = await mountFrontendEvent(EventPage, async request => {
@@ -508,7 +529,7 @@ describe('Event page read dependencies', () => {
         }, {});
         cleanups.push(mounted.dispose);
 
-        // An organizer-shaped URL supplies no missing action context or subsection admission.
+        // The organizer URL and predecessor page flags supply no current private subsection admission.
         mounted.router.addRoute({path: '/event/:eventId/admin', component: EventPage});
         await mounted.router.push(`/event/${frontendEventId}/admin`);
         await flushPromises();
@@ -791,7 +812,8 @@ describe('Event page read dependencies', () => {
                     code: status === 404 ? 'NOT_FOUND' : 'FORBIDDEN',
                     messageKey: status === 404 ? 'api:errors.NOT_FOUND' : 'api:errors.FORBIDDEN', params: {}}),
                     {status, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': createFrontendEventSession().context}})
-                : json(view), {});
+                : json({...view, information: {participants: false,
+                    attachments: new URL(request.url).searchParams.get('view') === 'admin'}}), {});
         cleanups.push(mounted.dispose);
         mounted.router.addRoute({path: '/event/:eventId/admin', component: EventPage});
         await mounted.router.push(`/event/${frontendEventId}/admin`);

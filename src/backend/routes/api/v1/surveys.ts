@@ -17,7 +17,7 @@
 import type {MutationResultContract} from '../../../../types/shared/ApiSchemas';
 import {Router} from 'express';
 import * as surveyApi from '../../../controller/surveyController';
-import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../middleware/guestFlowFactory';
+import {createSurveyGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../middleware/guestFlowFactory';
 import {surveyFlow} from '../../surveyFlow';
 
 import {requireApiContext} from '../../../modules/api/session';
@@ -29,7 +29,11 @@ import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUp
 import {createEntityArchiveApiRouter, createEntityPropertyApiRouter} from '../../../middleware/adminApiFactory';
 
 const router = Router();
-router.use(createGuestFlowApiRouter(surveyFlow));
+router.use(createSurveyGuestFlowApiRouter(surveyFlow, {
+    detail: surveyApi.readSurvey,
+    header: surveyApi.readSurveyHeaderPath,
+    remove: surveyApi.deleteSurvey,
+}));
 
 /** Read owner-admitted settings for the requested Survey under the current Profile context, then deliver its generated projection. */
 router.get('/:surveyId/settings', asyncHandler(async function getSurveySettings(req, res) {

@@ -19,7 +19,7 @@ import type {TestUncheckedApiDispatch, FrontendContractsOnRequestRequest, Fronte
 import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
 
 import type {Request, RequestHandler, Response} from 'express';
-import { normalizeListMetadataPatch as normalizePackingMetadataPatch } from '../../src/backend/controller/entity/properties';
+import { normalizeListMetadataPatch as normalizePackingMetadataPatch } from '../../src/backend/modules/entityProperties';
 import {apiCompatibility, operationInputs} from '../../.generated/api/v1/policy.mjs';
 import * as inputPolicy from '../../.generated/api/v1/policy.mjs';
 import {beforeAll, describe, expect, it, vi} from 'vitest';

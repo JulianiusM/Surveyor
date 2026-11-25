@@ -17,7 +17,7 @@ import {requestLocale} from '../../../modules/lib/transport/http';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
-import {readPreparedOverview, setOverviewVisibility} from '../../../controller/userController';
+import {readOverview} from '../../../controller/userController';
 import {readPreparedPermissionOwnContributionPage} from '../../../controller/entity/access';
 import {setPermissionOverviewVisibility} from '../../../modules/overview/visibility';
 import {ApiProblem} from '../../../modules/api/errors';
@@ -45,13 +45,13 @@ router.get('/', asyncHandler(async function getPermissionOverview(req, res) {
     await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getOverview');
     const query = req.query as ApiOperationMap['getOverview']['parameters']['query'];
-    sendValidatedJson(req, res, 'getOverview', 200, await readPreparedOverview(query, admission));
+    sendValidatedJson(req, res, 'getOverview', 200, await readOverview(query, admission));
 }));
 
 /** Qualify personal placement against the same normalized discovery rules as the current card. */
 router.put('/:entityType/:entityId/visibility', asyncHandler(async function setPermissionVisibility(req, res) {
     const admission = captureApiSessionAdmission(req);
-    const actor = await requireApiContext(req, res, true);
+    await requireApiContext(req, res, true);
     validateOperationRequest(req, 'setOverviewVisibility');
     const reference = {type: req.params.entityType as OverviewCardContract['type'], id: String(req.params.entityId)};
     const input = req.body as OverviewVisibilityInputContract;
@@ -59,12 +59,7 @@ router.put('/:entityType/:entityId/visibility', asyncHandler(async function setP
     // Capture the existing preference response while the held source and write can still roll back.
     const {prepared: reply} = await executePreparedJson(
         (result: OverviewVisibilityResultContract) => prepareValidatedJson(req, 'setOverviewVisibility', 200, result),
-        async prepare => {
-
-            // Survey remains on its existing membership model.
-            if (reference.type === 'survey') await setOverviewVisibility('survey', reference.id, input, actor, prepare);
-            else await setPermissionOverviewVisibility(reference, input, admission, prepare);
-        });
+        prepare => setPermissionOverviewVisibility(reference, input, admission, prepare));
     if (!reply) throw new ApiProblem('INTERNAL_ERROR');
     sendPreparedJson(req, res, reply);
 }));

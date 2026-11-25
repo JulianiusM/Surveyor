@@ -503,13 +503,6 @@ export interface RecommendationWorkerRequest {
 export type ActivityRoleInput = Pick<ActivityRoleCapacityRow, 'name' | 'maxQty'>;
 
 /**
- * Select joining or leaving when the shared self-assignment owner applies its existing rules.
- * Removal retains its early exit after actual plan/slot and optional role validation; joining additionally checks current registration and capacity constraints.
- * The discriminator is derived from the admitted command intent rather than from an acting Profile supplied by the client.
- */
-export type ActivitySelfAssignmentOperation = 'assign' | 'unassign';
-
-/**
  * Describe a feature-selected item/Profile/role link passed to Activity assignment persistence.
  * The item and Profile use their actual string identities while roleId is the numeric configured role key.
  * Business owners validate plan scope, eligibility and quota before constructing these rows; the shape itself supplies no grant or alternate writer.
@@ -1140,30 +1133,6 @@ export type ActivitySimpleMutationOperation = 'updateActivityRequirements'
     | 'updateActivityTextField'
     | 'deleteActivityTextField';
 
-/**
- * Carry the captured versioned actor, optional field-comparison token and optional metadata preparation callback into the existing sparse property transaction.
- * The feature rechecks current field grants and reviewed values under its plan/context locks, then prepares its result before commit.
- * Direct callers omit this context and retain their existing path; it introduces no second actor capture, generic transaction or postcommit recovery read.
- */
-export interface ActivityPropertyTransportContext {
-    session: SessionLike;
-    token?: string;
-
-    /**
-     * Consume the supplied admitted ActivityMetadata result synchronously at the existing locked property's completion point.
-     * The versioned adapter can validate/capture its reply while a thrown preparation failure still rejects this transaction; no returned asynchronous work is awaited through this void hook.
-     * The feature owns the current projection and persistence, while this optional shared callback type adds no postcommit read or command replay.
-     */
-    prepare?: ApiCommandPreparation<ActivityMetadataContract>;
-}
-
-/**
- * Recheck captured transport/method constraints using the supplied manager, current locked plan and actual locked slot.
- * The shared slot/assignment owner awaits this optional hook inside its established write scope before persistence; rejection aborts that existing operation.
- * The hook adds no new manager, retry, actor adoption or permission engine and cannot authorize a slot outside the owning plan.
- */
-export type ActivitySlotAdmission = (manager: EntityManager, plan: ActivityPlan, slot: ActivitySlot) => Promise<void>;
-
 /** Captured current actor and actual plan evidence inside the Activity Session/identity/Event/graph transaction. */
 export interface PermissionActivityContext {
     session: SessionLike;
@@ -1175,7 +1144,8 @@ export interface PermissionActivityContext {
 export type PermissionActivityMetadataBaseline = Pick<ActivityMetadataContract, 'values'> & {readonly editToken: string};
 
 /** Consume the existing Activity manager after current Session, actor control and ordinary Read under its graph locks. */
-export type PermissionActivityAction<Result> = (manager: EntityManager, context: PermissionActivityContext) => Promise<Result>;
+export type PermissionActivityAction<Result> = (manager: EntityManager, context: PermissionActivityContext,
+    references: readonly import('./UserTypes').ProfileReferenceFact[]) => Promise<Result>;
 
 /** Add one actual scoped slot and its selected role IDs to the held Activity action context. */
 export interface PermissionActivitySlotContext extends PermissionActivityContext {
